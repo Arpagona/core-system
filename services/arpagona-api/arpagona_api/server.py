@@ -23,6 +23,7 @@ from .receipt import build_receipt, tool_name
 from .kanban import KanbanClient
 from .agents import AgentRegistry
 from . import bridge_token
+from . import costguard
 
 COOKIE = "arpagona_session"
 MAX_BODY = 16 * 1024
@@ -72,7 +73,8 @@ class App:
     def __init__(self, store: Store, hermes: HermesClient, static_dir: Path, cookie_secure: bool,
                  service_token: str = "", session_idle_minutes: int = 240, session_daily_hour: int = 4,
                  now=time.time, max_mission_usd: float = 0.50, max_day_usd: float = 5.00,
-                 mailer: Mailer | None = None):
+                 mailer: Mailer | None = None, max_month_usd: float = costguard.DEFAULT_MONTH_USD,
+                 alert_usd: float = costguard.DEFAULT_ALERT_USD, watch_interval_s: float = 3.0):
         self.store = store
         self.hermes = hermes
         self.static_dir = static_dir.resolve()
@@ -86,6 +88,12 @@ class App:
         self.max_mission_usd = max(0.0, float(max_mission_usd))
         self.max_day_usd = max(0.0, float(max_day_usd))
         self.mailer = mailer
+        # Garde-fous de coût : défauts de l'instance ; chaque compte peut avoir ses propres valeurs.
+        self.default_month_usd = max(0.0, float(max_month_usd))
+        self.default_alert_usd = max(0.0, float(alert_usd))
+        self.watch_interval_s = watch_interval_s
+        self._watched: set[tuple[int, str]] = set()
+        self._watch_lock = threading.Lock()
         # Pont vers un second Mission Control (GONA) : clé + comptes autorisés. Vide = pont désactivé.
         self.bridge_key: bytes = b""
         self.bridge_logins: set[str] = set()
@@ -170,6 +178,172 @@ class App:
     def team_logins(self) -> list[str]:
         return self.agents.logins() if self.agents is not None else []
 
+    # --- garde-fous de coût (appliqués par le serveur, jamais par une consigne au modèle) ---
+    def tarifs(self) -> tuple[float, float]:
+        out = []
+        for key, default in (("tarif_in_usd_mtok", costguard.DEFAULT_TARIF_IN),
+                             ("tarif_out_usd_mtok", costguard.DEFAULT_TARIF_OUT)):
+            value = costguard.valid_amount(_float_or_none(self.store.get_setting(key)), positive=False, maximum=1000.0)
+            out.append(default if value is None else value)
+        return out[0], out[1]
+
+    def limits_for(self, user_id: int) -> tuple[float, float]:
+        """(seuil d'alerte par mission, plafond mensuel) du compte ; 0 = pas de limite."""
+        alert, month = self.store.get_limits(user_id)
+        return (self.default_alert_usd if alert is None else alert,
+                self.default_month_usd if month is None else month)
+
+    def month_start(self) -> float:
+        local = datetime.fromtimestamp(self.now(), DISPLAY_TZ)
+        return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+    def month_spent(self, user_id: int) -> float:
+        return self.store.cost_since(self.month_start(), user_id)
+
+    def hard_limit(self, mission) -> tuple[float | None, str | None]:
+        """Plafond dur applicable à une mission : le plus bas entre plafond de mission et reste du mois."""
+        limit, which = None, None
+        if self.max_mission_usd:
+            limit, which = self.max_mission_usd, "depassement_plafond"
+        month = self.limits_for(mission["user_id"])[1]
+        if month:
+            remaining = max(0.0, month - self.month_spent(mission["user_id"]))
+            if limit is None or remaining < limit:
+                limit, which = remaining, "plafond_mensuel"
+        return limit, which
+
+    def mission_session(self, mission) -> str | None:
+        conv = self.store.conversation_by_id(mission["conversation_id"], mission["user_id"])
+        return conv["hermes_session_id"] if conv else None
+
+    def session_cost(self, hermes: HermesClient, mission) -> float | None:
+        """Coût estimé de l'exécution en cours, d'après les compteurs de session du moteur (borne basse)."""
+        if mission["tok_in0"] is None or mission["tok_out0"] is None:
+            return None
+        sid = self.mission_session(mission)
+        counters = hermes.session_counters(sid) if sid else None
+        if counters is None:
+            return None
+        tin, tout = self.tarifs()
+        return costguard.estimate_usd(counters["input"] - mission["tok_in0"],
+                                      counters["output"] - mission["tok_out0"], tin, tout)
+
+    def enforce_once(self, mission_id: int, hermes: HermesClient) -> str | None:
+        """Un contrôle de coût. Renvoie 'plafond', 'seuil' ou None.
+
+        Plafond dur franchi : le serveur arrête l'exécution côté moteur. Seuil d'alerte franchi : simple
+        avertissement (non bloquant), consigné une seule fois ; la mission continue.
+        """
+        mission = self.store.mission(mission_id)
+        if mission is None or mission["status"] != "en_cours":
+            return None
+        running = self.session_cost(hermes, mission)
+        if running is None:
+            return None
+        spent = running
+        limit, which = self.hard_limit(mission)
+        if limit is not None and spent >= limit:
+            if self.store.set_stop_reason_once(mission_id, which or "depassement_plafond"):
+                self.store.audit(mission["user_id"], "mission_plafond_applique",
+                                 f"mission {mission_id} {spent:.4f} USD >= {limit:.4f} ({which})")
+            if not hermes.stop(mission["run_id"]):
+                self.store.audit(mission["user_id"], "mission_arret_plafond_non_confirme", str(mission_id))
+            return "plafond"
+        alert = self.limits_for(mission["user_id"])[0]
+        if alert and spent >= alert and self.store.mission_flag(mission_id, None, "alerte"):
+            self.store.audit(mission["user_id"], "mission_seuil_franchi",
+                             f"mission {mission_id} {spent:.4f} USD >= {alert:.4f}")
+            return "seuil"
+        return None
+
+    def start_watch(self, mission_id: int, hermes: HermesClient) -> None:
+        mission = self.store.mission(mission_id)
+        if mission is None or not mission["run_id"] or self.watch_interval_s <= 0:
+            return
+        key = (mission_id, mission["run_id"])
+        with self._watch_lock:
+            if key in self._watched:
+                return
+            self._watched.add(key)
+        threading.Thread(target=self._watch, args=(key, hermes), name=f"cout-{mission_id}", daemon=True).start()
+
+    def _watch(self, key: tuple[int, str], hermes: HermesClient) -> None:
+        mission_id, run_id = key
+        deadline = time.time() + 6 * 3600
+        try:
+            while time.time() < deadline:
+                mission = self.store.mission(mission_id)
+                if mission is None or mission["status"] != "en_cours" or mission["run_id"] != run_id:
+                    return
+                try:
+                    if hermes.run_status(run_id).get("status") in TERMINAL:
+                        return
+                    self.enforce_once(mission_id, hermes)
+                except HermesError:
+                    pass
+                except Exception:  # la surveillance ne doit jamais mourir sur une erreur isolée
+                    pass
+                time.sleep(self.watch_interval_s)
+        finally:
+            with self._watch_lock:
+                self._watched.discard(key)
+
+    def resume_watchers(self) -> int:
+        """Au démarrage : reprend la surveillance des missions encore en cours."""
+        count = 0
+        for mission in self.store.active_missions():
+            owner = self.store.user_by_id(mission["user_id"])
+            hermes = self.hermes_for(owner["login"]) if owner else None
+            if hermes is not None:
+                self.start_watch(mission["id"], hermes)
+                count += 1
+        return count
+
+    def close_run(self, mission, state: str, output: str, cost: float | None, source: str | None,
+                  hermes: HermesClient) -> str | None:
+        """Clôture la mission d'une exécution terminée. Renvoie l'avertissement de seuil à afficher, s'il y a lieu."""
+        if mission is None or mission["status"] != "en_cours":
+            return None
+        if cost is None:
+            cost = self.session_cost(hermes, mission)
+            source = "estimé" if cost is not None else None
+        final = "terminee" if state == "completed" else ("arretee" if state == "cancelled" else "echouee")
+        reason = None
+        notice = None
+        alert = self.limits_for(mission["user_id"])[0]
+        limit, which = self.hard_limit(mission)
+        if cost is not None:
+            if limit is not None and cost > limit:
+                reason = which
+                self.store.audit(mission["user_id"], "mission_plafond_depasse",
+                                 f"mission {mission['id']} coût {cost:.4f} USD")
+            if alert and cost >= alert and mission["checkin"] is None:
+                self.store.mission_flag(mission["id"], None, "alerte")
+                self.store.audit(mission["user_id"], "mission_seuil_franchi",
+                                 f"mission {mission['id']} {cost:.4f} USD >= {alert:.4f}")
+                notice = costguard.alert_text(cost, alert, self.max_mission_usd)
+        if notice is None and mission["checkin"] == "alerte":
+            notice = costguard.alert_text(cost if cost is not None else alert, alert, self.max_mission_usd)
+        self.store.finish_mission(mission["id"], final, output, cost, reason, source)
+        self.store.audit(mission["user_id"], "mission_fin", f"{mission['id']} {final}")
+        return notice
+
+    def usage_status(self, hermes: HermesClient, run_id: str) -> tuple[str, dict, str, float | None, str | None]:
+        status = hermes.run_status(run_id)
+        usage = status.get("usage")
+        usage = usage if isinstance(usage, dict) else {}
+        cost, source = costguard.run_cost(usage, *self.tarifs())
+        return str(status.get("status") or ""), usage, str(status.get("output") or ""), cost, source
+
+    def engagement_estimate(self, engagement) -> dict:
+        """Coût mensuel estimé d'une tâche planifiée : moyenne des derniers passages × fréquence."""
+        costs = self.store.series_costs(engagement["series_id"] or engagement["id"])
+        soon = engagement["status"] == "planifie" and engagement["due_at"] - self.now() <= 30 * 86400
+        estimate = costguard.monthly_estimate(costs, engagement["repeat_days"], soon)
+        if estimate is None:
+            return {"disponible": False, "texte": "estimation indisponible"}
+        return {"disponible": True, "source": "moyenne des derniers passages (coût estimé)", **estimate}
+
     # --- messages en attente ----------------------------------------------
     def receipt_for(self, mission) -> dict | None:
         """Reçu d'une mission clôturée, calculé depuis les tables existantes."""
@@ -188,39 +362,30 @@ class App:
         if not run_id:
             self.store.settle_message(message_id, "La demande n'a pas pu être transmise.", "failed")
             return {"status": "failed", "output": "", "cost": None}
+        engine = hermes or self.hermes
         try:
-            status = (hermes or self.hermes).run_status(run_id)
+            state, usage, output, cost, source = self.usage_status(engine, run_id)
         except HermesError:
             return None
-        state = str(status.get("status") or "")
-        usage = status.get("usage")
-        if not isinstance(usage, dict):
-            usage = {}
-        raw_cost = usage.get("cost_usd")
-        cost = None
-        if raw_cost is not None:
-            try:
-                cost = float(raw_cost)
-            except (TypeError, ValueError):
-                cost = None
-        output = str(status.get("output") or "")
+        mission = self.store.mission_for_run(run_id)
+        notice = None
+        if state in TERMINAL:
+            notice = self.close_run(mission, state, output, cost, source, engine)
+        suffix = f"\n\n{notice}" if notice else ""
         if state == "completed":
-            self.store.settle_message(message_id, output, "done")
+            self.store.settle_message(message_id, output + suffix, "done")
         elif state in TERMINAL:
-            self.store.settle_message(message_id, "La réponse n'a pas abouti.", "failed")
+            self.store.settle_message(message_id, "La réponse n'a pas abouti." + suffix, "failed")
         else:
             return {"status": state, "output": "", "cost": cost}
-        mission = self.store.mission_for_run(run_id)
-        if mission is not None and mission["status"] == "en_cours":
-            final = "terminee" if state == "completed" else ("arretee" if state == "cancelled" else "echouee")
-            reason = None
-            if cost is not None and self.max_mission_usd and cost > self.max_mission_usd:
-                reason = "depassement_plafond"
-                self.store.audit(mission["user_id"], "mission_plafond_depasse",
-                                 f"mission {mission['id']} coût {cost:.4f} USD")
-            self.store.finish_mission(mission["id"], final, output, cost, reason)
-            self.store.audit(mission["user_id"], "mission_fin", f"{mission['id']} {final}")
         return {"status": state, "output": output, "cost": cost}
+
+
+def _float_or_none(value):
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def make_handler(app: App):
@@ -321,6 +486,8 @@ def make_handler(app: App):
                 return self._missions()
             if path == "/api/missions/receipt":
                 return self._mission_receipt()
+            if path == "/api/couts":
+                return self._couts_get()
             if path == "/api/audit":
                 return self._audit()
             if path == "/api/export":
@@ -347,6 +514,8 @@ def make_handler(app: App):
                 return self._chat()
             if path == "/api/missions/stop":
                 return self._mission_stop()
+            if path == "/api/couts":
+                return self._couts_set()
             if path == "/api/drafts/decide":
                 return self._decide()
             if path == "/api/drafts/send":
@@ -515,6 +684,14 @@ def make_handler(app: App):
                     app.store.audit(user["id"], "chat_refusé_plafond", f"{spent:.4f} USD")
                     return self._json(429, {"error": "plafond de dépense journalier atteint : "
                                                      "aucune nouvelle mission n'est lancée"})
+            # Plafond mensuel du compte : refus serveur avant tout appel facturé.
+            month_cap = app.limits_for(user["id"])[1]
+            if month_cap:
+                month_spent = app.month_spent(user["id"])
+                if month_spent >= month_cap:
+                    app.store.audit(user["id"], "chat_refusé_plafond_mensuel", f"{month_spent:.4f} USD")
+                    return self._json(429, {"error": "plafond de dépense mensuel du compte atteint : "
+                                                     "aucune nouvelle mission n'est lancée"})
             with app.chat_lock:
                 conv = app.store.conversation_for(user["id"])
                 if app.store.has_pending(conv["id"]):
@@ -525,18 +702,22 @@ def make_handler(app: App):
                     conv = app.store.new_conversation(user["id"], reason, app.now())
                     app.store.audit(user["id"], "rotation_session", f"{reason} {old_id} -> {conv['id']}")
                 instructions = app.handoff(conv)
+                session_id = conv["hermes_session_id"]
                 app.store.add_message(conv["id"], "user", text, created_at=app.now())
                 answer_id = app.store.add_message(conv["id"], "assistant", "", status="pending", created_at=app.now())
+                base = hermes.session_counters(session_id)
                 try:
-                    run_id = hermes.start_run(text, conv["hermes_session_id"],
-                                              f"arpagona-{conv['hermes_session_id']}-msg-{answer_id}",
+                    run_id = hermes.start_run(text, session_id,
+                                              f"arpagona-{session_id}-msg-{answer_id}",
                                               instructions=instructions)
                 except HermesError as exc:
                     app.store.settle_message(answer_id, "Le moteur est indisponible.", "failed")
                     app.store.audit(user["id"], "chat_échec", str(exc))
                     return self._json(502, {"error": "moteur indisponible"})
                 app.store.set_run_id(answer_id, run_id)
-                mission_id = app.store.start_mission(user["id"], conv["id"], run_id, text)
+                tok_in0, tok_out0 = (base["input"], base["output"]) if base else (None, None)
+                mission_id = app.store.start_mission(user["id"], conv["id"], run_id, text, tok_in0, tok_out0)
+            app.start_watch(mission_id, hermes)
             app.store.audit(user["id"], "chat", f"message {answer_id} mission {mission_id}")
 
             self._headers(200, "text/event-stream; charset=utf-8", None,
@@ -645,7 +826,8 @@ def make_handler(app: App):
             self._json(200, {"engagements": [
                 {"id": r["id"], "client": r["client"], "sujet": r["subject"], "decision": r["decision"],
                  "echeance": r["due_at"], "fuseau": r["due_tz"], "expression": r["due_expression"],
-                 "certitude": r["confidence"], "statut": r["status"]} for r in rows]})
+                 "certitude": r["confidence"], "statut": r["status"], "repetition_jours": r["repeat_days"],
+                 "estimation": app.engagement_estimate(r)} for r in rows]})
 
         def _drafts(self) -> None:
             user = self._user()
@@ -694,9 +876,12 @@ def make_handler(app: App):
             self._json(200, {"missions": [
                 {"id": r["id"], "titre": r["title"], "statut": r["status"],
                  "debut": r["created_at"], "fin": r["ended_at"], "cout": r["cost_usd"],
-                 "resultat": r["result"], "arret": r["stop_reason"]} for r in rows],
+                 "resultat": r["result"], "arret": r["stop_reason"], "source_cout": r["cost_source"],
+                 "seuil_franchi": r["checkin"] == "alerte"} for r in rows],
                 "actives": sum(1 for r in rows if r["status"] == "en_cours"),
                 "plafond_mission": app.max_mission_usd, "plafond_jour": app.max_day_usd,
+                "seuil_alerte": app.limits_for(user["id"])[0], "plafond_mois": app.limits_for(user["id"])[1],
+                "depense_mois": round(app.month_spent(user["id"]), 4),
                 "depense_24h": round(app.store.cost_since(app.now() - 86400), 4)})
 
         def _mission_receipt(self) -> None:
@@ -717,6 +902,61 @@ def make_handler(app: App):
             if receipt is None:  # simple réponse : aucune action, aucun livrable, aucune validation
                 return self._json(200, {"receipt": None})
             self._json(200, {"receipt": receipt})
+
+        def _couts_view(self, target) -> dict:
+            alert, month = app.limits_for(target["id"])
+            tin, tout = app.tarifs()
+            return {"compte": target["login"], "seuil_alerte": alert, "plafond_mois": month,
+                    "depense_mois": round(app.month_spent(target["id"]), 4),
+                    "plafond_mission": app.max_mission_usd, "plafond_jour": app.max_day_usd,
+                    "tarif_in_usd_mtok": tin, "tarif_out_usd_mtok": tout,
+                    "cout": "estimé : jetons × tarif réglable ; le moteur ne donne pas de coût en dollars"}
+
+        def _couts_get(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            body = self._couts_view(user)
+            if user["role"] == "admin":
+                body["comptes"] = [self._couts_view(app.store.user_by_login(login)) for login in app.store.user_logins()]
+            self._json(200, body)
+
+        def _couts_set(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            if user["role"] != "admin":
+                app.store.audit(user["id"], "couts_refuse", "rôle membre")
+                return self._json(403, {"error": "réglage réservé à l'administrateur"})
+            data = self._body()
+            if not data:
+                return self._json(400, {"error": "requête invalide"})
+            target = app.store.user_by_login(str(data.get("compte", user["login"])))
+            if target is None:
+                return self._json(404, {"error": "compte inconnu"})
+            changes: dict[str, float] = {}
+            for field, key, maximum in (("seuil_alerte", "alert", 1000.0), ("plafond_mois", "month", costguard.MAX_USD),
+                                        ("tarif_in_usd_mtok", "tin", 1000.0), ("tarif_out_usd_mtok", "tout", 1000.0)):
+                if field in data:
+                    value = costguard.valid_amount(data[field], positive=key in ("alert", "month"), maximum=maximum)
+                    if value is None:
+                        return self._json(400, {"error": f"{field} : nombre fini attendu (strictement positif pour "
+                                                         "un seuil ou un plafond, jamais « illimité »)"})
+                    changes[key] = value
+            if not changes:
+                return self._json(400, {"error": "aucun réglage fourni"})
+            new_alert = changes.get("alert", app.limits_for(target["id"])[0])
+            if app.max_mission_usd and new_alert > app.max_mission_usd:
+                return self._json(400, {"error": "le seuil d'alerte ne peut pas dépasser le plafond dur par mission "
+                                                 f"({app.max_mission_usd} $)"})
+            if "alert" in changes or "month" in changes:
+                app.store.set_limits(target["id"], changes.get("alert"), changes.get("month"))
+            if "tin" in changes:
+                app.store.set_setting("tarif_in_usd_mtok", repr(changes["tin"]))
+            if "tout" in changes:
+                app.store.set_setting("tarif_out_usd_mtok", repr(changes["tout"]))
+            app.store.audit(user["id"], "couts_regles", f"{target['login']} " + json.dumps(changes))
+            self._json(200, self._couts_view(target))
 
         def _mission_stop(self) -> None:
             user = self._user()
@@ -859,8 +1099,11 @@ def make_handler(app: App):
                 due_at, due_tz, expression = parse_due(str(data.get("echeance", "")))
             except InvalidEngagement as exc:
                 return self._json(400, {"error": str(exc)})
+            repeat = data.get("repetition_jours")
+            if repeat is not None and (type(repeat) is not int or not 1 <= repeat <= 366):
+                return self._json(400, {"error": "repetition_jours : entier de 1 à 366"})
             engagement_id = app.store.add_engagement(user["id"], client, subject, decision, due_at, due_tz,
-                                                     expression, confidence, None)
+                                                     expression, confidence, None, repeat_days=repeat)
             app.store.audit(user["id"], "engagement_enregistré", f"{engagement_id} {client}")
             self._json(201, {"id": engagement_id, "statut": "planifie", "echeance": due_at, "fuseau": due_tz})
 
@@ -911,11 +1154,30 @@ def start_trigger(app: App, interval_s: float = 30.0) -> threading.Thread:
     return thread
 
 
+def schedule_next_passage(app: App, engagement) -> int | None:
+    """Tâche récurrente : prépare le prochain passage (même série, échéance future) ; None si unique."""
+    days = engagement["repeat_days"]
+    if not days:
+        return None
+    due = float(engagement["due_at"])
+    while due <= app.now():
+        due += days * 86400
+    return app.store.add_engagement(
+        engagement["user_id"], engagement["client"], engagement["subject"], engagement["decision"], due,
+        engagement["due_tz"], engagement["due_expression"], engagement["confidence"], None,
+        repeat_days=days, series_id=engagement["series_id"] or engagement["id"])
+
+
 def run_due_engagement(app: App, engagement: dict) -> None:
     conv = app.store.conversation_for(engagement["user_id"])
     owner = app.store.user_by_id(engagement["user_id"])
     hermes = app.hermes_for(owner["login"]) if owner else None
     if hermes is None:
+        app.store.release_engagement(engagement["id"], "planifie")
+        return
+    month_cap = app.limits_for(engagement["user_id"])[1]
+    if month_cap and app.month_spent(engagement["user_id"]) >= month_cap:
+        app.store.audit(engagement["user_id"], "échéance_refusée_plafond_mensuel", str(engagement["id"]))
         app.store.release_engagement(engagement["id"], "planifie")
         return
     prompt = (
@@ -925,6 +1187,7 @@ def run_due_engagement(app: App, engagement: dict) -> None:
         "Prépare un brouillon de relance avec l'outil arpagona_draft_create. "
         "Rappelle le motif et la décision dans le corps. N'envoie rien."
     )
+    base = hermes.session_counters(conv["hermes_session_id"])
     try:
         # La clé porte la session (aléatoire, propre au compte) et le numéro de tentative : un numéro de
         # ligne seul peut être réattribué par SQLite, et une nouvelle tentative doit relancer une exécution.
@@ -934,19 +1197,28 @@ def run_due_engagement(app: App, engagement: dict) -> None:
     except HermesError:
         app.store.release_engagement(engagement["id"], "planifie")
         return
+    # Le passage est une mission suivie : son coût alimente l'estimation des tâches planifiées.
+    mission_id = app.store.start_mission(
+        engagement["user_id"], conv["id"], run_id, "Échéance : " + engagement["subject"],
+        base["input"] if base else None, base["output"] if base else None, engagement["id"])
+    app.start_watch(mission_id, hermes)
     deadline = time.time() + 240
     while time.time() < deadline:
         try:
-            status = hermes.run_status(run_id)
+            state, usage, output, cost, source = app.usage_status(hermes, run_id)
         except HermesError:
             time.sleep(5)
             continue
-        if status.get("status") in TERMINAL:
-            app.store.audit(engagement["user_id"], "échéance_traitée",
-                            f"{engagement['id']} {status.get('status')}")
+        if state in TERMINAL:
+            notice = app.close_run(app.store.mission(mission_id), state, output, cost, source, hermes)
+            app.store.audit(engagement["user_id"], "échéance_traitée", f"{engagement['id']} {state}")
+            if notice is not None:
+                app.store.add_message(conv["id"], "assistant", notice, created_at=app.now())
             fresh = app.store.engagement(engagement["id"])
             if fresh and fresh["status"] == "en_preparation":
                 app.store.release_engagement(engagement["id"], "planifie")
+            else:
+                schedule_next_passage(app, engagement)
             return
         time.sleep(3)
 
@@ -964,6 +1236,8 @@ def main() -> None:
               session_daily_hour=int(os.environ.get("ARPAGONA_SESSION_DAILY_HOUR", "4")),
               max_mission_usd=float(os.environ.get("ARPAGONA_MAX_MISSION_USD", "0.50")),
               max_day_usd=float(os.environ.get("ARPAGONA_MAX_DAY_USD", "5.00")),
+              max_month_usd=float(os.environ.get("ARPAGONA_MAX_MONTH_USD", str(costguard.DEFAULT_MONTH_USD))),
+              alert_usd=float(os.environ.get("ARPAGONA_ALERT_MISSION_USD", str(costguard.DEFAULT_ALERT_USD))),
               mailer=Mailer.from_env())
     bridge_file = os.environ.get("ARPAGONA_BRIDGE_KEY_FILE", "")
     if bridge_file and Path(bridge_file).is_file():
@@ -980,6 +1254,7 @@ def main() -> None:
     if registry_file:
         app.agents = AgentRegistry.load(registry_file)
     start_trigger(app, float(os.environ.get("ARPAGONA_TRIGGER_INTERVAL", "30")))
+    app.resume_watchers()
     server = ThreadingHTTPServer((host, port), make_handler(app))
     server.daemon_threads = True
     try:

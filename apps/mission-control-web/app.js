@@ -6,7 +6,7 @@ const LIBELLES = { planifie: "Planifié", en_preparation: "Brouillon en prépara
   en_attente: "À valider", approuve: "Approuvé · prêt à envoyer", refuse: "Refusé", envoye: "Envoyé",
   echec: "Échec", annule: "Annulé" };
 const MISSION = { en_cours: "En cours", terminee: "Terminée", echouee: "Échouée", arretee: "Arrêtée" };
-const ARRET = { demande: "arrêt demandé", depassement_plafond: "plafond dépassé", arret_moteur: "arrêté par le moteur" };
+const ARRET = { demande: "arrêt demandé", depassement_plafond: "plafond dépassé", plafond_mensuel: "plafond mensuel atteint", arret_moteur: "arrêté par le moteur" };
 const CERTITUDES = { certain: "certaine", probable: "probable", a_confirmer: "à confirmer" };
 const libelle = (code) => LIBELLES[code] || code;
 
@@ -175,6 +175,13 @@ async function loadEngagements() {
     const p = document.createElement("p");
     p.textContent = e.decision;
     card.append(h, meta, p);
+    if (e.estimation) {
+      const est = document.createElement("p"); est.className = "meta";
+      est.textContent = e.estimation.disponible
+        ? "Coût mensuel estimé : " + Number(e.estimation.cout_mensuel).toFixed(4) + " $ (" + e.estimation.passages_mesures + " passage(s) mesuré(s))"
+        : "Coût mensuel : " + e.estimation.texte;
+      card.append(est);
+    }
     box.append(card);
   }
 }
@@ -292,7 +299,8 @@ async function loadMissions() {
   if (res.status !== 200) return;
   const data = await res.json();
   $("budget").textContent = "Dépensé sur 24 h : " + Number(data.depense_24h || 0).toFixed(3) +
-    " $ · plafond jour " + data.plafond_jour + " $ · plafond mission " + data.plafond_mission + " $.";
+    " $ · plafond jour " + data.plafond_jour + " $ · plafond mission " + data.plafond_mission + " $" +
+    " · ce mois-ci : " + Number(data.depense_mois || 0).toFixed(3) + " $ sur " + data.plafond_mois + " $ · seuil d'alerte " + data.seuil_alerte + " $.";
   const box = $("missions-list");
   box.replaceChildren();
   if (!data.missions.length) {
@@ -310,6 +318,8 @@ async function loadMissions() {
     meta.append(tag, " " + df.format(new Date(m.debut * 1000)));
     const d = duree(m.debut, m.fin); if (d) meta.append(" · " + d);
     if (m.cout !== null && m.cout !== undefined) meta.append(" · " + Number(m.cout).toFixed(4) + " $");
+    if (m.source_cout) meta.append(" (" + m.source_cout + ")");
+    if (m.seuil_franchi) meta.append(" · seuil d'alerte franchi");
     if (m.arret && ARRET[m.arret]) meta.append(" · " + ARRET[m.arret]);
     card.append(h, meta);
     if (m.resultat) { const pre = document.createElement("pre"); pre.textContent = m.resultat; card.append(pre); }
