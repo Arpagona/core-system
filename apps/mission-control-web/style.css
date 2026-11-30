@@ -667,3 +667,24 @@ dialog::backdrop {
 
 .msg.queued { opacity: .6; border-style: dashed; }
 .msg.queued::after { content: " · en attente"; font-size: .8em; opacity: .8; }
+
+/* Tâches de fond : ligne d'état, pastilles sous le message d'origine, fiche (Fil vivant T2). */
+.tasks-line {margin:0 0 6px;padding:6px 12px;font-size:13px;color:var(--ink);border:1px solid #4cd7f635;border-radius:999px;background:#4cd7f610;align-self:flex-start}
+.tasks-line.has-waiting {border-color:#e0a030;background:#e0a03018}
+.task-pills {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.task-pill {display:inline-block;font:inherit;font-size:12px;color:var(--ink);padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:#ffffff0a;cursor:pointer;max-width:100%;overflow-wrap:anywhere;text-align:left}
+span.task-pill {cursor:default}
+.task-pill.running {border-color:#4cd7f6;color:var(--accent)}
+.task-pill.waiting {border-color:#e0a030;color:#f0c060;background:#e0a03018}
+.task-pill.done {border-color:#6cc58a;color:#9ee0b5}
+.task-pill.failed {border-color:var(--bad);color:var(--bad)}
+.task-pill.stopped {color:var(--dim)}
+.task-pill:focus-visible,.task-reply-chip:focus-visible {outline:2px solid var(--accent)}
+.task-msg {border-left:3px solid #4cd7f6}
+.task-reply-chip {display:block;margin-top:8px;min-height:36px}
+#task-dialog {overflow:auto}
+#task-dialog h3 {text-align:left;margin:14px 0 4px;max-width:none;font-size:13px}
+#task-dialog .close {min-width:44px;position:sticky;top:0;z-index:3;background:#131b2eee}
+#task-dialog .btn {min-height:44px}
+#task-dialog .task-result {white-space:pre-wrap;overflow-wrap:anywhere}
+#task-dialog textarea {width:100%}

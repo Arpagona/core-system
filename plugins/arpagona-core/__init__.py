@@ -77,6 +77,21 @@ def draft(args: dict, session_id: str = "", **_kw) -> str:
     return _call("POST", "/internal/drafts", payload, session_id)
 
 
+def tache_lancer(args: dict, session_id: str = "", **_kw) -> str:
+    payload = {"titre": args.get("titre", ""), "condition_fin": args.get("condition_fin", ""),
+               "brief": args.get("brief", "")}
+    return _call("POST", "/internal/tasks", payload, session_id)
+
+
+def tache_question(args: dict, session_id: str = "", **_kw) -> str:
+    return _call("POST", "/internal/tasks/question", {"question": args.get("question", "")}, session_id)
+
+
+def tache_repondre(args: dict, session_id: str = "", **_kw) -> str:
+    return _call("POST", "/internal/tasks/reply",
+                 {"id": args.get("id", 0), "reponse": args.get("reponse", "")}, session_id)
+
+
 RECORD_SCHEMA = {
     "name": "arpagona_engagement_record",
     "description": (
@@ -122,6 +137,50 @@ DRAFT_SCHEMA = {
     },
 }
 
+TACHE_LANCER_SCHEMA = {
+    "name": "arpagona_tache_lancer",
+    "description": (
+        "Lance une TÂCHE DE FOND suivie dans le chat : un travail long (plus d'une minute) ou indépendant de la "
+        "conversation, exécuté par un autre run Hermès sur sa propre session. Réponds ensuite tout de suite à "
+        "l'utilisateur, sans attendre le résultat : il arrive dans le fil, rattaché au message d'origine. "
+        "Le brief doit être complet et autonome (la tâche ne voit pas la conversation)."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "titre": {"type": "string", "description": "Titre court de la tâche (120 caractères max)"},
+            "condition_fin": {"type": "string", "description": "Condition de fin vérifiable, en une phrase"},
+            "brief": {"type": "string", "description": "Instructions complètes et autonomes pour la tâche"},
+        },
+        "required": ["titre", "condition_fin", "brief"],
+    },
+}
+
+TACHE_QUESTION_SCHEMA = {
+    "name": "arpagona_tache_question",
+    "description": (
+        "À utiliser DEPUIS UNE TÂCHE DE FOND seulement : pose une question à l'utilisateur quand sa décision est "
+        "indispensable. La tâche passe en « t'attend » ; termine ensuite ton tour sans attendre. Sa réponse "
+        "reprendra cette session."
+    ),
+    "parameters": {"type": "object", "properties": {
+        "question": {"type": "string", "description": "Question courte, avec réponse simple possible"}},
+        "required": ["question"]},
+}
+
+TACHE_REPONDRE_SCHEMA = {
+    "name": "arpagona_tache_repondre",
+    "description": (
+        "Transmet la réponse de l'utilisateur à une tâche de fond qui l'attend (identifiant #N fourni dans les "
+        "consignes). La tâche reprend sur la même session. N'utilise cet outil que si la réponse vise "
+        "clairement cette tâche."
+    ),
+    "parameters": {"type": "object", "properties": {
+        "id": {"type": "integer", "description": "Identifiant de la tâche"},
+        "reponse": {"type": "string", "description": "Réponse de l'utilisateur, fidèle à ses mots"}},
+        "required": ["id", "reponse"]},
+}
+
 
 def register(ctx) -> None:
     ctx.register_tool(name="arpagona_engagement_record", toolset="arpagona", schema=RECORD_SCHEMA,
@@ -130,3 +189,9 @@ def register(ctx) -> None:
                       handler=listing, description="Liste les engagements")
     ctx.register_tool(name="arpagona_draft_create", toolset="arpagona", schema=DRAFT_SCHEMA,
                       handler=draft, description="Dépose un brouillon à valider")
+    ctx.register_tool(name="arpagona_tache_lancer", toolset="arpagona", schema=TACHE_LANCER_SCHEMA,
+                      handler=tache_lancer, description="Lance une tâche de fond suivie")
+    ctx.register_tool(name="arpagona_tache_question", toolset="arpagona", schema=TACHE_QUESTION_SCHEMA,
+                      handler=tache_question, description="Pose une question depuis une tâche de fond")
+    ctx.register_tool(name="arpagona_tache_repondre", toolset="arpagona", schema=TACHE_REPONDRE_SCHEMA,
+                      handler=tache_repondre, description="Répond à une tâche de fond en attente")

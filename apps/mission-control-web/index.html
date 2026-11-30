@@ -34,6 +34,7 @@
  <div class="workspace">
  <section id="view-chat" class="chat panel">
   <div class="section-head"><div><p class="eyebrow">Votre copilote</p></div><span class="live">● En ligne</span></div>
+  <p id="tasks-line" class="tasks-line" role="status" hidden></p>
   <div id="log" class="log" role="log" aria-live="polite" aria-label="Conversation"></div>
   <p id="chat-status" class="status" role="status"></p>
   <form id="chat-form" class="composer"><label for="text" class="sr">Votre message</label>
@@ -69,6 +70,16 @@
  </div>
 </main>
 <footer>ARPAGONA · Données maîtrisées · Validation humaine <details><summary>À propos</summary>Hermes Agent — © Nous Research, licence MIT.</details></footer>
+<dialog id="task-dialog" aria-labelledby="task-title"><button id="close-task" class="close btn ghost" aria-label="Fermer">×</button>
+ <h2 id="task-title">Tâche</h2><p><span id="task-state" class="task-pill"></span></p>
+ <h3>Condition de fin</h3><p id="task-done-when"></p>
+ <h3>Coût</h3><p id="task-cost" class="hint"></p>
+ <div id="task-steps-wrap" hidden><h3>Étapes</h3><ul id="task-steps"></ul></div>
+ <div id="task-question-wrap" hidden><h3>Question de la tâche</h3><p id="task-question" class="block-context"></p></div>
+ <div id="task-result-wrap" hidden><h3>Résultat</h3><p id="task-result" class="task-result"></p></div>
+ <form id="task-reply-form" hidden><label for="task-reply-text">Votre réponse (reprend cette tâche, pas la conversation)</label><textarea id="task-reply-text" required maxlength="4000" rows="3"></textarea><button class="btn primary" type="submit">↪ Répondre</button></form>
+ <div class="actions"><button id="task-stop" class="btn" type="button" hidden>■ Stop</button></div><p id="task-error" role="alert" class="error"></p>
+</dialog>
 <dialog id="card-dialog" aria-labelledby="card-title"><button id="close-card" class="close btn ghost" aria-label="Fermer">×</button><h2 id="card-title">Nouvelle carte</h2>
  <form id="create-card"><label for="card-name">Titre</label><input id="card-name" required maxlength="200"><label for="card-body">Résultat attendu et prochaine action</label><textarea id="card-body" rows="4" maxlength="8000" placeholder="Livrable attendu, critère de réussite, prochaine étape…"></textarea><label for="card-assignee">Responsable</label><select id="card-assignee"></select><p class="hint">Aucun agent n'est déclenché par la création d'une carte.</p><button class="btn primary">Créer la carte</button></form>
  <div id="card-detail" hidden><p id="detail-meta" class="hint"></p><p id="detail-body"></p><p id="block-context" class="block-context" hidden></p><h3>Commentaires</h3><div id="comments"></div><form id="comment-form"><label for="comment-text">Votre commentaire</label><textarea id="comment-text" required maxlength="8000" rows="3"></textarea><button class="btn">Commenter</button></form><div id="card-actions" class="actions"></div><form id="block-form" hidden><label for="block-reason">Qu'est-ce qui empêche d'avancer ?</label><textarea id="block-reason" required maxlength="2000" rows="3" placeholder="Cause du blocage et condition pour reprendre…"></textarea><div class="actions"><button class="btn" type="submit">Confirmer le blocage</button><button id="cancel-block" class="btn ghost" type="button">Annuler</button></div></form></div><p id="card-error" role="alert" class="error"></p>
