@@ -230,3 +230,22 @@ details.column summary span{color:#9eabc4}
 .msg.notice.failed{border-left-color:var(--bad);color:inherit}
 .msg.notice .notice-body p{margin:2px 0}
 .msg.notice .notice-open{margin-top:6px;min-height:40px}
+
+/* Tâches de fond (fil vivant T2) */
+.tasks-line{flex:0 0 auto;margin:2px 0}
+.tasks-line>.btn{font-size:.85rem;padding:4px 10px;min-height:32px}
+.tasks-panel{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.task-pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.task-pill{font:inherit;font-size:.8rem;border-radius:999px;padding:4px 12px;min-height:32px;border:1px solid #4cd7f6aa;background:#4cd7f61a;color:inherit;cursor:pointer;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task-pill.waiting{border-color:#f5c451;background:#f5c45126}
+.task-pill.done{border-color:#3ecf8e;background:#3ecf8e22}
+.task-pill.failed{border-color:var(--bad,#e5484d);background:#e5484d26}
+.task-pill.stopped{border-color:#8896ab;background:#8896ab22}
+.reply-chip{display:flex;align-items:center;justify-content:space-between;gap:8px;border-left:4px solid #f5c451;background:#f5c4511a;padding:4px 8px;margin-bottom:6px;border-radius:6px;font-size:.85rem}
+.notice-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.notice-actions .btn{min-height:40px}
+#task-dialog{max-width:min(640px,96vw);width:100%}
+.task-question{border-left:4px solid #f5c451;padding-left:8px;white-space:pre-wrap}
+.task-steps{padding-left:1.2em;max-height:30vh;overflow:auto}
+#task-dialog .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#task-dialog textarea{width:100%}

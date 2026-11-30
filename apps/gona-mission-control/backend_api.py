@@ -135,7 +135,7 @@ create table if not exists feed_cursors(k text primary key, v text not null);
 MESSAGE_COLUMNS = (('source', 'text'), ('kind', 'text'), ('ref', 'text'), ('seen', 'integer default 1'))
 MAX_NOTICES_TO_AGENT = 12
 HELP_TEXT = ('Commandes : /new (nouvelle conversation), /stop (interrompre le tour en cours), /status (état), '
-             '/help. /model, /reasoning et /restart se règlent côté serveur de cette instance.')
+             '/seuil (point d\'étape de coût des tâches), /help. /model, /reasoning et /restart se règlent côté serveur de cette instance.')
 
 
 class ApiBackend:
@@ -150,6 +150,8 @@ class ApiBackend:
         self._subs = {}      # conv -> [queue.Queue]
         self._live = {}      # conv -> {'running': bool, 'text': str, 'run_id': str|None}
         self._workers = {}   # conv -> queue.Queue de submissions
+        self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
+        self.script = ''     # chemin de mc_task.py donné à l'agent
         with self._db() as c:
             c.executescript(SCHEMA)
             have = {r['name'] for r in c.execute('pragma table_info(messages)')}
@@ -227,7 +229,7 @@ class ApiBackend:
             cid, seen = sid, set()
             while cid and cid not in seen and len(out) < 200:
                 seen.add(cid)
-                rows = c.execute('select role,text,ts,kind,ref from messages where conv=? order by id', (cid,)).fetchall()
+                rows = c.execute('select role,text,ts,kind,ref,submission from messages where conv=? order by id', (cid,)).fetchall()
                 out = [self._public(r, cid) for r in rows] + out
                 link = c.execute('select parent from rotations where conv=?', (cid,)).fetchone()
                 cid = link['parent'] if link else None
@@ -236,6 +238,13 @@ class ApiBackend:
     @staticmethod
     def _public(r, cid):
         item = {'role': r['role'], 'text': r['text'], 'ts': r['ts'], 'conversation': cid}
+        if r['role'] == 'user':
+            item['submission'] = r['submission']
+            if r['ref']:   # réponse ciblée à une tâche
+                try:
+                    item['ref'] = json.loads(r['ref'])
+                except ValueError:
+                    pass
         if r['role'] == 'notice':
             try:
                 item['ref'] = json.loads(r['ref'] or '{}')
@@ -314,6 +323,11 @@ class ApiBackend:
                     feed.poll_once()
                 except Exception:
                     pass
+                try:
+                    if self.tasks:
+                        self.tasks.tick()
+                except Exception:
+                    pass
                 time.sleep(interval)
         threading.Thread(target=loop, daemon=True, name='mc-feed').start()
 
@@ -379,7 +393,7 @@ class ApiBackend:
             kind, submission, run_id = q.get()
             try:
                 if kind == 'resume':
-                    self._live[sid] = {'running': True, 'text': '', 'run_id': run_id}
+                    self._live[sid] = {'running': True, 'text': '', 'run_id': run_id, 'sub': submission}
                     self._publish(sid, {'type': 'writing'})
                     self._watch(sid, submission, run_id)
                 else:
@@ -406,11 +420,23 @@ class ApiBackend:
             link = c.execute('select handoff from rotations where conv=? and sent=0', (sid,)).fetchone()
             prefix, notice_ids = self._notices_for_agent(c)
             c.execute("update submissions set state='running' where submission=?", (submission,))
-        self._live[sid] = {'running': True, 'text': '', 'run_id': None}
+        instructions = link['handoff'] if link else None
+        if self.tasks:
+            try:
+                ctx = self.tasks.agent_context()
+            except Exception:
+                ctx = ''
+            if ctx and not prefix:
+                prefix = '[Message de l\'utilisateur]\n'
+            if ctx:
+                prefix = ctx + prefix
+            guide = self.tasks.instructions(self.script)
+            instructions = (instructions + '\n\n' + guide) if instructions else guide
+        self._live[sid] = {'running': True, 'text': '', 'run_id': None, 'sub': submission}
         self._publish(sid, {'type': 'writing'})
         try:
             cfg = self.settings()
-            run_id = self.client.start_run(prefix + text, session, submission, instructions=link['handoff'] if link else None,
+            run_id = self.client.start_run(prefix + text, session, submission, instructions=instructions,
                                            model=cfg.get('model'), provider=cfg.get('provider'), reasoning=cfg.get('reasoning'))
         except HermesError as exc:
             return self._finish(sid, submission, 'Le moteur est indisponible (%s). Renvoie le message plus tard.' % exc, 'failed')
@@ -492,6 +518,40 @@ class ApiBackend:
             if q in self._subs.get(sid, []):
                 self._subs[sid].remove(q)
 
+    # -- tâches de fond lancées depuis le chat -----------------------------------
+    def origin_of_turn(self, sid):
+        """Message d'origine d'une tâche : le message que l'agent traite en ce moment, sinon le dernier message de l'utilisateur."""
+        live = self._live.get(sid) or {}
+        if live.get('running') and live.get('sub'):
+            return live['sub']
+        with self._db() as c:
+            r = c.execute("select submission from messages where conv=? and role='user' and submission is not null order by id desc limit 1",
+                          (sid,)).fetchone()
+        return r['submission'] if r else None
+
+    def start_task(self, title, done_when, brief):
+        if not self.tasks:
+            raise ValueError('Tâches de fond indisponibles')
+        sid = self.active_id()
+        return self.tasks.start(title, done_when, brief, sid, self.origin_of_turn(sid))
+
+    def reply_to_task(self, sid, text, submission, task):
+        """Réponse ciblée (reply) : le message va à la carte (commentaire + reprise), pas à l'agent du chat."""
+        self._conv(sid)
+        if not self.tasks:
+            raise ValueError('Tâches de fond indisponibles')
+        with self._lock, self._db() as c:
+            if c.execute('select 1 from submissions where submission=?', (submission,)).fetchone():
+                return {'ok': True, 'session': sid, 'state': 'duplicate'}
+        result = self.tasks.reply(task, text)   # d'abord l'effet : en cas d'échec, rien n'est enregistré
+        now = time.time()
+        with self._lock, self._db() as c:
+            c.execute('insert into submissions(submission,conv,text,created,state) values(?,?,?,?,?)', (submission, sid, text, now, 'done'))
+            c.execute('insert into messages(conv,role,text,ts,submission,ref) values(?,?,?,?,?,?)',
+                      (sid, 'user', text, now, submission, json.dumps({'type': 'reply', 'task': task}, ensure_ascii=False)))
+        self._publish(sid, {'type': 'feed', 'text': result['note'], 'ref': {'type': 'reply', 'task': task}})
+        return {'ok': True, 'session': sid, 'state': 'routed', 'task': task, 'note': result['note'], 'resumed': result['resumed']}
+
     # -- commandes ----------------------------------------------------------
     def command(self, sid, text):
         name = text.strip().split()[0].lstrip('/').lower()
@@ -544,6 +604,16 @@ class ApiBackend:
                 return {'ok': False, 'error': 'Nom de modèle invalide.'}
             self._set('model', arg); self._set('provider', provider)
             return {'ok': True, 'kind': 'info', 'text': 'Modèle : %s%s (dès le prochain message).' % (arg, ' · ' + provider if provider else '')}
+        if name == 'seuil':
+            if not self.tasks:
+                return {'ok': False, 'error': 'Tâches de fond indisponibles.'}
+            if len(parts) == 1:
+                return {'ok': True, 'kind': 'info', 'text': 'Seuil de point d\'étape : %.2f $ par tâche. /seuil <dollars> pour le changer.' % self.tasks.threshold()}
+            try:
+                v = self.tasks.set_threshold(parts[1])
+            except ValueError as exc:
+                return {'ok': False, 'error': str(exc)}
+            return {'ok': True, 'kind': 'info', 'text': 'Seuil de point d\'étape : %.2f $ par tâche.' % v}
         if name == 'help':
             return {'ok': True, 'kind': 'info', 'text': HELP_TEXT}
         return {'ok': False, 'error': '/%s n’est pas pris en charge par cette instance (réglage côté serveur).' % name}

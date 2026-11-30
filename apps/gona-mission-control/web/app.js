@@ -76,6 +76,7 @@ function addNotice(m) {
     const b = node("button", "Ouvrir la carte", "btn ghost notice-open"); b.type = "button";
     b.onclick = () => openCard(ref.task); el.appendChild(b);
   }
+  if(window.Tasks && ref.task && (ref.type === "kanban" || ref.type === "checkpoint")) Tasks.noticeButtons(el, ref);
   if(m.ts) { const t = document.createElement("time"); t.className = "msg-time"; t.textContent = stamp(m.ts); el.appendChild(t); }
   $("log").appendChild(el); $("log").scrollTop = $("log").scrollHeight;
   return el;
@@ -114,10 +115,14 @@ async function loadConversation(force) {
   const bottom=$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<100;
   $("log").replaceChildren();
   for(const m of data.messages || []) {
-    if(m.role==="notice") addNotice(m); else addMessage(m.role==="user"?"user":"assistant",m.text || m.content || "","",null,m.ts);
+    if(m.role==="notice") addNotice(m);
+    else { const el = addMessage(m.role==="user"?"user":"assistant",m.text || m.content || "","",null,m.ts);
+      if(m.submission) el.dataset.submission = m.submission;
+      if(m.ref && m.ref.type === "reply") el.append(node("small", "↪ réponse à la tâche " + m.ref.task, "msg-note")); }
   }
   for(const b of cmdBubbles) $("log").append(b);
   $("log").dataset.signature=sig;
+  if(window.Tasks) Tasks.paint();
   if(bottom) $("log").scrollTop=$("log").scrollHeight;
 }
 async function pollReply() {
@@ -480,10 +485,11 @@ $("chat-form").addEventListener("submit",async ev=>{
   // Renvoi du même texte après un échec : même clé, le serveur ne crée jamais de doublon.
   const sid_ = lastFailed && lastFailed.text === text ? lastFailed.submission_id : "imac-mc-"+crypto.randomUUID();
   const p={id:session,text,submission_id:sid_,t:Date.now()};
+  const tgt = window.Tasks && Tasks.target(); if(tgt) p.reply_task = tgt.task;   // reply ciblé : le message va à la carte
   const wasBusy = busy;
   sending = true; sessionStorage.setItem(PENDING,JSON.stringify(p)); setBusy(true,"Envoi…");
   window.__mcTypedReply = Date.now(); try { window.MCVoice && window.MCVoice.unlock(); } catch(e) {}
-  const echo = addMessage("user", text);
+  const echo = addMessage("user", text); echo.dataset.submission = sid_;
   try { let r; try { r = await api("/api/chat",p); } catch(e) {
           if(!/Session (Telegram )?active/.test(e.message) || !(await syncSession())) throw e;
           p.id=session; sessionStorage.setItem(PENDING,JSON.stringify(p)); r = await api("/api/chat",p); }
@@ -494,6 +500,13 @@ $("chat-form").addEventListener("submit",async ev=>{
           closeStream(); startStream();
         }
         lastFailed = null; sending = false;
+        if(r && r.state === "routed") {   // réponse ciblée : transmise à la carte, aucun tour du chat n'est lancé
+          $("text").value = ""; attached.length = 0; paintAttached(); sessionStorage.removeItem(PENDING);
+          setBusy(!!(stream && stream.active), r.note || "");
+          echo.append(node("small", "↪ " + (r.note || "transmis à la tâche"), "msg-note"));
+          if(window.Tasks) { Tasks.clearTarget(); Tasks.refresh(); }
+          return;
+        }
         $("text").value=""; attached.length = 0; paintAttached(); $("send").disabled = true; if(!stream || !stream.es) startStream();
         // Confirmation visible sous la bulle (la ligne d'état est réécrite par le flux en direct).
         const note = r && r.state === "steered" ? "✓ transmis à GONA pendant son travail" : wasBusy ? "✓ en file : traité juste après" : "";
@@ -1007,3 +1020,110 @@ const Pilotage = (()=>{
  function show(t){const body=document.getElementById('detail-body');let box=document.getElementById('pilotage-dossier');if(!box){box=document.createElement('section');box.id='pilotage-dossier';body.before(box);}box.replaceChildren();const data=dossier(t);for(const [label,key] of [['Dernier résultat','result'],['Prochain geste','next'],['Qui attend qui','wait'],['À décider','decision']]){let p=document.createElement('p'),s=document.createElement('strong');s.textContent=label+' : ';p.append(s,document.createTextNode(data[key]));box.append(p);}const b=document.createElement('button');b.className='btn ghost';b.type='button';b.textContent='Parler de ce dossier dans le chat';b.onclick=()=>{const input=document.getElementById('text');if(!input)return;document.getElementById('card-dialog').close();document.querySelector('button[data-view="chat"]')?.click();if(!input.value.startsWith(`[Dossier ${t.id} ·`)){input.value=context(t,input.value);input.dispatchEvent(new Event('input',{bubbles:true}));}input.focus();};box.append(b);}
  return {dossier,context,show};})();
 if(typeof module!=='undefined')module.exports=Pilotage;
+
+// Tâches de fond (fil vivant T2) : pastille sous le message d'origine, ligne d'état, fiche, réponse ciblée.
+(function(){
+  const LABEL = {running:"en cours", waiting:"t’attend", done:"terminé", failed:"échec", stopped:"arrêtée"};
+  const ICON = {running:"⏳", waiting:"❓", done:"✅", failed:"❌", stopped:"⏹"};
+  let data = {tasks:[], running:0, waiting:0, threshold:0, enabled:false}, sig = "", targetTask = null, ficheId = null, ficheTimer = null;
+  const get = id => data.tasks.find(t => t.task === id);
+  function pluralLine(d) {
+    const parts = [];
+    if(d.running) parts.push(d.running + (d.running > 1 ? " tâches en cours" : " tâche en cours"));
+    if(d.waiting) parts.push(d.waiting + (d.waiting > 1 ? " t’attendent" : " t’attend"));
+    return parts.join(" · ");
+  }
+  function pill(t) {
+    const b = node("button", ICON[t.state] + " Tâche · " + t.title + " — " + LABEL[t.state], "task-pill " + t.state);
+    b.type = "button"; b.dataset.task = t.task; b.title = "Ouvrir la fiche de la tâche";
+    b.onclick = () => openFiche(t.task);
+    return b;
+  }
+  function paint() {
+    const line = $("tasks-line"); if(!line) return;
+    const txt = pluralLine(data);
+    line.hidden = !data.enabled || !txt; $("tasks-toggle").textContent = "⏳ " + txt;
+    const panel = $("tasks-panel"); panel.replaceChildren();
+    for(const t of data.tasks.filter(x => x.state === "running" || x.state === "waiting")) panel.append(pill(t));
+    if(line.hidden) panel.hidden = true;
+    document.querySelectorAll("#log .task-pills").forEach(x => x.remove());
+    const by = {};
+    for(const t of data.tasks) if(t.origin) (by[t.origin] = by[t.origin] || []).push(t);
+    for(const [origin, list] of Object.entries(by)) {
+      const msg = document.querySelector('#log .msg.user[data-submission="' + CSS.escape(origin) + '"]'); if(!msg) continue;
+      const box = node("div", "", "task-pills"); for(const t of list) box.append(pill(t)); msg.append(box);
+    }
+  }
+  async function refresh() {
+    if(!session || $("app-view").hidden) return;
+    try { data = await api("/api/tasks"); } catch(e) { return; }
+    const s = JSON.stringify(data.tasks.map(t => [t.task, t.state, t.title, t.origin]));
+    if(s !== sig || !document.querySelector("#log .task-pills") && data.tasks.some(t => t.origin)) { sig = s; paint(); }
+    else { const line = $("tasks-line"); if(line) { const txt = pluralLine(data); line.hidden = !data.enabled || !txt; $("tasks-toggle").textContent = "⏳ " + txt; } }
+    if(!$("task-threshold").matches(":focus") && data.threshold) $("task-threshold").value = data.threshold;
+    if(ficheId && $("task-dialog").open) fillFiche(ficheId).catch(() => {});
+  }
+  function setTarget(task, title) {
+    targetTask = {task, title};
+    $("reply-chip-text").textContent = "↪ Réponse à la tâche : " + title; $("reply-chip").hidden = false; $("text").focus();
+  }
+  function clearTarget() { targetTask = null; $("reply-chip").hidden = true; }
+  async function fillFiche(id) {
+    const t = await api("/api/task?id=" + encodeURIComponent(id));
+    $("task-title").textContent = t.title;
+    $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
+    $("task-done").textContent = t.done_when ? "Condition de fin : " + t.done_when : "";
+    $("task-question").hidden = !t.question; $("task-question").textContent = t.question ? "Elle attend : " + t.question : "";
+    $("task-result").hidden = !t.result; $("task-result").textContent = t.result ? "Résultat : " + t.result : "";
+    $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));
+    $("task-comments").replaceChildren(...(t.comments || []).map(c => node("p", c.author + " · " + c.text)));
+    const open = t.state === "running" || t.state === "waiting";
+    $("task-stop").hidden = !open; $("task-reply-form").hidden = false;
+  }
+  async function openFiche(id) {
+    ficheId = id; $("task-error").textContent = "";
+    try { await fillFiche(id); } catch(e) { $("task-error").textContent = e.message; }
+    if(!$("task-dialog").open) $("task-dialog").showModal();
+    clearInterval(ficheTimer); ficheTimer = setInterval(() => { if(!$("task-dialog").open) { clearInterval(ficheTimer); ficheId = null; } }, 2000);
+  }
+  async function stopTask(id, btn) {
+    if(btn) btn.disabled = true;
+    try { await api("/api/task/stop", {task:id}); await refresh(); if($("task-dialog").open) await fillFiche(id); }
+    catch(e) { $("task-error").textContent = e.message; $("chat-status").textContent = "⚠ " + e.message; }
+    finally { if(btn) btn.disabled = false; }
+  }
+  function noticeButtons(el, ref) {
+    const row = node("div", "", "notice-actions");
+    const known = () => get(ref.task);
+    if(ref.type === "checkpoint") {
+      const cont = node("button", "Continuer", "btn ghost"); cont.type = "button"; cont.onclick = () => row.remove();
+      const stop = node("button", "■ Stop", "btn danger"); stop.type = "button"; stop.onclick = async () => { await stopTask(ref.task, stop); row.remove(); };
+      row.append(cont, stop);
+    }
+    if(ref.type === "kanban" ? (ref.state === "waiting" || ref.state === "blocked") : true) {
+      const rep = node("button", "↪ Répondre", "btn ghost notice-reply"); rep.type = "button";
+      rep.onclick = () => setTarget(ref.task, ref.title || ref.task); row.append(rep);
+    }
+    el.append(row);
+  }
+  $("tasks-toggle").onclick = () => { const p = $("tasks-panel"); p.hidden = !p.hidden; $("tasks-toggle").setAttribute("aria-expanded", String(!p.hidden)); };
+  $("reply-chip-x").onclick = clearTarget;
+  $("task-close").onclick = () => $("task-dialog").close();
+  $("task-stop").onclick = () => ficheId && stopTask(ficheId, $("task-stop"));
+  $("task-open-card").onclick = () => { const id = ficheId; $("task-dialog").close(); if(id) openCard(id); };
+  $("task-reply-form").addEventListener("submit", async ev => {
+    ev.preventDefault(); const btn = ev.submitter; if(btn) btn.disabled = true; $("task-error").textContent = "";
+    try {
+      const r = await api("/api/task/reply", {task: ficheId, text: $("task-reply-text").value});
+      $("task-reply-text").value = ""; $("task-error").textContent = "✓ " + (r.note || "transmis"); await refresh(); await fillFiche(ficheId);
+      if(window.MC) MC.refresh();
+    } catch(e) { $("task-error").textContent = e.message; } finally { if(btn) btn.disabled = false; }
+  });
+  $("task-threshold-save").onclick = async () => {
+    try { const r = await api("/api/task/threshold", {value: $("task-threshold").value}); $("task-threshold-msg").textContent = "✓ Seuil : " + r.threshold + " $"; }
+    catch(e) { $("task-threshold-msg").textContent = "⚠ " + e.message; }
+  };
+  window.Tasks = {refresh, paint, noticeButtons, openFiche, target: () => targetTask, clearTarget, setTarget,
+                  state: () => data};
+  setInterval(refresh, 4000); setTimeout(refresh, 600);
+})();
