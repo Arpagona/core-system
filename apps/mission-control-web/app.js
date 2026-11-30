@@ -71,7 +71,9 @@ async function start() {
   if (meUser.gona) {
     // Même hôte, port voisin : 8700 → 8710 (ou 18700 → 18710 sur l'iMac). La session de 90 jours est partagée.
     const sw = $("switch-gona");
-    sw.href = location.protocol + "//" + location.hostname + ":" + (parseInt(location.port || "80", 10) + 10) + "/";
+    // atlas.arpagona.com (Cloudflare) → gona.arpagona.com ; sinon même hôte, port voisin (8700 → 8710).
+    sw.href = location.hostname.endsWith(".arpagona.com") ? "https://gona.arpagona.com/"
+      : location.protocol + "//" + location.hostname + ":" + (parseInt(location.port || "80", 10) + 10) + "/";
     sw.hidden = false;
   }
   show("app");
