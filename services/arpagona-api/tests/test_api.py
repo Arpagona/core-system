@@ -31,6 +31,8 @@ class FakeEngine:
         self.status = {}
         self.stopped = []
         self.fail_next = False
+        self.tools = []
+        self.next_status = None
         engine = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -59,7 +61,7 @@ class FakeEngine:
                     return self._send(503, {})
                 run_id = f"run_{len(engine.runs) + 1}"
                 engine.runs[run_id] = "écho : " + data["input"]
-                engine.status[run_id] = "completed"
+                engine.status[run_id] = engine.next_status or "completed"
                 engine.costs[run_id] = 0.0025
                 engine.sessions.append(data["session_id"])
                 engine.keys.append(self.headers.get("Idempotency-Key"))
@@ -74,6 +76,8 @@ class FakeEngine:
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
+                    for tool in engine.tools:
+                        self.wfile.write(("data: " + json.dumps({"event": "tool.started", "tool": tool}) + "\n\n").encode())
                     for part in ("écho", " : …"):
                         self.wfile.write(("data: " + json.dumps({"event": "message.delta", "delta": part}) + "\n\n").encode())
                     return
