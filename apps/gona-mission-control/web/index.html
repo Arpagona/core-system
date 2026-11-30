@@ -32,8 +32,9 @@
  <section id="view-chat" class="chat panel">
   <div class="section-head"><div><p class="eyebrow">Votre copilote</p></div><span class="live">● En ligne</span></div>
   <div id="log" class="log" role="log" aria-live="polite" aria-label="Conversation"></div>
+  <div id="tasks-line" class="tasks-line" hidden><button id="tasks-toggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="tasks-panel"></button><div id="tasks-panel" class="tasks-panel" hidden></div></div>
   <p id="chat-status" class="status" role="status"></p>
-  <form id="chat-form" class="composer"><label for="text" class="sr">Votre message</label>
+  <form id="chat-form" class="composer"><div id="reply-chip" class="reply-chip" hidden><span id="reply-chip-text"></span><button id="reply-chip-x" class="btn ghost" type="button" aria-label="Annuler la réponse ciblée">✕</button></div><label for="text" class="sr">Votre message</label>
    <textarea id="text" rows="3" maxlength="16000" placeholder="Une question, une mission, une idée… (/ pour les commandes)" required></textarea>
    <div id="command-menu" class="command-menu" role="listbox" aria-label="Commandes" hidden></div>
    <div id="model-panel" class="model-panel" hidden></div>
@@ -47,6 +48,9 @@
   <h3>Compte</h3><p id="settings-account" class="hint"></p>
   <h3>Affichage</h3><label for="density">Densité de l'interface</label>
   <select id="density"><option value="confort">Confortable</option><option value="compact">Compacte</option></select>
+  <h3>Tâches de fond</h3><label for="task-threshold">Point d'étape de coût par tâche (dollars)</label>
+  <input id="task-threshold" type="number" min="0.1" max="500" step="0.5" inputmode="decimal"><button id="task-threshold-save" class="btn" type="button">Enregistrer</button> <span id="task-threshold-msg" class="hint" role="status"></span>
+  <p class="hint">Quand une tâche lancée depuis le chat dépasse ce seuil, un point d'étape (coût + résultats partiels) arrive dans le fil. Défaut : 5 $.</p>
   <p class="hint">Ce choix reste sur cet appareil. Modèle et voix : bouton ⚙ dans la conversation.</p>
  </section>
  <section id="view-kanban" class="kanban panel" hidden>
@@ -60,4 +64,11 @@
  <form id="create-card"><label for="card-name">Titre</label><input id="card-name" required maxlength="200"><label for="card-body">Description</label><textarea id="card-body" rows="4" maxlength="8000"></textarea><p class="hint">Sans affectation : aucun agent n'est déclenché.</p><button class="btn primary">Créer la carte</button></form>
  <div id="card-detail" hidden><p id="detail-meta" class="hint"></p><p id="detail-body"></p><h3>Commentaires</h3><div id="comments"></div><form id="comment-form" hidden><label for="comment-text">Votre commentaire</label><textarea id="comment-text" required maxlength="8000" rows="3"></textarea><button class="btn">Commenter</button></form><div id="card-actions" class="actions"></div></div><p id="card-error" role="alert" class="error"></p>
 </dialog>
+<dialog id="task-dialog" aria-labelledby="task-title"><button id="task-close" class="close btn ghost" aria-label="Fermer">×</button><h2 id="task-title">Tâche</h2>
+ <p id="task-meta" class="hint"></p><p id="task-done" class="task-done"></p><p id="task-question" class="task-question" hidden></p><p id="task-result" class="hint" hidden></p>
+ <h3>Étapes</h3><ol id="task-steps" class="task-steps"></ol>
+ <h3>Commentaires</h3><div id="task-comments"></div>
+ <form id="task-reply-form"><label for="task-reply-text">Répondre à cette tâche</label><textarea id="task-reply-text" rows="3" maxlength="8000" required></textarea>
+  <div class="actions"><button class="btn primary" type="submit">Répondre</button><button id="task-stop" class="btn danger" type="button">■ Stop</button><button id="task-open-card" class="btn ghost" type="button">Ouvrir la carte</button></div></form>
+ <p id="task-error" role="alert" class="error"></p></dialog>
 <script src="markdown.js"></script><script src="navigation.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="kiosk.js"></script></body></html>

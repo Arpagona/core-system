@@ -1,0 +1,154 @@
+import json, os, sqlite3, sys, tempfile, time, unittest
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import backend_api, tasks
+
+K = """create table tasks(id text primary key, title text, body text, assignee text, status text, priority integer,
+  created_by text, created_at integer, started_at integer, completed_at integer, tenant text, result text, block_kind text,
+  idempotency_key text, session_id text);
+create table task_events(id integer primary key autoincrement, task_id text, run_id integer, kind text, payload text, created_at integer);
+create table task_comments(id integer primary key, task_id text, author text, body text, created_at integer);"""
+
+
+class Stub:
+    def __init__(self): self.inputs = []; self.instr = []; self.n = 0
+    def start_run(self, text, session, key, instructions=None, **kw): self.inputs.append(text); self.instr.append(instructions); self.n += 1; return 'run_%d' % self.n
+    def steer(self, rid, text): return {'accepted': False}
+    def events(self, rid): return iter(())
+    def status(self, rid): return {'status': 'completed', 'output': 'ok'}
+
+
+class TasksTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); t = Path(self.tmp.name)
+        self.kb = t / 'gona.db'; self.st = t / 'state.db'; self.chat = t / 'chat.db'
+        c = sqlite3.connect(self.kb); c.executescript(K); c.commit(); c.close()
+        s = sqlite3.connect(self.st); s.executescript('create table sessions(id text primary key, parent_session_id text, estimated_cost_usd real, actual_cost_usd real)'); s.commit(); s.close()
+        os.environ['FAKE_KDB'] = str(self.kb)
+        self.stub = Stub(); self.boot()
+
+    def boot(self):
+        self.be = backend_api.ApiBackend(self.chat, self.stub, 'gpt5')
+        self.tb = tasks.TaskBoard(self.be, lambda b: self.kb if b == 'gona' else None, self.st, str(ROOT / 'tests/e2e/fake_hermes.py'))
+        self.be.tasks = self.tb; self.be.script = '/x/mc_task.py'
+
+    def tearDown(self): time.sleep(0.4); self.tmp.cleanup()
+
+    def sql(self, q, *a):
+        c = sqlite3.connect(self.kb); r = c.execute(q, a).fetchall(); c.commit(); c.close(); return r
+
+    def start(self, title='Étude', sub='imac-mc-s1'):
+        sid = self.be.active_id()
+        self.be.send(sid, 'lance ' + title, sub)
+        return self.be.start_task(title, 'Rapport écrit', 'Brief détaillé')['task']
+
+    def test_start_creates_linked_card_with_tenant_and_body(self):
+        t = self.start()
+        row = self.sql('select title,assignee,tenant,created_by,body,status from tasks where id=?', t)[0]
+        self.assertEqual(row[:4], ('Étude', 'gpt5', 'arpagona', 'gona-chat'))
+        self.assertIn('Condition de fin', row[4]); self.assertIn('imac-mc-s1', row[4])
+        snap = self.tb.snapshot()
+        self.assertEqual(snap['tasks'][0]['origin'], 'imac-mc-s1'); self.assertEqual(snap['running'], 1)
+
+    def test_pill_states_follow_the_card_and_survive_restart(self):
+        a, b = self.start('A', 's-a1'), self.start('B', 's-b1')
+        self.sql("update tasks set status='running' where id=?", a)
+        self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", b)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", b, 'blocked', json.dumps({'reason': 'Quelle option ?'}), 1)
+        self.boot()   # redémarrage : tout est relu dans le Kanban
+        snap = self.tb.snapshot(); st = {t['task']: t for t in snap['tasks']}
+        self.assertEqual((st[a]['state'], st[b]['state']), ('running', 'waiting'))
+        self.assertEqual(st[b]['question'], 'Quelle option ?')
+        self.assertEqual((snap['running'], snap['waiting']), (1, 1))
+        self.sql("update tasks set status='done', result='Fini' where id=?", a)
+        self.assertEqual({t['task']: t['state'] for t in self.tb.snapshot()['tasks']}[a], 'done')
+        self.sql("update tasks set status='blocked' where id=?", a); self.sql("update tasks set status='done' where id=?", a)
+
+    def test_failed_when_gave_up(self):
+        a = self.start()
+        self.sql("update tasks set status='blocked' where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'gave_up', '{}', 1)
+        self.assertEqual(self.tb.snapshot()['tasks'][0]['state'], 'failed')
+
+    def test_reply_unblocks_only_the_targeted_card(self):
+        a, b = self.start('A', 's-a1'), self.start('B', 's-b1')
+        for x in (a, b): self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", x)
+        sid = self.be.active_id(); time.sleep(0.5); n0 = self.stub.n
+        r = self.be.reply_to_task(sid, 'Option 2', 'imac-mc-r1', b)
+        self.assertEqual(r['state'], 'routed'); self.assertTrue(r['resumed'])
+        self.assertEqual(self.sql('select status from tasks where id=?', a)[0][0], 'blocked')
+        self.assertEqual(self.sql('select status from tasks where id=?', b)[0][0], 'ready')
+        self.assertEqual(self.sql('select author,body from task_comments where task_id=?', b), [('thibaud', 'Option 2')])
+        self.assertEqual(self.sql('select count(*) from task_comments where task_id=?', a)[0][0], 0)
+        self.assertEqual(self.stub.n, n0)   # aucun tour du chat n'est lancé
+        msgs = self.be.messages(sid)['messages']
+        self.assertEqual(msgs[-1]['ref'], {'type': 'reply', 'task': b})
+        self.assertEqual(self.be.reply_to_task(sid, 'Option 2', 'imac-mc-r1', b)['state'], 'duplicate')
+
+    def test_reply_to_foreign_or_bad_card_refused(self):
+        self.sql("insert into tasks(id,title,status) values('t_deadbeef','Autre','blocked')")
+        with self.assertRaises(tasks.TaskError): self.tb.reply('t_deadbeef', 'x')
+        with self.assertRaises(tasks.TaskError): self.tb.reply('../../etc', 'x')
+        with self.assertRaises(tasks.TaskError): self.tb.reply(self.start(), '   ')
+
+    def test_reply_allowed_on_card_cited_by_a_feed_notice(self):
+        self.sql("insert into tasks(id,title,status,block_kind) values('t_feed0001','Carte du fil','blocked','needs_input')")
+        with self.be._db() as c:
+            c.execute("insert into messages(conv,role,text,ts,source,kind,ref,seen) values(?,?,?,?,?,?,?,1)", (self.be.active_id(), 'notice', 'x', time.time(), 'kanban:gona:1', 'kanban',
+                      json.dumps({'type': 'kanban', 'task': 't_feed0001', 'board': 'gona'})))
+        self.assertTrue(self.tb.reply('t_feed0001', 'Oui')['resumed'])
+
+    def test_stop_blocks_and_marks_stopped(self):
+        a = self.start(); self.sql("update tasks set status='running' where id=?", a)
+        self.tb.stop(a)
+        self.assertEqual(self.sql('select status from tasks where id=?', a)[0][0], 'blocked')
+        self.assertEqual(self.tb.snapshot()['tasks'][0]['state'], 'stopped')
+        self.boot(); self.assertEqual(self.tb.snapshot()['tasks'][0]['state'], 'stopped')   # tient après redémarrage
+
+    def test_open_cap_and_validation(self):
+        for i in range(tasks.OPEN_CAP): self.start('T%d' % i, 's-%d' % i)
+        with self.assertRaises(tasks.TaskError): self.start('Trop', 's-x')
+        with self.assertRaises(tasks.TaskError): self.tb.start('', 'c', 'b', 'c', 'o')
+
+    def test_start_is_idempotent_per_origin_and_title(self):
+        sid = self.be.active_id(); self.be.send(sid, 'm', 'imac-mc-same')
+        a = self.be.start_task('Même', 'c', 'b')['task']; b = self.be.start_task('Même', 'c', 'b')['task']
+        self.assertEqual(a, b); self.assertEqual(len(self.tb.snapshot()['tasks']), 1)
+
+    def test_cost_checkpoint_once_per_step_with_partial_results(self):
+        a = self.start(); self.sql("update tasks set status='running' where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'owner_admitted', json.dumps({'session_id': 'S1'}), 1)
+        self.sql("insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)", a, 'gpt5', 'Premier jet : 3 pistes retenues', 1)
+        s = sqlite3.connect(self.st); s.execute("insert into sessions values('S1',null,3.0,null)"); s.commit()
+        self.assertEqual(self.tb.tick(), 0)   # 3 $ < 5 $
+        s.execute("update sessions set estimated_cost_usd=5.4 where id='S1'"); s.commit()
+        s.execute("insert into sessions values('S1b','S1',1.0,null)"); s.commit()   # sous-session comptée
+        self.assertEqual(self.tb.tick(), 1); self.assertEqual(self.tb.tick(), 0); self.boot(); self.assertEqual(self.tb.tick(), 0)
+        n = [m for m in self.be.messages(self.be.active_id())['messages'] if m['role'] == 'notice'][-1]
+        self.assertEqual(n['ref']['type'], 'checkpoint'); self.assertIn('6.40 $', n['text']); self.assertIn('Premier jet', n['text'])
+        s.execute("update sessions set estimated_cost_usd=11 where id='S1'"); s.commit()
+        self.assertEqual(self.tb.tick(), 1)   # palier suivant (10 $)
+
+    def test_threshold_setting(self):
+        self.assertEqual(self.tb.threshold(), 5.0)
+        self.assertEqual(self.tb.set_threshold('2,5'), 2.5); self.boot(); self.assertEqual(self.tb.threshold(), 2.5)
+        for bad in ('0', 'abc', '9999'):
+            with self.assertRaises(tasks.TaskError): self.tb.set_threshold(bad)
+        self.assertIn('2.50', self.be.command(self.be.active_id(), '/seuil')['text'])
+
+    def test_agent_gets_instructions_and_open_tasks_with_question(self):
+        a = self.start()
+        self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'blocked', json.dumps({'reason': 'Budget ?'}), 1)
+        sid = self.be.active_id(); self.be.send(sid, 'Option B', 'imac-mc-s2'); time.sleep(1.2)
+        self.assertIn('Tâches de fond ouvertes', self.stub.inputs[-1]); self.assertIn(a, self.stub.inputs[-1]); self.assertIn('question : Budget ?', self.stub.inputs[-1])
+        self.assertIn('/x/mc_task.py start', self.stub.instr[-1]); self.assertIn('reply <t_id>', self.stub.instr[-1])
+
+    def test_origin_is_the_running_turn_message(self):
+        sid = self.be.active_id(); self.be.send(sid, 'un', 'imac-mc-first'); self.be.send(sid, 'deux', 'imac-mc-second'); time.sleep(1.2)
+        self.assertEqual(self.be.origin_of_turn(sid), 'imac-mc-second')
+
+
+if __name__ == '__main__':
+    unittest.main()

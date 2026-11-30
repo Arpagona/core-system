@@ -1,0 +1,377 @@
+"""Tâches de fond lancées depuis le chat (« fil vivant » T2).
+
+Modèle repris de Nod : le chat est le coordinateur. Un travail long devient une carte Kanban
+(board gona, tenant arpagona) liée au message d'origine. La carte reste le registre unique :
+l'état affiché (pastille, ligne « N en cours · M t'attendent », fiche) est TOUJOURS relu dans le Kanban,
+jamais copié. Seul le lien (carte ↔ message d'origine, étape de coût) est stocké dans chat.db,
+donc les pastilles sont justes après un redémarrage.
+
+Écritures vers Hermes : uniquement par la CLI `hermes kanban` (create, comment, unblock, reclaim, block).
+Lectures : Kanban et state.db en lecture seule.
+"""
+import hashlib
+import json
+import re
+import sqlite3
+import subprocess
+import time
+from contextlib import closing
+from pathlib import Path
+
+from feed import _ro, one_line
+
+BOARD = 'gona'
+TENANT = 'arpagona'
+ASSIGNEE = 'gpt5'
+DEFAULT_THRESHOLD = 5.0       # dollars par tâche avant un point d'étape
+OPEN_CAP = 8                  # tâches ouvertes lancées depuis le chat, au plus
+ID_RE = re.compile(r't_[0-9a-f]{8,32}')
+OPEN_STATES = ('running', 'waiting')
+
+SCHEMA = """
+create table if not exists bg_tasks(task text primary key, board text not null, conv text, origin text,
+  title text, done_when text, created real, stopped integer not null default 0, cost_step integer not null default 0);
+create index if not exists bg_origin on bg_tasks(origin);
+"""
+
+LABELS = {'running': 'en cours', 'waiting': 't’attend', 'done': 'terminé', 'failed': 'échec', 'stopped': 'arrêtée'}
+EVENT_TEXT = {'created': 'Carte créée', 'promoted': 'Prête à démarrer', 'claimed': 'Prise en charge par l’agent',
+              'spawned': 'Agent démarré', 'completed': 'Terminée', 'blocked': 'En attente', 'unblocked': 'Reprise',
+              'gave_up': 'Abandonnée (trop d’échecs)', 'crashed': 'Essai échoué', 'timed_out': 'Essai hors délai',
+              'reclaimed': 'Libérée (arrêt demandé)', 'archived': 'Archivée'}
+STEP_KINDS = tuple(EVENT_TEXT) + ('heartbeat',)
+
+AGENT_INSTRUCTIONS = (
+    "Tu es le coordinateur du fil. Réponds toi-même aux questions courtes. Un travail long ou indépendant du fil "
+    "(recherche, code, rapport, plusieurs étapes, plus de 2–3 minutes) se lance en TÂCHE DE FOND, sans le faire toi-même :\n"
+    "  python3 {script} start --title \"<titre court>\" --done-when \"<condition de fin vérifiable>\" --brief-file - <<'EOF'\n"
+    "  <brief complet : contexte, contraintes, livrable attendu>\n  EOF\n"
+    "Puis réponds tout de suite (1–2 phrases : titre et ce que tu rendras) ; le fil reste libre et la pastille suit la carte. "
+    "Quand l'utilisateur répond à une tâche qui l'attend (liste « Tâches de fond ouvertes » en tête du message), transmets "
+    "sa réponse avec : python3 {script} reply <t_id> --text \"<réponse>\". Si la cible est ambiguë, demande laquelle avant de transmettre. "
+    "Autres commandes : list (état des tâches), stop <t_id>. Ne relance jamais deux fois la même tâche."
+)
+
+
+def _hermes_env():
+    import os
+    return {k: v for k, v in os.environ.items() if k not in ('HERMES_KANBAN_TASK', 'HERMES_KANBAN_WORKSPACE')}
+
+
+class TaskError(ValueError):
+    """Erreur montrable à l'utilisateur ou à l'agent."""
+
+
+def pill_state(row, last_kind, stopped):
+    """État affiché d'après la carte Kanban (jamais stocké)."""
+    status = (row or {}).get('status')
+    if row is None:
+        return 'failed'
+    if status == 'done':
+        return 'done'
+    if status == 'archived':
+        return 'stopped'
+    if stopped:
+        return 'stopped'
+    if status in ('blocked', 'scheduled'):
+        return 'failed' if last_kind == 'gave_up' else 'waiting'
+    return 'running'
+
+
+class TaskBoard:
+    def __init__(self, backend, kanban_path, state_db=None, cli=None, runner=subprocess.run, profile='gpt5'):
+        """kanban_path : callable(board) -> chemin du kanban.db du board."""
+        self.be = backend
+        self.kanban_path = kanban_path
+        self.state_db = state_db
+        self.cli = cli
+        self.runner = runner
+        self.profile = profile
+        with self.be._db() as c:
+            c.executescript(SCHEMA)
+
+    # -- réglages -----------------------------------------------------------
+    def threshold(self):
+        try:
+            v = float(self.be.settings().get('task_cost_threshold') or DEFAULT_THRESHOLD)
+        except ValueError:
+            v = DEFAULT_THRESHOLD
+        return v if v > 0 else DEFAULT_THRESHOLD
+
+    def set_threshold(self, value):
+        try:
+            v = float(str(value).replace(',', '.').replace('$', '').strip())
+        except ValueError:
+            raise TaskError('Seuil invalide : un nombre de dollars, par exemple 5.')
+        if not 0.1 <= v <= 500:
+            raise TaskError('Seuil hors limites (0,10 à 500 $).')
+        self.be._set('task_cost_threshold', repr(round(v, 2)))
+        return round(v, 2)
+
+    # -- CLI Hermes ---------------------------------------------------------
+    def _cli(self, *args, stdin=None):
+        cmd = [self.cli, '-p', self.profile, 'kanban', '--board', BOARD, *args]
+        r = self.runner(cmd, input=stdin, capture_output=True, text=True, timeout=40, check=False, env=_hermes_env())
+        if r.returncode:
+            raise TaskError('Commande Kanban refusée (%s)' % one_line(r.stderr or r.stdout or 'sans message', 140))
+        return r.stdout
+
+    # -- lecture Kanban -----------------------------------------------------
+    def _card(self, board, task):
+        """(ligne carte, dernier événement d'état, dernier motif d'attente) ; (None, None, '') si carte absente."""
+        path = self.kanban_path(board)
+        if not path or not Path(path).is_file():
+            return None, None, ''
+        try:
+            with _ro(path) as c:
+                c.row_factory = sqlite3.Row
+                row = c.execute('select * from tasks where id=?', (task,)).fetchone()
+                if row is None:
+                    return None, None, ''
+                last = c.execute("select kind from task_events where task_id=? and kind in "
+                                 "('completed','blocked','unblocked','gave_up','claimed','promoted','crashed','timed_out') "
+                                 "order by id desc limit 1", (task,)).fetchone()
+                why = c.execute("select payload from task_events where task_id=? and kind='blocked' order by id desc limit 1",
+                                (task,)).fetchone()
+                reason = ''
+                if why:
+                    try:
+                        reason = str(json.loads(why['payload'] or '{}').get('reason') or '')
+                    except ValueError:
+                        reason = ''
+                return dict(row), (last['kind'] if last else None), reason
+        except sqlite3.Error:
+            return None, None, ''
+
+    def _steps(self, board, task, limit=14):
+        path = self.kanban_path(board)
+        out = []
+        try:
+            with _ro(path) as c:
+                c.row_factory = sqlite3.Row
+                for e in c.execute('select kind,payload,created_at from task_events where task_id=? and kind in (%s) '
+                                   'order by id desc limit 60' % ','.join('?' * len(STEP_KINDS)), (task, *STEP_KINDS)):
+                    try:
+                        p = json.loads(e['payload'] or '{}')
+                    except ValueError:
+                        p = {}
+                    if e['kind'] == 'heartbeat':
+                        note = one_line(p.get('note') if isinstance(p, dict) else '', 160)
+                        if not note:
+                            continue
+                        out.append({'ts': e['created_at'], 'text': 'Point : ' + note})
+                    else:
+                        detail = one_line((p.get('reason') or p.get('summary') or p.get('error')) if isinstance(p, dict) else '', 140)
+                        out.append({'ts': e['created_at'], 'text': EVENT_TEXT[e['kind']] + (' : ' + detail if detail else '')})
+                    if len(out) >= limit:
+                        break
+                comments = [{'ts': r['created_at'], 'author': r['author'], 'text': one_line(r['body'], 400)}
+                            for r in c.execute('select author,body,created_at from task_comments where task_id=? '
+                                               'order by id desc limit 8', (task,))]
+        except sqlite3.Error:
+            return [], []
+        return list(reversed(out)), list(reversed(comments))
+
+    def cost(self, board, task):
+        """Coût en dollars : sessions de la carte et leurs sous-sessions (state.db, lecture seule)."""
+        if not self.state_db or not Path(self.state_db).is_file():
+            return 0.0
+        ids = set()
+        try:
+            with _ro(self.kanban_path(board)) as c:
+                for r in c.execute("select payload from task_events where task_id=? and kind='owner_admitted'", (task,)):
+                    try:
+                        sid = json.loads(r[0] or '{}').get('session_id')
+                    except ValueError:
+                        sid = None
+                    if sid:
+                        ids.add(sid)
+                r = c.execute('select session_id from tasks where id=?', (task,)).fetchone()
+                if r and r[0]:
+                    ids.add(r[0])
+            if not ids:
+                return 0.0
+            marks = ','.join('?' * len(ids))
+            with _ro(self.state_db) as s:
+                row = s.execute('select coalesce(sum(coalesce(actual_cost_usd, estimated_cost_usd, 0)),0) from sessions '
+                                'where id in (%s) or parent_session_id in (%s)' % (marks, marks), (*ids, *ids)).fetchone()
+            return round(float(row[0] or 0), 4)
+        except sqlite3.Error:
+            return 0.0
+
+    # -- vues ---------------------------------------------------------------
+    def _links(self, c):
+        return c.execute('select * from bg_tasks order by created desc').fetchall()
+
+    def view(self, link, detail=False):
+        card, last, reason = self._card(link['board'], link['task'])
+        state = pill_state(card, last, link['stopped'])
+        item = {'task': link['task'], 'board': link['board'], 'title': link['title'] or (card or {}).get('title') or link['task'],
+                'done_when': link['done_when'] or '', 'origin': link['origin'], 'conv': link['conv'], 'created': link['created'],
+                'state': state, 'label': LABELS[state], 'status': (card or {}).get('status'),
+                'question': one_line(reason, 300) if state == 'waiting' else '',
+                'result': one_line((card or {}).get('result'), 400) if state in ('done', 'failed') else ''}
+        if detail:
+            steps, comments = self._steps(link['board'], link['task'])
+            item.update(steps=steps, comments=comments, cost=self.cost(link['board'], link['task']), threshold=self.threshold())
+        return item
+
+    def snapshot(self):
+        with self.be._db() as c:
+            links = self._links(c)
+        items = [self.view(l) for l in links]
+        shown = [i for i in items if i['state'] in OPEN_STATES] + [i for i in items if i['state'] not in OPEN_STATES][:20]
+        return {'tasks': shown, 'running': sum(i['state'] == 'running' for i in items),
+                'waiting': sum(i['state'] == 'waiting' for i in items), 'threshold': self.threshold()}
+
+    def get(self, task):
+        link = self._link(task)
+        return self.view(link, detail=True)
+
+    def _link(self, task):
+        if not isinstance(task, str) or not ID_RE.fullmatch(task):
+            raise TaskError('Identifiant de tâche invalide.')
+        with self.be._db() as c:
+            link = c.execute('select * from bg_tasks where task=?', (task,)).fetchone()
+        if link is None:
+            raise TaskError('Tâche inconnue de ce fil.')
+        return link
+
+    # -- actions ------------------------------------------------------------
+    def start(self, title, done_when, brief, conv, origin):
+        title, done_when, brief = (str(x or '').strip() for x in (title, done_when, brief))
+        if not title or len(title) > 160:
+            raise TaskError('Titre requis (160 caractères max).')
+        if not done_when or len(done_when) > 600:
+            raise TaskError('Condition de fin requise (600 caractères max).')
+        if not brief or len(brief) > 12000:
+            raise TaskError('Brief requis (12 000 caractères max).')
+        snap = self.snapshot()
+        if sum(1 for t in snap['tasks'] if t['state'] in OPEN_STATES) >= OPEN_CAP:
+            raise TaskError('Déjà %d tâches ouvertes : attends qu’une se termine ou arrête-en une.' % OPEN_CAP)
+        key = 'mcchat-%s-%s' % (origin or 'x', hashlib.sha1(title.encode()).hexdigest()[:8])
+        body = ('%s\n\n## Condition de fin\n%s\n\n## Contexte\nTâche lancée depuis le chat de Mission Control GONA '
+                '(message d’origine : %s). Si tu as besoin d’une décision ou d’une précision de Thibaud, pose UNE question claire '
+                'avec kanban_block(kind=needs_input, reason=…) : sa réponse arrivera en commentaire et la carte reprendra. '
+                'Au terme : résumé court, livrables (chemins) et preuve de la condition de fin.' % (brief, done_when, origin or 'inconnu'))
+        out = self._cli('create', '--body-file', '-', '--assignee', ASSIGNEE, '--tenant', TENANT,
+                        '--created-by', 'gona-chat', '--idempotency-key', key, '--json', '--', title, stdin=body)
+        try:
+            data = json.loads(out)
+            task = data.get('id') or data.get('task_id') or (data.get('task') or {}).get('id')
+        except (ValueError, AttributeError):
+            m = ID_RE.search(out or '')
+            task = m.group(0) if m else None
+        if not task or not ID_RE.fullmatch(task):
+            raise TaskError('Carte créée mais identifiant illisible.')
+        with self.be._lock, self.be._db() as c:
+            c.execute('insert or ignore into bg_tasks(task,board,conv,origin,title,done_when,created) values(?,?,?,?,?,?,?)',
+                      (task, BOARD, conv, origin, title, done_when, time.time()))
+        return {'ok': True, 'task': task, 'board': BOARD, 'title': title, 'state': 'running'}
+
+    def reply(self, task, text):
+        """Réponse ciblée : commentaire + reprise de la carte qui attend. Jamais d'effet sur une autre carte."""
+        text = str(text or '').strip()
+        if not text:
+            raise TaskError('Réponse vide.')
+        if len(text) > 8000:
+            raise TaskError('Réponse trop longue (8 000 caractères max).')
+        board = self._board_of(task)
+        card, last, _ = self._card(board, task)
+        if card is None:
+            raise TaskError('Carte introuvable.')
+        self._cli('comment', '--author', 'thibaud', task, '--', text)
+        resumed = False
+        if card['status'] in ('blocked', 'scheduled'):
+            self._cli('unblock', task, '--reason', 'Réponse de Thibaud dans le chat')
+            resumed = True
+        with self.be._lock, self.be._db() as c:
+            c.execute('update bg_tasks set stopped=0 where task=?', (task,))
+        return {'ok': True, 'task': task, 'resumed': resumed,
+                'note': 'Réponse transmise, la tâche reprend.' if resumed else
+                ('Tâche déjà terminée : réponse notée en commentaire.' if card['status'] == 'done' else 'Réponse notée en commentaire.')}
+
+    def _board_of(self, task):
+        """Board d'une carte : lien du fil, sinon carte citée dans un compte rendu du fil (T1)."""
+        if not isinstance(task, str) or not ID_RE.fullmatch(task):
+            raise TaskError('Identifiant de tâche invalide.')
+        with self.be._db() as c:
+            link = c.execute('select board from bg_tasks where task=?', (task,)).fetchone()
+            if link:
+                return link['board']
+            for r in c.execute("select ref from messages where role='notice' and kind='kanban' and ref like ? order by id desc limit 5",
+                               ('%' + task + '%',)):
+                try:
+                    ref = json.loads(r['ref'] or '{}')
+                except ValueError:
+                    continue
+                if ref.get('task') == task and ref.get('board') in ('default', BOARD, 'gona-core-rd'):
+                    return ref['board']
+        raise TaskError('Cette carte n’appartient pas à ce fil.')
+
+    def stop(self, task):
+        link = self._link(task)
+        card, _, _ = self._card(link['board'], task)
+        if card is None:
+            raise TaskError('Carte introuvable.')
+        if card['status'] == 'done':
+            raise TaskError('Tâche déjà terminée.')
+        with self.be._lock, self.be._db() as c:
+            c.execute('update bg_tasks set stopped=1 where task=?', (task,))
+        try:
+            if card['status'] == 'running':
+                self._cli('reclaim', task, '--reason', 'Stop demandé depuis le chat')
+            self._cli('block', task, 'Arrêtée par Thibaud depuis le chat', '--kind', 'capability')
+        except TaskError:
+            with self.be._lock, self.be._db() as c:
+                c.execute('update bg_tasks set stopped=0 where task=?', (task,))
+            raise
+        return {'ok': True, 'task': task, 'state': 'stopped'}
+
+    # -- contexte de l'agent ------------------------------------------------
+    def instructions(self, script):
+        return AGENT_INSTRUCTIONS.format(script=script)
+
+    def agent_context(self):
+        """Tâches ouvertes, en tête du prochain message : l'agent peut y router une réponse."""
+        open_ = [t for t in self.snapshot()['tasks'] if t['state'] in OPEN_STATES]
+        if not open_:
+            return ''
+        lines = []
+        for t in open_[:OPEN_CAP]:
+            line = '- %s · %s · %s' % (t['task'], t['title'], t['label'])
+            if t['question']:
+                line += ' · question : ' + t['question']
+            lines.append(line)
+        return '[Tâches de fond ouvertes]\n' + '\n'.join(lines) + '\n\n'
+
+    # -- point d'étape coût -------------------------------------------------
+    def tick(self):
+        """Une passe : points d'étape de coût des tâches en cours. Renvoie le nombre de messages postés."""
+        thr = self.threshold()
+        posted = 0
+        with self.be._db() as c:
+            links = self._links(c)
+        for link in links:
+            if link['stopped']:
+                continue
+            card, last, _ = self._card(link['board'], link['task'])
+            if pill_state(card, last, 0) != 'running':
+                continue
+            cost = self.cost(link['board'], link['task'])
+            step = int(cost // thr)
+            if step <= link['cost_step']:
+                continue
+            steps, comments = self._steps(link['board'], link['task'], limit=6)
+            partial = [x['text'] for x in comments[-2:]] + [s['text'] for s in steps if s['text'].startswith('Point')][-2:]
+            title = one_line(link['title'], 100)
+            text = '**💰 Point d’étape** · %s (`%s`)\n%.2f $ dépensés (seuil %.2f $ par palier). ' % (title, link['task'], cost, thr)
+            text += ('Résultats partiels : ' + ' · '.join(partial)) if partial else 'Pas encore de résultat partiel écrit.'
+            text += '\nLa tâche continue ; **Stop** pour l’arrêter, **Continuer** pour ne rien changer (prochain point à %.2f $).' % ((step + 1) * thr)
+            notice = {'source': 'cost:%s:%d' % (link['task'], step), 'text': text, 'state': 'waiting',
+                      'ref': {'type': 'checkpoint', 'task': link['task'], 'board': link['board'], 'title': title,
+                              'state': 'waiting', 'cost': cost}}
+            with self.be._lock, self.be._db() as c:
+                c.execute('update bg_tasks set cost_step=? where task=?', (step, link['task']))
+            posted += self.be.commit_feed([notice], {})
+        return posted

@@ -23,6 +23,7 @@ import gate
 import config
 import backend_api
 import feed
+import tasks
 import session_rotation
 import bridge_token
 
@@ -78,12 +79,17 @@ if config.BACKEND == 'api':
                 if d.name != 'default' and not d.name.startswith('_') and db.is_file():
                     out.append((d.name, db))
         return out
+    if os.environ.get('GONA_MC_TASKS', '1') != '0':   # tâches de fond lancées depuis le chat (coupure : GONA_MC_TASKS=0)
+        API.tasks = tasks.TaskBoard(API, lambda board: dict(_boards()).get(board), PROFILE / 'state.db', config.HERMES_CLI,
+                                    profile=config.PROFILE_NAME)
+        API.script = str(ROOT / 'mc_task.py')
     if os.environ.get('GONA_MC_FEED', '1') != '0':
         API.start_feed(feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json'))
 COMMANDS = [
     {'command': '/status', 'description': 'Modèle, réflexion et état du fil', 'arg': False},
     {'command': '/model', 'description': 'Choisir le fournisseur puis le modèle', 'arg': False},
     {'command': '/reasoning', 'description': 'Niveau de réflexion (low → xhigh)', 'arg': False},
+    {'command': '/seuil', 'description': 'Seuil de point d’étape de coût par tâche (en $)', 'arg': True},
     {'command': '/stop', 'description': 'Interrompre le tour en cours', 'arg': False},
     {'command': '/new', 'description': 'Ouvrir une nouvelle conversation', 'arg': False},
     {'command': '/restart', 'description': 'Redémarrer le gateway quand il est inactif', 'arg': False},
@@ -604,6 +610,14 @@ class Handler(BaseHTTPRequestHandler):
                     sid = q['id'][0]
                     return self.send(200, API.messages(sid) if u.path.endswith('/messages') else API.reply(sid, q['submission'][0]))
                 return self.send(200, old_api(self.path))
+            if u.path == '/api/tasks':
+                if not (API and API.tasks):
+                    return self.send(200, {'tasks': [], 'running': 0, 'waiting': 0, 'threshold': 0, 'enabled': False})
+                return self.send(200, dict(API.tasks.snapshot(), enabled=True))
+            if u.path == '/api/task':
+                if not (API and API.tasks):
+                    raise ValueError('Tâches indisponibles')
+                return self.send(200, API.tasks.get(q.get('id', [''])[0]))
             if u.path in ('/api/kanban/list', '/kanban'):
                 return self.send(200, read_kanban())
             if u.path == '/api/kanban/show':
@@ -691,6 +705,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise UserError('Commande inconnue : tape / pour voir la liste')
                 if not isinstance(submission,str) or not re.fullmatch(r'imac-mc-[a-zA-Z0-9_-]{8,80}', submission):
                     raise UserError('Clé d’envoi invalide : recharge la page')
+                if b.get('reply_task') is not None:   # reply ciblé : le message va à la carte, pas à l'agent du chat
+                    if not (API and API.tasks):
+                        raise UserError('Tâches de fond indisponibles')
+                    return self.send(200, API.reply_to_task(sid, text, submission, b['reply_task']))
                 rotated = None
                 if not API:
                     sid, rotated = rotate_if_due(sid)
@@ -736,6 +754,20 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Réponse invalide')
                     payload['answer'] = b['answer']
                 return self.send(200, live_op(payload, timeout=60))
+            if self.path.startswith('/api/task/'):
+                if not (API and API.tasks):
+                    raise UserError('Tâches de fond indisponibles')
+                op = self.path.rsplit('/', 1)[-1]
+                if op == 'start':
+                    return self.send(200, API.start_task(b.get('title'), b.get('done_when'), b.get('brief')))
+                if op == 'reply':
+                    sid = API.active_id()
+                    return self.send(200, API.reply_to_task(sid, str(b.get('text') or ''), 'imac-mc-task-' + __import__('secrets').token_hex(8), b.get('task')))
+                if op == 'stop':
+                    return self.send(200, API.tasks.stop(b.get('task')))
+                if op == 'threshold':
+                    return self.send(200, {'ok': True, 'threshold': API.tasks.set_threshold(b.get('value'))})
+                return self.send(404, {'error': 'Opération inconnue'})
             if self.path == '/api/kanban/create':
                 return self.send(200, bridge.execute('create', b))
             if self.path == '/api/gate/decide':
@@ -747,7 +779,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Décision invalide')
                 return self.send(200, json.loads(ask('decide', b['target'], b['action'])))
             return self.send(404, {'error':'Opération interdite'})
-        except UserError as e:
+        except (UserError, tasks.TaskError) as e:
             self.send(400, {'error': str(e)})
         except (ValueError, TypeError) as e:
             self.send(400, {'error': 'Session active requise ; actualiser le fil' if 'Session active requise' in str(e) else 'Requête invalide'})
