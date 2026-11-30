@@ -490,6 +490,30 @@ function setKanbanScope(scope) {
   }
   renderKanban();
 }
+
+// Never equate assignment with live execution. Signal timestamps are Unix seconds.
+function projectSignal(t, now=Date.now()/1000) {
+  const native=t.status==='running' && t.current_run_id && Number(t.last_heartbeat_at)>0 ? {at:Number(t.last_heartbeat_at),state:'run',label:'Exécution du dossier confirmée'} : null;
+  const check=t.activity?.task===t.id ? t.activity : null;
+  const s=native && (!check || native.at>=check.at) ? native : check;
+  if(!s) return {text:'Aucune activité confirmée',kind:'quiet'};
+  const age=now-s.at, time=new Date(s.at*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const stale=s.state==='run' && (age<0 || age>60);
+  return {text:(stale?'Signal perdu · dernier signal':s.state==='run'?'En cours':s.state==='done'?'Terminé':'Interrompu')+' · '+s.label+' · '+time,kind:stale?'stale':s.state};
+}
+function decorateProject(b,t) {
+  const d=Pilotage.dossier(t), s=projectSignal(t);
+  b.classList.add('project-tile'); b.dataset.cardId=t.id;
+  const next=d.decision!=='Aucune demande de décision explicite.'?d.decision:d.next;
+  b.append(node('span',next,'project-next'));
+  const flag=node('small',s.text,'project-signal');flag.dataset.kind=s.kind;b.append(flag);
+}
+function activityDetail(t){
+  let box=document.getElementById('project-log');if(!box){box=node('section','','project-log');box.id='project-log';document.getElementById('detail-body').before(box)}
+  box.replaceChildren(node('strong','Activité de ce dossier'),node('p',projectSignal(t).text));
+  for(const e of (t.activity?.events||[]).slice(-5).reverse())box.append(node('div',new Date(e.at*1000).toLocaleTimeString('fr-FR')+' · '+e.label));
+}
+
 function renderKanban() {
   const query = $("kanban-search").value, showDone = $("kanban-done").checked;
   const cards = KanbanView.filter(kanbanTasks,{scope:kanbanScope,login:meUser?.login,query,showDone});
@@ -497,7 +521,7 @@ function renderKanban() {
   $("kanban-reset").hidden = !query && kanbanScope === "all" && !showDone;
   const unassigned = cards.filter(t=>!t.assignee).length;
   $("kanban-summary").textContent = `${cards.length} ${cards.length>1 ? "cartes affichées" : "carte affichée"}` + (unassigned ? ` · ${unassigned} sans responsable` : "");
-  const signature = JSON.stringify([mode,cards]);
+  const signature = JSON.stringify([mode,cards,cards.map(t=>projectSignal(t).kind)]);
   if (signature === kanbanSignature) return; // ne pas perdre le focus à chaque actualisation
   kanbanSignature = signature;
   const board = $("board"), focusId = document.activeElement?.dataset.cardId;
@@ -509,7 +533,7 @@ function renderKanban() {
     const meta = node("span","","task-meta");
     const badge = node("span",KanbanView.label(card.status),"task-state"); badge.dataset.state = card.status;
     meta.append(badge,node("span",card.assignee || "Sans responsable",card.assignee ? "task-owner" : "task-owner unassigned"));
-    btn.append(meta,node("small",card.id,"task-id"));
+    btn.append(meta,node("small",card.id,"task-id")); decorateProject(btn,card);
     btn.addEventListener("click",()=>openCard(card.id)); return btn;
   }
   if (!cards.length) {
@@ -546,11 +570,11 @@ async function loadKanban() {
     if (ticket !== kanbanLoadSequence || login !== meUser?.login) return;
     kanbanTasks = Array.isArray(result) ? result : (result.tasks || []);
     fillAssignees($("card-assignee"),kanbanTasks.map(t=>t.assignee).filter(Boolean));
-    renderKanban();
+    renderKanban(); if($("card-dialog").open && selectedCard){const t=kanbanTasks.find(x=>x.id===selectedCard);if(t)activityDetail(t)}
     $("kanban-status").textContent = "À jour · actualisation automatique toutes les 10 s";
   } catch(err) {
     if (ticket !== kanbanLoadSequence) return;
-    $("kanban-status").textContent = "Actualisation impossible : " + err.message + (kanbanTasks.length ? ". Dernières cartes conservées, elles peuvent être anciennes." : ". Réessayez depuis l'onglet Kanban.");
+    kanbanSignature="";document.querySelectorAll(".project-signal").forEach(x=>{x.dataset.kind="stale";x.textContent="Actualisation interrompue · activité inconnue"});$("kanban-status").textContent = "Actualisation impossible : " + err.message + (kanbanTasks.length ? ". Dernières cartes conservées, elles peuvent être anciennes." : ". Réessayez depuis l'onglet Kanban.");
   }
 }
 function fillAssignees(select, owners) {
@@ -581,7 +605,7 @@ async function openCard(id) {
     $("create-card").hidden = true; $("card-detail").hidden = false;
     $("card-title").textContent = task.title;
     $("detail-body").textContent = task.body || "Sans description.";
-    Pilotage.show(task);
+    Pilotage.show(task); activityDetail(task);
     const blocking = [...(result.events || [])].reverse().find(e=>e.kind === "blocked" && e.payload?.reason);
     $("block-context").hidden = task.status !== "blocked" || !blocking;
     $("block-context").textContent = blocking ? "Pour reprendre : " + blocking.payload.reason : "";
