@@ -25,6 +25,15 @@ function addMessage(role, text, status) {
   return el;
 }
 
+function addReceipt(receipt) {
+  const el = document.createElement("div");
+  el.className = "receipt" + (receipt.statut === "terminee" ? "" : " receipt-" + receipt.statut);
+  el.setAttribute("role", "note");
+  el.textContent = receipt.texte;
+  $("log").appendChild(el);
+  return el;
+}
+
 async function loadConversation() {
   const res = await fetch("/api/conversation");
   if (res.status === 401) { show("login"); return; }
@@ -41,6 +50,7 @@ async function loadConversation() {
     previous = m.conversation;
     if (m.status === "pending") { pending = true; addMessage(m.role, "…", m.status); }
     else addMessage(m.role, m.text, m.status);
+    if (m.receipt) addReceipt(m.receipt);
   }
   setBusy(pending, pending ? "Une réponse est en cours de préparation." : "");
   if (pending) setTimeout(loadConversation, 3000);

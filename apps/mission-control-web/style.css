@@ -619,3 +619,18 @@ dialog::backdrop {
  .inline-check {font-size:11px!important}
  dialog {padding:20px}
 }
+
+.receipt {
+  align-self:flex-start;
+  max-width:92%;
+  padding:10px 14px;
+  overflow-wrap:anywhere;
+  white-space:pre-line;
+  font-size:13px;
+  color:var(--dim);
+  border:1px dashed var(--line);
+  border-left:3px solid #4cd7f6;
+  border-radius:10px
+}
+.receipt.receipt-echouee { border-left-color:var(--bad) }
+.receipt.receipt-arretee { border-left-color:#e0a030 }

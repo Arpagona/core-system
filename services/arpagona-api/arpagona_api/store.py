@@ -582,6 +582,25 @@ class Store:
         row = self._one("SELECT COALESCE(SUM(cost_usd), 0) AS total FROM missions WHERE created_at >= ?", (since,))
         return float(row["total"] or 0.0) if row else 0.0
 
+    def record_mission_tool(self, user_id: int, mission_id: int, name: str) -> None:
+        """Nom d'un outil appelé pendant la mission (le reçu les compte ; aucun argument n'est gardé)."""
+        self.audit(user_id, "mission_outil", f"{int(mission_id)} {name}")
+
+    def mission_tools(self, mission_id: int) -> list[tuple[str, int]]:
+        prefix = f"{int(mission_id)} "
+        rows = self._all("SELECT detail FROM audit WHERE action = 'mission_outil' AND substr(detail, 1, ?) = ?"
+                         " ORDER BY id", (len(prefix), prefix))
+        counts: dict[str, int] = {}
+        for row in rows:
+            name = row["detail"][len(prefix):]
+            counts[name] = counts.get(name, 0) + 1
+        return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+
+    def drafts_between(self, user_id: int, start: float, end: float | None) -> list[sqlite3.Row]:
+        """Brouillons du compte créés pendant la mission (approbations demandées)."""
+        return self._all("SELECT * FROM drafts WHERE user_id = ? AND created_at >= ? AND created_at <= ?"
+                         " ORDER BY id", (user_id, start, end if end is not None else time.time()))
+
     # --- journal ----------------------------------------------------------
     def audit(self, user_id: int | None, action: str, detail: str = "") -> None:
         self._run("INSERT INTO audit(ts, user_id, action, detail) VALUES (?,?,?,?)",

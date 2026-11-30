@@ -12,12 +12,14 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from .engagements import InvalidEngagement, fingerprint, mail_fingerprint, parse_due, validate_fields
 from .hermes import TERMINAL, HermesClient, HermesError
 from .mailer import MailError, Mailer
 from .store import SESSION_TTL_S, Store
+from .receipt import build_receipt, tool_name
 from .kanban import KanbanClient
 from .agents import AgentRegistry
 from . import bridge_token
@@ -169,6 +171,13 @@ class App:
         return self.agents.logins() if self.agents is not None else []
 
     # --- messages en attente ----------------------------------------------
+    def receipt_for(self, mission) -> dict | None:
+        """Reçu d'une mission clôturée, calculé depuis les tables existantes."""
+        if mission is None or mission["status"] == "en_cours":
+            return None
+        drafts = self.store.drafts_between(mission["user_id"], mission["created_at"], mission["ended_at"])
+        return build_receipt(mission, self.store.mission_tools(mission["id"]), drafts, self.max_mission_usd)
+
     def settle_from_engine(self, message_id: int, run_id: str | None, hermes: HermesClient | None = None) -> dict | None:
         """Arrête l'état d'une réponse d'après le moteur. Ne conclut rien si l'exécution est encore en cours.
 
@@ -310,6 +319,8 @@ def make_handler(app: App):
                 return self._conversation()
             if path == "/api/missions":
                 return self._missions()
+            if path == "/api/missions/receipt":
+                return self._mission_receipt()
             if path == "/api/audit":
                 return self._audit()
             if path == "/api/export":
@@ -471,7 +482,9 @@ def make_handler(app: App):
                         app.settle_from_engine(row["id"], row["run_id"], hermes)
                 rows = app.store.visible_messages(conv)
             self._json(200, {"messages": [
-                {"id": r["id"], "role": r["role"], "text": r["content"], "status": r["status"], "at": r["created_at"], "conversation": r["conversation_id"]}
+                {"id": r["id"], "role": r["role"], "text": r["content"], "status": r["status"], "at": r["created_at"], "conversation": r["conversation_id"],
+                 "receipt": (app.receipt_for(app.store.mission_for_run(r["run_id"]))
+                             if r["role"] == "assistant" and r["run_id"] and r["status"] != "pending" else None)}
                 for r in rows]})
 
         def _chat(self) -> None:
@@ -548,6 +561,10 @@ def make_handler(app: App):
                         send({"type": "delta", "text": event.get("delta", "")})
                     elif kind in ("tool.started", "tool.completed"):
                         send({"type": "tool", "name": str(event.get("tool", "")), "state": kind.split(".")[1]})
+                        if kind == "tool.started":
+                            name = tool_name(event.get("tool", ""))
+                            if name:
+                                app.store.record_mission_tool(user["id"], mission_id, name)
             except HermesError:
                 pass
             # L'état final vient toujours du moteur, pas du flux relayé.
@@ -681,6 +698,25 @@ def make_handler(app: App):
                 "actives": sum(1 for r in rows if r["status"] == "en_cours"),
                 "plafond_mission": app.max_mission_usd, "plafond_jour": app.max_day_usd,
                 "depense_24h": round(app.store.cost_since(app.now() - 86400), 4)})
+
+        def _mission_receipt(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                mission_id = int((query.get("id") or [""])[0])
+            except ValueError:
+                return self._json(400, {"error": "identifiant de mission invalide"})
+            mission = app.store.mission(mission_id)
+            if mission is None or mission["user_id"] != user["id"]:  # reçu personnel : même l'admin n'y accède pas
+                return self._json(404, {"error": "mission inconnue"})
+            receipt = app.receipt_for(mission)
+            if mission["status"] == "en_cours":
+                return self._json(409, {"error": "mission en cours : le reçu sera disponible à sa clôture"})
+            if receipt is None:  # simple réponse : aucune action, aucun livrable, aucune validation
+                return self._json(200, {"receipt": None})
+            self._json(200, {"receipt": receipt})
 
         def _mission_stop(self) -> None:
             user = self._user()
