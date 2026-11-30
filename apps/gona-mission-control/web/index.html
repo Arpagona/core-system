@@ -4,6 +4,7 @@
 <title>ARPAGONA · GONA</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="alpha.css"></head>
 <body>
 <header class="bar">
+ <button id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu</button>
  <a class="brand" href="/"><img src="logo.png" alt="" width="52" height="52"><h1>ARPAGONA <small>GONA</small></h1></a>
  <div class="bar-right"><time id="clock" aria-live="off"></time>
   <div id="who" hidden><a id="switch-atlas" class="btn ghost" href="#" hidden title="Basculer vers le banc Atlas (même session)">⇄ Atlas</a> <span id="who-name"></span> <button id="logout" class="btn ghost">Déconnexion</button></div>
@@ -18,9 +19,14 @@
  </form>
 </main>
 <main id="app-view" class="layout" hidden>
- <nav id="nav" aria-label="Sections">
-  <button class="tab on" data-view="chat">Conversation</button><button class="tab mobile-tab" data-view="kanban">Kanban</button>
+ <nav id="nav" class="rail" aria-label="Sections">
+  <p class="rail-title">Pilotage</p>
+  <button class="tab on" data-view="chat" aria-current="page">Conversation</button>
+  <button class="tab" data-view="kanban">Kanban</button>
+  <p class="rail-title">Validation</p>
   <button class="tab" data-view="drafts">Décisions</button><button hidden class="tab" data-view="engagements">Engagements</button>
+  <p class="rail-title">Compte</p>
+  <button class="tab" data-view="settings">Paramètres</button>
  </nav>
  <div class="workspace">
  <section id="view-chat" class="chat panel">
@@ -36,9 +42,16 @@
  </section>
  <section id="view-drafts" class="page panel" hidden><p class="eyebrow">Validation humaine</p><h2>Décisions</h2><p class="hint">Questions GONA · même source que ask.py · aucun envoi automatique.</p><div id="drafts-list" class="cards"></div></section>
  <section id="view-engagements" class="page panel" hidden><p class="eyebrow">Ne rien laisser passer</p><h2>Engagements</h2><p class="hint">Les décisions datées. À l'échéance, l'agent prépare un brouillon, jamais un envoi.</p><div id="engagements-list" class="cards"></div></section>
- <section id="view-kanban" class="kanban panel">
+ <section id="view-settings" class="page panel" hidden>
+  <p class="eyebrow">Réglages</p><h2>Paramètres</h2>
+  <h3>Compte</h3><p id="settings-account" class="hint"></p>
+  <h3>Affichage</h3><label for="density">Densité de l'interface</label>
+  <select id="density"><option value="confort">Confortable</option><option value="compact">Compacte</option></select>
+  <p class="hint">Ce choix reste sur cet appareil. Modèle et voix : bouton ⚙ dans la conversation.</p>
+ </section>
+ <section id="view-kanban" class="kanban panel" hidden>
   <div class="section-head"><div><p class="eyebrow">Du cap à l'action</p><h2>Kanban</h2></div><button id="new-card" class="btn">+ Nouvelle carte</button></div>
-  <label for="tenant-filter">Tenant</label><select id="tenant-filter"><option value="">Tous</option></select> <label><input id="history-filter" type="checkbox"> Historique hors projets</label><section id="gate" class="gate"></section><div id="mission-groups"></div><p id="kanban-status" role="status" class="status"></p><div id="board" class="board"></div>
+  <label><input type="checkbox" id="mine-projects"> À moi · décisions</label> <label for="tenant-filter">Domaine</label><select id="tenant-filter"><option value="">Tous</option></select> <label><input id="history-filter" type="checkbox"> Historique hors projets</label><section id="gate" class="gate"></section><div id="mission-groups"></div><p id="kanban-status" role="status" class="status"></p><div id="board" class="board"></div>
  </section>
  </div>
 </main>
@@ -47,4 +60,4 @@
  <form id="create-card"><label for="card-name">Titre</label><input id="card-name" required maxlength="200"><label for="card-body">Description</label><textarea id="card-body" rows="4" maxlength="8000"></textarea><p class="hint">Sans affectation : aucun agent n'est déclenché.</p><button class="btn primary">Créer la carte</button></form>
  <div id="card-detail" hidden><p id="detail-meta" class="hint"></p><p id="detail-body"></p><h3>Commentaires</h3><div id="comments"></div><form id="comment-form" hidden><label for="comment-text">Votre commentaire</label><textarea id="comment-text" required maxlength="8000" rows="3"></textarea><button class="btn">Commenter</button></form><div id="card-actions" class="actions"></div></div><p id="card-error" role="alert" class="error"></p>
 </dialog>
-<script src="markdown.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="kiosk.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="kiosk.js"></script></body></html>

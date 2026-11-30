@@ -16,7 +16,12 @@ jobs:
         run: /usr/bin/python3 -m py_compile plugins/arpagona-core/__init__.py
       - name: Contrôles de sécurité ciblés
         run: /usr/bin/python3 scripts/security_checks.py
+      - name: Tests GONA Mission Control (alpha)
+        working-directory: apps/gona-mission-control
+        run: /usr/bin/python3 -m unittest discover -s tests
       - name: Vérifier JavaScript
-        run: node --check apps/mission-control-web/app.js
+        run: |
+          node --check apps/mission-control-web/app.js
+          node --check apps/gona-mission-control/web/app.js
       - name: Vérifier les espaces
         run: git diff --check

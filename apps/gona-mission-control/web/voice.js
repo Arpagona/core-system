@@ -32,6 +32,7 @@
   function remember(k) { said.add(k); if (said.size > 60) said.delete(said.values().next().value); }
   function say(text) {
     const k = keyOf(text);
+    trace("say " + (said.has(k) ? "déjà lu" : state) + " len=" + (text || "").length);
     if (!k || said.has(k) || queue.some(t => keyOf(t) === k)) return false;
     if (state === "idle") { remember(k); speak(++gen, text); } else queue.push(text);
     return true;
@@ -46,7 +47,15 @@
   }
   function unlock() { if (unlocked) return; unlocked = true; try { player.src = SILENT; player.play().catch(() => {}); } catch (e) {} }
 
+  // Trace de lecture envoyée au serveur (états + erreurs, jamais le texte) : diagnostic sur l'appareil réel.
+  const trail = [];
+  function trace(x) { trail.push(new Date().toTimeString().slice(0, 8) + " " + x); if (trail.length > 25) trail.shift(); }
+  function flush() {
+    try { fetch("/api/voice/trace", { method: "POST", keepalive: true, headers: { ...H, "Content-Type": "application/json" },
+      body: JSON.stringify(trail.splice(0)) }).catch(() => {}); } catch (e) {}
+  }
   function show(s, text) {
+    if (s !== state || text) trace(s + (text ? " · " + String(text).slice(0, 50) : ""));
     state = s;
     if (text != null) status.textContent = text;
     const rec = s === "recording";
@@ -188,6 +197,7 @@
     try {
       let r = await fetch("/api/voice/speak", { method: "POST", signal: controller.signal,
         headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      trace("synthèse " + r.status);
       if (id !== gen) return;
       if (!r.ok) {   // une relance : la synthèse distante échoue parfois au premier appel
         await new Promise(ok => setTimeout(ok, 800));
@@ -202,11 +212,15 @@
       player.src = url;
       player.preservesPitch = true;   // voix plus rapide sans la rendre aiguë
       player.playbackRate = parseFloat(localStorage.getItem("mc-voice-rate")) || 1.15;
-      player.onended = () => { URL.revokeObjectURL(url); if (id === gen) show("idle", "Réponse lue · maintiens 🎙 pour reparler"); };
-      player.onerror = () => { URL.revokeObjectURL(url); if (id === gen) show("idle", "Lecture audio impossible · réponse dans le fil"); };
+      player.onended = () => { URL.revokeObjectURL(url); trace("fin lecture"); flush(); if (id === gen) show("idle", "Réponse lue · maintiens 🎙 pour reparler"); };
+      player.onerror = () => { trace("erreur média " + (player.error && player.error.code)); URL.revokeObjectURL(url); if (id === gen) show("idle", "Lecture audio impossible · réponse dans le fil"); };
       show("speaking", "🔊 Lecture de la réponse · Échap pour couper");
-      try { await player.play(); }
+      try { await player.play(); trace("play ok"); }
       catch (err) {   // autoplay refusé : on garde le son prêt, il part au prochain toucher/clic
+        trace("play " + err.name);
+        if (err.name === "AbortError" && id === gen) {   // lecture interrompue par un rechargement : on relance une fois
+          try { await new Promise(ok => setTimeout(ok, 300)); await player.play(); trace("play ok (relance)"); return; } catch (e2) { trace("relance " + e2.name); err = e2; }
+        }
         if (err.name !== "NotAllowedError") throw err;
         show("speaking", "🔊 Touche l’écran pour entendre la réponse");
         const resume = () => { document.removeEventListener("pointerdown", resume, true); document.removeEventListener("keydown", resume, true);
@@ -214,8 +228,9 @@
         document.addEventListener("pointerdown", resume, true); document.addEventListener("keydown", resume, true);
       }
     } catch (e) {
-      if (id === gen) show("idle", e.name === "NotAllowedError" ? "Lecture automatique bloquée · réponse dans le fil" : "Voix indisponible · réponse dans le fil");
-    } finally { if (id === gen) controller = null; }
+      trace("échec " + e.name + " " + String(e.message).slice(0, 60));
+      if (id === gen) show("idle", e.name === "NotAllowedError" ? "Lecture automatique bloquée · réponse dans le fil" : "Voix indisponible (" + (e.name === "Error" ? e.message : e.name) + ") · réponse dans le fil");
+    } finally { if (id === gen) controller = null; flush(); }
   }
 
   if (spk) {
@@ -227,7 +242,7 @@
     });
   }
   window.MCVoice = {
-    enabled, busy: () => state !== "idle", unlock, state: () => state,
+    enabled, busy: () => state !== "idle", unlock, state: () => state, trace, flush,
     say: text => enabled() && say(text),
     seen: text => remember(keyOf(text)),          // historique déjà affiché : jamais relu
     speakText: text => enabled() && say(text)

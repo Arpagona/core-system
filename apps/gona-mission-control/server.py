@@ -22,6 +22,7 @@ import bridge
 import gate
 import config
 import backend_api
+import feed
 import session_rotation
 import bridge_token
 
@@ -33,6 +34,10 @@ COOKIE = hashlib.sha256(('gona-mc-v1:' + TOKEN).encode()).hexdigest()
 BRIDGE_KEY = b''
 if config.BRIDGE_KEY_FILE and Path(config.BRIDGE_KEY_FILE).is_file():
     BRIDGE_KEY = Path(config.BRIDGE_KEY_FILE).read_text().strip().encode('ascii')
+# Identité Cloudflare Access : nginx (Atlas) vérifie le JWT, puis transmet X-Auth-User et ce secret partagé.
+# Sans le secret, l'en-tête X-Auth-User est ignoré (un client du tunnel ne peut pas se faire passer pour Access).
+ACCESS_SECRET_FILE = Path(os.environ.get('GONA_MC_ACCESS_SECRET_FILE', str(TOKEN_FILE.parent / 'access_secret')))
+ACCESS_SECRET = ACCESS_SECRET_FILE.read_text().strip() if ACCESS_SECRET_FILE.is_file() else ''
 OLD = config.LEGACY_TOKEN_FILE
 ASK = PROFILE / 'scripts/ask.py'
 KANBAN_DB = config.KANBAN_DB
@@ -62,6 +67,19 @@ if config.BACKEND == 'api':
         except Exception:
             return {'ok': True, 'kind': 'info', 'text': 'Catalogue indisponible. Utilise /model <alias> (terra, sol, opus, sonnet, deepseek, kimi) ou /model reset.'}
     API.lister = _model_list
+
+    def _boards():
+        """Boards Kanban lisibles : default (kanban.db) puis chaque board non archivé."""
+        out = [('default', KANBAN_DB)]
+        root = KANBAN_DB.parent / 'kanban' / 'boards'
+        if root.is_dir():
+            for d in sorted(root.iterdir()):
+                db = d / 'kanban.db'
+                if d.name != 'default' and not d.name.startswith('_') and db.is_file():
+                    out.append((d.name, db))
+        return out
+    if os.environ.get('GONA_MC_FEED', '1') != '0':
+        API.start_feed(feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json'))
 COMMANDS = [
     {'command': '/status', 'description': 'Modèle, réflexion et état du fil', 'arg': False},
     {'command': '/model', 'description': 'Choisir le fournisseur puis le modèle', 'arg': False},
@@ -114,6 +132,34 @@ def store_upload(data, filename):
     return {'ok': True, 'kind': kind, 'name': safe + ext, 'ref': label % path}
 
 
+def add_activity(task):
+    ident=task.get('id','')
+    if re.fullmatch(r't_[0-9a-f]{8,32}',ident):
+        try:
+            activity=json.loads((config.DATA_DIR/'project-activity'/(ident+'.json')).read_text())
+            if activity.get('task')==ident: task['activity']=activity
+        except (OSError, ValueError, AttributeError): pass
+    return task
+
+
+def _other_board_card(ident):
+    """Carte d'un autre board (ex. gona) : lecture seule, pour les liens des comptes rendus du fil."""
+    root = KANBAN_DB.parent / 'kanban' / 'boards'
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        db = d / 'kanban.db'
+        if d.name.startswith('_') or d.name == 'default' or not db.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
+                c.row_factory = sqlite3.Row
+                row = c.execute('select * from tasks where id=?', (ident,)).fetchone()
+        except sqlite3.Error:
+            continue
+        if row is not None:
+            return row
+    return None
+
+
 def read_kanban(ident=None):
     # Default board = kanban.db ; les autres boards ont un fichier distinct.
     with closing(sqlite3.connect(KANBAN_DB.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
@@ -123,9 +169,11 @@ def read_kanban(ident=None):
                 raise ValueError('Identifiant invalide')
             row = c.execute('select * from tasks where id=?', (ident,)).fetchone()
             if row is None:
+                row = _other_board_card(ident)
+            if row is None:
                 raise ValueError('Carte inconnue')
-            return {'task':dict(row)}
-        tasks = [dict(r) for r in c.execute('select * from tasks order by created_at desc, id')]
+            return {'task':add_activity(dict(row))}
+        tasks = [add_activity(dict(r)) for r in c.execute('select * from tasks order by created_at desc, id')]
     return {'tasks':tasks, 'mapping':json.loads(MAPPING.read_text()), 'total':len(tasks), 'board':'default'}
 
 
@@ -375,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; media-src 'self' blob: data:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if cookie is not None:
-            self.send_header('Set-Cookie', 'gona_mc=' + cookie + '; Path=/; HttpOnly; SameSite=Strict')
+            self.send_header('Set-Cookie', 'gona_mc=' + cookie + '; Path=/; HttpOnly; SameSite=Strict; Secure')
         if location:
             self.send_header('Location', location)
         self.end_headers()
@@ -478,6 +526,12 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return bool(BRIDGE_KEY and token and bridge_token.verify(BRIDGE_KEY, token, config.BRIDGE_LOGINS))
 
+    def via_access(self):
+        """Vrai si nginx a validé le jeton Cloudflare Access (secret partagé + compte non vide)."""
+        given = self.headers.get('X-Gona-Access', '')
+        return bool(ACCESS_SECRET and given and hmac.compare_digest(given, ACCESS_SECRET)
+                    and self.headers.get('X-Auth-User', '').strip())
+
     def authorized(self):
         cookie = SimpleCookie()
         bridge = ''
@@ -489,6 +543,8 @@ class Handler(BaseHTTPRequestHandler):
             value = ''
         if hmac.compare_digest(value, COOKIE) or hmac.compare_digest(self.headers.get('X-MC-Token',''), TOKEN):
             return True
+        if self.via_access():
+            return True
         # Session Atlas reconnue : cookie signé, non expiré, compte autorisé (jamais les autres comptes du banc).
         return bool(BRIDGE_KEY and bridge and bridge_token.verify(BRIDGE_KEY, bridge, config.BRIDGE_LOGINS))
 
@@ -499,12 +555,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/kiosk.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/kiosk.js', '/navigation.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -577,6 +633,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(413, {'error':'Fichier vide ou trop gros (10 Mo max)'})
                 from urllib.parse import unquote
                 return self.send(200, store_upload(self.rfile.read(n), unquote(self.headers.get('X-Filename',''))))
+            if self.path == '/api/voice/trace':   # traces de lecture côté appareil (états, erreurs), sans texte de réponse
+                if not self.authorized():
+                    return self.send(401, {'error':'Authentification requise'})
+                n = int(self.headers.get('Content-Length','0'))
+                if 0 < n <= 4000:
+                    print('voix-trace', (self.headers.get('User-Agent') or '')[:40], self.rfile.read(n).decode('utf-8', 'replace')[:1500], flush=True)
+                return self.send(200, {'ok': True})
             if self.path in ('/api/voice/transcribe', '/api/voice/speak'):
                 if not self.authorized():
                     return self.send(401, {'error':'Authentification requise'})
@@ -586,7 +649,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(415, {'error':'Audio requis (8 Mo max)'})
                 if self.path.endswith('speak') and not (ctype.startswith('application/json') and 0 < n <= 40000):
                     return self.send(400, {'error':'Texte requis'})
+                t0 = time.time()
                 st, data, rtype = voice_proxy(self.path, self.rfile.read(n), ctype)
+                # Journal voix (sans contenu) : prouve si l'appareil a demandé la lecture et ce qu'il a reçu.
+                print('voix', self.path.rsplit('/', 1)[-1], st, len(data), '%.1fs' % (time.time() - t0),
+                      (self.headers.get('User-Agent') or '')[:60], flush=True)
                 self.send_response(st); self.send_header('Content-Type', rtype)
                 self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store')
                 self.end_headers(); self.wfile.write(data)
@@ -693,4 +760,10 @@ if __name__ == '__main__':
     ThreadingHTTPServer.request_queue_size = 128   # iMac + Android + flux SSE + sondes : la file par défaut (5) refusait des connexions
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     server.daemon_threads = True
+    cert, key = os.environ.get('GONA_MC_TLS_CERT'), os.environ.get('GONA_MC_TLS_KEY')
+    if cert and key:   # HTTPS partout : le service sert en TLS même sur la boucle locale
+        import ssl
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(cert, key)
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
     server.serve_forever()

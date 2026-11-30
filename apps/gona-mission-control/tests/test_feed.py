@@ -1,0 +1,172 @@
+import json, os, sqlite3, sys, tempfile, time, unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import backend_api, feed
+
+KANBAN = """create table tasks(id text primary key, title text, result text, block_kind text, status text);
+create table task_events(id integer primary key autoincrement, task_id text, run_id integer, kind text, payload text, created_at integer);"""
+STATE = """create table async_delegations(delegation_id text primary key, origin_session text, state text, dispatched_at real,
+  completed_at real, result_json text, task_json text);"""
+CRON = """create table executions(id text primary key, job_id text, status text, error text, finished_at text);"""
+
+
+class Stub:
+    """Faux moteur : mémorise ce que l'agent reçoit, répond tout de suite."""
+    def __init__(self): self.inputs = []; self.n = 0
+    def start_run(self, text, session, key, **kw): self.inputs.append(text); self.n += 1; return 'run_%d' % self.n
+    def events(self, rid): return iter(())
+    def status(self, rid): return {'status': 'completed', 'output': 'ok'}
+
+
+def db(path, ddl):
+    c = sqlite3.connect(path); c.executescript(ddl); c.commit(); return c
+
+
+class FeedTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); t = Path(self.tmp.name)
+        self.kb, self.st, self.cr = t / 'kanban.db', t / 'state.db', t / 'executions.db'
+        self.k = db(self.kb, KANBAN); self.s = db(self.st, STATE); self.c = db(self.cr, CRON)
+        (t / 'jobs.json').write_text(json.dumps({'jobs': [{'id': 'job1', 'name': 'Brief du jour'}]}))
+        self.jobs = t / 'jobs.json'; self.chat = t / 'chat.db'; self.stub = Stub()
+        self.start()
+
+    def start(self):
+        self.be = backend_api.ApiBackend(self.chat, self.stub, 'gpt5')
+        self.feed = feed.Feed(self.be, lambda: [('default', self.kb)], self.st, self.cr, self.jobs)
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def notices(self):
+        sid = self.be.active_id()
+        return [m for m in self.be.messages(sid)['messages'] if m['role'] == 'notice']
+
+    def event(self, task, kind, payload):
+        self.k.execute('insert or ignore into tasks(id,title,result,block_kind,status) values(?,?,?,?,?)',
+                       (task, 'Carte de test', 'Résultat vérifié.\nDétail.', None, 'done'))
+        self.k.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)',
+                       (task, kind, json.dumps(payload), int(time.time()))); self.k.commit()
+
+    def test_first_pass_does_not_replay_history(self):
+        self.event('t_00000001', 'completed', {})
+        self.assertEqual(self.feed.poll_once(), 0)
+        self.assertEqual(self.notices(), [])
+
+    def test_done_then_blocked_two_messages_no_duplicate_after_restart(self):
+        self.feed.poll_once()
+        self.event('t_aaaaaaaa', 'completed', {})
+        self.event('t_aaaaaaaa', 'blocked', {'reason': 'Besoin de ta décision sur le prix.', 'kind': 'needs_input'})
+        self.assertEqual(self.feed.poll_once(), 2)
+        got = self.notices()
+        self.assertEqual(len(got), 2)
+        self.assertIn('terminée', got[0]['text']); self.assertIn('t_aaaaaaaa', got[0]['text']); self.assertIn('Carte de test', got[0]['text'])
+        self.assertEqual(got[0]['ref'], {'type': 'kanban', 'task': 't_aaaaaaaa', 'board': 'default', 'title': 'Carte de test', 'state': 'done'})
+        self.assertIn('ta décision', got[1]['text']); self.assertEqual(got[1]['ref']['state'], 'waiting')
+        self.start()                       # redémarrage du service
+        self.assertEqual(self.feed.poll_once(), 0)
+        self.assertEqual(len(self.notices()), 2)
+        with self.be._db() as c:           # même curseur perdu : la clé de source empêche le doublon
+            c.execute('delete from feed_cursors'); 
+        self.feed.poll_once()              # recréation du curseur à la position actuelle, sans rejeu
+        self.assertEqual(len(self.notices()), 2)
+
+    def test_lost_cursor_cannot_duplicate(self):
+        self.feed.poll_once(); self.event('t_bbbbbbbb', 'gave_up', {'error': 'worker mort'})
+        self.feed.poll_once()
+        with self.be._db() as c:
+            c.execute("update feed_cursors set v='0' where k='kanban:default'")
+        self.feed.poll_once()
+        self.assertEqual(len(self.notices()), 1)
+
+    def test_blocked_plain_and_failure_kinds(self):
+        self.feed.poll_once()
+        self.event('t_cccccccc', 'blocked', {'reason': 'Accès refusé', 'kind': 'capability'})
+        self.event('t_cccccccc', 'timed_out', {})
+        self.event('t_cccccccc', 'heartbeat', {})         # bruit : ignoré
+        self.feed.poll_once()
+        texts = [n['text'] for n in self.notices()]
+        self.assertEqual(len(texts), 2)
+        self.assertIn('bloquée', texts[0]); self.assertIn('hors délai', texts[1])
+
+    def test_secrets_are_redacted(self):
+        self.feed.poll_once()
+        self.event('t_dddddddd', 'blocked', {'reason': 'clé api_key=sk-abcdefghijklmnop1234 refusée'})
+        self.feed.poll_once()
+        self.assertNotIn('sk-abcdefghijklmnop1234', self.notices()[0]['text'])
+
+    def test_delegation_failure_reports_cause_and_success(self):
+        self.feed.poll_once()
+        now = time.time()
+        self.s.execute('insert into async_delegations values(?,?,?,?,?,?,?)', ('deleg_fail', 'o', 'error', now, now + 1,
+            json.dumps({'results': [{'status': 'failed', 'summary': 'Subscription rejected the model gpt-6.2-terra'}]}),
+            json.dumps({'goal': 'Analyser le code'})))
+        self.s.execute('insert into async_delegations values(?,?,?,?,?,?,?)', ('deleg_ok', 'o', 'completed', now, now + 2,
+            json.dumps({'results': [{'status': 'completed', 'summary': 'PASS — tout est cohérent'}]}), json.dumps({'goal': 'Vérifier'})))
+        self.s.execute("insert into async_delegations values('deleg_run','o','running',?,NULL,NULL,'{}')", (now,)); self.s.commit()
+        self.assertEqual(self.feed.poll_once(), 2)
+        a, b = self.notices()
+        self.assertIn('en échec', a['text']); self.assertIn('Cause : Subscription rejected', a['text']); self.assertEqual(a['ref']['state'], 'failed')
+        self.assertIn('terminée', b['text']); self.assertIn('PASS', b['text'])
+        self.assertEqual(self.feed.poll_once(), 0)
+
+    def test_cron_failure_once_per_window(self):
+        self.feed.poll_once()
+        for i in (1, 2):
+            self.c.execute('insert into executions values(?,?,?,?,?)', ('e%d' % i, 'job1', 'failed', 'Script exited with code 1', 'x'))
+        self.c.execute('insert into executions values(?,?,?,?,?)', ('e3', 'job1', 'completed', None, 'x')); self.c.commit()
+        self.assertEqual(self.feed.poll_once(), 1)
+        n = self.notices()[0]
+        self.assertIn('Brief du jour', n['text']); self.assertIn('code 1', n['text'])
+        self.c.execute('insert into executions values(?,?,?,?,?)', ('e4', 'job1', 'failed', 'Script exited with code 1', 'x')); self.c.commit()
+        self.assertEqual(self.feed.poll_once(), 0)    # même échec du même job : pas de répétition
+
+    def test_next_agent_turn_sees_reports_once(self):
+        self.feed.poll_once(); self.event('t_eeeeeeee', 'completed', {}); self.feed.poll_once()
+        sid = self.be.active_id()
+        self.be.send(sid, 'Alors ?', 'sub-1')
+        deadline = time.time() + 5
+        while not self.stub.inputs and time.time() < deadline: time.sleep(0.05)
+        self.assertIn('Carte de test', self.stub.inputs[0]); self.assertIn('Alors ?', self.stub.inputs[0])
+        self.assertTrue(self.stub.inputs[0].rstrip().endswith('Alors ?'))
+        self.assertEqual(self.be.messages(sid)['messages'][0]['role'], 'notice')
+        while self.be.reply(sid, 'sub-1')['state'] != 'ready': time.sleep(0.05)
+        self.be.send(sid, 'Merci', 'sub-2')
+        deadline = time.time() + 5
+        while len(self.stub.inputs) < 2 and time.time() < deadline: time.sleep(0.05)
+        self.assertEqual(self.stub.inputs[1], 'Merci')    # compte rendu déjà transmis : pas répété
+
+    def test_notice_event_published_to_subscribers(self):
+        self.feed.poll_once(); sid = self.be.active_id()
+        q, _ = self.be.subscribe(sid)
+        self.event('t_ffffffff', 'completed', {}); self.feed.poll_once()
+        ev = q.get(timeout=2)
+        self.assertEqual(ev['type'], 'feed'); self.assertEqual(ev['ref']['task'], 't_ffffffff')
+
+    def test_old_database_is_migrated(self):
+        old = Path(self.tmp.name) / 'old.db'
+        c = sqlite3.connect(old)
+        c.executescript("create table conversations(id text primary key, hermes_session text not null, title text, created real, active integer default 0);"
+                        "create table messages(id integer primary key autoincrement, conv text not null, role text not null, text text not null, ts real not null, submission text);"
+                        "insert into conversations values('c1','mc-x','t',1,1); insert into messages(conv,role,text,ts) values('c1','user','salut',1);")
+        c.commit(); c.close()
+        be = backend_api.ApiBackend(old, self.stub, 'gpt5')
+        self.assertEqual(be.messages('c1')['messages'][0]['text'], 'salut')
+
+
+
+class OtherBoardCardTests(unittest.TestCase):
+    def test_card_of_another_board_is_readable(self):
+        import server
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d); (d / 'kanban/boards/gona').mkdir(parents=True)
+            default = d / 'kanban.db'; db(default, "create table tasks(id text primary key, title text);").close()
+            g = db(d / 'kanban/boards/gona/kanban.db', "create table tasks(id text primary key, title text);")
+            g.execute("insert into tasks values('t_12345678','Carte du board gona')"); g.commit(); g.close()
+            with patch.object(server, 'KANBAN_DB', default):
+                self.assertEqual(server.read_kanban('t_12345678')['task']['title'], 'Carte du board gona')
+                with self.assertRaises(ValueError): server.read_kanban('t_87654321')
+
+
+if __name__ == '__main__':
+    unittest.main()
