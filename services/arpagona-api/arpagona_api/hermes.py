@@ -81,6 +81,20 @@ class HermesClient:
             out[key] = int(value)
         return out
 
+    def steer(self, run_id: str, text: str) -> bool:
+        """Injecte un message dans l'exécution en cours. Vrai seulement si le moteur l'accepte ;
+        tout refus ou toute panne renvoie faux (l'appelant met alors le message en file)."""
+        try:
+            with self._request("POST", f"/v1/runs/{run_id}/steer", {"input": text}) as resp:
+                if not 200 <= resp.status < 300:
+                    return False
+                try:
+                    return bool(json.loads(resp.read()).get("accepted"))
+                except (ValueError, AttributeError):
+                    return False
+        except HermesError:
+            return False
+
     def stop(self, run_id: str) -> bool:
         """Demande l'arrêt d'une exécution. Vrai si le moteur a accepté la demande."""
         try:

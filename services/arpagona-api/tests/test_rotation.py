@@ -79,7 +79,7 @@ class RotationTest(unittest.TestCase):
         self.assertEqual(conv['id'], self.store.conversation_for(self.user_id())['id'])
         self.store.add_message(conv['id'], 'assistant', '', status='pending')
         self.clock[0] += 100000
-        self.assertEqual(self.send(c, 'suite')[0], 409)
+        self.assertEqual(self.send(c, 'suite')[0], 200, 'plus de 409 : le message est mis en file')
         self.assertEqual(conv['id'], self.store.conversation_for(self.user_id())['id'])
 
     def test_desactivee_et_status(self):
