@@ -113,6 +113,16 @@ class AlphaTests(unittest.TestCase):
         self.assertEqual(self.request('/api/decisions/decide',{'target':'1','action':'seen'})[2]['action'],'seen')
         self.assertEqual(self.request('/api/decisions/decide',{'target':'../fixture','action':'seen'})[0],400)
 
+    def test_cloudflare_access_identity_requires_shared_secret(self):
+        with patch.object(server,'ACCESS_SECRET','fixture-access'):
+            ok={'X-Gona-Access':'fixture-access','X-Auth-User':'thibaud@example.test'}
+            self.assertEqual(self.request('/api/me',auth=False,extra=ok)[0],200)
+            self.assertEqual(self.request('/api/me',auth=False,extra={'X-Auth-User':'thibaud@example.test'})[0],401)
+            self.assertEqual(self.request('/api/me',auth=False,extra={'X-Gona-Access':'faux','X-Auth-User':'thibaud@example.test'})[0],401)
+            self.assertEqual(self.request('/api/me',auth=False,extra={'X-Gona-Access':'fixture-access'})[0],401)
+        with patch.object(server,'ACCESS_SECRET',''):
+            self.assertEqual(self.request('/api/me',auth=False,extra={'X-Gona-Access':'','X-Auth-User':'x'})[0],401)
+
     def test_chat_bridge_same_session_fixture_only(self):
         self.assertEqual(self.request('/api/channels')[2]['channels'],[{'profile':'gpt5','session':SID}])
         self.assertEqual(self.request('/api/channel/messages?id='+SID)[2]['session'],SID)

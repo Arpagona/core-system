@@ -128,7 +128,12 @@ create table if not exists settings(k text primary key, v text not null);
 create index if not exists msg_conv on messages(conv, id);
 create table if not exists rotations(conv text primary key, parent text not null, reason text not null,
   handoff text, sent integer not null default 0, created real not null);
+create table if not exists feed_cursors(k text primary key, v text not null);
 """
+# Colonnes ajoutées après coup (fil vivant) : source = clé unique d'un compte rendu de fond (anti-doublon),
+# kind/ref = nature et rattachement (carte, délégation, tâche planifiée), seen = déjà montré à l'agent.
+MESSAGE_COLUMNS = (('source', 'text'), ('kind', 'text'), ('ref', 'text'), ('seen', 'integer default 1'))
+MAX_NOTICES_TO_AGENT = 12
 HELP_TEXT = ('Commandes : /new (nouvelle conversation), /stop (interrompre le tour en cours), /status (état), '
              '/help. /model, /reasoning et /restart se règlent côté serveur de cette instance.')
 
@@ -147,6 +152,11 @@ class ApiBackend:
         self._workers = {}   # conv -> queue.Queue de submissions
         with self._db() as c:
             c.executescript(SCHEMA)
+            have = {r['name'] for r in c.execute('pragma table_info(messages)')}
+            for name, decl in MESSAGE_COLUMNS:
+                if name not in have:
+                    c.execute('alter table messages add column %s %s' % (name, decl))
+            c.execute('create unique index if not exists msg_source on messages(source) where source is not null')
             if not c.execute('select 1 from conversations').fetchone():
                 self._new_conv(c)
             # Reprise après redémarrage (25/11) : un tour déjà lancé chez Hermes est suivi jusqu'à sa réponse
@@ -217,11 +227,22 @@ class ApiBackend:
             cid, seen = sid, set()
             while cid and cid not in seen and len(out) < 200:
                 seen.add(cid)
-                rows = c.execute('select role,text,ts from messages where conv=? order by id', (cid,)).fetchall()
-                out = [dict(r, conversation=cid) for r in rows] + out
+                rows = c.execute('select role,text,ts,kind,ref from messages where conv=? order by id', (cid,)).fetchall()
+                out = [self._public(r, cid) for r in rows] + out
                 link = c.execute('select parent from rotations where conv=?', (cid,)).fetchone()
                 cid = link['parent'] if link else None
         return {'session': sid, 'profile': self.profile, 'messages': out[-200:]}
+
+    @staticmethod
+    def _public(r, cid):
+        item = {'role': r['role'], 'text': r['text'], 'ts': r['ts'], 'conversation': cid}
+        if r['role'] == 'notice':
+            try:
+                item['ref'] = json.loads(r['ref'] or '{}')
+            except ValueError:
+                item['ref'] = {}
+            item['kind'] = r['kind'] or 'notice'
+        return item
 
     def _maybe_rotate(self, c, sid):
         """Rotation paresseuse avant un envoi (mêmes règles que le plugin Hermes session-lifecycle)."""
@@ -230,11 +251,11 @@ class ApiBackend:
             return sid, None
         if c.execute("select 1 from submissions where conv=? and state in ('queued','running')", (sid,)).fetchone():
             return sid, None
-        last = c.execute('select max(ts) t from messages where conv=?', (sid,)).fetchone()['t']
+        last = c.execute('select max(ts) t from messages where conv=? and role!=\'notice\'', (sid,)).fetchone()['t']
         why = session_rotation.reason(p, datetime.fromtimestamp(last)) if last else None
         if not why:
             return sid, None
-        rows = c.execute('select role,text from messages where conv=? order by id desc limit 40', (sid,)).fetchall()
+        rows = c.execute("select role,text from messages where conv=? and role!='notice' order by id desc limit 40", (sid,)).fetchall()
         opened = c.execute('select created from conversations where id=?', (sid,)).fetchone()['created']
         text = session_rotation.handoff_text([(r['role'], r['text']) for r in reversed(rows)], why, opened)
         new = self._new_conv(c)
@@ -249,6 +270,64 @@ class ApiBackend:
             return {'state': 'waiting'}
         return {'state': {'queued': 'working', 'running': 'working', 'steered': 'working', 'done': 'ready'}.get(r['state'], 'ready'),
                 'detail': r['state']}
+
+    # -- fil vivant : comptes rendus des travaux de fond -----------------------
+    def cursor(self, key):
+        with self._db() as c:
+            r = c.execute('select v from feed_cursors where k=?', (key,)).fetchone()
+        return r['v'] if r else None
+
+    def recent_cron_failure(self, job, sig, since):
+        with self._db() as c:
+            for r in c.execute("select ref from messages where role='notice' and kind='cron' and ts>?", (since,)):
+                try:
+                    ref = json.loads(r['ref'] or '{}')
+                except ValueError:
+                    continue
+                if ref.get('job') == job and ref.get('sig') == sig:
+                    return True
+        return False
+
+    def commit_feed(self, notices, cursors):
+        """Poste les comptes rendus (rattachés à leur source) et avance les curseurs : une seule transaction,
+        donc jamais de doublon après un redémarrage. Renvoie le nombre de messages réellement ajoutés."""
+        posted = []
+        with self._lock, self._db() as c:
+            cid = c.execute('select id from conversations where active=1 order by created desc').fetchone()['id']
+            for n in notices:
+                cur = c.execute('insert or ignore into messages(conv,role,text,ts,source,kind,ref,seen) '
+                                'values(?,?,?,?,?,?,?,0)',
+                                (cid, 'notice', n['text'], time.time(), n['source'], n['ref'].get('type', 'notice'),
+                                 json.dumps(n['ref'], ensure_ascii=False)))
+                if cur.rowcount:
+                    posted.append(n)
+            for k, v in cursors.items():
+                c.execute('insert into feed_cursors(k,v) values(?,?) on conflict(k) do update set v=excluded.v', (k, v))
+        for n in posted:
+            self._publish(cid, {"type": "feed", 'text': n['text'], 'ref': n['ref']})
+        return len(posted)
+
+    def start_feed(self, feed, interval=5):
+        def loop():
+            while True:
+                try:
+                    feed.poll_once()
+                except Exception:
+                    pass
+                time.sleep(interval)
+        threading.Thread(target=loop, daemon=True, name='mc-feed').start()
+
+    def _notices_for_agent(self, c):
+        """Comptes rendus de fond pas encore montrés à l'agent : en tête de son prochain tour."""
+        rows = c.execute("select id,text from messages where role='notice' and seen=0 order by id desc limit ?",
+                         (MAX_NOTICES_TO_AGENT,)).fetchall()
+        rows.reverse()
+        if not rows:
+            return '', []
+        lines = ['- ' + ' · '.join(x.strip() for x in r['text'].replace('**', '').splitlines() if x.strip()) for r in rows]
+        head = ('[Comptes rendus de travaux de fond reçus depuis ton dernier échange (déjà affichés à l\'utilisateur ; '
+                'ne les répète pas, tiens-en compte)]\n')
+        return head + '\n'.join(lines) + '\n\n[Message de l\'utilisateur]\n', [r['id'] for r in rows]
 
     # -- envoi idempotent ----------------------------------------------------
     def send(self, sid, text, submission):
@@ -325,17 +404,20 @@ class ApiBackend:
             text = c.execute('select text from submissions where submission=?', (submission,)).fetchone()['text']
             session = c.execute('select hermes_session from conversations where id=?', (sid,)).fetchone()['hermes_session']
             link = c.execute('select handoff from rotations where conv=? and sent=0', (sid,)).fetchone()
+            prefix, notice_ids = self._notices_for_agent(c)
             c.execute("update submissions set state='running' where submission=?", (submission,))
         self._live[sid] = {'running': True, 'text': '', 'run_id': None}
         self._publish(sid, {'type': 'writing'})
         try:
             cfg = self.settings()
-            run_id = self.client.start_run(text, session, submission, instructions=link['handoff'] if link else None,
+            run_id = self.client.start_run(prefix + text, session, submission, instructions=link['handoff'] if link else None,
                                            model=cfg.get('model'), provider=cfg.get('provider'), reasoning=cfg.get('reasoning'))
         except HermesError as exc:
             return self._finish(sid, submission, 'Le moteur est indisponible (%s). Renvoie le message plus tard.' % exc, 'failed')
         with self._db() as c:
             c.execute('update submissions set run_id=? where submission=?', (run_id, submission))
+            for nid in notice_ids:
+                c.execute('update messages set seen=1 where id=?', (nid,))
             if link:
                 c.execute('update rotations set sent=1 where conv=?', (sid,))
         self._live[sid]['run_id'] = run_id

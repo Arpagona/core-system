@@ -65,6 +65,22 @@ function addMessage(role, text, status, extra, ts) {
 }
 
 
+// Compte rendu d'un travail de fond (carte Kanban, délégation, tâche planifiée) : carte distincte d'une réponse de GONA.
+function addNotice(m) {
+  const ref = m.ref || {}, el = document.createElement("div");
+  el.className = "msg notice " + (ref.state || "");
+  el.dataset.source = ref.type || "";
+  const body = document.createElement("div"); body.className = "notice-body"; body.innerHTML = fmt(m.text || "");
+  el.appendChild(body);
+  if(ref.type === "kanban" && ref.task) {
+    const b = node("button", "Ouvrir la carte", "btn ghost notice-open"); b.type = "button";
+    b.onclick = () => openCard(ref.task); el.appendChild(b);
+  }
+  if(m.ts) { const t = document.createElement("time"); t.className = "msg-time"; t.textContent = stamp(m.ts); el.appendChild(t); }
+  $("log").appendChild(el); $("log").scrollTop = $("log").scrollHeight;
+  return el;
+}
+
 // Lecture automatique (25/11) : toute nouvelle réponse finale de GONA est lue si 🔊 est actif,
 // quel que soit le chemin d'arrivée (flux, vérification du fil, Telegram). Pas de relecture de l'historique.
 let spokenKey = null;
@@ -80,9 +96,10 @@ function autoSpeak() {
       return;
     }
     if(!a || key === spokenKey) return;
-    if(stream && stream.active) return;          // réponse encore en cours d'écriture
+    if(stream && stream.active) { if(V && V.trace) V.trace("auto: flux actif, attente"); return; }   // réponse encore en cours d'écriture
     spokenKey = key;
-    if(!V || !V.enabled()) return;
+    if(V && V.trace) V.trace("auto: nouvelle réponse, voix " + (V.enabled() ? "on" : "off") + ", visible=" + document.visibilityState);
+    if(!V || !V.enabled()) { if(V && V.flush) V.flush(); return; }
     V.say(a.text||a.content);                     // file + anti-doublon côté voix
   } catch(e) {}
 }
@@ -96,7 +113,9 @@ async function loadConversation(force) {
   if($("log").dataset.signature===sig) return;
   const bottom=$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<100;
   $("log").replaceChildren();
-  for(const m of data.messages || []) addMessage(m.role==="user"?"user":"assistant",m.text || m.content || "","",null,m.ts);
+  for(const m of data.messages || []) {
+    if(m.role==="notice") addNotice(m); else addMessage(m.role==="user"?"user":"assistant",m.text || m.content || "","",null,m.ts);
+  }
   for(const b of cmdBubbles) $("log").append(b);
   $("log").dataset.signature=sig;
   if(bottom) $("log").scrollTop=$("log").scrollHeight;
@@ -367,7 +386,14 @@ function handleStream(data) {
     settleControls(data.kind, data.prompt_id);
     return;
   }
-  if(data.type === "notice" && data.text) { addMessage("system", data.text); return; }
+  // Statut en direct (« toujours en cours… ») : une ligne d'état, jamais une bulle dans le fil.
+  if(data.type === "notice" && data.text) { $("chat-status").textContent = String(data.text).replace(/\s+/g, " ").slice(0, 160); return; }
+  // Compte rendu de fond arrivé pendant un tour : ajouté sans toucher à la bulle en cours ; sinon le fil est relu.
+  if(data.type === "feed") {
+    if(stream && stream.active) addNotice({text: data.text, ref: data.ref, ts: Date.now() / 1000});
+    else loadConversation(true).catch(() => {});
+    return;
+  }
   if(data.type === "info" && data.info) { return; }
   if(data.type === "gap") {
     if(stream) stream.active = false;
@@ -401,25 +427,26 @@ async function start() {
   if (res.status !== 200) { show("login"); return; }
   const me = await res.json();
   const sw = $("switch-atlas");
-  if (sw) {  // même hôte, port voisin : 8710 → 8700 (ou 18710 → 18700 sur l'iMac). Le cookie signé d'Atlas ouvre aussi GONA.
-    sw.href = location.protocol + "//" + location.hostname + ":" + (parseInt(location.port || "80", 10) - 10) + "/";
+  if (sw) {  // gona.arpagona.com → atlas.arpagona.com ; sinon même hôte, port voisin (8710 → 8700).
+    sw.href = location.hostname.endsWith(".arpagona.com") ? "https://atlas.arpagona.com/"
+      : location.protocol + "//" + location.hostname + ":" + (parseInt(location.port || "80", 10) - 10) + "/";
     sw.hidden = false;
   }
   $("who-name").textContent = me.name; window.MC_BACKEND = me.backend || "telegram";
   if (me.atlas) {
     // Même hôte, port voisin : 8710 → 8700. La session de 90 jours émise par Atlas reste valable des deux côtés.
     const sw = $("switch-atlas");
-    sw.href = location.protocol + "//" + location.hostname + ":" + (parseInt(location.port || "80", 10) - 10) + "/";
+    sw.href = location.hostname.endsWith(".arpagona.com") ? "https://atlas.arpagona.com/"
+      : location.protocol + "//" + location.hostname + ":" + (parseInt(location.port || "80", 10) - 10) + "/";
     sw.hidden = false;
   }
   show("app");
   const channels = await api("/api/channels");
   session=(channels.channels.find(c=>!c.thread) || channels.channels[0] || {}).session;
   await loadConversation(); await pollReply();
-  loadKanban();
+  openView(Navigation.restore(localStorage));
   loadCommands().catch(() => {});
   startStream();
-  $("text").focus();
 }
 
 async function loadCommands() {
@@ -684,21 +711,49 @@ async function loadDrafts() {
   } catch(e) { box.textContent=e.message; }
 }
 
-for (const tab of document.querySelectorAll(".tab")) {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t === tab));
-    const view = tab.dataset.view;
-    $("app-view").dataset.view = view;
-    $("view-chat").hidden = !["chat", "kanban"].includes(view);
-    $("view-engagements").hidden = view !== "engagements";
-    $("view-drafts").hidden = view !== "drafts";
-    // Engagements masqués : aucune source GONA équivalente.
-    if (view === "drafts") loadDrafts();
-    if (view === "kanban") loadKanban();
+// Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
+const GONA_VIEWS = ["chat", "kanban", "drafts", "engagements", "settings"];
+function openView(name, focus) {
+  const view = GONA_VIEWS.includes(name) ? name : "chat";
+  document.querySelectorAll(".tab").forEach(t => {
+    const on = t.dataset.view === view;
+    t.classList.toggle("on", on);
+    if (on) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
   });
+  $("app-view").dataset.view = view;
+  for (const v of GONA_VIEWS) $("view-" + v).hidden = v !== view;
+  document.body.classList.remove("nav-open");
+  $("nav-toggle")?.setAttribute("aria-expanded", "false");
+  Navigation.remember(localStorage, view);
+  if (view === "drafts") loadDrafts();
+  if (view === "kanban") loadKanban();
+  if (view === "settings") loadSettings();
+  if (view === "chat" && focus !== false) $("text").focus();
 }
+for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => openView(tab.dataset.view));
+$("nav-toggle")?.addEventListener("click", () => {
+  const open = document.body.classList.toggle("nav-open");
+  $("nav-toggle").setAttribute("aria-expanded", String(open));
+});
+function applyDensity(value) {
+  const d = Navigation.density(value);
+  document.body.classList.remove("densite-confort", "densite-compact");
+  document.body.classList.add(Navigation.densityClass(d));
+  $("density").value = d;
+}
+applyDensity(Navigation.restoreDensity(localStorage));
+$("density").addEventListener("change", () => { Navigation.rememberDensity(localStorage, $("density").value); applyDensity($("density").value); });
+function loadSettings() { $("settings-account").textContent = $("who-name").textContent || ""; }
 
-const COLUMNS = [["todo", "À faire", ["triage", "todo", "ready"]], ["running", "En cours", ["running", "review"]], ["blocked", "Bloqué (agent) / Planifié", ["blocked", "scheduled"]], ["done", "Terminé", ["done"]]];
+// Board Pilotage (refonte 30/11) : colonnes à sens fixe. Focus = priorité >= 9 ; Idées = triage ou priorité <= 1.
+const PRIO=t=>Number(t.priority||0);
+const COLUMNS = [
+  ["focus", "Focus de la semaine", t=>["ready","todo","running","triage"].includes(t.status) && PRIO(t)>=9],
+  ["review", "À valider par toi", t=>t.status==="review"],
+  ["wait", "En attente / planifié", t=>["blocked","scheduled"].includes(t.status)],
+  ["background", "En fond", t=>["ready","todo","running"].includes(t.status) && PRIO(t)>1 && PRIO(t)<9],
+  ["ideas", "Idées", t=>(t.status==="triage" || PRIO(t)<=1) && PRIO(t)<9 && !["done","blocked","scheduled","review"].includes(t.status)],
+  ["done", "Terminé", t=>t.status==="done"]];
 let gateItems = [];
 let selectedCard = null;
 async function kanban(op, data) {
@@ -723,11 +778,34 @@ function unowned(t) {
   return !String(t.assignee||"").trim() && !waiting(t) && t.block_kind!=="needs_input" && !["done","archived"].includes(t.status) && !umbrellas.includes(t.id);
 }
 function taskButton(t) {
-  const b=node("button",t.title,"task"+(waiting(t)?" needs-input":"")+(unowned(t)?" unowned":""));
-  if(unowned(t)) b.append(node("span","Sans responsable","badge-unowned"));
-  b.append(node("small",(t.tenant || "Sans tenant")+" · "+(waiting(t)?"Attend ta décision":t.assignee || "Non affectée")));
+  const b=node('button','','task'); b.append(node('strong',t.title));
+  b.append(node('span',waiting(t)||t.status==='review'?'À toi':t.block_kind==='dependency'?'Attend une dépendance':t.assignee?'En charge : '+t.assignee:'Non affecté','task-state')); decorateProject(b,t);
   b.onclick=()=>openCard(t.id); return b;
 }
+
+// Never equate assignment with live execution. Signal timestamps are Unix seconds.
+function projectSignal(t, now=Date.now()/1000) {
+  const native=t.status==='running' && t.current_run_id && Number(t.last_heartbeat_at)>0 ? {at:Number(t.last_heartbeat_at),state:'run',label:'Exécution du dossier confirmée'} : null;
+  const check=t.activity?.task===t.id ? t.activity : null;
+  const s=native && (!check || native.at>=check.at) ? native : check;
+  if(!s) return {text:'Aucune activité confirmée',kind:'quiet'};
+  const age=now-s.at, time=new Date(s.at*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const stale=s.state==='run' && (age<0 || age>60);
+  return {text:(stale?'Signal perdu · dernier signal':s.state==='run'?'En cours':s.state==='done'?'Terminé':'Interrompu')+' · '+s.label+' · '+time,kind:stale?'stale':s.state};
+}
+function decorateProject(b,t) {
+  const d=Pilotage.dossier(t), s=projectSignal(t);
+  b.classList.add('project-tile'); b.dataset.cardId=t.id;
+  const next=d.decision!=='Aucune demande de décision explicite.'?d.decision:d.next;
+  b.append(node('span',next,'project-next'));
+  const flag=node('small',s.text,'project-signal');flag.dataset.kind=s.kind;b.append(flag);
+}
+function activityDetail(t){
+  let box=document.getElementById('project-log');if(!box){box=node('section','','project-log');box.id='project-log';document.getElementById('detail-body').before(box)}
+  box.replaceChildren(node('strong','Activité de ce dossier'),node('p',projectSignal(t).text));
+  for(const e of (t.activity?.events||[]).slice(-5).reverse())box.append(node('div',new Date(e.at*1000).toLocaleTimeString('fr-FR')+' · '+e.label));
+}
+
 function renderKanban() {
   if(!snapshot) return;
   const {tasks,mapping:map}=snapshot, tenant=$("tenant-filter").value;
@@ -746,13 +824,14 @@ function renderKanban() {
     b.onclick=()=>{missionFilter=missionFilter===mission?"":mission;renderKanban();}; filters.append(b);
   } group.append(filters);
   const ids=missionFilter?new Set([map.umbrellas[missionFilter],...entries.filter(([k,p])=>missionFor(k,p,map)===missionFilter).map(([,p])=>p.card)]):null;
-  const visible=filtered.filter(t=>(!ids || ids.has(t.id)) && ($("history-filter").checked || known.has(t.id)));
+  const visible=filtered.filter(t=>(!$("mine-projects").checked || waiting(t) || t.status==="review") && (!ids || ids.has(t.id)) && ($("history-filter").checked || known.has(t.id)));
   $("board").replaceChildren();
-  for(const [key,title,states] of COLUMNS) {
-    let cards=visible.filter(t=>states.includes(t.status) && !waiting(t));
+  for(const [key,title,states] of [COLUMNS[1],COLUMNS[0],...COLUMNS.slice(2)]) {
+    const umb=new Set(Object.values(map.umbrellas));
+    let cards=visible.filter(t=>(key==="review" ? (states(t)||waiting(t)) : states(t) && !waiting(t)) && !umb.has(t.id));
     if(key==="done") cards=cards.sort((a,b)=>(b.completed_at||0)-(a.completed_at||0));
-    const col=node(key==="done"?"details":"section","","column"); col.dataset.status=key;
-    const h=node(key==="done"?"summary":"h3",title);h.append(node("span",String(cards.length)));col.append(h);
+    const fold=["background","ideas","done"].includes(key);const col=node(fold?"details":"section","","column"); if(fold){col.open=sessionStorage.getItem("pilot.fold."+key)==="1";col.ontoggle=()=>sessionStorage.setItem("pilot.fold."+key,col.open?"1":"0");} col.dataset.status=key;
+    const h=node(fold?"summary":"h3",title);h.append(node("span",String(cards.length)));col.append(h);
     if(key==="done") cards=cards.slice(0,15);
     for(const t of cards) {
       const entry=entries.find(([,p])=>p.card===t.id);
@@ -800,17 +879,18 @@ async function gateDecide(it,answer,el) {
   } catch(e) { el.querySelectorAll("button").forEach(b=>b.disabled=false); el.append(node("p",e.message,"error")); }
 }
 async function loadKanban() {
-  if($("app-view").hidden) return;
+  if($("app-view").hidden || $("view-kanban").hidden) return;
   try {
     try { const r=await fetch("/api/gate"); if(r.ok) gateItems=(await r.json()).items||[]; } catch(e) {}
     snapshot=await kanban("list");const current=$("tenant-filter").value;
     const all=node("option","Tous");all.value="";$("tenant-filter").replaceChildren(all);
     for(const tenant of [...new Set(snapshot.tasks.map(t=>t.tenant).filter(Boolean))].sort()) {
       const o=node("option",tenant);o.value=tenant;$("tenant-filter").append(o);
-    } $("tenant-filter").value=current;renderKanban();
-  } catch(e) { $("kanban-status").textContent=e.message; }
+    } $("tenant-filter").value=current;renderKanban(); if($("card-dialog").open && selectedCard){const t=snapshot.tasks.find(x=>x.id===selectedCard);if(t) activityDetail(t)}
+  } catch(e) { document.querySelectorAll(".project-signal").forEach(x=>{x.dataset.kind="stale";x.textContent="Actualisation interrompue · activité inconnue"});$("kanban-status").textContent=e.message; }
 }
 $("tenant-filter").onchange=()=>{missionFilter="";renderKanban();};
+$("mine-projects").onchange=renderKanban;
 $("history-filter").onchange=renderKanban;
 async function openCard(id) {
   try {
@@ -820,7 +900,8 @@ async function openCard(id) {
     $("create-card").hidden = true; $("card-detail").hidden = false;
     $("card-title").textContent = task.title;
     $("detail-body").textContent = task.body || "Sans description.";
-    $("detail-meta").textContent = (COLUMNS.find(c => c[2].includes(task.status)) || [null,task.status])[1] + " · " + (task.assignee || "Non affectée");
+    Pilotage.show(task); activityDetail(task);
+    $("detail-meta").textContent = (COLUMNS.find(c => c[2](task)) || [null,task.status])[1] + " · " + (task.assignee || "Non affectée");
     $("comments").replaceChildren(...(result.comments || task.comments || []).map(c => node("p", (c.author || "Équipe") + " · " + (c.body || c.text || c.content || ""))));
     $("card-actions").replaceChildren();
     // Cartes existantes strictement en lecture seule.
@@ -916,3 +997,13 @@ start();
     } catch(e) { setBusy(busy, "⚠ " + e.message); }
   });
 })();
+
+/* Dossier métier : projection des données autorisées, sans effet externe. */
+const Pilotage = (()=>{
+ function dossier(t){const rows=String(t.body||'').split(/\r?\n/).map(l=>l.replace(/^\s*[-*#]+\s*/, '').trim());
+ const field=(prefix,missing)=>{for(const r of rows){const i=r.indexOf(':');if(i>0 && prefix.includes(r.slice(0,i).trim().toLocaleLowerCase('fr')))return r.slice(i+1).trim()||missing;}return missing;};
+ return {result:field(['état réel','résultat obtenu','dernière avancée'],'Aucun résultat renseigné.'),next:field(['prochaine action','prochaine étape'],'Prochain geste à préciser.'),wait:field(['qui attend qui','attente'],'Aucune attente renseignée.'),decision:field(['décision attendue','question à trancher'],'Aucune demande de décision explicite.')};}
+ function context(t,value){return `[Dossier ${t.id} · ${t.title}]\n${value||''}`;}
+ function show(t){const body=document.getElementById('detail-body');let box=document.getElementById('pilotage-dossier');if(!box){box=document.createElement('section');box.id='pilotage-dossier';body.before(box);}box.replaceChildren();const data=dossier(t);for(const [label,key] of [['Dernier résultat','result'],['Prochain geste','next'],['Qui attend qui','wait'],['À décider','decision']]){let p=document.createElement('p'),s=document.createElement('strong');s.textContent=label+' : ';p.append(s,document.createTextNode(data[key]));box.append(p);}const b=document.createElement('button');b.className='btn ghost';b.type='button';b.textContent='Parler de ce dossier dans le chat';b.onclick=()=>{const input=document.getElementById('text');if(!input)return;document.getElementById('card-dialog').close();document.querySelector('button[data-view="chat"]')?.click();if(!input.value.startsWith(`[Dossier ${t.id} ·`)){input.value=context(t,input.value);input.dispatchEvent(new Event('input',{bubbles:true}));}input.focus();};box.append(b);}
+ return {dossier,context,show};})();
+if(typeof module!=='undefined')module.exports=Pilotage;

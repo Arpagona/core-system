@@ -1,0 +1,15 @@
+import { execFileSync } from "node:child_process"; import { writeFileSync } from "node:fs";
+const ADB = process.env.HOME + "/Android/Sdk/platform-tools/adb";
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const t = (await (await fetch("http://127.0.0.1:9444/json/list")).json()).find(x => x.type === "page");
+const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
+let n = 0; const w = new Map(); ws.onmessage = e => { const m = JSON.parse(e.data); if (w.has(m.id)) { w.get(m.id)(m); w.delete(m.id); } };
+const ev = x => new Promise(r => { const id = ++n; w.set(id, m => r(m.result?.result?.value)); ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: x, returnByValue: true, awaitPromise: true } })); });
+await ev(`location.reload()`); await sleep(6000);
+const ws2 = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => ws2.onopen = r); ws.close();
+ws2.onmessage = ws.onmessage; const ev2 = x => new Promise(r => { const id = ++n; w.set(id, m => r(m.result?.result?.value)); ws2.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: x, returnByValue: true } })); });
+console.log(t.url, "innerWidth", await ev2("innerWidth"));
+const g = await ev2(`(()=>{const f=document.getElementById("chat-form").getBoundingClientRect();return [...document.querySelectorAll(".composer-actions .btn")].filter(b=>!b.hidden&&getComputedStyle(b).display!=="none").map(b=>{const r=b.getBoundingClientRect();return b.id+" "+Math.round(r.width)+"x"+Math.round(r.height)+(r.left>=f.left-1&&r.right<=f.right+1?" dans":" HORS")})})()`);
+console.log(g.join("\n"));
+writeFileSync(process.argv[2], execFileSync(ADB, ["exec-out", "screencap", "-p"], { maxBuffer: 64e6 }));
+ws2.close(); process.exit(0);

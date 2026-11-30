@@ -1,0 +1,206 @@
+"""Fil vivant : les travaux de fond arrivent dans le fil Mission Control, rattachés à leur source.
+
+Lecteur en lecture seule des sources de Hermes (aucune écriture chez elles) :
+- événements Kanban de chaque board (`task_events`) ;
+- fins de `delegate_task` (`async_delegations` de state.db) ;
+- échecs des tâches planifiées (`executions` de cron/executions.db).
+
+Chaque source a un curseur persistant dans chat.db. Un message porte une clé de source unique
+(`messages.source`) : même sans curseur, un événement ne peut pas être posté deux fois.
+Le premier passage sur une source ne rejoue pas l'historique (curseur = position actuelle).
+"""
+import json
+import re
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+
+from gateway_live import redact
+
+KANBAN_KINDS = ('completed', 'blocked', 'gave_up', 'crashed', 'timed_out')
+SUMMARY_MAX = 180
+CRON_REPEAT_S = 6 * 3600     # même échec du même job : un seul message par fenêtre
+
+
+def _ro(path):
+    return closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=5))
+
+
+def one_line(value, limit=SUMMARY_MAX):
+    """Première ligne utile, sans secret, bornée."""
+    for line in str(value or '').splitlines():
+        line = re.sub(r'[*_`#>]+', '', line).strip()
+        if line:
+            line = ' '.join(redact(line).split())
+            return line if len(line) <= limit else line[:limit - 1].rstrip() + '…'
+    return ''
+
+
+def _json(raw):
+    try:
+        obj = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+
+def kanban_notice(board, task, kind, payload, event_id):
+    """Message court d'un événement Kanban, ou None si l'événement n'est pas terminal."""
+    payload = _json(payload)
+    title = one_line((task or {}).get('title') or 'Carte sans titre', 120)
+    tid = (task or {}).get('id') or ''
+    if kind == 'completed':
+        state, head = 'done', '✅ Carte terminée'
+        detail = one_line((task or {}).get('result')) or one_line(payload.get('summary'))
+    elif kind == 'blocked':
+        if payload.get('kind') == 'needs_input' or (task or {}).get('block_kind') == 'needs_input':
+            state, head = 'waiting', '❓ Carte en attente de ta décision'
+        else:
+            state, head = 'blocked', '⛔ Carte bloquée'
+        detail = one_line(payload.get('reason'))
+    elif kind == 'gave_up':
+        state, head = 'failed', '❌ Carte abandonnée'
+        detail = one_line(payload.get('error')) or 'trop d’échecs consécutifs'
+    elif kind == 'crashed':
+        state, head = 'failed', '⚠️ Essai de carte échoué'
+        detail = 'le worker s’est arrêté (code %s)' % payload.get('exit_code', '?')
+    elif kind == 'timed_out':
+        state, head = 'failed', '⚠️ Essai de carte hors délai'
+        detail = 'durée maximale dépassée'
+    else:
+        return None
+    text = '**%s** · %s (`%s`, %s)' % (head, title, tid, board)
+    if detail:
+        text += '\n' + detail
+    return {'source': 'kanban:%s:%s' % (board, event_id), 'text': text, 'state': state,
+            'ref': {'type': 'kanban', 'task': tid, 'board': board, 'title': title, 'state': state}}
+
+
+def delegation_notice(row):
+    """Message court d'une fin de delegate_task (succès ou échec avec cause)."""
+    result = _json(row['result_json'])
+    task = _json(row['task_json'])
+    results = [r for r in result.get('results') or [] if isinstance(r, dict)]
+    goals = task.get('goals') if isinstance(task.get('goals'), list) else []
+    goal = one_line(goals[0] if goals else task.get('goal'), 90) or 'délégation'
+    failed = [r for r in results if r.get('status') not in ('completed', 'ok', 'success')]
+    ok_state = row['state'] == 'completed' and not failed
+    n = len(results) or 1
+    if ok_state:
+        state, head = 'done', '✅ Délégation terminée'
+        detail = one_line((results[0] if results else {}).get('summary'))
+    else:
+        state, head = 'failed', '❌ Délégation en échec'
+        cause = one_line((failed[0] if failed else {}).get('summary')) or one_line(result.get('error')) \
+            or ('état « %s »' % row['state'])
+        detail = 'Cause : ' + cause
+    text = '**%s** · %s (`%s`%s)' % (head, goal, row['delegation_id'], ', %d tâches' % n if n > 1 else '')
+    if detail:
+        text += '\n' + detail
+    return {'source': 'delegation:%s:%s' % (row['delegation_id'], row['state']), 'text': text, 'state': state,
+            'ref': {'type': 'delegation', 'id': row['delegation_id'], 'state': state}}
+
+
+def cron_notice(row, name):
+    err = one_line(row['error']) or 'échec sans message'
+    return {'source': 'cron:%s' % row['id'], 'state': 'failed',
+            'text': '**❌ Tâche planifiée en échec** · %s (`%s`)\nCause : %s' % (one_line(name, 90), row['job_id'], err),
+            'ref': {'type': 'cron', 'job': row['job_id'], 'state': 'failed', 'sig': err[:80]}}
+
+
+class Feed:
+    def __init__(self, backend, kanban_dbs, state_db=None, cron_db=None, jobs_file=None):
+        """kanban_dbs : callable -> [(nom_du_board, chemin)] ; les autres chemins peuvent être None."""
+        self.be = backend
+        self.kanban_dbs = kanban_dbs
+        self.state_db = state_db
+        self.cron_db = cron_db
+        self.jobs_file = jobs_file
+
+    # -- sources -------------------------------------------------------------
+    def _kanban(self, notices, cursors):
+        for board, path in self.kanban_dbs():
+            if not Path(path).is_file():
+                continue
+            key = 'kanban:' + board
+            try:
+                with _ro(path) as c:
+                    c.row_factory = sqlite3.Row
+                    last = self.be.cursor(key)
+                    if last is None:   # première vue : pas de rejeu de l'historique
+                        cursors[key] = str(c.execute('select coalesce(max(id),0) from task_events').fetchone()[0])
+                        continue
+                    marks = ','.join('?' * len(KANBAN_KINDS))
+                    rows = c.execute('select id,task_id,kind,payload from task_events where id>? and kind in (%s) '
+                                     'order by id limit 200' % marks, (int(last), *KANBAN_KINDS)).fetchall()
+                    top = c.execute('select coalesce(max(id),0) from task_events').fetchone()[0]
+                    for r in rows:
+                        task = c.execute('select id,title,result,block_kind from tasks where id=?', (r['task_id'],)).fetchone()
+                        n = kanban_notice(board, dict(task) if task else {'id': r['task_id']}, r['kind'], r['payload'], r['id'])
+                        if n:
+                            notices.append(n)
+                    cursors[key] = str((rows[-1]['id'] if len(rows) == 200 else top))
+            except sqlite3.Error:
+                continue
+
+    def _delegations(self, notices, cursors):
+        if not self.state_db or not Path(self.state_db).is_file():
+            return
+        key = 'delegations'
+        try:
+            with _ro(self.state_db) as c:
+                c.row_factory = sqlite3.Row
+                last = self.be.cursor(key)
+                if last is None:
+                    cursors[key] = repr(time.time())
+                    return
+                rows = c.execute("select * from async_delegations where completed_at>? and state!='running' "
+                                 "order by completed_at limit 100", (float(last),)).fetchall()
+                for r in rows:
+                    notices.append(delegation_notice(r))
+                if rows:
+                    cursors[key] = repr(rows[-1]['completed_at'])
+        except sqlite3.Error:
+            return
+
+    def _cron(self, notices, cursors):
+        if not self.cron_db or not Path(self.cron_db).is_file():
+            return
+        key = 'cron'
+        try:
+            names = {}
+            if self.jobs_file and Path(self.jobs_file).is_file():
+                jobs = json.loads(Path(self.jobs_file).read_text(encoding='utf-8'))
+                names = {j.get('id'): j.get('name') for j in (jobs.get('jobs') if isinstance(jobs, dict) else jobs) or []
+                         if isinstance(j, dict)}
+            with _ro(self.cron_db) as c:
+                c.row_factory = sqlite3.Row
+                last = self.be.cursor(key)
+                top = c.execute('select coalesce(max(rowid),0) from executions').fetchone()[0]
+                if last is None:
+                    cursors[key] = str(top)
+                    return
+                rows = c.execute("select rowid rid,* from executions where rowid>? and status='failed' order by rowid limit 100",
+                                 (int(last),)).fetchall()
+                now = time.time()
+                seen = {}
+                for r in rows:
+                    n = cron_notice(r, names.get(r['job_id']) or r['job_id'])
+                    sig = (r['job_id'], n['ref']['sig'])
+                    if sig in seen or self.be.recent_cron_failure(r['job_id'], n['ref']['sig'], now - CRON_REPEAT_S):
+                        continue
+                    seen[sig] = 1
+                    notices.append(n)
+                cursors[key] = str(rows[-1]['rid'] if len(rows) == 100 else top)
+        except (sqlite3.Error, ValueError, OSError):
+            return
+
+    # -- passage -------------------------------------------------------------
+    def poll_once(self):
+        """Lit les sources, poste les nouveaux messages et avance les curseurs en une transaction."""
+        notices, cursors = [], {}
+        self._kanban(notices, cursors)
+        self._delegations(notices, cursors)
+        self._cron(notices, cursors)
+        return self.be.commit_feed(notices, cursors)
