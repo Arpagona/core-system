@@ -18,9 +18,10 @@ function show(view) {
   $("who").hidden = view !== "app";
 }
 
-function addMessage(role, text, status) {
+function addMessage(role, text, status, id) {
   const el = document.createElement("div");
   el.className = "msg " + role + (status === "failed" ? " failed" : "");
+  if (id) el.dataset.mid = String(id);  // l'identifiant de message sert d'ancre aux pastilles de tâche
   el.textContent = text;
   $("log").appendChild(el);
   $("log").scrollTop = $("log").scrollHeight;
@@ -50,15 +51,102 @@ async function loadConversation() {
       $("log").appendChild(separator);
     }
     previous = m.conversation;
-    if (m.status === "pending") { pending = true; addMessage(m.role, "…", m.status); }
-    else addMessage(m.role, m.text, m.status);
+    let el;
+    if (m.status === "pending") { pending = true; el = addMessage(m.role, "…", m.status, m.id); }
+    else el = addMessage(m.role, m.text, m.status, m.id);
+    if (m.task) attachToTask(el, m.task, data.tasks || []);
     if (m.receipt) addReceipt(m.receipt);
   }
   for (const q of data.queued || []) addMessage("user", q.text, "queued").classList.add("queued");
+  renderTasks(data.tasks || []);
   const waiting = pending || (data.queued || []).length > 0;
   setBusy(waiting, waiting ? "Une réponse est en cours. Vous pouvez continuer à écrire : le message rejoint le tour ou attend la fin." : "");
-  if (waiting) setTimeout(loadConversation, 3000);
+  const open = (data.tasks || []).some(t => t.statut === "en_cours" || t.statut === "attend");
+  clearTimeout(convTimer);
+  if (waiting || open) convTimer = setTimeout(loadConversation, waiting ? 3000 : 5000);
 }
+
+// --- tâches de fond : pastille sous le message d'origine, ligne d'état, fiche ---------------------------------
+let convTimer = null, openTaskId = null;
+const TASK_STATE = { en_cours: ["running", "en cours"], attend: ["waiting", "t'attend"], terminee: ["done", "terminée"],
+  echouee: ["failed", "en échec"], arretee: ["stopped", "arrêtée"] };
+
+function renderTasks(tasks) {
+  const running = tasks.filter(t => t.statut === "en_cours").length, waiting = tasks.filter(t => t.statut === "attend").length;
+  const line = $("tasks-line");
+  const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
+  const parts = [];
+  if (running) parts.push(plural(running, "tâche en cours", "tâches en cours"));
+  if (waiting) parts.push(waiting > 1 ? waiting + " t'attendent" : "1 t'attend");
+  line.hidden = parts.length === 0;
+  line.textContent = parts.join(" · ");
+  line.classList.toggle("has-waiting", waiting > 0);
+  for (const t of tasks) {
+    const anchor = document.querySelector('#log .msg[data-mid="' + t.origine + '"]');
+    if (!anchor) continue;
+    let box = anchor.querySelector(":scope > .task-pills");
+    if (!box) { box = document.createElement("div"); box.className = "task-pills"; anchor.appendChild(box); }
+    const [cls, label] = TASK_STATE[t.statut] || ["done", t.statut];
+    const pill = document.createElement("button");
+    pill.type = "button"; pill.className = "task-pill " + cls; pill.dataset.task = String(t.id);
+    pill.textContent = "● " + t.titre + " · " + label;
+    pill.addEventListener("click", () => openTask(t.id));
+    box.appendChild(pill);
+  }
+}
+
+function attachToTask(el, taskId, tasks) {
+  el.classList.add("task-msg"); el.dataset.task = String(taskId);
+  const task = tasks.find(t => t.id === taskId);
+  if (el.classList.contains("assistant") && task && task.statut === "attend" && task.question && el.textContent.includes(task.question)) {
+    const reply = document.createElement("button");
+    reply.type = "button"; reply.className = "btn ghost task-reply-chip"; reply.textContent = "↪ Répondre";
+    reply.addEventListener("click", () => openTask(taskId, true));
+    el.appendChild(reply);
+  }
+}
+
+async function openTask(id, focusReply) {
+  const res = await fetch("/api/tasks/show?id=" + encodeURIComponent(id));
+  if (res.status === 401) { show("login"); return; }
+  const t = await res.json().catch(() => ({}));
+  if (res.status !== 200) { $("chat-status").textContent = t.error || "Tâche introuvable."; return; }
+  openTaskId = t.id;
+  const [cls, label] = TASK_STATE[t.statut] || ["done", t.statut];
+  $("task-title").textContent = t.titre;
+  const state = $("task-state"); state.textContent = label; state.className = "task-pill " + cls;
+  $("task-done-when").textContent = t.condition;
+  $("task-cost").textContent = t.cout == null ? "non mesuré" : "≈ " + t.cout.toFixed(4) + " $ (estimé)" + (t.executions > 1 ? " · " + t.executions + " exécutions" : "");
+  const steps = $("task-steps"); steps.replaceChildren();
+  for (const s of t.etapes || []) steps.appendChild(node("li", s.nom + (s.n > 1 ? " × " + s.n : "")));
+  $("task-steps-wrap").hidden = !(t.etapes || []).length;
+  $("task-question").textContent = t.question || ""; $("task-question-wrap").hidden = !t.question;
+  $("task-result").textContent = t.resultat || ""; $("task-result-wrap").hidden = !t.resultat;
+  $("task-reply-form").hidden = t.statut !== "attend";
+  $("task-stop").hidden = !(t.statut === "en_cours" || t.statut === "attend");
+  $("task-error").textContent = "";
+  if (!$("task-dialog").open) $("task-dialog").showModal();
+  if (focusReply && t.statut === "attend") $("task-reply-text").focus();
+}
+
+$("close-task").addEventListener("click", () => { openTaskId = null; $("task-dialog").close(); });
+$("task-dialog").addEventListener("close", () => { openTaskId = null; });
+$("task-reply-form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const text = $("task-reply-text").value.trim();
+  if (!text || openTaskId === null) return;
+  const res = await fetch("/api/tasks/reply", { method: "POST", headers: HEADERS, body: JSON.stringify({ id: openTaskId, text }) });
+  const data = await res.json().catch(() => ({}));
+  if (res.status !== 200) { $("task-error").textContent = data.error || "Réponse impossible."; return; }
+  $("task-reply-text").value = ""; $("task-dialog").close(); loadConversation();
+});
+$("task-stop").addEventListener("click", async () => {
+  if (openTaskId === null) return;
+  const res = await fetch("/api/tasks/stop", { method: "POST", headers: HEADERS, body: JSON.stringify({ id: openTaskId }) });
+  const data = await res.json().catch(() => ({}));
+  if (res.status !== 200) { $("task-error").textContent = data.error || "Arrêt impossible."; return; }
+  $("task-dialog").close(); loadConversation();
+});
 
 function setBusy(on, label) {
   busy = on;

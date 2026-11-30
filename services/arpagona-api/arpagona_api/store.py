@@ -98,6 +98,24 @@ CREATE TABLE IF NOT EXISTS missions (
     stop_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS missions_user ON missions(user_id, created_at);
+CREATE TABLE IF NOT EXISTS chat_tasks (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+    origin_message_id INTEGER,
+    title TEXT NOT NULL,
+    done_when TEXT NOT NULL,
+    brief TEXT NOT NULL,
+    hermes_session_id TEXT UNIQUE,
+    run_id TEXT,
+    run_seq INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'en_cours' CHECK (status IN ('en_cours', 'attend', 'terminee', 'echouee', 'arretee')),
+    question TEXT,
+    result TEXT,
+    created_at REAL NOT NULL,
+    ended_at REAL
+);
+CREATE INDEX IF NOT EXISTS chat_tasks_user ON chat_tasks(user_id, id);
 CREATE TABLE IF NOT EXISTS cost_limits (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     alert_usd REAL CHECK (alert_usd IS NULL OR alert_usd > 0),
@@ -164,7 +182,8 @@ class Store:
             self._db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'membre'")
         for table, additions in (
                 ("missions", (("checkin", "TEXT"), ("tok_in0", "INTEGER"),
-                              ("tok_out0", "INTEGER"), ("cost_source", "TEXT"), ("engagement_id", "INTEGER"))),
+                              ("tok_out0", "INTEGER"), ("cost_source", "TEXT"), ("engagement_id", "INTEGER"), ("task_id", "INTEGER"))),
+                ("messages", (("task_id", "INTEGER"),)),
                 ("engagements", (("repeat_days", "INTEGER"), ("series_id", "INTEGER")))):
             have = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
             for name, kind in additions:
@@ -367,10 +386,12 @@ class Store:
         return int(self._one("SELECT COUNT(*) AS n FROM conversations WHERE user_id = ?", (user_id,))["n"])
 
     def add_message(self, conversation_id: int, role: str, content: str, status: str = "done",
-                    run_id: str | None = None, created_at: float | None = None) -> int:
+                    run_id: str | None = None, created_at: float | None = None, task_id: int | None = None) -> int:
         cur = self._run(
-            "INSERT INTO messages(conversation_id, role, content, status, run_id, created_at) VALUES (?,?,?,?,?,?)",
-            (conversation_id, role, content, status, run_id, time.time() if created_at is None else created_at),
+            "INSERT INTO messages(conversation_id, role, content, status, run_id, created_at, task_id)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (conversation_id, role, content, status, run_id, time.time() if created_at is None else created_at,
+             task_id),
         )
         return int(cur.lastrowid or 0)
 
@@ -540,8 +561,19 @@ class Store:
         return [r["login"] for r in self._all("SELECT login FROM users ORDER BY id")]
 
     def user_for_hermes_session(self, hermes_session_id: str) -> sqlite3.Row | None:
-        return self._one("SELECT u.* FROM conversations c JOIN users u ON u.id = c.user_id"
-                         " WHERE c.hermes_session_id = ?", (hermes_session_id,))
+        """Propriétaire d'une session : conversation du compte, ou session propre d'une de ses tâches de fond."""
+        return (self._one("SELECT u.* FROM conversations c JOIN users u ON u.id = c.user_id"
+                          " WHERE c.hermes_session_id = ?", (hermes_session_id,))
+                or self._one("SELECT u.* FROM chat_tasks t JOIN users u ON u.id = t.user_id"
+                             " WHERE t.hermes_session_id = ?", (hermes_session_id,)))
+
+    def conversation_by_session(self, hermes_session_id: str) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM conversations WHERE hermes_session_id = ?", (hermes_session_id,))
+
+    def last_user_message_id(self, conversation_id: int) -> int | None:
+        row = self._one("SELECT id FROM messages WHERE conversation_id = ? AND role = 'user' AND task_id IS NULL"
+                        " ORDER BY id DESC LIMIT 1", (conversation_id,))
+        return int(row["id"]) if row else None
 
     def mark_delivery(self, draft_id: int, delivery: str, ok: bool) -> None:
         with self._lock:
@@ -609,11 +641,11 @@ class Store:
     # --- missions ---------------------------------------------------------
     def start_mission(self, user_id: int, conversation_id: int, run_id: str, title: str,
                       tok_in0: int | None = None, tok_out0: int | None = None,
-                      engagement_id: int | None = None) -> int:
+                      engagement_id: int | None = None, task_id: int | None = None) -> int:
         cur = self._run(
             "INSERT INTO missions(user_id, conversation_id, run_id, title, status, created_at,"
-            " tok_in0, tok_out0, engagement_id) VALUES (?,?,?,?,'en_cours',?,?,?,?)",
-            (user_id, conversation_id, run_id, title[:120], time.time(), tok_in0, tok_out0, engagement_id),
+            " tok_in0, tok_out0, engagement_id, task_id) VALUES (?,?,?,?,'en_cours',?,?,?,?,?)",
+            (user_id, conversation_id, run_id, title[:120], time.time(), tok_in0, tok_out0, engagement_id, task_id),
         )
         return int(cur.lastrowid or 0)
 
@@ -637,6 +669,78 @@ class Store:
         self._run("UPDATE missions SET status = ?, ended_at = ?, result = ?, cost_usd = ?, cost_source = ?,"
                   " stop_reason = COALESCE(?, stop_reason) WHERE id = ? AND status = 'en_cours'",
                   (status, time.time(), (result or "")[:20000], cost_usd, cost_source, stop_reason, mission_id))
+
+    # --- tâches de fond du chat : TOUTES les lectures et écritures sont filtrées par user_id ---
+    def add_task(self, user_id: int, conversation_id: int, origin_message_id: int | None, title: str,
+                 done_when: str, brief: str) -> int:
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO chat_tasks(user_id, conversation_id, origin_message_id, title, done_when, brief,"
+                " created_at) VALUES (?,?,?,?,?,?,?)",
+                (user_id, conversation_id, origin_message_id, title[:120], done_when[:500], brief, time.time()))
+            task_id = int(cur.lastrowid or 0)
+            self._db.execute("UPDATE chat_tasks SET hermes_session_id = ? WHERE id = ?",
+                             (f"arpagona-task-{task_id}", task_id))
+            return task_id
+
+    def task(self, task_id: int, user_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM chat_tasks WHERE id = ? AND user_id = ?", (task_id, user_id))
+
+    def task_by_session(self, hermes_session_id: str, user_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM chat_tasks WHERE hermes_session_id = ? AND user_id = ?",
+                         (hermes_session_id, user_id))
+
+    def task_for_run(self, run_id: str) -> sqlite3.Row | None:
+        """Tâche dont `run_id` est l'exécution COURANTE (une exécution ancienne ne règle rien)."""
+        return self._one("SELECT * FROM chat_tasks WHERE run_id = ?", (run_id,))
+
+    def tasks(self, user_id: int, open_only: bool = False, limit: int = 50) -> list[sqlite3.Row]:
+        sql = "SELECT * FROM chat_tasks WHERE user_id = ?"
+        if open_only:
+            sql += " AND status IN ('en_cours', 'attend')"
+        return self._all(sql + " ORDER BY id DESC LIMIT ?", (user_id, int(limit)))
+
+    def open_task_count(self, user_id: int) -> int:
+        return int(self._one("SELECT COUNT(*) AS n FROM chat_tasks WHERE user_id = ? AND status IN"
+                             " ('en_cours', 'attend')", (user_id,))["n"])
+
+    def set_task_run(self, task_id: int, user_id: int, run_id: str, seq: int) -> None:
+        self._run("UPDATE chat_tasks SET run_id = ?, run_seq = ? WHERE id = ? AND user_id = ?",
+                  (run_id, seq, task_id, user_id))
+
+    def ask_task(self, task_id: int, user_id: int, question: str) -> bool:
+        cur = self._run("UPDATE chat_tasks SET status = 'attend', question = ? WHERE id = ? AND user_id = ?"
+                        " AND status = 'en_cours'", (question[:2000], task_id, user_id))
+        return cur.rowcount == 1
+
+    def claim_task_reply(self, task_id: int, user_id: int) -> sqlite3.Row | None:
+        """attend -> en_cours, atomique : une seule réponse reprend la tâche."""
+        with self._lock:
+            cur = self._db.execute("UPDATE chat_tasks SET status = 'en_cours', question = NULL, run_id = NULL, run_seq = run_seq + 1"
+                                   " WHERE id = ? AND user_id = ? AND status = 'attend'", (task_id, user_id))
+            if cur.rowcount != 1:
+                return None
+            return self._db.execute("SELECT * FROM chat_tasks WHERE id = ?", (task_id,)).fetchone()
+
+    def release_task_reply(self, task_id: int, user_id: int, question: str, run_id: str | None) -> None:
+        self._run("UPDATE chat_tasks SET status = 'attend', question = ?, run_id = ?, run_seq = run_seq - 1"
+                  " WHERE id = ? AND user_id = ? AND status = 'en_cours'", (question, run_id, task_id, user_id))
+
+    def finish_task(self, task_id: int, user_id: int, status: str, result: str = "",
+                    run_id: str | None = None) -> bool:
+        """Clôture atomique ; faux si la tâche n'est plus ouverte ou si `run_id` n'est plus l'exécution courante."""
+        if status not in ("terminee", "echouee", "arretee"):
+            raise ValueError("statut de tâche invalide")
+        sql = ("UPDATE chat_tasks SET status = ?, result = ?, question = NULL, ended_at = ?"
+               " WHERE id = ? AND user_id = ? AND status IN ('en_cours', 'attend')")
+        args: tuple = (status, (result or "")[:20000], time.time(), task_id, user_id)
+        if run_id is not None:
+            sql += " AND run_id = ?"
+            args += (run_id,)
+        return self._run(sql, args).rowcount == 1
+
+    def task_missions(self, task_id: int, user_id: int) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM missions WHERE task_id = ? AND user_id = ? ORDER BY id", (task_id, user_id))
 
     # --- garde-fous de coût -----------------------------------------------
     def mission_flag(self, mission_id: int, expect: str | None, new: str | None) -> bool:

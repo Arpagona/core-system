@@ -24,6 +24,7 @@ from .kanban import KanbanClient
 from .agents import AgentRegistry
 from . import bridge_token
 from . import costguard
+from .tasks import TaskError, TaskService
 
 COOKIE = "arpagona_session"
 MAX_BODY = 16 * 1024
@@ -100,6 +101,7 @@ class App:
         self.access_secret = ""                    # secret partagé nginx -> API (Cloudflare Access)
         self.access_logins: dict[str, str] = {}    # adresse Access -> compte du banc
         self.chat_lock = threading.RLock()
+        self.tasks = TaskService(self)  # tâches de fond du chat (cloisonnées par compte)
         self.kanban: KanbanClient | None = None
         # Registre d'agents personnels : s'il est chargé, chaque compte n'atteint QUE son propre agent.
         self.agents: AgentRegistry | None = None
@@ -215,6 +217,9 @@ class App:
         return limit, which
 
     def mission_session(self, mission) -> str | None:
+        if mission["task_id"]:  # tâche de fond : session propre, pas celle de la conversation
+            task = self.store.task(mission["task_id"], mission["user_id"])
+            return task["hermes_session_id"] if task else None
         conv = self.store.conversation_by_id(mission["conversation_id"], mission["user_id"])
         return conv["hermes_session_id"] if conv else None
 
@@ -282,6 +287,8 @@ class App:
                         message = self.store.message_for_run(run_id)
                         if message is not None:
                             self.settle_from_engine(message["id"], run_id, hermes)
+                        else:
+                            self.tasks.settle_run(run_id, hermes)
                         return
                     self.enforce_once(mission_id, hermes)
                 except HermesError:
@@ -431,7 +438,8 @@ class App:
                 reason = self.cap_refusal(user)
             if reason is None:
                 try:
-                    answer_id, run_id, mission_id = self.start_turn(user, conv, row["content"], hermes)
+                    answer_id, run_id, mission_id = self.start_turn(user, conv, row["content"], hermes,
+                                                                    self.tasks.instructions(user))
                 except HermesError:
                     reason = "le moteur est indisponible"
                 else:
@@ -609,6 +617,10 @@ def make_handler(app: App):
                 return self._missions()
             if path == "/api/missions/receipt":
                 return self._mission_receipt()
+            if path == "/api/tasks":
+                return self._tasks_list()
+            if path == "/api/tasks/show":
+                return self._task_show()
             if path == "/api/couts":
                 return self._couts_get()
             if path == "/api/audit":
@@ -621,6 +633,8 @@ def make_handler(app: App):
                 return self._drafts()
             if path == "/internal/engagements":
                 return self._internal_engagements()
+            if path == "/internal/tasks":
+                return self._internal_task_list()
             if path.startswith("/api/"):
                 return self._json(404, {"error": "inconnu"})
             return self._static(path)
@@ -637,6 +651,10 @@ def make_handler(app: App):
                 return self._chat()
             if path == "/api/missions/stop":
                 return self._mission_stop()
+            if path == "/api/tasks/reply":
+                return self._task_reply()
+            if path == "/api/tasks/stop":
+                return self._task_stop()
             if path == "/api/couts":
                 return self._couts_set()
             if path == "/api/drafts/decide":
@@ -647,6 +665,12 @@ def make_handler(app: App):
                 return self._internal_record()
             if path == "/internal/drafts":
                 return self._internal_draft()
+            if path == "/internal/tasks":
+                return self._internal_task_launch()
+            if path == "/internal/tasks/question":
+                return self._internal_task_question()
+            if path == "/internal/tasks/reply":
+                return self._internal_task_reply()
             return self._json(404, {"error": "inconnu"})
 
         @staticmethod
@@ -766,6 +790,7 @@ def make_handler(app: App):
             user = self._user()
             if not user:
                 return self._json(401, {"error": "non connecté"})
+            app.tasks.refresh(user)
             with app.chat_lock:
                 conv = app.store.conversation_for(user["id"])
                 hermes = app.hermes_for(user["login"])
@@ -775,8 +800,10 @@ def make_handler(app: App):
                 rows = app.store.visible_messages(conv)
                 queued = app.store.queued_messages(conv["id"])
             self._json(200, {"queued": [{"id": q["id"], "text": q["content"], "at": q["created_at"]} for q in queued],
+                             **app.tasks.listing(user),
                              "messages": [
                 {"id": r["id"], "role": r["role"], "text": r["content"], "status": r["status"], "at": r["created_at"], "conversation": r["conversation_id"],
+                 "task": r["task_id"],
                  "receipt": (app.receipt_for(app.store.mission_for_run(r["run_id"]))
                              if r["role"] == "assistant" and r["run_id"] and r["status"] != "pending" else None)}
                 for r in rows]})
@@ -835,7 +862,7 @@ def make_handler(app: App):
                     old_id = conv["id"]
                     conv = app.store.new_conversation(user["id"], reason, app.now())
                     app.store.audit(user["id"], "rotation_session", f"{reason} {old_id} -> {conv['id']}")
-                instructions = app.handoff(conv)
+                instructions = "\n\n".join(x for x in (app.handoff(conv), app.tasks.instructions(user)) if x) or None
                 try:
                     answer_id, run_id, mission_id = app.start_turn(user, conv, text, hermes, instructions)
                 except HermesError:
@@ -1182,6 +1209,57 @@ def make_handler(app: App):
             app.store.audit(user["id"], "envoi", f"{draft_id} {message_id}")
             self._json(200, {"statut": "envoye", "message_id": message_id})
 
+        # --- tâches de fond (navigateur) : tout est filtré par le compte connecté ---------
+        def _task_id(self, source) -> int | None:
+            try:
+                return int(source)
+            except (TypeError, ValueError):
+                return None
+
+        def _task_call(self, fn, *args) -> None:
+            try:
+                self._json(200, fn(*args))
+            except TaskError as exc:
+                self._json(exc.status, {"error": exc.message})
+            except HermesError:
+                self._json(502, {"error": "moteur indisponible"})
+
+        def _tasks_list(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            app.tasks.refresh(user)
+            self._json(200, app.tasks.listing(user))
+
+        def _task_show(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            task_id = self._task_id((parse_qs(urlsplit(self.path).query).get("id") or [""])[0])
+            if task_id is None:
+                return self._json(400, {"error": "identifiant invalide"})
+            self._task_call(app.tasks.fiche, user, task_id)
+
+        def _task_reply(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            data = self._body()
+            task_id = self._task_id(data.get("id")) if data else None
+            if task_id is None or not isinstance(data.get("text"), str):
+                return self._json(400, {"error": "requête invalide"})
+            self._task_call(app.tasks.reply, user, task_id, data["text"])
+
+        def _task_stop(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            data = self._body()
+            task_id = self._task_id(data.get("id")) if data else None
+            if task_id is None:
+                return self._json(400, {"error": "requête invalide"})
+            self._task_call(app.tasks.stop, user, task_id)
+
         # --- routes internes (outils du plugin) -----------------------------
         def _service_user(self):
             """Authentifie l'appel d'outil et rattache la session Hermès à un utilisateur."""
@@ -1256,6 +1334,47 @@ def make_handler(app: App):
             app.store.release_engagement(engagement_id, "en_attente")
             app.store.audit(user["id"], "brouillon_créé", f"{draft_id} engagement {engagement_id}")
             self._json(201, {"id": draft_id, "statut": "en_attente"})
+
+        def _internal_task_launch(self) -> None:
+            user = self._service_user()
+            if not user:
+                return self._json(401, {"error": "service non autorisé"})
+            data = self._body(require_marker=False)
+            if not data:
+                return self._json(400, {"error": "requête invalide"})
+            conv = app.store.conversation_by_session(self.headers.get("X-Hermes-Session", ""))
+            if conv is None or conv["user_id"] != user["id"]:
+                return self._json(403, {"error": "seule la conversation du chat peut lancer une tâche"})
+            self._task_call(app.tasks.launch, user, conv, str(data.get("titre", "")),
+                            str(data.get("condition_fin", "")), str(data.get("brief", "")))
+
+        def _internal_task_list(self) -> None:
+            user = self._service_user()
+            if not user:
+                return self._json(401, {"error": "service non autorisé"})
+            self._json(200, app.tasks.listing(user))
+
+        def _internal_task_question(self) -> None:
+            user = self._service_user()
+            if not user:
+                return self._json(401, {"error": "service non autorisé"})
+            data = self._body(require_marker=False)
+            if not data:
+                return self._json(400, {"error": "requête invalide"})
+            self._task_call(app.tasks.ask, user, self.headers.get("X-Hermes-Session", ""),
+                            str(data.get("question", "")))
+
+        def _internal_task_reply(self) -> None:
+            user = self._service_user()
+            if not user:
+                return self._json(401, {"error": "service non autorisé"})
+            data = self._body(require_marker=False)
+            task_id = self._task_id(data.get("id")) if data else None
+            if task_id is None:
+                return self._json(400, {"error": "requête invalide"})
+            if app.store.conversation_by_session(self.headers.get("X-Hermes-Session", "")) is None:
+                return self._json(403, {"error": "seule la conversation du chat peut répondre à une tâche"})
+            self._task_call(app.tasks.reply, user, task_id, str(data.get("reponse", "")))
 
     return Handler
 
