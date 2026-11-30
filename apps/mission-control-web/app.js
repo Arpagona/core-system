@@ -562,6 +562,7 @@ async function openCard(id) {
     $("create-card").hidden = true; $("card-detail").hidden = false;
     $("card-title").textContent = task.title;
     $("detail-body").textContent = task.body || "Sans description.";
+    Pilotage.show(task);
     const blocking = [...(result.events || [])].reverse().find(e=>e.kind === "blocked" && e.payload?.reason);
     $("block-context").hidden = task.status !== "blocked" || !blocking;
     $("block-context").textContent = blocking ? "Pour reprendre : " + blocking.payload.reason : "";
