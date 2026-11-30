@@ -38,7 +38,7 @@ COMMANDS_HELP = ("Commandes : /new ouvre une nouvelle conversation (l'agent repa
 LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_S = 60
 # Fichiers d'interface dont l'empreinte décide du rechargement des clients déjà ouverts.
-UI_FILES = ("index.html", "app.js", "kanban-view.js", "pilotage.js", "style.css")
+UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "style.css")
 _UI_STAMP: dict[str, object] = {"key": None, "value": ""}
 
 
