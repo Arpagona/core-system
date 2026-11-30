@@ -97,6 +97,8 @@ class App:
         # Pont vers un second Mission Control (GONA) : clé + comptes autorisés. Vide = pont désactivé.
         self.bridge_key: bytes = b""
         self.bridge_logins: set[str] = set()
+        self.access_secret = ""                    # secret partagé nginx -> API (Cloudflare Access)
+        self.access_logins: dict[str, str] = {}    # adresse Access -> compte du banc
         self.chat_lock = threading.Lock()
         self.kanban: KanbanClient | None = None
         # Registre d'agents personnels : s'il est chargé, chaque compte n'atteint QUE son propre agent.
@@ -428,7 +430,26 @@ def make_handler(app: App):
 
         def _user(self):
             token = self._token()
-            return app.store.user_for_token(token) if token else None
+            user = app.store.user_for_token(token) if token else None
+            if user is None:
+                login = self._access_login()
+                if login:
+                    user = app.store.user_by_login(login)
+            return user
+
+        def _access_login(self) -> str | None:
+            """Compte du banc correspondant à l'identité Cloudflare Access vérifiée par nginx.
+
+            nginx valide le JWT Access (auth_request), puis transmet X-Auth-User et le secret
+            partagé X-Arpagona-Access. Sans ce secret exact, l'en-tête X-Auth-User est ignoré.
+            Seules les adresses listées dans ARPAGONA_ACCESS_LOGINS ouvrent un compte."""
+            if not app.access_secret:
+                return None
+            given = self.headers.get("X-Arpagona-Access", "")
+            if not given or not hmac.compare_digest(given, app.access_secret):
+                return None
+            email = self.headers.get("X-Auth-User", "").strip().lower()
+            return app.access_logins.get(email) if email else None
 
         def _body(self, require_marker: bool = True) -> dict | None:
             """Corps JSON. L'en-tête X-Arpagona interdit les envois inter-sites simples côté navigateur ;
@@ -1243,6 +1264,13 @@ def main() -> None:
     if bridge_file and Path(bridge_file).is_file():
         app.bridge_key = Path(bridge_file).read_text().strip().encode("ascii")
         app.bridge_logins = {x for x in os.environ.get("ARPAGONA_BRIDGE_LOGINS", "thibaud").split(",") if x}
+    access_file = os.environ.get("ARPAGONA_ACCESS_SECRET_FILE", "")
+    if access_file and Path(access_file).is_file():
+        app.access_secret = Path(access_file).read_text().strip()
+        for pair in os.environ.get("ARPAGONA_ACCESS_LOGINS", "").split(","):
+            email, _, login = pair.partition("=")
+            if email.strip() and login.strip():
+                app.access_logins[email.strip().lower()] = login.strip()
     token_file = os.environ.get("ARPAGONA_SERVICE_TOKEN_FILE", "")
     app.service_token = Path(token_file).read_text(encoding="ascii").strip() if token_file else ""
     kanban_file = os.environ.get("ARPAGONA_KANBAN_TOKEN_FILE", "")
