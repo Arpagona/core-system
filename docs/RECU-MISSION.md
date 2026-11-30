@@ -2,6 +2,8 @@
 
 À la clôture d'une mission (terminée, échouée ou interrompue), la conversation affiche un reçu sous la réponse.
 
+Un reçu n'existe que si la mission a agi : au moins un outil appelé, un brouillon (validation demandée) ou un lien livré. Une simple réponse n'en produit pas (`receipt: null`). Le coût est visible de tous les comptes, membres compris.
+
 ## Contenu
 Demande d'origine · durée · coût réel (USD) · outils appelés (noms et nombre d'appels) · livrables (brouillons avec leur décision, liens https publics) · approbations demandées, accordées, refusées, en attente · ce qui reste à faire · statut final.
 
