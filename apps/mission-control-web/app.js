@@ -76,9 +76,8 @@ async function start() {
   }
   show("app");
   await loadConversation();
-  loadKanban();
+  openView(Navigation.restore(localStorage));
   refreshBadge();
-  $("text").focus();
 }
 
 $("login-form").addEventListener("submit", async (ev) => {
@@ -393,24 +392,42 @@ if ("speechSynthesis" in window) {
   });
 }
 
-for (const tab of document.querySelectorAll(".tab")) {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t === tab));
-    const view = tab.dataset.view;
-    $("app-view").dataset.view = view;
-    $("view-chat").hidden = view !== "chat";
-    $("view-kanban").hidden = !["chat", "kanban"].includes(view);
-    $("view-engagements").hidden = view !== "engagements";
-    $("view-drafts").hidden = view !== "drafts";
-    $("view-missions").hidden = view !== "missions";
-    $("view-audit").hidden = view !== "audit";
-    if (view === "engagements") loadEngagements();
-    if (view === "drafts") loadDrafts();
-    if (view === "kanban") loadKanban();
-    if (view === "missions") loadMissions();
-    if (view === "audit") loadAudit();
+// Une page par rubrique : la navigation latérale n'affiche qu'une section à la fois.
+const LOADERS = { engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
+  missions: () => loadMissions(), audit: () => loadAudit(), settings: () => loadSettings() };
+function openView(name, focus) {
+  const view = Navigation.pick(name);
+  document.querySelectorAll(".tab").forEach(t => {
+    const on = t.dataset.view === view;
+    t.classList.toggle("on", on);
+    if (on) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
   });
+  $("app-view").dataset.view = view;
+  for (const v of Navigation.VIEWS) $("view-" + v).hidden = v !== view;
+  document.body.classList.remove("nav-open");
+  $("nav-toggle")?.setAttribute("aria-expanded", "false");
+  Navigation.remember(localStorage, view);
+  if (LOADERS[view]) LOADERS[view]();
+  if (view === "chat" && focus !== false) $("text").focus();
 }
+for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => openView(tab.dataset.view));
+$("nav-toggle")?.addEventListener("click", () => {
+  const open = document.body.classList.toggle("nav-open");
+  $("nav-toggle").setAttribute("aria-expanded", String(open));
+});
+function applyDensity(value) {
+  const d = Navigation.density(value);
+  document.body.classList.remove("densite-confort", "densite-compact");
+  document.body.classList.add(Navigation.densityClass(d));
+  $("density").value = d;
+}
+applyDensity(Navigation.restoreDensity(localStorage));
+$("density").addEventListener("change", () => { Navigation.rememberDensity(localStorage, $("density").value); applyDensity($("density").value); });
+function loadSettings() {
+  $("settings-account").textContent = meUser ? meUser.name + " · identifiant " + meUser.login + (meUser.admin ? " · administrateur" : "") : "";
+  $("settings-version").textContent = "Version de l'interface : " + (uiVersion || "inconnue");
+}
+$("settings-logout").addEventListener("click", () => $("logout").click());
 
 const COLUMNS = [["todo", "À trier / À faire", ["triage", "todo"]], ["ready", "Prêt", ["ready"]], ["running", "En cours", ["running"]], ["blocked", "Bloqué / Planifié", ["blocked", "scheduled"]], ["review", "En revue", ["review"]], ["done", "Terminé", ["done"]]];
 let selectedCard = null;
