@@ -28,6 +28,8 @@ jobs:
       - name: Contrôles de sécurité ciblés
         run: /usr/bin/python3 scripts/security_checks.py
       - name: Vérifier JavaScript
-        run: node --check apps/mission-control-web/app.js
+        run: |
+          node --check apps/mission-control-web/app.js
+          node --test tests/ui/pilotage.test.cjs
       - name: Vérifier les espaces
         run: git diff --check
