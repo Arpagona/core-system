@@ -661,3 +661,6 @@ dialog::backdrop {
   .layout .chat,.layout .page {height:calc(100dvh - 160px);min-height:420px}
   .layout .kanban {height:auto;min-height:0}
 }
+
+/* Pilotage : hiérarchie commune, texte lisible sans dépendre des couleurs. */
+#board .project-tile{display:flex;flex-direction:column;gap:.55rem;text-align:left;width:100%;background:#1a2b40;border:1px solid #415773;border-radius:14px;padding:14px;color:#eff6ff;overflow-wrap:anywhere}#board .project-tile:hover,#board .project-tile:focus-visible{border-color:#79dccc;background:#20374e}#board .project-tile strong{font-size:1.05rem;line-height:1.3}#board .project-next{color:#d9e5ef;font-size:.88rem;line-height:1.45}#board .project-signal{border-top:1px solid #415773;padding-top:.55rem;font-size:.76rem;color:#b5c1d3}#board .project-signal[data-kind=run]{color:#83e7d7}#board .project-signal[data-kind=stale]{color:#ffd197}.project-log{padding:12px;border-left:3px solid #74dccb;background:#172639;margin:12px 0}.project-log div{font-size:.85rem}
