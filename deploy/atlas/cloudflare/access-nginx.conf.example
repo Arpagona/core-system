@@ -54,6 +54,10 @@ server {
         proxy_set_header X-Real-IP "";
         proxy_set_header X-Auth-User $cf_user;
         add_header Strict-Transport-Security 'max-age=31536000' always;
-        proxy_pass http://127.0.0.1:18710;
+        # GONA (Ryzen) sert du HTTPS signé par la CA privée ARPAGONA : vérification obligatoire.
+        proxy_pass https://127.0.0.1:18710;
+        proxy_ssl_trusted_certificate /etc/arpagona-tls/ca.crt;
+        proxy_ssl_verify on;
+        proxy_ssl_name localhost;
     }
 }
