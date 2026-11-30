@@ -80,6 +80,9 @@ class ChainTests(unittest.TestCase):
         assert f"127.0.0.1:{ports['b_gona']}" in conf, "amont GONA non substitué"
         cls.tmp = tempfile.TemporaryDirectory()
         d = Path(cls.tmp.name)
+        for nom in ("atlas-access-header.conf", "gona-access-header.conf"):  # secrets de prod -> faux en-têtes de banc
+            (d / nom).write_text('proxy_set_header X-Banc-Access "banc";\n', encoding="utf-8")
+            conf = conf.replace(f"/etc/arpagona-tls/{nom}", str(d / nom))
         (d / "nginx.conf").write_text(
             f"pid {d}/nginx.pid;\nerror_log {d}/err.log;\nevents {{}}\nhttp {{\n access_log off;\n"
             f" client_body_temp_path {d}/b; proxy_temp_path {d}/p; fastcgi_temp_path {d}/f;\n"
