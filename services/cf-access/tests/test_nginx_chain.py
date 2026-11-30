@@ -74,7 +74,10 @@ class ChainTests(unittest.TestCase):
         conf = conf.replace("listen 127.0.0.1:8720;", f"listen 127.0.0.1:{ports['atlas']};")
         conf = conf.replace("listen 127.0.0.1:8721;", f"listen 127.0.0.1:{ports['gona']};")
         conf = conf.replace("proxy_pass http://127.0.0.1:8700;", f"proxy_pass http://127.0.0.1:{ports['b_atlas']};")
-        conf = conf.replace("proxy_pass http://127.0.0.1:18710;", f"proxy_pass http://127.0.0.1:{ports['b_gona']};")
+        # En production, l'amont GONA est en HTTPS vérifié (CA privée) ; le banc de test utilise un amont HTTP simple.
+        conf = conf.replace("proxy_pass https://127.0.0.1:18710;", f"proxy_pass http://127.0.0.1:{ports['b_gona']};")
+        conf = "\n".join(l for l in conf.splitlines() if not l.strip().startswith(("proxy_ssl_trusted_certificate", "proxy_ssl_verify", "proxy_ssl_name")))
+        assert f"127.0.0.1:{ports['b_gona']}" in conf, "amont GONA non substitué"
         cls.tmp = tempfile.TemporaryDirectory()
         d = Path(cls.tmp.name)
         (d / "nginx.conf").write_text(
