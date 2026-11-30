@@ -1,0 +1,65 @@
+# À inclure DANS le bloc http { } de /etc/arpagona-tls/nginx.conf (ajout ; les blocs WireGuard restent intacts).
+# Écoute en boucle locale seulement : aucune exposition LAN/Internet. cloudflared est le seul client.
+# Chaque requête passe par auth_request -> cf-access-verify (127.0.0.1:8722) : jeton Access valide, `aud` de
+# l'application et compte autorisé, sinon 401. Le login applicatif reste exigé ensuite.
+upstream cf_verify { server 127.0.0.1:8722; }
+
+map $http_x_forwarded_proto $cf_proto { default https; }
+
+server {
+    listen 127.0.0.1:8720;                 # atlas.arpagona.com -> API Atlas
+    server_name atlas.arpagona.com;
+    client_max_body_size 110m;
+    proxy_buffering off;
+    proxy_read_timeout 900s;
+    proxy_http_version 1.1;
+    proxy_cookie_flags ~ secure httponly samesite=strict;
+    location = /_cf_verify {
+        internal;
+        proxy_pass http://cf_verify/verify/atlas;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+    }
+    location / {
+        auth_request /_cf_verify;
+        auth_request_set $cf_user $upstream_http_x_auth_user;
+        proxy_set_header Host atlas.arpagona.com;
+        include /etc/arpagona-tls/atlas-access-header.conf;   # secret partagé nginx -> API (identité Access vérifiée)
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Real-IP "";     # l'IP Cloudflare n'est pas celle du visiteur
+        proxy_set_header X-Auth-User $cf_user;
+        add_header Strict-Transport-Security 'max-age=31536000' always;
+        proxy_pass http://127.0.0.1:8700;
+    }
+}
+
+server {
+    listen 127.0.0.1:8721;                 # gona.arpagona.com -> tunnel inversé Ryzen
+    server_name gona.arpagona.com;
+    client_max_body_size 110m;
+    proxy_buffering off;
+    proxy_read_timeout 900s;
+    proxy_http_version 1.1;
+    proxy_cookie_flags ~ secure httponly samesite=strict;
+    location = /_cf_verify {
+        internal;
+        proxy_pass http://cf_verify/verify/gona;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+    }
+    location / {
+        auth_request /_cf_verify;
+        auth_request_set $cf_user $upstream_http_x_auth_user;
+        proxy_set_header Host gona.arpagona.com;
+        include /etc/arpagona-tls/gona-access-header.conf;   # secret partagé nginx -> GONA (identité Access vérifiée)
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Real-IP "";
+        proxy_set_header X-Auth-User $cf_user;
+        add_header Strict-Transport-Security 'max-age=31536000' always;
+        # GONA (Ryzen) sert du HTTPS signé par la CA privée ARPAGONA : vérification obligatoire.
+        proxy_pass https://127.0.0.1:18710;
+        proxy_ssl_trusted_certificate /etc/arpagona-tls/ca.crt;
+        proxy_ssl_verify on;
+        proxy_ssl_name localhost;
+    }
+}
