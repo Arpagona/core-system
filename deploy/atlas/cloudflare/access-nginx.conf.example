@@ -24,6 +24,7 @@ server {
         auth_request /_cf_verify;
         auth_request_set $cf_user $upstream_http_x_auth_user;
         proxy_set_header Host atlas.arpagona.com;
+        include /etc/arpagona-tls/atlas-access-header.conf;   # secret partagé nginx -> API (identité Access vérifiée)
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Real-IP "";     # l'IP Cloudflare n'est pas celle du visiteur
         proxy_set_header X-Auth-User $cf_user;
@@ -50,6 +51,7 @@ server {
         auth_request /_cf_verify;
         auth_request_set $cf_user $upstream_http_x_auth_user;
         proxy_set_header Host gona.arpagona.com;
+        include /etc/arpagona-tls/gona-access-header.conf;   # secret partagé nginx -> GONA (identité Access vérifiée)
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Real-IP "";
         proxy_set_header X-Auth-User $cf_user;

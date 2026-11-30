@@ -1,7 +1,7 @@
 # Accès Internet via Cloudflare Access (sans WireGuard)
 
 Décision du 30/11/2026 : Mission Control accessible depuis Internet, protégé par Cloudflare Access avec double
-authentification. WireGuard reste le secours. **Ce dossier prépare tout ; rien n'est actif tant que les étapes 2 à 8 ne sont pas faites.**
+authentification. WireGuard reste le secours. **En service depuis le 30/11/2026** (NS Cloudflare, tunnel et vérification actifs sur agentcore).
 
 ```
 navigateur/APK ──HTTPS──> Cloudflare (Access : e-mail + MFA) ──tunnel sortant──> cloudflared (agentcore)
@@ -27,6 +27,7 @@ Les blocs WireGuard existants (`10.68.100.1:8700/8710`) ne sont pas modifiés.
 | `deploy/atlas/cloudflare/arpagona-cf-verify.service` | unité de la vérification (durcie, utilisateur `arpagona-api`) |
 | `deploy/atlas/cloudflare/cf-access.env.example` | domaine d'équipe, `aud`, comptes (valeurs publiques) |
 | `deploy/atlas/cloudflare/cloudflared-config.yml.example`, `cloudflared.service` | tunnel, ingress vers loopback |
+| `deploy/atlas/cloudflare/access-header.conf.example` | secret partagé nginx → application (identité Access, PR #93) |
 | `deploy/atlas/cloudflare/retour-arriere.sh` | retour arrière en une commande |
 
 ## Jeton API Cloudflare à demander (minimum)
@@ -74,4 +75,4 @@ Côté DNS : hPanel → serveurs de noms `ns1.dns-parking.com` / `ns2.dns-parkin
 ## Tests
 `python3 -m unittest discover -s services/cf-access/tests` : jeton valide, absent, mauvais `aud`, expiré, signature forgée, algorithme `none`/HS256, `kid` inconnu, certificats injoignables, rotation de clés, compte non autorisé, et chaîne nginx réelle (ignorée si nginx est absent).
 ## Limites
-Recette réelle non faite (pas de jeton). Les certificats Access sont lus depuis `https://<équipe>.cloudflareaccess.com/cdn-cgi/access/certs` ; la lecture est sortante, mise en cache 1 h. Cloudflare termine le TLS : le trafic est visible de Cloudflare entre le navigateur et le tunnel.
+Recette 30/11 : page Access + MFA sur atlas et gona, 401 à l'origine sans jeton ou avec jeton forgé, site et MX inchangés. Restent : APK réel, refus de Maël sur GONA, mail d'essai. Les certificats Access sont lus depuis `https://<équipe>.cloudflareaccess.com/cdn-cgi/access/certs` ; la lecture est sortante, mise en cache 1 h. Cloudflare termine le TLS : le trafic est visible de Cloudflare entre le navigateur et le tunnel.
