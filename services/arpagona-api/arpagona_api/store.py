@@ -90,6 +90,15 @@ CREATE TABLE IF NOT EXISTS missions (
     stop_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS missions_user ON missions(user_id, created_at);
+CREATE TABLE IF NOT EXISTS cost_limits (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    alert_usd REAL CHECK (alert_usd IS NULL OR alert_usd > 0),
+    month_usd REAL CHECK (month_usd IS NULL OR month_usd > 0)
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY,
     ts REAL NOT NULL,
@@ -145,6 +154,15 @@ class Store:
         user_cols = {r["name"] for r in self._db.execute("PRAGMA table_info(users)")}
         if "role" not in user_cols:
             self._db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'membre'")
+        for table, additions in (
+                ("missions", (("checkin", "TEXT"), ("tok_in0", "INTEGER"),
+                              ("tok_out0", "INTEGER"), ("cost_source", "TEXT"), ("engagement_id", "INTEGER"))),
+                ("engagements", (("repeat_days", "INTEGER"), ("series_id", "INTEGER")))):
+            have = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+            for name, kind in additions:
+                if name not in have:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+        self._db.execute("UPDATE engagements SET series_id = id WHERE series_id IS NULL")
         draft_cols = {r['name'] for r in self._db.execute('PRAGMA table_info(drafts)')}
         for name, kind in (("subject", "TEXT"), ("sender", "TEXT"), ("send_message_id", "TEXT")):
             if name not in draft_cols:
@@ -251,6 +269,7 @@ class Store:
             self._db.execute("BEGIN")
             try:
                 self._db.execute("DELETE FROM drafts WHERE user_id = ?", (uid,))
+                self._db.execute("DELETE FROM cost_limits WHERE user_id = ?", (uid,))
                 self._db.execute("DELETE FROM missions WHERE user_id = ?", (uid,))
                 self._db.execute("DELETE FROM engagements WHERE user_id = ?", (uid,))
                 self._db.execute("DELETE FROM messages WHERE conversation_id IN"
@@ -383,14 +402,20 @@ class Store:
     # --- engagements ------------------------------------------------------
     def add_engagement(self, user_id: int, client: str, subject: str, decision: str, due_at: float,
                        due_tz: str, due_expression: str, confidence: str,
-                       source_message_id: int | None) -> int:
-        cur = self._run(
-            "INSERT INTO engagements(user_id, client, subject, decision, due_at, due_tz, due_expression,"
-            " source_message_id, confidence, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,'planifie',?)",
-            (user_id, client, subject, decision, due_at, due_tz, due_expression, source_message_id,
-             confidence, time.time()),
-        )
-        return int(cur.lastrowid or 0)
+                       source_message_id: int | None, repeat_days: int | None = None,
+                       series_id: int | None = None) -> int:
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO engagements(user_id, client, subject, decision, due_at, due_tz, due_expression,"
+                " source_message_id, confidence, status, created_at, repeat_days, series_id)"
+                " VALUES (?,?,?,?,?,?,?,?,?,'planifie',?,?,?)",
+                (user_id, client, subject, decision, due_at, due_tz, due_expression, source_message_id,
+                 confidence, time.time(), repeat_days, series_id),
+            )
+            new_id = int(cur.lastrowid or 0)
+            if series_id is None:
+                self._db.execute("UPDATE engagements SET series_id = id WHERE id = ?", (new_id,))
+            return new_id
 
     def engagements(self, user_id: int, statuses: tuple[str, ...] | None = None) -> list[sqlite3.Row]:
         sql = "SELECT * FROM engagements WHERE user_id = ?"
@@ -470,6 +495,12 @@ class Store:
     def user_by_id(self, user_id: int) -> sqlite3.Row | None:
         return self._one("SELECT * FROM users WHERE id = ?", (user_id,))
 
+    def user_by_login(self, login: str) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM users WHERE login = ?", (login,))
+
+    def user_logins(self) -> list[str]:
+        return [r["login"] for r in self._all("SELECT login FROM users ORDER BY id")]
+
     def user_for_hermes_session(self, hermes_session_id: str) -> sqlite3.Row | None:
         return self._one("SELECT u.* FROM conversations c JOIN users u ON u.id = c.user_id"
                          " WHERE c.hermes_session_id = ?", (hermes_session_id,))
@@ -538,11 +569,13 @@ class Store:
                 self._db.execute("UPDATE engagements SET status = 'echec' WHERE id = ?", (row["engagement_id"],))
 
     # --- missions ---------------------------------------------------------
-    def start_mission(self, user_id: int, conversation_id: int, run_id: str, title: str) -> int:
+    def start_mission(self, user_id: int, conversation_id: int, run_id: str, title: str,
+                      tok_in0: int | None = None, tok_out0: int | None = None,
+                      engagement_id: int | None = None) -> int:
         cur = self._run(
-            "INSERT INTO missions(user_id, conversation_id, run_id, title, status, created_at)"
-            " VALUES (?,?,?,?,'en_cours',?)",
-            (user_id, conversation_id, run_id, title[:120], time.time()),
+            "INSERT INTO missions(user_id, conversation_id, run_id, title, status, created_at,"
+            " tok_in0, tok_out0, engagement_id) VALUES (?,?,?,?,'en_cours',?,?,?,?)",
+            (user_id, conversation_id, run_id, title[:120], time.time(), tok_in0, tok_out0, engagement_id),
         )
         return int(cur.lastrowid or 0)
 
@@ -559,12 +592,58 @@ class Store:
         return self._all(sql + " ORDER BY id DESC LIMIT ?", (user_id, int(limit)))
 
     def finish_mission(self, mission_id: int, status: str, result: str = "",
-                       cost_usd: float | None = None, stop_reason: str | None = None) -> None:
+                       cost_usd: float | None = None, stop_reason: str | None = None,
+                       cost_source: str | None = None) -> None:
         if status not in ("terminee", "echouee", "arretee"):
             raise ValueError("statut de mission invalide")
-        self._run("UPDATE missions SET status = ?, ended_at = ?, result = ?, cost_usd = ?,"
+        self._run("UPDATE missions SET status = ?, ended_at = ?, result = ?, cost_usd = ?, cost_source = ?,"
                   " stop_reason = COALESCE(?, stop_reason) WHERE id = ? AND status = 'en_cours'",
-                  (status, time.time(), (result or "")[:20000], cost_usd, stop_reason, mission_id))
+                  (status, time.time(), (result or "")[:20000], cost_usd, cost_source, stop_reason, mission_id))
+
+    # --- garde-fous de coût -----------------------------------------------
+    def mission_flag(self, mission_id: int, expect: str | None, new: str | None) -> bool:
+        """Change l'état de check-in d'une mission en cours, seulement s'il vaut `expect` (atomique)."""
+        cur = self._run("UPDATE missions SET checkin = ? WHERE id = ? AND status = 'en_cours'"
+                        " AND checkin IS ?", (new, mission_id, expect))
+        return cur.rowcount == 1
+
+    def set_stop_reason_once(self, mission_id: int, reason: str) -> bool:
+        cur = self._run("UPDATE missions SET stop_reason = ? WHERE id = ? AND status = 'en_cours'"
+                        " AND (stop_reason IS NULL OR stop_reason = 'demande')", (reason, mission_id))
+        return cur.rowcount == 1
+
+    def active_missions(self) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM missions WHERE status = 'en_cours' AND run_id IS NOT NULL")
+
+    def get_limits(self, user_id: int) -> tuple[float | None, float | None]:
+        row = self._one("SELECT alert_usd, month_usd FROM cost_limits WHERE user_id = ?", (user_id,))
+        return (row["alert_usd"], row["month_usd"]) if row else (None, None)
+
+    def set_limits(self, user_id: int, alert_usd: float | None = None, month_usd: float | None = None) -> None:
+        with self._lock:
+            old = self._db.execute("SELECT alert_usd, month_usd FROM cost_limits WHERE user_id = ?",
+                                   (user_id,)).fetchone()
+            alert = alert_usd if alert_usd is not None else (old["alert_usd"] if old else None)
+            month = month_usd if month_usd is not None else (old["month_usd"] if old else None)
+            self._db.execute("INSERT INTO cost_limits(user_id, alert_usd, month_usd) VALUES (?,?,?)"
+                             " ON CONFLICT(user_id) DO UPDATE SET alert_usd = excluded.alert_usd,"
+                             " month_usd = excluded.month_usd", (user_id, alert, month))
+
+    def get_setting(self, key: str) -> str | None:
+        row = self._one("SELECT value FROM settings WHERE key = ?", (key,))
+        return row["value"] if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        self._run("INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                  (key, value))
+
+    def series_costs(self, series_id: int, limit: int = 5) -> list[float]:
+        """Coûts mesurés des derniers passages d'une tâche planifiée (missions terminées, coût connu)."""
+        rows = self._all(
+            "SELECT m.cost_usd FROM missions m JOIN engagements e ON e.id = m.engagement_id"
+            " WHERE e.series_id = ? AND m.status IN ('terminee', 'echouee', 'arretee') AND m.cost_usd IS NOT NULL"
+            " ORDER BY m.id DESC LIMIT ?", (series_id, int(limit)))
+        return [float(r["cost_usd"]) for r in rows]
 
     def request_stop(self, mission_id: int, user_id: int, is_admin: bool = False) -> str:
         with self._lock:
@@ -578,8 +657,14 @@ class Store:
             self._db.execute("UPDATE missions SET stop_reason = 'demande' WHERE id = ?", (mission_id,))
             return "ok"
 
-    def cost_since(self, since: float) -> float:
-        row = self._one("SELECT COALESCE(SUM(cost_usd), 0) AS total FROM missions WHERE created_at >= ?", (since,))
+    def cost_since(self, since: float, user_id: int | None = None) -> float:
+        """Dépense connue depuis `since` (missions dont le coût est connu)."""
+        sql = "SELECT COALESCE(SUM(cost_usd), 0) AS total FROM missions WHERE created_at >= ?"
+        args: tuple = (since,)
+        if user_id is not None:
+            sql += " AND user_id = ?"
+            args = (since, user_id)
+        row = self._one(sql, args)
         return float(row["total"] or 0.0) if row else 0.0
 
     def record_mission_tool(self, user_id: int, mission_id: int, name: str) -> None:
