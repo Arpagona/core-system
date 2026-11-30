@@ -1,7 +1,9 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const HEADERS = { "Content-Type": "application/json", "X-Arpagona": "1" };
-let busy = false;
+let busy = false;      // une réponse est en cours : le composeur reste actif (steer ou file côté serveur)
+let sending = false;   // un envoi est en vol
+let streaming = false; // le flux de la réponse en direct est affiché dans ce navigateur
 const LIBELLES = { planifie: "Planifié", en_preparation: "Brouillon en préparation", pret: "Prêt",
   en_attente: "À valider", approuve: "Approuvé · prêt à envoyer", refuse: "Refusé", envoye: "Envoyé",
   echec: "Échec", annule: "Annulé" };
@@ -52,13 +54,15 @@ async function loadConversation() {
     else addMessage(m.role, m.text, m.status);
     if (m.receipt) addReceipt(m.receipt);
   }
-  setBusy(pending, pending ? "Une réponse est en cours de préparation." : "");
-  if (pending) setTimeout(loadConversation, 3000);
+  for (const q of data.queued || []) addMessage("user", q.text, "queued").classList.add("queued");
+  const waiting = pending || (data.queued || []).length > 0;
+  setBusy(waiting, waiting ? "Une réponse est en cours. Vous pouvez continuer à écrire : le message rejoint le tour ou attend la fin." : "");
+  if (waiting) setTimeout(loadConversation, 3000);
 }
 
 function setBusy(on, label) {
   busy = on;
-  $("send").disabled = on;
+  $("send").disabled = sending;
   $("chat-status").textContent = label || "";
 }
 
@@ -102,20 +106,35 @@ $("logout").addEventListener("click", async () => {
 $("chat-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const text = $("text").value.trim();
-  if (!text || busy) return;
-  setBusy(true, "Envoi…");
+  if (!text || sending) return;
+  sending = true; $("send").disabled = true;
+  const wasStreaming = streaming;
   let res;
   try {
     res = await fetch("/api/chat", { method: "POST", headers: HEADERS, body: JSON.stringify({ text }) });
   } catch (err) {
-    setBusy(false, "Connexion perdue. Message non envoyé.");
+    sending = false; $("send").disabled = false;
+    $("chat-status").textContent = "Connexion perdue. Message non envoyé.";
     return;
   }
-  if (res.status === 401) { show("login"); setBusy(false); return; }
+  sending = false; $("send").disabled = false;
+  if (res.status === 401) { show("login"); return; }
   if (res.status !== 200) {
     const data = await res.json().catch(() => ({}));
-    setBusy(false, data.error || "Envoi impossible.");
+    $("chat-status").textContent = data.error || "Envoi impossible.";
     if (res.status === 502) loadConversation();
+    return;
+  }
+  if ((res.headers.get("Content-Type") || "").includes("application/json")) {
+    // Message écrit pendant un tour : injecté dans le tour (steered) ou mis en file (queued). Jamais refusé.
+    const data = await res.json().catch(() => ({}));
+    $("text").value = "";
+    if (data.state === "queued") addMessage("user", text, "queued").classList.add("queued");
+    else addMessage("user", text);
+    $("chat-status").textContent = data.state === "queued"
+      ? "Message en attente : il part dès la fin de la réponse en cours."
+      : "Message transmis à l’agent, qui le prend en compte dans son tour.";
+    if (!wasStreaming) loadConversation();  // sans flux en direct, on relit l'état réel
     return;
   }
   $("text").value = "";
@@ -123,7 +142,8 @@ $("chat-form").addEventListener("submit", async (ev) => {
   const bubble = addMessage("assistant", "");
   const body = document.createElement("span");
   bubble.appendChild(body);
-  setBusy(true, "L’agent prépare…");
+  streaming = true;
+  setBusy(true, "L’agent prépare… Vous pouvez continuer à écrire.");
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -138,8 +158,8 @@ $("chat-form").addEventListener("submit", async (ev) => {
         if (!line.startsWith("data: ")) continue;
         const ev = JSON.parse(line.slice(6));
         if (ev.type === "delta") { body.textContent += ev.text; }
-        else if (ev.type === "tool" && ev.state === "started") { $("chat-status").textContent = "L’agent prépare…"; }
-        else if (ev.type === "tool") { $("chat-status").textContent = "L’agent prépare…"; }
+        else if (ev.type === "tool" && ev.state === "started") { $("chat-status").textContent = "L’agent prépare… Vous pouvez continuer à écrire."; }
+        else if (ev.type === "tool") { $("chat-status").textContent = "L’agent prépare… Vous pouvez continuer à écrire."; }
         else if (ev.type === "end") {
           body.textContent = ev.text || body.textContent;
           if (ev.status === "failed") bubble.classList.add("failed");
@@ -148,6 +168,7 @@ $("chat-form").addEventListener("submit", async (ev) => {
       }
     }
   } catch (err) { /* flux coupé : l'état réel est relu ci-dessous */ }
+  streaming = false;
   await loadConversation();
 });
 

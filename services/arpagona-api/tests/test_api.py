@@ -33,6 +33,8 @@ class FakeEngine:
         self.fail_next = False
         self.tools = []
         self.next_status = None
+        self.steered = []
+        self.steer_accept = True
         engine = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -56,6 +58,11 @@ class FakeEngine:
                     engine.status[run_id] = "cancelled"
                     return self._send(200, {"run_id": run_id, "status": "stopping"})
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path.endswith("/steer"):
+                    if not engine.steer_accept:
+                        return self._send(409, {"error": {"code": "steer_not_accepted"}})
+                    engine.steered.append((self.path.split("/")[3], data["input"]))
+                    return self._send(200, {"object": "hermes.run.steer", "accepted": True})
                 if engine.fail_next:
                     engine.fail_next = False
                     return self._send(503, {})

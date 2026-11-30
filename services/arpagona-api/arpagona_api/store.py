@@ -45,6 +45,14 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_conv ON messages(conversation_id, id);
+CREATE TABLE IF NOT EXISTS queued_messages (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+    user_id INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'started')),
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS engagements (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id),
@@ -393,6 +401,36 @@ class Store:
             if len(rows) >= 200:
                 break
         return list(reversed(rows[:200]))
+
+    def message_by_id(self, message_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM messages WHERE id = ?", (message_id,))
+
+    def message_for_run(self, run_id: str) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM messages WHERE run_id = ? AND role = 'assistant'", (run_id,))
+
+    def pending_message(self, conversation_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM messages WHERE conversation_id = ? AND status = 'pending' ORDER BY id DESC",
+                         (conversation_id,))
+
+    # --- file d'attente : messages écrits pendant un tour que le moteur n'a pas pu absorber ---
+    def queue_message(self, conversation_id: int, user_id: int, content: str, created_at: float) -> int:
+        cur = self._run("INSERT INTO queued_messages(conversation_id, user_id, content, created_at) VALUES (?,?,?,?)",
+                        (conversation_id, user_id, content, created_at))
+        return int(cur.lastrowid or 0)
+
+    def queued_messages(self, conversation_id: int) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM queued_messages WHERE conversation_id = ? AND state = 'queued' ORDER BY id",
+                         (conversation_id,))
+
+    def claim_queued(self, conversation_id: int) -> sqlite3.Row | None:
+        """Retire le plus ancien message en file (atomique : un seul appelant l'obtient)."""
+        with self._lock:
+            row = self._db.execute("SELECT * FROM queued_messages WHERE conversation_id = ? AND state = 'queued'"
+                                   " ORDER BY id LIMIT 1", (conversation_id,)).fetchone()
+            if row is None:
+                return None
+            self._db.execute("UPDATE queued_messages SET state = 'started' WHERE id = ?", (row["id"],))
+            return row
 
     def has_pending(self, conversation_id: int) -> bool:
         return self._one("SELECT 1 FROM messages WHERE conversation_id = ? AND status = 'pending'",

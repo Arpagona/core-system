@@ -99,7 +99,7 @@ class App:
         self.bridge_logins: set[str] = set()
         self.access_secret = ""                    # secret partagé nginx -> API (Cloudflare Access)
         self.access_logins: dict[str, str] = {}    # adresse Access -> compte du banc
-        self.chat_lock = threading.Lock()
+        self.chat_lock = threading.RLock()
         self.kanban: KanbanClient | None = None
         # Registre d'agents personnels : s'il est chargé, chaque compte n'atteint QUE son propre agent.
         self.agents: AgentRegistry | None = None
@@ -279,6 +279,9 @@ class App:
                     return
                 try:
                     if hermes.run_status(run_id).get("status") in TERMINAL:
+                        message = self.store.message_for_run(run_id)
+                        if message is not None:
+                            self.settle_from_engine(message["id"], run_id, hermes)
                         return
                     self.enforce_once(mission_id, hermes)
                 except HermesError:
@@ -354,6 +357,102 @@ class App:
         drafts = self.store.drafts_between(mission["user_id"], mission["created_at"], mission["ended_at"])
         return build_receipt(mission, self.store.mission_tools(mission["id"]), drafts, self.max_mission_usd)
 
+    # --- tours : démarrage commun, plafonds, file d'attente -----------------
+    QUEUE_MAX = 5
+
+    def cap_refusal(self, user) -> str | None:
+        """Plafonds jour (24 h glissantes) et mois du compte : texte du refus, ou None. Journalise le refus."""
+        if self.max_day_usd:
+            spent = self.store.cost_since(self.now() - 86400)
+            if spent >= self.max_day_usd:
+                self.store.audit(user["id"], "chat_refusé_plafond", f"{spent:.4f} USD")
+                return "plafond de dépense journalier atteint : aucune nouvelle mission n'est lancée"
+        month_cap = self.limits_for(user["id"])[1]
+        if month_cap:
+            month_spent = self.month_spent(user["id"])
+            if month_spent >= month_cap:
+                self.store.audit(user["id"], "chat_refusé_plafond_mensuel", f"{month_spent:.4f} USD")
+                return "plafond de dépense mensuel du compte atteint : aucune nouvelle mission n'est lancée"
+        return None
+
+    def start_turn(self, user, conv, text: str, hermes: HermesClient, instructions: str | None = None):
+        """Message utilisateur + réponse en attente + exécution + mission. À appeler sous chat_lock.
+
+        Renvoie (answer_id, run_id, mission_id) ; lève HermesError (réponse marquée en échec) si le moteur refuse."""
+        session_id = conv["hermes_session_id"]
+        self.store.add_message(conv["id"], "user", text, created_at=self.now())
+        answer_id = self.store.add_message(conv["id"], "assistant", "", status="pending", created_at=self.now())
+        base = hermes.session_counters(session_id)
+        try:
+            run_id = hermes.start_run(text, session_id, f"arpagona-{session_id}-msg-{answer_id}",
+                                      instructions=instructions)
+        except HermesError as exc:
+            self.store.settle_message(answer_id, "Le moteur est indisponible.", "failed")
+            self.store.audit(user["id"], "chat_échec", str(exc))
+            raise
+        self.store.set_run_id(answer_id, run_id)
+        tok_in0, tok_out0 = (base["input"], base["output"]) if base else (None, None)
+        mission_id = self.store.start_mission(user["id"], conv["id"], run_id, text, tok_in0, tok_out0)
+        return answer_id, run_id, mission_id
+
+    def follow_run(self, user_id: int, mission_id: int, answer_id: int, run_id: str, hermes: HermesClient) -> None:
+        """Suivi d'un tour lancé sans navigateur connecté (file d'attente) : outils du reçu, puis règlement."""
+        try:
+            for event in hermes.events(run_id):
+                if event.get("event") == "tool.started":
+                    name = tool_name(event.get("tool", ""))
+                    if name:
+                        self.store.record_mission_tool(user_id, mission_id, name)
+        except HermesError:
+            pass
+        except Exception:
+            pass
+        for _ in range(30):
+            result = self.settle_from_engine(answer_id, run_id, hermes)
+            if result is not None and result["status"] in TERMINAL:
+                return
+            time.sleep(1)
+
+    def drain_queue(self, conversation_id: int) -> None:
+        """Lance le plus ancien message en file si aucune réponse n'est en cours. Les plafonds sont revérifiés."""
+        with self.chat_lock:
+            if self.store.has_pending(conversation_id):
+                return
+            row = self.store.claim_queued(conversation_id)
+            if row is None:
+                return
+            user = self.store.user_by_id(row["user_id"])
+            conv = self.store.conversation_by_id(conversation_id, row["user_id"]) if user else None
+            hermes = self.hermes_for(user["login"]) if user else None
+            reason = None
+            if user is None or conv is None or hermes is None:
+                reason = "aucun agent disponible pour ce compte"
+            else:
+                reason = self.cap_refusal(user)
+            if reason is None:
+                try:
+                    answer_id, run_id, mission_id = self.start_turn(user, conv, row["content"], hermes)
+                except HermesError:
+                    reason = "le moteur est indisponible"
+                else:
+                    self.store.audit(user["id"], "chat_file_lancé", f"mission {mission_id}")
+            if reason is not None:
+                if conv is not None:
+                    self.store.add_message(conv["id"], "user", row["content"], created_at=self.now())
+                    self.store.add_message(conv["id"], "assistant", "Message en file non lancé : " + reason + ".",
+                                           status="failed", created_at=self.now())
+                if user is not None:
+                    self.store.audit(user["id"], "chat_file_refusé", reason[:120])
+                started = False
+            else:
+                started = True
+        if started:
+            self.start_watch(mission_id, hermes)
+            threading.Thread(target=self.follow_run, args=(user["id"], mission_id, answer_id, run_id, hermes),
+                             name=f"suivi-{mission_id}", daemon=True).start()
+        else:
+            self.drain_queue(conversation_id)  # le message suivant, s'il y en a un
+
     def settle_from_engine(self, message_id: int, run_id: str | None, hermes: HermesClient | None = None) -> dict | None:
         """Arrête l'état d'une réponse d'après le moteur. Ne conclut rien si l'exécution est encore en cours.
 
@@ -380,6 +479,9 @@ class App:
             self.store.settle_message(message_id, "La réponse n'a pas abouti." + suffix, "failed")
         else:
             return {"status": state, "output": "", "cost": cost}
+        row = self.store.message_by_id(message_id)
+        if row is not None:
+            self.drain_queue(row["conversation_id"])
         return {"status": state, "output": output, "cost": cost}
 
 
@@ -671,11 +773,34 @@ def make_handler(app: App):
                     if row["status"] == "pending" and hermes is not None:
                         app.settle_from_engine(row["id"], row["run_id"], hermes)
                 rows = app.store.visible_messages(conv)
-            self._json(200, {"messages": [
+                queued = app.store.queued_messages(conv["id"])
+            self._json(200, {"queued": [{"id": q["id"], "text": q["content"], "at": q["created_at"]} for q in queued],
+                             "messages": [
                 {"id": r["id"], "role": r["role"], "text": r["content"], "status": r["status"], "at": r["created_at"], "conversation": r["conversation_id"],
                  "receipt": (app.receipt_for(app.store.mission_for_run(r["run_id"]))
                              if r["role"] == "assistant" and r["run_id"] and r["status"] != "pending" else None)}
                 for r in rows]})
+
+        def _busy(self, user, conv, pending, text: str, hermes) -> None:
+            """Message écrit pendant un tour : injecté dans l'exécution en cours (steer), sinon mis en file.
+
+            Appelé sous chat_lock. Jamais de 409 : le composeur n'est pas bloqué."""
+            conv_id = conv["id"]
+            run_id = pending["run_id"] if pending is not None else None
+            if run_id and not app.store.queued_messages(conv_id) and hermes.steer(run_id, text):
+                app.store.add_message(conv_id, "user", text, created_at=app.now())
+                app.store.audit(user["id"], "chat_steer", f"run {run_id}")
+                return self._json(200, {"state": "steered", "run": run_id})
+            if len(app.store.queued_messages(conv_id)) >= app.QUEUE_MAX:
+                return self._json(429, {"error": "trop de messages en attente : patientez la fin de la réponse"})
+            app.store.queue_message(conv_id, user["id"], text, app.now())
+            app.store.audit(user["id"], "chat_file", f"run {run_id}")
+            self._json(200, {"state": "queued"})
+            if pending is not None:  # le tour est peut-être déjà fini : le règlement lance la file
+                threading.Thread(target=app.settle_from_engine, args=(pending["id"], run_id, hermes),
+                                 daemon=True).start()
+            else:
+                threading.Thread(target=app.drain_queue, args=(conv_id,), daemon=True).start()
 
         def _chat(self) -> None:
             user = self._user()
@@ -686,58 +811,35 @@ def make_handler(app: App):
             if not text or len(text) > MAX_TEXT:
                 return self._json(400, {"error": "message vide ou trop long"})
             conv = app.store.conversation_for(user["id"])
-            if app.store.has_pending(conv["id"]):
-                return self._json(409, {"error": "une réponse est déjà en cours"})
             if text.startswith("/"):
                 with app.chat_lock:
                     conv = app.store.conversation_for(user["id"])
-                    if app.store.has_pending(conv["id"]):
+                    if app.store.has_pending(conv["id"]) or app.store.queued_messages(conv["id"]):
                         return self._json(409, {"error": "une réponse est déjà en cours"})
                     return self._command(user, conv, text)
             hermes = app.hermes_for(user["login"])
             if hermes is None:
                 app.store.audit(user["id"], "chat_refusé_sans_agent", user["login"])
                 return self._json(503, {"error": "aucun agent personnel n'est configuré pour ce compte"})
-            # Plafond journalier (24 h glissantes) : refus avant tout appel facturé.
-            if app.max_day_usd:
-                spent = app.store.cost_since(app.now() - 86400)
-                if spent >= app.max_day_usd:
-                    app.store.audit(user["id"], "chat_refusé_plafond", f"{spent:.4f} USD")
-                    return self._json(429, {"error": "plafond de dépense journalier atteint : "
-                                                     "aucune nouvelle mission n'est lancée"})
-            # Plafond mensuel du compte : refus serveur avant tout appel facturé.
-            month_cap = app.limits_for(user["id"])[1]
-            if month_cap:
-                month_spent = app.month_spent(user["id"])
-                if month_spent >= month_cap:
-                    app.store.audit(user["id"], "chat_refusé_plafond_mensuel", f"{month_spent:.4f} USD")
-                    return self._json(429, {"error": "plafond de dépense mensuel du compte atteint : "
-                                                     "aucune nouvelle mission n'est lancée"})
+            # Plafonds jour et mois : refus avant tout appel facturé, y compris pour un message injecté ou mis en file.
+            refusal = app.cap_refusal(user)
+            if refusal:
+                return self._json(429, {"error": refusal})
             with app.chat_lock:
                 conv = app.store.conversation_for(user["id"])
-                if app.store.has_pending(conv["id"]):
-                    return self._json(409, {"error": "une réponse est déjà en cours"})
+                pending = app.store.pending_message(conv["id"])
+                if pending is not None or app.store.queued_messages(conv["id"]):
+                    return self._busy(user, conv, pending, text, hermes)
                 reason = app.rotation_reason(conv)
                 if reason:
                     old_id = conv["id"]
                     conv = app.store.new_conversation(user["id"], reason, app.now())
                     app.store.audit(user["id"], "rotation_session", f"{reason} {old_id} -> {conv['id']}")
                 instructions = app.handoff(conv)
-                session_id = conv["hermes_session_id"]
-                app.store.add_message(conv["id"], "user", text, created_at=app.now())
-                answer_id = app.store.add_message(conv["id"], "assistant", "", status="pending", created_at=app.now())
-                base = hermes.session_counters(session_id)
                 try:
-                    run_id = hermes.start_run(text, session_id,
-                                              f"arpagona-{session_id}-msg-{answer_id}",
-                                              instructions=instructions)
-                except HermesError as exc:
-                    app.store.settle_message(answer_id, "Le moteur est indisponible.", "failed")
-                    app.store.audit(user["id"], "chat_échec", str(exc))
+                    answer_id, run_id, mission_id = app.start_turn(user, conv, text, hermes, instructions)
+                except HermesError:
                     return self._json(502, {"error": "moteur indisponible"})
-                app.store.set_run_id(answer_id, run_id)
-                tok_in0, tok_out0 = (base["input"], base["output"]) if base else (None, None)
-                mission_id = app.store.start_mission(user["id"], conv["id"], run_id, text, tok_in0, tok_out0)
             app.start_watch(mission_id, hermes)
             app.store.audit(user["id"], "chat", f"message {answer_id} mission {mission_id}")
 
@@ -773,7 +875,8 @@ def make_handler(app: App):
             deadline = time.time() + 30
             while time.time() < deadline:
                 app.settle_from_engine(answer_id, run_id, hermes)
-                if not app.store.has_pending(conv["id"]):
+                current = app.store.message_by_id(answer_id)
+                if current is None or current["status"] != "pending":
                     break
                 time.sleep(1)
             final = next((r for r in app.store.messages(conv["id"]) if r["id"] == answer_id), None)
