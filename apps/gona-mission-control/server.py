@@ -23,6 +23,7 @@ import gate
 import config
 import backend_api
 import feed
+import memoire
 import reports
 import tasks
 import relances
@@ -98,6 +99,12 @@ if API and os.environ.get('GONA_MC_RELANCES', '1') != '0':   # relances de devis
                                      retry_every=float(os.environ.get('GONA_MC_RELANCES_RETRY_S', relances.RETRY_EVERY_S)))
     if os.environ.get('GONA_MC_RELANCES_LOOP', '1') != '0':
         API.start_relances()
+MEMOIRE = None   # « Ce que l'agent retient » : coupure = pas de fichier de configuration (l'onglet reste masqué)
+_mem_conf = os.environ.get('GONA_MC_MEMOIRE_FILE', str(config.DATA_DIR / 'memoire.json'))
+if os.environ.get('GONA_MC_MEMOIRE', '1') != '0' and Path(_mem_conf).is_file():
+    _c = memoire.MemoireConfig.load(_mem_conf)
+    MEMOIRE = memoire.Memoire(_c, memoire.Console(_c.console_url, _c.console_token, set(_c.banks.values())))
+MEMOIRE_AUDIT = config.DATA_DIR / 'memoire-audit.jsonl'
 TG = None
 if API and os.environ.get('GONA_MC_TELEGRAM', '1') != '0':
     # Interface secondaire Telegram (opt-in : sans telegram_sync.json activé, ce bloc ne fait rien).
@@ -559,6 +566,55 @@ class Handler(BaseHTTPRequestHandler):
         return bool(ACCESS_SECRET and given and hmac.compare_digest(given, ACCESS_SECRET)
                     and self.headers.get('X-Auth-User', '').strip())
 
+    def memoire_login(self):
+        """Identité de session pour la vue mémoire : jeton local = « owner », Access = compte transmis, pont = login Atlas.
+        Une identité absente de la configuration n'a pas de mémoire ici (refus 403)."""
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get('Cookie', ''))
+            value = cookie['gona_mc'].value if 'gona_mc' in cookie else ''
+            bridge = cookie[bridge_token.COOKIE].value if bridge_token.COOKIE in cookie else ''
+        except Exception:
+            value = bridge = ''
+        if hmac.compare_digest(value, COOKIE) or hmac.compare_digest(self.headers.get('X-MC-Token', ''), TOKEN):
+            return 'owner'
+        if self.via_access():
+            return self.headers.get('X-Auth-User', '').strip().lower()
+        return (bridge_token.verify(BRIDGE_KEY, bridge, config.BRIDGE_LOGINS) if BRIDGE_KEY and bridge else None) or ''
+
+    def memoire_audit(self, who, action, zone, memory_id, outcome):
+        """Journal sans contenu : qui, quoi, identifiant court, issue."""
+        try:
+            MEMOIRE_AUDIT.parent.mkdir(parents=True, exist_ok=True)
+            with open(MEMOIRE_AUDIT, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'ts': int(time.time()), 'qui': who, 'action': action, 'zone': zone,
+                                    'id': str(memory_id)[:8], 'issue': outcome}, ensure_ascii=False) + '\n')
+            MEMOIRE_AUDIT.chmod(0o600)
+        except OSError:
+            pass
+
+    def memoire_call(self, op, q=None, b=None):
+        if MEMOIRE is None:
+            return self.send(503, {'error': 'Mémoire non branchée sur cette installation'})
+        who = self.memoire_login()
+        zone = str((b or {}).get('zone') or (q or {}).get('zone', ['perso'])[0] or 'perso')
+        mid = str((b or {}).get('id') or (q or {}).get('id', ['-'])[0])
+        try:
+            if op == 'list':
+                data = MEMOIRE.list_facts(who, False, zone, (q or {}).get('q', [''])[0])
+            elif op == 'source':
+                data = MEMOIRE.source_excerpt(who, mid)
+            elif op == 'corriger':
+                data = MEMOIRE.correct(who, False, zone, mid, str(b.get('empreinte', '')), str(b.get('texte', '')), b.get('confirme'))
+            else:
+                data = MEMOIRE.forget(who, False, zone, mid, str(b.get('empreinte', '')), b.get('confirme'), b.get('purger_source') is True)
+        except memoire.MemoireError as e:
+            self.memoire_audit(who, op, zone, mid, 'refus %d' % e.status if e.status < 500 else 'echec %d' % e.status)
+            return self.send(e.status, {'error': e.message})
+        proof = data.get('verification') or {}
+        self.memoire_audit(who, op, zone, mid, 'ok' + (' verifie=%s' % proof.get('verifie') if proof else ''))
+        return self.send(200, data)
+
     def authorized(self):
         cookie = SimpleCookie()
         bridge = ''
@@ -582,12 +638,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/kiosk.js', '/navigation.js', '/relances.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -595,10 +651,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, {'error':'Authentification requise'})
         try:
             if u.path == '/api/me':
-                me = {'name':'Thibaud · GONA / gpt5', 'backend': 'api' if API else 'telegram'}
+                me = {'name':'Thibaud · GONA / gpt5', 'backend': 'api' if API else 'telegram',
+                      'memoire': bool(MEMOIRE and self.memoire_login() in MEMOIRE.config.banks)}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
+            if u.path == '/api/memoire':
+                return self.memoire_call('list', q)
+            if u.path == '/api/memoire/source':
+                return self.memoire_call('source', q)
             if u.path == '/api/channels':
                 return self.send(200, {'channels':channels()})
             if u.path == '/api/channel/idle':
@@ -819,6 +880,8 @@ class Handler(BaseHTTPRequestHandler):
                 if op == 'threshold':
                     return self.send(200, {'ok': True, 'threshold': API.tasks.set_threshold(b.get('value'))})
                 return self.send(404, {'error': 'Opération inconnue'})
+            if self.path in ('/api/memoire/corriger', '/api/memoire/oublier'):
+                return self.memoire_call(self.path.rsplit('/', 1)[1], None, b)
             if self.path == '/api/kanban/create':
                 return self.send(200, bridge.execute('create', b))
             if self.path == '/api/gate/decide':
