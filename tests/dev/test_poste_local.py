@@ -89,7 +89,7 @@ class PosteLocal(unittest.TestCase):
             brouillon = brouillons[0] if brouillons else None
             time.sleep(0.3)
         self.assertIsNotNone(brouillon, "aucun brouillon à l'échéance")
-        self.assertEqual(brouillon["cible"], "Dupont")
+        self.assertEqual(brouillon["cible"], "dupont@exemple.invalid")  # double d'essai : l'API refuse un nom
         self.assertIn("devis de 200 supports", brouillon["corps"])
 
         status, _ = self.appel("/api/drafts/decide", {"id": brouillon["id"], "approve": True, "empreinte": "0" * 64})

@@ -130,7 +130,7 @@ DRAFT_SCHEMA = {
         "type": "object",
         "properties": {
             "engagement_id": {"type": "integer", "description": "Identifiant de l'engagement concerné"},
-            "cible": {"type": "string", "description": "Destinataire exact (nom, adresse ou canal)"},
+            "cible": {"type": "string", "description": "Adresse courriel exacte du destinataire, prise dans le dossier (jamais un nom, jamais devinée)"},
             "corps": {"type": "string", "description": "Corps du message, prêt à relire"},
         },
         "required": ["engagement_id", "cible", "corps"],

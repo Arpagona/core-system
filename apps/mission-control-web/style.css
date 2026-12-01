@@ -688,3 +688,22 @@ span.task-pill {cursor:default}
 #task-dialog .btn {min-height:44px}
 #task-dialog .task-result {white-space:pre-wrap;overflow-wrap:anywhere}
 #task-dialog textarea {width:100%}
+
+.notice {
+  border-left:3px solid var(--accent);
+  padding:6px 10px;
+  margin:10px 0
+}
+.card label:has(input[type=radio]) {
+  display:flex;
+  gap:8px;
+  align-items:center
+}
+input[type=radio] {
+  width:auto
+}
+#devis-form {
+  display:grid;
+  gap:10px;
+  margin-top:12px
+}

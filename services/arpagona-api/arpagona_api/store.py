@@ -125,6 +125,51 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS quotes (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    ref TEXT NOT NULL,
+    client TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    sent_at REAL NOT NULL,
+    follow_at REAL NOT NULL,
+    attested_at REAL,
+    created_at REAL NOT NULL,
+    UNIQUE (user_id, ref)
+);
+CREATE TABLE IF NOT EXISTS quote_contacts (
+    id INTEGER PRIMARY KEY,
+    quote_id INTEGER NOT NULL REFERENCES quotes(id),
+    name TEXT NOT NULL,
+    email TEXT
+);
+CREATE TABLE IF NOT EXISTS quote_replies (
+    id INTEGER PRIMARY KEY,
+    quote_id INTEGER NOT NULL REFERENCES quotes(id),
+    received_at REAL NOT NULL,
+    sender TEXT NOT NULL,
+    source TEXT NOT NULL,
+    recorded_at REAL NOT NULL,
+    UNIQUE (quote_id, source, received_at, sender)
+);
+CREATE TABLE IF NOT EXISTS reply_feeds (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    source TEXT NOT NULL,
+    synced_at REAL NOT NULL,
+    PRIMARY KEY (user_id, source)
+);
+CREATE TABLE IF NOT EXISTS followups (
+    id INTEGER PRIMARY KEY,
+    quote_id INTEGER NOT NULL UNIQUE REFERENCES quotes(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    status TEXT NOT NULL CHECK (status IN ('proposee', 'a_verifier', 'reportee', 'preparee',
+                                          'reponse_recue', 'envoyee')),
+    snooze_until REAL,
+    contact_id INTEGER REFERENCES quote_contacts(id),
+    draft_id INTEGER REFERENCES drafts(id),
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY,
     ts REAL NOT NULL,
@@ -542,6 +587,9 @@ class Store:
                 self._db.execute('UPDATE drafts SET status=?, decided_at=?, decided_by=?, delivery=? WHERE id=?',
                     (status, time.time(), user_id, 'approuvé : prêt à envoyer' if approve else 'refusé', draft_id))
                 self._db.execute('UPDATE engagements SET status=? WHERE id=?', (status, row['engagement_id']))
+                if not approve:  # refus : la proposition de relance redevient disponible (autre contact possible)
+                    self._db.execute("UPDATE followups SET status='proposee', draft_id=NULL, contact_id=NULL, updated_at=?"
+                                     " WHERE draft_id=? AND status='preparee'", (time.time(), draft_id))
                 self._db.execute('COMMIT')
                 return status
             finally:
@@ -629,6 +677,7 @@ class Store:
                              (f"envoyé {message_id}"[:200], draft_id))
             if row:
                 self._db.execute("UPDATE engagements SET status = 'envoye' WHERE id = ?", (row["engagement_id"],))
+            self._db.execute("UPDATE followups SET status='envoyee', updated_at=? WHERE draft_id=?", (time.time(), draft_id))
 
     def mark_send_failed(self, draft_id: int, reason: str) -> None:
         with self._lock:
@@ -828,6 +877,139 @@ class Store:
         return self._all("SELECT * FROM drafts WHERE user_id = ? AND created_at >= ? AND created_at <= ?"
                          " ORDER BY id", (user_id, start, end if end is not None else time.time()))
 
+    # --- devis, réponses et relances ---------------------------------------
+    def add_quote(self, user_id: int, ref: str, client: str, subject: str, sent_at: float, follow_at: float,
+                  contacts: list[tuple[str, str | None]]) -> int:
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self._db.execute(
+                    "INSERT INTO quotes(user_id, ref, client, subject, sent_at, follow_at, created_at)"
+                    " VALUES (?,?,?,?,?,?,?)", (user_id, ref, client, subject, sent_at, follow_at, time.time()))
+                quote_id = int(cur.lastrowid or 0)
+                for name, email in contacts:
+                    self._db.execute("INSERT INTO quote_contacts(quote_id, name, email) VALUES (?,?,?)",
+                                     (quote_id, name, email))
+                self._db.execute("COMMIT")
+                return quote_id
+            finally:
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+
+    def quotes(self, user_id: int) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM quotes WHERE user_id = ? ORDER BY follow_at, id", (user_id,))
+
+    def quote(self, quote_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM quotes WHERE id = ?", (quote_id,))
+
+    def quote_by_ref(self, user_id: int, ref: str) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM quotes WHERE user_id = ? AND ref = ?", (user_id, ref))
+
+    def quote_contacts(self, quote_id: int) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM quote_contacts WHERE quote_id = ? ORDER BY id", (quote_id,))
+
+    def due_quotes(self, user_id: int, now: float) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM quotes WHERE user_id = ? AND follow_at <= ? ORDER BY follow_at, id",
+                         (user_id, now))
+
+    def user_ids(self) -> list[int]:
+        return [r["id"] for r in self._all("SELECT id FROM users ORDER BY id")]
+
+    def add_reply(self, quote_id: int, received_at: float, sender: str, source: str) -> bool:
+        cur = self._run("INSERT OR IGNORE INTO quote_replies(quote_id, received_at, sender, source, recorded_at)"
+                        " VALUES (?,?,?,?,?)", (quote_id, received_at, sender, source, time.time()))
+        return cur.rowcount == 1
+
+    def replies_since(self, quote_id: int, since: float) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM quote_replies WHERE quote_id = ? AND received_at >= ?"
+                         " ORDER BY received_at", (quote_id, since))
+
+    def set_feed(self, user_id: int, source: str, synced_at: float) -> None:
+        self._run("INSERT INTO reply_feeds(user_id, source, synced_at) VALUES (?,?,?)"
+                  " ON CONFLICT(user_id, source) DO UPDATE SET synced_at = MAX(synced_at, excluded.synced_at)",
+                  (user_id, source, synced_at))
+
+    def feed_fresh(self, user_id: int, since: float) -> bool:
+        return self._one("SELECT 1 FROM reply_feeds WHERE user_id = ? AND synced_at >= ?", (user_id, since)) is not None
+
+    def attest_no_reply(self, quote_id: int, now: float) -> None:
+        self._run("UPDATE quotes SET attested_at = ? WHERE id = ?", (now, quote_id))
+
+    def followup(self, followup_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM followups WHERE id = ?", (followup_id,))
+
+    def followup_for_quote(self, quote_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM followups WHERE quote_id = ?", (quote_id,))
+
+    def followup_for_draft(self, draft_id: int) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM followups WHERE draft_id = ?", (draft_id,))
+
+    def ensure_followup(self, quote_id: int, user_id: int, status: str, now: float) -> bool:
+        """Crée la relance du devis si elle n'existe pas (clé unique : jamais de doublon). Vrai si créée."""
+        cur = self._run("INSERT OR IGNORE INTO followups(quote_id, user_id, status, created_at, updated_at)"
+                        " VALUES (?,?,?,?,?)", (quote_id, user_id, status, now, now))
+        return cur.rowcount == 1
+
+    def set_followup_status(self, followup_id: int, new: str, expected: tuple[str, ...], now: float,
+                            snooze_until: float | None = None) -> bool:
+        marks = ",".join("?" * len(expected))
+        cur = self._run(f"UPDATE followups SET status = ?, snooze_until = ?, updated_at = ?"
+                        f" WHERE id = ? AND status IN ({marks})",
+                        (new, snooze_until, now, followup_id, *expected))
+        return cur.rowcount == 1
+
+    def prepare_followup(self, followup_id: int, user_id: int, contact_id: int, client: str, subject: str,
+                         decision: str, due_tz: str, target: str, body: str, mail_subject: str,
+                         sender: str, fp: str, now: float) -> int | None:
+        """Engagement + brouillon + relance « préparée » en une transaction. None si la relance n'est plus « proposée »."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self._db.execute(
+                    "UPDATE followups SET status='preparee', contact_id=?, snooze_until=NULL, updated_at=?"
+                    " WHERE id=? AND user_id=? AND status='proposee'", (contact_id, now, followup_id, user_id))
+                if cur.rowcount != 1:
+                    return None
+                eng = self._db.execute(
+                    "INSERT INTO engagements(user_id, client, subject, decision, due_at, due_tz, due_expression,"
+                    " source_message_id, confidence, status, created_at)"
+                    " VALUES (?,?,?,?,?,?,?,NULL,'certain','en_attente',?)",
+                    (user_id, client, subject, decision, now, due_tz, "relance de devis", now))
+                draft = self._db.execute(
+                    "INSERT INTO drafts(engagement_id, user_id, target, body, fingerprint, status, created_at, subject, sender)"
+                    " VALUES (?,?,?,?,?,'en_attente',?,?,?)",
+                    (int(eng.lastrowid or 0), user_id, target, body, fp, now, mail_subject, sender))
+                draft_id = int(draft.lastrowid or 0)
+                self._db.execute("UPDATE followups SET draft_id=? WHERE id=?", (draft_id, followup_id))
+                self._db.execute("COMMIT")
+                return draft_id
+            finally:
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+
+    def cancel_draft_for_reply(self, draft_id: int, now: float) -> bool:
+        """Refuse un brouillon non envoyé parce que le client a répondu. Jamais après le début d'un envoi."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
+                if (not row or row["status"] not in ("en_attente", "approuve") or row["send_message_id"]
+                        or (row["delivery"] or "").startswith("envoi")):
+                    return False
+                self._db.execute("UPDATE drafts SET status='refuse', decided_at=?, delivery=? WHERE id=?",
+                                 (now, "annulé : le client a répondu", draft_id))
+                self._db.execute("UPDATE engagements SET status='refuse' WHERE id=?", (row["engagement_id"],))
+                self._db.execute("UPDATE followups SET status='reponse_recue', updated_at=? WHERE draft_id=?",
+                                 (now, draft_id))
+                self._db.execute("COMMIT")
+                return True
+            finally:
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+
+    def followups_for(self, user_id: int) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM followups WHERE user_id = ?", (user_id,))
+
     # --- journal ----------------------------------------------------------
     def audit(self, user_id: int | None, action: str, detail: str = "") -> None:
         self._run("INSERT INTO audit(ts, user_id, action, detail) VALUES (?,?,?,?)",
@@ -858,5 +1040,7 @@ class Store:
         data["engagements"] = rows("SELECT * FROM engagements" + scope + " ORDER BY id", args)
         data["drafts"] = rows("SELECT * FROM drafts" + scope + " ORDER BY id", args)
         data["missions"] = rows("SELECT * FROM missions" + scope + " ORDER BY id", args)
+        data["quotes"] = rows("SELECT * FROM quotes" + scope + " ORDER BY id", args)
+        data["followups"] = rows("SELECT * FROM followups" + scope + " ORDER BY id", args)
         data["audit"] = rows("SELECT * FROM audit" + scope + " ORDER BY id", args)
         return data
