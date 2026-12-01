@@ -237,7 +237,7 @@ class PluginTests(unittest.TestCase):
             ev = self.ev(); setattr(ev.source, k, v); self.assertFalse(e(ev), k)
         ev = self.ev(); ev.source.platform = SimpleNamespace(value='discord'); self.assertFalse(e(ev))
 
-    def run_hook(self, answer, ev=None):
+    def run_hook(self, answer, ev=None, gw=None):
         calls = []
         class H(http.server.BaseHTTPRequestHandler):
             def log_message(s, *a): pass
@@ -248,10 +248,11 @@ class PluginTests(unittest.TestCase):
                 out = json.dumps(answer).encode(); s.send_response(200); s.send_header('Content-Length', str(len(out))); s.end_headers(); s.wfile.write(out)
         srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
         home = Path(tempfile.mkdtemp()); (home / 'gona-mission-control').mkdir(); (home / 'gona-mission-control/token').write_text('tok-test')
+        gw = gw or SimpleNamespace(_resolve_profile_home_for_source=lambda src: home)
         try:
             with unittest.mock.patch.dict(os.environ, {'GONA_MC_URL': 'http://127.0.0.1:%d' % srv.server_port}):
                 hook = self.mod.make_hook(home)
-                return asyncio.run(hook(event=ev or self.ev())), calls
+                return asyncio.run(hook(event=ev or self.ev(), gateway=gw)), calls
         finally:
             srv.shutdown(); srv.server_close()
 
@@ -269,7 +270,14 @@ class PluginTests(unittest.TestCase):
         res, calls = self.run_hook('error'); self.assertIsNone(res); self.assertEqual(len(calls), 2)   # 2 essais, même identifiant
         home = Path(tempfile.mkdtemp()); (home / 'gona-mission-control').mkdir(); (home / 'gona-mission-control/token').write_text('t')
         with unittest.mock.patch.dict(os.environ, {'GONA_MC_URL': 'http://127.0.0.1:9'}):
-            self.assertIsNone(asyncio.run(self.mod.make_hook(home)(event=self.ev())))
+            self.assertIsNone(asyncio.run(self.mod.make_hook(home)(event=self.ev(), gateway=SimpleNamespace(_resolve_profile_home_for_source=lambda s: home))))
+
+    def test_other_profiles_bots_are_never_intercepted(self):
+        other = SimpleNamespace(_resolve_profile_home_for_source=lambda src: Path('/tmp/profil-autre'))
+        res, calls = self.run_hook({'action': 'handled'}, gw=other); self.assertIsNone(res); self.assertEqual(calls, [])
+        def boom(src): raise RuntimeError('x')
+        res, calls = self.run_hook({'action': 'handled'}, gw=SimpleNamespace(_resolve_profile_home_for_source=boom)); self.assertIsNone(res); self.assertEqual(calls, [])
+        res, calls = self.run_hook({'action': 'handled'}, gw=SimpleNamespace()); self.assertIsNone(res); self.assertEqual(calls, [])   # échec = refus
 
     def test_ineligible_never_calls_mc(self):
         ev = self.ev(media_urls=['/tmp/a.jpg']); res, calls = self.run_hook({'action': 'handled'}, ev)

@@ -27,12 +27,21 @@ TEXT_TYPES = {"text", "command"}
 
 
 def _profile_home(ctx=None) -> Path:
-    home = getattr(getattr(ctx, "_manager", None), "home_path", None) or os.environ.get("HERMES_HOME", "~/.hermes")
-    return Path(home).expanduser()
+    """Dossier du profil GONA personnel (jeton MC, TLS). La passerelle est partagée (multiplex) : son HERMES_HOME
+    est le dossier par défaut, pas celui du profil."""
+    return Path(os.environ.get("GONA_MC_PROFILE") or Path.home() / ".hermes/profiles/gpt5").expanduser()
 
 
 def _enum_value(x):
     return getattr(x, "value", x)
+
+
+def serves_profile(gateway, src, home: Path) -> bool:
+    """La passerelle multiplexe plusieurs profils/bots : seul le profil GONA personnel est concerné. Échec = refus."""
+    try:
+        return Path(gateway._resolve_profile_home_for_source(src)).resolve() == home.resolve()
+    except Exception:
+        return False
 
 
 def eligible(event) -> bool:
@@ -73,8 +82,8 @@ def _call(home: Path, url: str, payload: dict):
 def make_hook(home: Path):
     url = os.environ.get("GONA_MC_URL", "https://127.0.0.1:8710")
 
-    async def on_dispatch(event=None, **_kw):
-        if not eligible(event):
+    async def on_dispatch(event=None, gateway=None, **_kw):
+        if not eligible(event) or not serves_profile(gateway, event.source, home):
             return None
         src = event.source
         payload = {
