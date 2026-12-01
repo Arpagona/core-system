@@ -88,6 +88,11 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(len(texts), 2)
         self.assertIn('bloquée', texts[0]); self.assertIn('hors délai', texts[1])
 
+    def test_underscores_in_names_survive_but_emphasis_is_stripped(self):
+        self.assertEqual(feed.one_line('/tmp/t2_c.txt et mon_id_x, PR #101'), '/tmp/t2_c.txt et mon_id_x, PR #101')
+        self.assertEqual(feed.one_line('**gras** _italique_ `code`'), 'gras italique code')
+        self.assertEqual(feed.one_line('## Titre'), 'Titre')
+
     def test_secrets_are_redacted(self):
         self.feed.poll_once()
         self.event('t_dddddddd', 'blocked', {'reason': 'clé api_key=sk-abcdefghijklmnop1234 refusée'})

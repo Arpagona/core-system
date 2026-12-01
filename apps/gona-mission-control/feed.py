@@ -27,10 +27,20 @@ def _ro(path):
     return closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=5))
 
 
+def _plain(line):
+    """Retire la mise en forme markdown sans abîmer le texte : les tirets bas à l'intérieur d'un mot
+    (/tmp/t2_c.txt, mon_identifiant) et les # de « PR #101 » restent ; seuls les marqueurs de titre/citation en
+    tête de ligne, le gras, le code et les paires _italique_ (règle CommonMark) disparaissent."""
+    line = re.sub(r'^[\s#>]+', '', line)
+    line = re.sub(r'[*`]+', '', line)
+    line = re.sub(r'(?<!\w)(_{1,2})(?=\S)([^_\n]*?\S)\1(?!\w)', r'\2', line)
+    return line.strip()
+
+
 def one_line(value, limit=SUMMARY_MAX):
     """Première ligne utile, sans secret, bornée."""
     for line in str(value or '').splitlines():
-        line = re.sub(r'[*_`#>]+', '', line).strip()
+        line = _plain(line)
         if line:
             line = ' '.join(redact(line).split())
             return line if len(line) <= limit else line[:limit - 1].rstrip() + '…'

@@ -30,6 +30,14 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn('href="https://example.test/a?b=1"', out)
         self.assertIn('<pre><code>x &lt; y</code></pre>', out)
 
+    def test_intraword_underscores_are_not_emphasis(self):
+        for text in ('/tmp/t2_a.txt et /tmp/t2_c.txt', 'snake_case_name', 'fichiers t2_a.txt, t2_b.txt'):
+            out = self.render(text)
+            self.assertNotIn('<em>', out)
+            self.assertIn(text, out)
+        self.assertIn('<em>vrai</em>', self.render('un _vrai_ mot'))
+        self.assertIn('<em>vrai</em>', self.render('(_vrai_)'))
+
     def test_rejects_javascript_links(self):
         out = self.render('[x](javascript:alert(1))')
         self.assertNotIn('href=', out)
