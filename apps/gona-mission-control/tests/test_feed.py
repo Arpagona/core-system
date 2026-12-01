@@ -38,8 +38,10 @@ class FeedTests(unittest.TestCase):
     def tearDown(self): self.tmp.cleanup()
 
     def notices(self):
-        sid = self.be.active_id()
-        return [m for m in self.be.messages(sid)['messages'] if m['role'] == 'notice']
+        """Toutes les notices stockées (le fil n'affiche plus que celles qui demandent une décision : voir ChatVsReports)."""
+        with self.be._db() as c:
+            rows = c.execute("select text,ts,kind,ref from messages where role='notice' order by id").fetchall()
+        return [{'role': 'notice', 'text': r['text'], 'ts': r['ts'], 'kind': r['kind'], 'ref': json.loads(r['ref'] or '{}')} for r in rows]
 
     def event(self, task, kind, payload):
         self.k.execute('insert or ignore into tasks(id,title,result,block_kind,status) values(?,?,?,?,?)',
@@ -133,7 +135,8 @@ class FeedTests(unittest.TestCase):
         while not self.stub.inputs and time.time() < deadline: time.sleep(0.05)
         self.assertIn('Carte de test', self.stub.inputs[0]); self.assertIn('Alors ?', self.stub.inputs[0])
         self.assertTrue(self.stub.inputs[0].rstrip().endswith('Alors ?'))
-        self.assertEqual(self.be.messages(sid)['messages'][0]['role'], 'notice')
+        self.assertEqual(self.be.messages(sid)['messages'][0]['role'], 'user')   # le compte rendu est dans l'onglet, pas dans le fil
+        self.assertEqual(self.be.reports_list()['items'][0]['task'], 't_eeeeeeee')
         while self.be.reply(sid, 'sub-1')['state'] != 'ready': time.sleep(0.05)
         self.be.send(sid, 'Merci', 'sub-2')
         deadline = time.time() + 5

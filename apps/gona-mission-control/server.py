@@ -23,6 +23,7 @@ import gate
 import config
 import backend_api
 import feed
+import reports
 import tasks
 import telegram_sync
 import session_rotation
@@ -85,7 +86,9 @@ if config.BACKEND == 'api':
                                     profile=config.PROFILE_NAME)
         API.script = str(ROOT / 'mc_task.py')
     if os.environ.get('GONA_MC_FEED', '1') != '0':
-        API.start_feed(feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json'))
+        _feed = feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json')
+        _feed.reports = reports.Reports(API, PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json', PROFILE / 'cron/output')
+        API.start_feed(_feed)
 TG = None
 if API and os.environ.get('GONA_MC_TELEGRAM', '1') != '0':
     # Interface secondaire Telegram (opt-in : sans telegram_sync.json activé, ce bloc ne fait rien).
@@ -619,6 +622,10 @@ class Handler(BaseHTTPRequestHandler):
                     sid = q['id'][0]
                     return self.send(200, API.messages(sid) if u.path.endswith('/messages') else API.reply(sid, q['submission'][0]))
                 return self.send(200, old_api(self.path))
+            if u.path == '/api/reports':   # onglet Comptes rendus : briefs, rapports et alertes automatiques (jamais le dialogue)
+                if not API:
+                    return self.send(200, {'items': [], 'counts': {}, 'total': 0, 'more': False})
+                return self.send(200, API.reports_list(q.get('limit', ['60'])[0], q.get('before', [''])[0], q.get('kind', [''])[0], q.get('empty', [''])[0] == '1'))
             if u.path == '/api/telegram/status':
                 return self.send(200, TG.status() if TG else {'enabled': False})
             if u.path == '/api/tasks':

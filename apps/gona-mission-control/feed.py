@@ -127,6 +127,7 @@ class Feed:
         self.state_db = state_db
         self.cron_db = cron_db
         self.jobs_file = jobs_file
+        self.reports = None   # reports.Reports : briefs et rapports cron livrés (onglet Comptes rendus)
 
     # -- sources -------------------------------------------------------------
     def _kanban(self, notices, cursors):
@@ -213,4 +214,10 @@ class Feed:
         self._kanban(notices, cursors)
         self._delegations(notices, cursors)
         self._cron(notices, cursors)
-        return self.be.commit_feed(notices, cursors)
+        n = self.be.commit_feed(notices, cursors)
+        if self.reports:
+            try:
+                self.reports.poll()
+            except Exception:
+                pass          # un échec de lecture des rapports ne bloque jamais le fil vivant
+        return n

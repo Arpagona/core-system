@@ -15,26 +15,26 @@ try {
     check(name + " : appli chargée", await p.waitFor(`!document.getElementById("app-view").hidden`, 8000));
     const nNotice = () => p.eval(`document.querySelectorAll("#log .msg.notice").length`);
     const n0 = await nNotice();
-    // (a) carte terminée puis bloquée : 2 messages en moins de 30 s
+    // (a) carte terminée (→ onglet Comptes rendus) puis bloquée en attente de décision (→ reste dans le fil)
     const t0 = Date.now();
     await ctl({ op: "event", task: "t_0badc0de", kind: "completed", result: "Livrable vérifié (" + name + ")." });
     await ctl({ op: "event", task: "t_0badc0de", kind: "blocked", payload: { reason: "Il me faut ta décision sur le prix (" + name + ").", kind: "needs_input" } });
-    const ok2 = await p.waitFor(`document.querySelectorAll("#log .msg.notice").length>=${n0 + 2}`, 30000);
+    const ok2 = await p.waitFor(`document.querySelectorAll("#log .msg.notice").length>=${n0 + 1}`, 30000);
     const dt = (Date.now() - t0) / 1000;
-    check(name + " : 2 messages (terminée puis en attente) en moins de 30 s", ok2 && dt < 30, dt.toFixed(1) + " s");
+    check(name + " : la question en attente reste dans le fil en moins de 30 s", ok2 && dt < 30, dt.toFixed(1) + " s");
     const texts = await p.eval(`[...document.querySelectorAll("#log .msg.notice")].slice(${n0}).map(e=>e.textContent)`);
-    check(name + " : message 1 = titre, id, état, résumé", /Carte de test du banc/.test(texts[0]) && /t_0badc0de/.test(texts[0]) && /terminée/.test(texts[0]) && /Livrable vérifié/.test(texts[0]), texts[0]);
-    check(name + " : message 2 = en attente de décision", /attente de ta décision/.test(texts[1]) && /prix/.test(texts[1]), texts[1]);
-    check(name + " : classes d'état (done, waiting)", await p.eval(`(()=>{const e=[...document.querySelectorAll("#log .msg.notice")].slice(${n0});return e[0].classList.contains("done")&&e[1].classList.contains("waiting")})()`));
-    await p.shot(`${OUT}/${name}-10-comptes-rendus.png`);
-    // lien vers la carte
+    check(name + " : seule la question est dans le fil (pas la carte terminée)", texts.length === 1 && /attente de ta décision/.test(texts[0]) && /prix/.test(texts[0]), texts.join("|"));
+    check(name + " : classe d'état waiting", await p.eval(`document.querySelectorAll("#log .msg.notice")[${n0}].classList.contains("waiting")`));
+    await p.shot(`${OUT}/${name}-10-fil-question.png`);
     await p.eval(`document.querySelectorAll("#log .msg.notice")[${n0}].querySelector(".notice-open").click()`);
     check(name + " : « Ouvrir la carte » affiche la carte", await p.waitFor(`document.getElementById("card-dialog").open && /Carte de test du banc/.test(document.getElementById("card-title").textContent)`, 5000));
     await p.eval(`document.getElementById("card-dialog").close()`);
-    // (b) délégation en échec avec cause ; échec de tâche planifiée
+    // (b) délégation et tâche planifiée en échec : comptes rendus avec cause, rangés dans l'onglet (jamais dans le fil)
     await ctl({ op: "deleg_fail", goal: "Analyse en échec " + name }); if (name === "desktop") await ctl({ op: "cron_fail" });
-    check(name + " : délégation en échec avec sa cause", await p.waitFor(`/Délégation en échec[\\s\\S]{0,80}Analyse en échec ${name}/.test(document.getElementById("log").textContent) && /Cause : Modèle gpt-6\\.2-terra refusé/.test(document.getElementById("log").textContent)`, 30000));
-    if (name === "desktop") check(name + " : tâche planifiée en échec avec sa cause", await p.waitFor(`/Tâche planifiée en échec[\\s\\S]*Brief du matin \\(banc\\)[\\s\\S]*code 1/.test(document.getElementById("log").textContent)`, 30000));
+    const inTab = await p.eval(`fetch("/api/reports?limit=50",{headers:{"X-MC-Token":"sandbox-token"}}).then(r=>r.json()).then(d=>JSON.stringify(d.items.map(i=>i.text)))`).catch(() => "[]");
+    await p.waitFor(`fetch("/api/reports?limit=50",{headers:{"X-MC-Token":"sandbox-token"}}).then(r=>r.json()).then(d=>d.items.some(i=>/Analyse en échec ${name}/.test(i.text)&&/Cause : Modèle gpt-6\\.2-terra refusé/.test(i.text)))`, 30000)
+      .then(ok => check(name + " : délégation en échec avec sa cause dans les comptes rendus", ok));
+    check(name + " : aucune délégation ni alerte dans le fil", await p.eval(`!/Délégation en échec|Tâche planifiée en échec|Carte terminée/.test(document.getElementById("log").textContent)`));
     // (c) un tour avec 5 appels d'outils : une seule bulle de réponse, jamais une bulle de texte intermédiaire
     await p.eval(`(()=>{window.__max=0;window.__seen=new Set();const log=document.getElementById("log");
       new MutationObserver(()=>{const a=[...log.querySelectorAll(".msg.assistant")];window.__max=Math.max(window.__max,a.length);a.forEach(e=>window.__seen.add(e.textContent.slice(0,40)))}).observe(log,{childList:true,subtree:true,characterData:true});return 1})()`);
@@ -52,7 +52,7 @@ try {
     // le tour suivant a reçu les comptes rendus
     const inputs = await (await fetch(CTL)).json();
     const first = inputs.find(x => x.includes("cinq outils " + name)) || "";
-    check(name + " : l'agent a reçu les comptes rendus avec son tour suivant", /Comptes rendus de travaux de fond/.test(first) && /Carte de test du banc/.test(first) && /Cause : Modèle gpt-6/.test(first), first.slice(0, 120));
+    check(name + " : l'agent a reçu les comptes rendus avec son tour suivant (contexte continu)", /Comptes rendus de travaux de fond/.test(first) && /Carte de test du banc/.test(first) && /Cause : Modèle gpt-6/.test(first), first.slice(0, 120));
     // mise en page
     check(name + " : aucun débordement horizontal", (await p.eval(`document.documentElement.scrollWidth-innerWidth`)) <= 0);
     if (vp.mobile) check(name + " : bouton « Ouvrir la carte » ≥ 40 px", await p.eval(`[...document.querySelectorAll(".notice-open")].every(x=>x.getBoundingClientRect().height>=40)`));

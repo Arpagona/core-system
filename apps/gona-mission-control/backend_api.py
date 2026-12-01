@@ -117,6 +117,7 @@ import time
 from contextlib import closing
 from datetime import datetime
 
+import reports
 import session_rotation
 
 SCHEMA = """
@@ -136,6 +137,24 @@ MESSAGE_COLUMNS = (('source', 'text'), ('kind', 'text'), ('ref', 'text'), ('seen
 # origin = interface d'où vient le message (mc = Mission Control, tg = DM Telegram synchronisé) ; le fil reste unique.
 SUBMISSION_COLUMNS = (('origin', "text default 'mc'"),)
 MAX_NOTICES_TO_AGENT = 12
+MAX_REPORTS_TO_AGENT = 3
+REPORT_KINDS = ('kanban', 'delegation', 'cron')   # provenance des notices rangées dans l'onglet Comptes rendus
+REPORT_TYPES = ('brief', 'cron', 'cron_alert', 'kanban', 'delegation')
+
+
+def is_report_notice(kind, ref):
+    """Une notice du fil vivant est un compte rendu (onglet dédié) selon sa PROVENANCE : carte terminée/échouée,
+    délégation, tâche planifiée. Les cartes qui attendent Thibaud (waiting/blocked), les points d'étape de coût et
+    tout message humain restent dans la conversation."""
+    if kind not in REPORT_KINDS:
+        return False
+    if kind == 'kanban':
+        try:
+            state = (json.loads(ref or '{}') if isinstance(ref, str) else ref or {}).get('state')
+        except ValueError:
+            return False
+        return state in ('done', 'failed')
+    return True
 HELP_TEXT = ('Commandes : /new (nouvelle conversation), /stop (interrompre le tour en cours), /status (état), '
              '/seuil (point d\'étape de coût des tâches), /help. /model, /reasoning et /restart se règlent côté serveur de cette instance.')
 
@@ -157,6 +176,7 @@ class ApiBackend:
         self.mirror = None   # (kind, text, key, ref) -> miroir Telegram optionnel (telegram_sync) ; jamais bloquant
         with self._db() as c:
             c.executescript(SCHEMA)
+            reports.init(c)
             have = {r['name'] for r in c.execute('pragma table_info(messages)')}
             for name, decl in MESSAGE_COLUMNS:
                 if name not in have:
@@ -237,7 +257,7 @@ class ApiBackend:
             while cid and cid not in seen and len(out) < 200:
                 seen.add(cid)
                 rows = c.execute('select m.role,m.text,m.ts,m.kind,m.ref,m.submission,s.origin from messages m left join submissions s on s.submission=m.submission where m.conv=? order by m.id', (cid,)).fetchall()
-                out = [self._public(r, cid) for r in rows] + out
+                out = [self._public(r, cid) for r in rows if not (r['role'] == 'notice' and is_report_notice(r['kind'], r['ref']))] + out
                 link = c.execute('select parent from rotations where conv=?', (cid,)).fetchone()
                 cid = link['parent'] if link else None
         return {'session': sid, 'profile': self.profile, 'messages': out[-200:]}
@@ -341,17 +361,73 @@ class ApiBackend:
                 time.sleep(interval)
         threading.Thread(target=loop, daemon=True, name='mc-feed').start()
 
+    def publish_active(self, event):
+        """Événement pour les écrans ouverts sur la conversation active (ex. nouveaux comptes rendus)."""
+        try:
+            self._publish(self.active_id(), event)
+        except Exception:
+            pass
+
+    def reports_list(self, limit=60, before=None, kind=None, empty=False):
+        """Onglet « Comptes rendus » : notices du fil vivant (cartes terminées/échouées, délégations, alertes cron)
+        + exécutions cron livrées (briefs, rapports). Une seule entrée par clé de source ; les messages humains et les
+        réponses de GONA n'y figurent jamais (classement par rôle et provenance, pas par le texte)."""
+        limit = max(1, min(int(limit or 60), 200))
+        before = float(before) if before not in (None, '') else None
+        items, counts = {}, {t: 0 for t in REPORT_TYPES}
+        with self._db() as c:
+            for r in c.execute("select id,ts,text,source,kind,ref from messages where role='notice' and kind in ('kanban','delegation','cron')"):
+                if not is_report_notice(r['kind'], r['ref']):
+                    continue
+                try:
+                    ref = json.loads(r['ref'] or '{}')
+                except ValueError:
+                    ref = {}
+                key = r['source'] or 'msg:%d' % r['id']
+                items[key] = {'key': key, 'ts': r['ts'], 'type': 'cron_alert' if r['kind'] == 'cron' else r['kind'],
+                              'state': ref.get('state') or 'done', 'text': r['text'], 'ref': ref,
+                              'source': {'kanban': 'Carte Kanban', 'delegation': 'Délégation', 'cron': 'Tâche planifiée'}[r['kind']],
+                              'task': ref.get('task'), 'board': ref.get('board'), 'title': ref.get('title')}
+            for r in c.execute("select key,ts,kind,job,name,state,channel,text,ref from reports where kind!='ignored'"):
+                it = items.get(r['key'])
+                items[r['key']] = {'key': r['key'], 'ts': it['ts'] if it else r['ts'], 'type': r['kind'], 'state': r['state'],
+                                   'text': r['text'], 'ref': json.loads(r['ref'] or '{}'), 'source': r['name'] or r['job'],
+                                   'channel': r['channel'], 'job': r['job']}
+        allitems = sorted(items.values(), key=lambda i: -i['ts'])
+        for i in allitems:
+            i['empty'] = i['text'].startswith(reports.EMPTY_PREFIX)   # historique sans contenu conservé : identifié, masqué par défaut
+        n_empty = sum(1 for i in allitems if i['empty'])
+        if not empty:
+            allitems = [i for i in allitems if not i['empty']]
+        for i in allitems:
+            counts[i['type']] = counts.get(i['type'], 0) + 1
+        shown = [i for i in allitems if (kind in (None, '', 'all') or i['type'] == kind) and (before is None or i['ts'] < before)]
+        page = shown[:limit]
+        return {'items': page, 'counts': counts, 'total': len(allitems), 'empty': n_empty,
+                'more': len(shown) > limit, 'next_before': page[-1]['ts'] if len(shown) > limit and page else None}
+
     def _notices_for_agent(self, c):
         """Comptes rendus de fond pas encore montrés à l'agent : en tête de son prochain tour."""
         rows = c.execute("select id,text from messages where role='notice' and seen=0 order by id desc limit ?",
                          (MAX_NOTICES_TO_AGENT,)).fetchall()
         rows.reverse()
-        if not rows:
+        reps = c.execute("select key,ts,name,text from reports where seen=0 and kind!='ignored' order by ts desc limit ?",
+                         (MAX_REPORTS_TO_AGENT,)).fetchall()
+        reps.reverse()
+        if not rows and not reps:
             return '', []
         lines = ['- ' + ' · '.join(x.strip() for x in r['text'].replace('**', '').splitlines() if x.strip()) for r in rows]
         head = ('[Comptes rendus de travaux de fond reçus depuis ton dernier échange (déjà affichés à l\'utilisateur ; '
                 'ne les répète pas, tiens-en compte)]\n')
-        return head + '\n'.join(lines) + '\n\n[Message de l\'utilisateur]\n', [r['id'] for r in rows]
+        out = head + '\n'.join(lines) + '\n' if lines else ''
+        if reps:   # rapports et briefs de tâches planifiées : début seulement, le détail est dans l'onglet Comptes rendus
+            out += ('[Rapports automatiques envoyés à l\'utilisateur (onglet Comptes rendus) ; s\'il y répond, '
+                    'ce sont eux qu\'il commente]\n')
+            for r in reps:
+                body = ' '.join(r['text'].replace('**', '').split())
+                out += '- %s (%s) : %s\n' % (r['name'], time.strftime('%d/%m %H:%M', time.localtime(r['ts'])),
+                                             body[:700] + ('…' if len(body) > 700 else ''))
+        return out + '\n[Message de l\'utilisateur]\n', [r['id'] for r in rows] + [r['key'] for r in reps]
 
     # -- envoi idempotent ----------------------------------------------------
     def send(self, sid, text, submission, origin='mc'):
@@ -468,7 +544,10 @@ class ApiBackend:
         with self._db() as c:
             c.execute('update submissions set run_id=? where submission=?', (run_id, submission))
             for nid in notice_ids:
-                c.execute('update messages set seen=1 where id=?', (nid,))
+                if isinstance(nid, str):
+                    c.execute('update reports set seen=1 where key=?', (nid,))
+                else:
+                    c.execute('update messages set seen=1 where id=?', (nid,))
             if link:
                 c.execute('update rotations set sent=1 where conv=?', (sid,))
         self._live[sid]['run_id'] = run_id

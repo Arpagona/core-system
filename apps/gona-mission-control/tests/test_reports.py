@@ -1,0 +1,162 @@
+"""Onglet Comptes rendus : classement par provenance, vrais chemins cron, [SILENT], pas de doublon ni de miroir."""
+import json, os, sqlite3, sys, tempfile, time, unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import backend_api, feed, reports
+
+CRON = """create table executions(id text primary key, job_id text, source text, status text, started_at text, finished_at text,
+  error text, delivery_outcome text)"""
+KANBAN = """create table tasks(id text primary key, title text, result text, block_kind text, status text);
+create table task_events(id integer primary key autoincrement, task_id text, run_id integer, kind text, payload text, created_at integer);"""
+STATE = """create table async_delegations(delegation_id text primary key, origin_session text, state text, dispatched_at real,
+  completed_at real, result_json text, task_json text);"""
+
+
+class Stub:
+    def __init__(self): self.inputs = []; self.n = 0
+    def start_run(self, text, session, key, **kw): self.inputs.append(text); self.n += 1; return 'run_%d' % self.n
+    def events(self, rid): return iter(())
+    def status(self, rid): return {'status': 'completed', 'output': 'ok'}
+    def steer(self, *a, **k): return {'accepted': False}
+
+
+def iso(t): return time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(t))
+
+
+class ReportsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); t = Path(self.tmp.name); self.t = t
+        self.cr = t / 'executions.db'; c = sqlite3.connect(self.cr); c.executescript(CRON); c.commit(); c.close()
+        self.kb = t / 'kanban.db'; k = sqlite3.connect(self.kb); k.executescript(KANBAN); k.commit(); k.close()
+        self.st = t / 'state.db'; s = sqlite3.connect(self.st); s.executescript(STATE); s.commit(); s.close()
+        (t / 'out').mkdir()
+        (t / 'jobs.json').write_text(json.dumps({'jobs': [
+            {'id': 'jb', 'name': 'GONA — brief du jour', 'deliver': 'telegram:1'},
+            {'id': 'jr', 'name': 'Revue du soir', 'deliver': 'local'}]}))
+        self.stub = Stub(); self.be = backend_api.ApiBackend(t / 'chat.db', self.stub, 'gpt5')
+        self.mirrored = []; self.be.mirror = lambda *a: self.mirrored.append(a)
+        self.rep = reports.Reports(self.be, self.cr, t / 'jobs.json', t / 'out')
+        self.feed = feed.Feed(self.be, lambda: [('default', self.kb)], self.st, self.cr, t / 'jobs.json'); self.feed.reports = self.rep
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def run_cron(self, job, body, outcome='delivered', status='completed', error=None, when=None, write=True):
+        now = when or time.time(); eid = 'ex%d' % (now * 1000)
+        if write:
+            d = self.t / 'out' / job; d.mkdir(exist_ok=True)
+            (d / (time.strftime('%Y-%m-%d_%H-%M-%S', time.localtime(now)) + '.md')).write_text(
+                '# Cron Job\n\n## Prompt\n\nconsigne-secrete\n\n## Response\n\n%s\n' % body)
+        c = sqlite3.connect(self.cr)
+        c.execute('insert into executions values(?,?,?,?,?,?,?,?)', (eid, job, 'builtin', status, iso(now), iso(now), error, outcome))
+        c.commit(); c.close(); return eid
+
+    def kanban_event(self, tid, kind, payload=None, block_kind=None):
+        k = sqlite3.connect(self.kb)
+        k.execute('insert or ignore into tasks values(?,?,?,?,?)', (tid, 'Carte ' + tid, 'Fait.', block_kind, 'done'))
+        k.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (tid, kind, json.dumps(payload or {}), int(time.time())))
+        k.commit(); k.close()
+
+    def chat(self): return self.be.messages(self.be.active_id())['messages']
+
+    # -- vrais chemins cron ---------------------------------------------------
+    def test_delivered_brief_is_imported_with_content_and_provenance(self):
+        self.rep.poll()                                   # premier passage : curseur posé
+        eid = self.run_cron('jb', 'Brief : **3 points**.\n❓ Valider ?')
+        self.assertEqual(self.feed.poll_once(), 0)
+        it = self.be.reports_list()['items'][0]
+        self.assertEqual((it['key'], it['type'], it['channel'], it['state']), ('cron:' + eid, 'brief', 'telegram', 'done'))
+        self.assertIn('3 points', it['text']); self.assertNotIn('consigne-secrete', it['text'])
+        self.assertEqual(self.rep.poll(), 0)              # idempotent
+        self.assertEqual(len(self.be.reports_list()['items']), 1)
+        self.assertEqual([m for m in self.chat() if m['role'] == 'notice'], [])   # jamais dans le dialogue
+
+    def test_silent_runs_are_never_imported(self):
+        self.rep.poll()
+        self.run_cron('jb', '[SILENT]', outcome='suppressed')        # supprimé par le planificateur
+        self.run_cron('jr', '[SILENT]', outcome='delivered', when=time.time() + 1)   # défense : marqueur dans une sortie livrée
+        self.run_cron('jr', 'Rien\n[SILENT]', when=time.time() + 2)
+        self.rep.poll()
+        self.assertEqual(self.be.reports_list(empty=True)['total'], 0)
+        with self.be._db() as c: self.assertEqual(c.execute("select count(*) from reports where kind!='ignored'").fetchone()[0], 0)
+
+    def test_failed_cron_has_one_entry_even_with_feed_notice(self):
+        self.feed.poll_once()
+        eid = self.run_cron('jb', '', status='failed', error='HTTP 403: OAuth', write=False)
+        self.feed.poll_once()
+        items = self.be.reports_list()['items']
+        self.assertEqual([i['key'] for i in items], ['cron:' + eid])
+        self.assertEqual(items[0]['type'], 'cron_alert'); self.assertIn('403', items[0]['text'])
+
+    def test_history_is_backfilled_once_identified_and_not_shown_to_agent(self):
+        old = time.time() - 5 * 86400
+        self.run_cron('jb', 'Brief ancien', when=old)
+        self.run_cron('jr', 'x', when=old + 5, write=False)     # sortie purgée : identifié, sans contenu
+        self.rep.poll()
+        r = self.be.reports_list(); self.assertEqual(r['total'], 1); self.assertEqual(r['empty'], 1)
+        self.assertEqual(self.be.reports_list(empty=True)['total'], 2)
+        self.be.send(self.be.active_id(), 'Salut', 's1')
+        deadline = time.time() + 5
+        while not self.stub.inputs and time.time() < deadline: time.sleep(0.05)
+        self.assertEqual(self.stub.inputs[0], 'Salut')            # l'historique n'entre pas dans le contexte
+
+    def test_new_report_reaches_agent_context_once(self):
+        self.rep.poll(); self.run_cron('jb', 'Point 1 : tel rapport.'); self.rep.poll()
+        self.be.send(self.be.active_id(), 'ok pour le point 1', 's1')
+        deadline = time.time() + 5
+        while not self.stub.inputs and time.time() < deadline: time.sleep(0.05)
+        self.assertIn('Point 1 : tel rapport', self.stub.inputs[0]); self.assertTrue(self.stub.inputs[0].rstrip().endswith('ok pour le point 1'))
+        while self.be.reply(self.be.active_id(), 's1')['state'] != 'ready': time.sleep(0.05)
+        self.be.send(self.be.active_id(), 'merci', 's2')
+        deadline = time.time() + 5
+        while len(self.stub.inputs) < 2 and time.time() < deadline: time.sleep(0.05)
+        self.assertEqual(self.stub.inputs[1], 'merci')
+
+    def test_two_runs_of_same_job_get_their_own_output_file(self):
+        self.rep.poll(); now = time.time()
+        a = self.run_cron('jb', 'Brief A', when=now); self.run_cron('jb', '[SILENT]', outcome='suppressed', when=now + 2)
+        self.rep.poll()
+        self.assertEqual([i['text'] for i in self.be.reports_list()['items']], ['Brief A'])
+
+    def test_no_telegram_mirror_for_cron_reports(self):
+        self.rep.poll(); self.run_cron('jb', 'Rapport'); self.rep.poll(); self.feed.poll_once()
+        self.assertEqual(self.mirrored, [])          # le cron a déjà livré : un miroir ferait un doublon
+
+    # -- classement par provenance -------------------------------------------
+    def test_kanban_done_goes_to_tab_waiting_stays_in_chat(self):
+        self.feed.poll_once()
+        self.kanban_event('t_aaaaaaaa', 'completed'); self.kanban_event('t_bbbbbbbb', 'blocked', {'kind': 'needs_input', 'reason': 'Quel choix ?'}, 'needs_input')
+        self.kanban_event('t_cccccccc', 'blocked', {'reason': 'accès'}, 'capability')
+        self.feed.poll_once()
+        tab = {i['task'] for i in self.be.reports_list()['items']}; chat = {m['ref']['task'] for m in self.chat() if m['role'] == 'notice'}
+        self.assertEqual(tab, {'t_aaaaaaaa'}); self.assertEqual(chat, {'t_bbbbbbbb', 't_cccccccc'})
+        self.assertEqual(tab & chat, set())          # jamais dupliqué
+
+    def test_human_exchanges_never_move_even_if_they_are_reports(self):
+        sid = self.be.active_id()
+        self.be.send(sid, '**Compte rendu** de la semaine : brief, rapport, alerte cron', 'h1')
+        self.be.send(sid, 'Colle ici le rapport du soir', 'h2', origin='tg')    # message Telegram de Thibaud
+        with self.be._db() as c:
+            c.execute("insert into messages(conv,role,text,ts) values(?,?,?,?)", (sid, 'assistant', 'Voici le rapport demandé : ...', time.time()))
+        self.assertEqual(self.be.reports_list()['total'], 0)
+        self.assertEqual([m['role'] for m in self.chat()], ['user', 'user', 'assistant'])
+
+    def test_delegation_goes_to_tab_and_history_is_kept(self):
+        self.feed.poll_once()
+        s = sqlite3.connect(self.st); now = time.time()
+        s.execute('insert into async_delegations values(?,?,?,?,?,?,?)', ('d1', 'o', 'completed', now, now, json.dumps({'results': [{'status': 'completed', 'summary': 'Fini'}]}), json.dumps({'goal': 'Analyse'})))
+        s.commit(); s.close(); self.feed.poll_once()
+        self.assertEqual([i['type'] for i in self.be.reports_list()['items']], ['delegation'])
+        with self.be._db() as c: self.assertEqual(c.execute("select count(*) from messages where role='notice'").fetchone()[0], 1)  # conservé
+
+    def test_filter_and_pagination(self):
+        self.rep.poll(); now = time.time()
+        for i in range(5): self.run_cron('jb' if i % 2 == 0 else 'jr', 'rapport %d' % i, when=now + i)
+        self.rep.poll()
+        r = self.be.reports_list(limit=2); self.assertEqual((len(r['items']), r['more']), (2, True))
+        r2 = self.be.reports_list(limit=2, before=r['next_before']); self.assertEqual(len(r2['items']), 2)
+        self.assertEqual(self.be.reports_list(kind='brief')['counts']['brief'], 3)
+        self.assertTrue(all(i['type'] == 'brief' for i in self.be.reports_list(kind='brief')['items']))
+
+
+if __name__ == '__main__':
+    unittest.main()
