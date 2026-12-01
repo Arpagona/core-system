@@ -284,6 +284,17 @@ class PluginTests(unittest.TestCase):
         self.assertIsNone(res); self.assertEqual(calls, [])
 
 
+class PluginInstallCheck(unittest.TestCase):
+    """Régression : le plugin placé seulement dans le dossier par défaut n'était pas chargé pour le profil servi."""
+    def test_missing_plugin_and_config_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(len(telegram_sync.plugin_problems(d)), 2)
+            (Path(d) / 'plugins/mc-telegram-sync').mkdir(parents=True)
+            (Path(d) / 'plugins/mc-telegram-sync/__init__.py').write_text('')
+            (Path(d) / 'config.yaml').write_text('plugins:\n  enabled:\n    - disk-cleanup\n    - mc-telegram-sync\n')
+            self.assertEqual(telegram_sync.plugin_problems(d), [])
+
+
 import unittest.mock  # noqa: E402
 
 if __name__ == '__main__':

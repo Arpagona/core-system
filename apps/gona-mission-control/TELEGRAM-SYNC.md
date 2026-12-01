@@ -12,3 +12,6 @@ Le fil Mission Control (chat.db, historique T1/T2) reste la source canonique. Le
 
 ## Limites
 Médias, voix, documents, stickers, groupes et commandes natives (`/restart`, `/approve`…) restent traités par la passerelle (hors fil MC). Commandes mappées vers MC : `/new /stop /status /help /model /reasoning /seuil`. Fichiers joints des réponses : non envoyés (message « à ouvrir dans Mission Control »). MC injoignable : la passerelle traite le message comme avant. Après une coupure de plus de 5 min avec plus de 6 messages en attente : un seul message de reprise.
+
+## Installation du plugin (important)
+La passerelle multiplex garde un gestionnaire de plugins par profil. Le plugin doit donc être copié dans `~/.hermes/profiles/<profil GONA>/plugins/mc-telegram-sync` et activé avec `hermes -p <profil> plugins enable mc-telegram-sync`. Placé seulement dans `~/.hermes/plugins`, il n'est jamais appelé pour les messages du profil (cause du premier essai réel sans effet). `python3 telegram_sync.py status` signale un plugin absent ou non activé ; la passerelle journalise chaque décision (`mc-telegram-sync : remis à Mission Control` ou `passthrough (raison)`), sans contenu de message.
