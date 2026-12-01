@@ -37,11 +37,13 @@ function addReceipt(receipt) {
   return el;
 }
 
+let seenMessages = -1;
 async function loadConversation() {
   const res = await fetch("/api/conversation");
   if (res.status === 401) { show("login"); return; }
   const data = await res.json();
   const log = $("log");
+  seenMessages = data.messages.length;
   // l'utilisateur était en bas (ou le fil est vide) : on le garde en bas une fois pastilles et fiches posées
   const wasAtBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
   log.replaceChildren();
@@ -505,6 +507,10 @@ function updateBadge(drafts) {
 async function refreshBadge() {
   if ($("app-view").hidden) return;
   fetch("/api/devis").then(r => r.status === 200 ? r.json() : null).then(d => { if (d) updateRelancesBadge(d.devis); }).catch(() => {});
+  if (!$("view-chat").hidden && seenMessages >= 0) {   // message spontané (ex. relance à proposer) : il arrive sans recharger
+    fetch("/api/conversation").then(r => r.status === 200 ? r.json() : null)
+      .then(d => { if (d && d.messages.length !== seenMessages) loadConversation(); }).catch(() => {});
+  }
   const res = await fetch("/api/drafts").catch(() => null);
   if (!res || res.status !== 200) return;
   const data = await res.json();

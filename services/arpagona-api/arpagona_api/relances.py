@@ -96,6 +96,24 @@ def followup_view(store, quote, fu, contacts: list[dict]) -> dict | None:
             "contact_id": fu["contact_id"], "draft_id": fu["draft_id"]}
 
 
+def signal_text(store, quote) -> str:
+    """Message spontané : ce qui est proposé, pour quel devis, à quelle adresse. Rien n'est envoyé."""
+    contacts = contact_views(store, quote)
+    sent = datetime.fromtimestamp(quote["sent_at"], TZ).strftime("%d/%m/%Y")
+    head = (f"📬 Relance à proposer — devis {quote['ref']} ({quote['client']}), envoyé le {sent} : "
+            "aucune réponse reçue (vérifié).")
+    with_mail = [c for c in contacts if c["courriel"]]
+    if not with_mail:
+        body = "Blocage : adresse manquante au dossier. Complétez le dossier, aucune adresse n'est devinée."
+    elif len(contacts) > 1:
+        body = ("Plusieurs contacts au dossier : vous devez choisir le destinataire. "
+                + " / ".join(f"{c['nom']} <{c['courriel'] or 'adresse manquante'}>" for c in contacts) + ".")
+    else:
+        body = f"Destinataire du dossier : {contacts[0]['nom']} <{contacts[0]['courriel']}>."
+    return (f"{head}\n{body}\nOuvrez « Relances » pour préparer le brouillon ou reporter. "
+            "Rien n'est envoyé sans votre approbation.")
+
+
 # --- passage périodique ---------------------------------------------------------
 def scan_user(store, user_id: int, now: float, max_age_s: float) -> dict:
     stats = {"proposees": 0, "a_verifier": 0, "reponses": 0, "annulees": 0}
@@ -124,7 +142,23 @@ def scan_user(store, user_id: int, now: float, max_age_s: float) -> dict:
         if wanted != status and store.set_followup_status(fu["id"], wanted, (status,), now):
             store.audit(user_id, "relance_" + wanted, f"devis {quote['ref']}")
             _count(stats, wanted)
+    _announce(store, user_id, now, max_age_s, stats)
     return stats
+
+
+def _announce(store, user_id: int, now: float, max_age_s: float, stats: dict) -> None:
+    """Signal spontané dans la conversation pour chaque relance proposée, une fois par proposition."""
+    stats.setdefault("signaux", 0)
+    for quote in store.due_quotes(user_id, now):
+        fu = store.followup_for_quote(quote["id"])
+        if fu is None or fu["status"] != "proposee":
+            continue
+        state, _ = reply_state(store, quote, now, max_age_s)
+        if state != "aucune":  # le doute ou une réponse reçue ne font jamais de signal
+            continue
+        if store.notify_followup(fu, signal_text(store, quote), now):
+            store.audit(user_id, "relance_signalee", f"devis {quote['ref']}")
+            stats["signaux"] += 1
 
 
 def _count(stats: dict, wanted: str) -> None:
