@@ -11,7 +11,8 @@ tmp = Path(tempfile.mkdtemp(prefix='mc-sandbox-feed-', dir=os.environ.get('TMPDI
 (tmp / 'token').write_text('sandbox-token')
 prof = tmp / 'profile'; (prof / 'refonte/loop').mkdir(parents=True); (prof / 'cron').mkdir()
 (prof / 'refonte/loop/kanban_map.json').write_text('{}')
-(prof / 'cron/jobs.json').write_text(json.dumps({'jobs': [{'id': 'job_demo', 'name': 'Brief du matin (banc)'}]}))
+(prof / 'cron/jobs.json').write_text(json.dumps({'jobs': [{'id': 'job_demo', 'name': 'Rapport planifié (banc)', 'deliver': 'local'},
+                                                                  {'id': 'job_brief', 'name': 'GONA — brief du jour (banc)', 'deliver': 'telegram:1'}]}))
 KDB = tmp / 'kanban.db'
 k = sqlite3.connect(KDB)
 k.executescript("""create table tasks(id text primary key, title text, body text, assignee text, status text, priority integer,
@@ -28,7 +29,8 @@ st = sqlite3.connect(prof / 'state.db')
 st.executescript("create table async_delegations(delegation_id text primary key, origin_session text, state text, dispatched_at real, completed_at real, result_json text, task_json text);")
 st.commit()
 cr = sqlite3.connect(prof / 'cron/executions.db')
-cr.executescript("create table executions(id text primary key, job_id text, status text, error text, finished_at text);"); cr.commit()
+cr.executescript("create table executions(id text primary key, job_id text, source text, status text, started_at text, finished_at text, error text, delivery_outcome text);"); cr.commit()
+(prof / 'cron/output').mkdir()
 os.environ.update(GONA_MC_BACKEND='api', GONA_MC_DATA_DIR=str(tmp), GONA_MC_TOKEN_FILE=str(tmp / 'token'), GONA_MC_PROFILE=str(prof),
                   GONA_MC_LEGACY_TOKEN_FILE=str(tmp / 'token'), GONA_MC_BRIDGE_KEY_FILE='', HERMES_KANBAN_DB=str(KDB), GONA_MC_LEGACY_URL='')
 
@@ -89,7 +91,17 @@ class Ctl(http.server.BaseHTTPRequestHandler):
             c.commit(); c.close()
         elif d['op'] == 'cron_fail':
             c = sqlite3.connect(prof / 'cron/executions.db')
-            c.execute('insert into executions values(?,?,?,?,?)', ('exec_%d' % (now * 1000), 'job_demo', 'failed', 'Script exited with code 1', 'x')); c.commit(); c.close()
+            iso = time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(now))
+            c.execute('insert into executions(id,job_id,source,status,started_at,finished_at,error,delivery_outcome) values(?,?,?,?,?,?,?,?)',
+                      ('exec_%d' % (now * 1000), 'job_demo', 'builtin', 'failed', iso, iso, 'Script exited with code 1', 'delivered')); c.commit(); c.close()
+        elif d['op'] in ('cron_report', 'cron_silent'):   # vrai chemin : exécution + fichier de sortie « ## Response »
+            job = d.get('job', 'job_brief'); iso = time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(now))
+            body = '[SILENT]' if d['op'] == 'cron_silent' else d.get('text', 'Brief du banc : tout est calme.')
+            out = prof / 'cron/output' / job; out.mkdir(exist_ok=True)
+            (out / (time.strftime('%Y-%m-%d_%H-%M-%S', time.localtime(now)) + '.md')).write_text('# Cron Job: banc\n\n## Prompt\n\nsecret-prompt-du-banc\n\n**Response Characters:** %d\n## Response\n\n%s\n' % (len(body), body))
+            c = sqlite3.connect(prof / 'cron/executions.db')
+            c.execute('insert into executions(id,job_id,source,status,started_at,finished_at,error,delivery_outcome) values(?,?,?,?,?,?,?,?)',
+                      ('exec_%d' % (now * 1000), job, 'builtin', 'completed', iso, iso, None, 'suppressed' if d['op'] == 'cron_silent' else 'delivered')); c.commit(); c.close()
         self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
 
 

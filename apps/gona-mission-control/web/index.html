@@ -23,6 +23,7 @@
   <p class="rail-title">Pilotage</p>
   <button class="tab on" data-view="chat" aria-current="page">Conversation</button>
   <button class="tab" data-view="kanban">Kanban</button>
+  <button class="tab" data-view="reports">Comptes rendus<span id="reports-badge" class="badge" hidden></span></button>
   <p class="rail-title">Validation</p>
   <button class="tab" data-view="drafts">Décisions</button><button hidden class="tab" data-view="engagements">Engagements</button>
   <p class="rail-title">Compte</p>
@@ -41,6 +42,12 @@
    <div class="composer-bottom"><span id="attach-list" class="attach-list"></span><span class="composer-actions"><button id="stop" class="btn danger" type="button" hidden title="Interrompre le tour en cours">■ Stop</button><button id="voicecancel" class="btn" type="button" hidden title="Annuler">✕</button><input id="filepick" type="file" accept="image/*,.pdf,.txt,.md,.csv,.json,.log,.py,.yaml,.yml,.xml,.html" hidden><button id="attachbtn" class="btn" type="button" title="Joindre une image ou un document">📎</button><button id="modelbtn" class="btn" type="button" title="Modèle et voix" aria-haspopup="true">⚙ Modèle</button><button id="speakerbtn" class="btn speaker on" type="button" aria-pressed="true" title="Réponse à voix haute">🔊</button><button id="voicebtn" class="btn mic" type="button" title="Maintenir pour parler (ou Espace)" aria-label="Maintenir pour parler">🎙</button><button id="send" class="btn primary" type="submit">Envoyer ↗</button></span></div>
   </form>
  </section>
+ <section id="view-reports" class="page panel" hidden><p class="eyebrow">Ce que GONA a fait seule</p><h2>Comptes rendus</h2>
+  <p class="hint">Briefs, rapports et alertes automatiques, cartes terminées, délégations. Ton dialogue avec GONA reste dans Conversation ; les questions qui t'attendent aussi.</p>
+  <div id="reports-filters" class="report-filters" role="group" aria-label="Filtrer par provenance"></div>
+  <p id="reports-decisions" class="report-decisions" hidden></p>
+  <div id="reports-list" class="cards"></div><p id="reports-status" role="status" class="status"></p>
+  <div class="actions"><button id="reports-more" class="btn ghost" type="button" hidden>Voir plus ancien</button> <label class="hint"><input id="reports-empty" type="checkbox"> Afficher l'historique sans contenu conservé<span id="reports-empty-n"></span></label></div></section>
  <section id="view-drafts" class="page panel" hidden><p class="eyebrow">Validation humaine</p><h2>Décisions</h2><p class="hint">Questions GONA · même source que ask.py · aucun envoi automatique.</p><div id="drafts-list" class="cards"></div></section>
  <section id="view-engagements" class="page panel" hidden><p class="eyebrow">Ne rien laisser passer</p><h2>Engagements</h2><p class="hint">Les décisions datées. À l'échéance, l'agent prépare un brouillon, jamais un envoi.</p><div id="engagements-list" class="cards"></div></section>
  <section id="view-settings" class="page panel" hidden>

@@ -396,10 +396,12 @@ function handleStream(data) {
   if(data.type === "notice" && data.text) { $("chat-status").textContent = String(data.text).replace(/\s+/g, " ").slice(0, 160); return; }
   // Compte rendu de fond arrivé pendant un tour : ajouté sans toucher à la bulle en cours ; sinon le fil est relu.
   if(data.type === "feed") {
+    if(isReportRef(data.ref)) { reportsChanged(); return; }   // compte rendu : onglet dédié, jamais dans le dialogue
     if(stream && stream.active) addNotice({text: data.text, ref: data.ref, ts: Date.now() / 1000});
     else loadConversation(true).catch(() => {});
     return;
   }
+  if(data.type === "reports") { reportsChanged(); return; }
   if(data.type === "refresh") { if(!(stream && stream.active)) loadConversation(true).catch(() => {}); return; }   // message arrivé d'une autre interface (Telegram)
   if(data.type === "info" && data.info) { return; }
   if(data.type === "gap") {
@@ -726,8 +728,98 @@ async function loadDrafts() {
   } catch(e) { box.textContent=e.message; }
 }
 
+
+// ---- Onglet Comptes rendus (01/12) : rapports automatiques rangés par provenance, séparés du dialogue ----
+const REPORT_LABELS = {all: "Tous", brief: "Briefs", cron: "Rapports planifiés", cron_alert: "Alertes", kanban: "Cartes", delegation: "Délégations"};
+const REPORT_ICONS = {brief: "🌅", cron: "🗓️", cron_alert: "⚠️", kanban: "🗂️", delegation: "🧩"};
+const reportsState = {kind: "all", before: null, items: [], counts: {}, empty: false, seenKey: "mc.reports.seen"};
+function isReportRef(ref) {
+  ref = ref || {};
+  if(ref.type === "kanban") return ref.state === "done" || ref.state === "failed";
+  return ref.type === "delegation" || ref.type === "cron";
+}
+function reportSeenTs() { try { return parseFloat(localStorage.getItem(reportsState.seenKey) || "0") || 0; } catch(e) { return 0; } }
+function markReportsSeen(ts) { try { localStorage.setItem(reportsState.seenKey, String(ts)); } catch(e) {} }
+async function refreshReportsBadge() {
+  try {
+    const d = await api("/api/reports?limit=30");
+    const seen = reportSeenTs(), n = (d.items || []).filter(i => i.ts > seen).length, b = $("reports-badge");
+    if(!b) return;
+    b.hidden = !n || $("app-view").dataset.view === "reports"; b.textContent = n > 29 ? "30+" : String(n);
+  } catch(e) {}
+}
+function reportsChanged() { if($("app-view").dataset.view === "reports") loadReports(true); else refreshReportsBadge(); }
+function renderReportCard(it) {
+  const el = node("article", "", "card report " + (it.state || "") + " type-" + it.type);
+  el.dataset.key = it.key; el.dataset.type = it.type;
+  const head = node("div", "", "report-head");
+  head.append(node("strong", (REPORT_ICONS[it.type] || "•") + " " + (it.title || it.source || REPORT_LABELS[it.type] || "Compte rendu"), "report-source"));
+  const meta = [REPORT_LABELS[it.type] || it.type, it.state === "failed" ? "échec" : "", it.channel === "telegram" ? "envoyé sur Telegram" : it.channel === "local" ? "interne" : ""].filter(Boolean).join(" · ");
+  head.append(node("small", meta, "report-meta"));
+  const t = node("time", stamp(it.ts), "report-time"); t.dateTime = new Date(it.ts * 1000).toISOString(); head.append(t);
+  el.append(head);
+  const body = node("div", "", "report-body"); body.innerHTML = fmt(it.text || "");
+  const long = (it.text || "").length > 700 || (it.text || "").split("\n").length > 10;
+  if(long) body.classList.add("clamped");
+  el.append(body);
+  const row = node("div", "", "notice-actions");
+  if(long) { const more = node("button", "Tout lire", "btn ghost"); more.type = "button";
+    more.onclick = () => { const c = body.classList.toggle("clamped"); more.textContent = c ? "Tout lire" : "Réduire"; }; row.append(more); }
+  if(it.task) {
+    const open = node("button", "Ouvrir la carte", "btn ghost notice-open"); open.type = "button"; open.onclick = () => openCard(it.task); row.append(open);
+    if(window.Tasks) { const f = node("button", "Fiche de la tâche", "btn ghost"); f.type = "button"; f.onclick = () => Tasks.openFiche(it.task); row.append(f); }
+  }
+  const talk = node("button", "↪ En parler dans la conversation", "btn ghost report-talk"); talk.type = "button";
+  talk.onclick = () => {
+    const input = $("text"); openView("chat", false);
+    const head1 = "[À propos du compte rendu « " + (it.title || it.source || it.type) + " » du " + stamp(it.ts) + (it.task ? " · carte " + it.task : "") + "] ";
+    if(!input.value.startsWith(head1)) { input.value = head1 + input.value; input.dispatchEvent(new Event("input", {bubbles: true})); }
+    input.focus();
+  };
+  row.append(talk);
+  if(/^\s*❓|\n\s*❓/.test(it.text || "")) { const dec = node("button", "Voir les décisions", "btn ghost"); dec.type = "button"; dec.onclick = () => openView("drafts"); row.append(dec); }
+  el.append(row);
+  return el;
+}
+function renderReportFilters() {
+  const box = $("reports-filters"); box.replaceChildren();
+  const total = Object.values(reportsState.counts).reduce((a, b) => a + b, 0);
+  for(const k of ["all", "brief", "cron", "cron_alert", "kanban", "delegation"]) {
+    const n = k === "all" ? total : (reportsState.counts[k] || 0);
+    const b = node("button", REPORT_LABELS[k] + " · " + n, "btn ghost chip" + (reportsState.kind === k ? " on" : "")); b.type = "button"; b.dataset.kind = k;
+    b.setAttribute("aria-pressed", String(reportsState.kind === k));
+    b.onclick = () => { reportsState.kind = k; loadReports(true); }; box.append(b);
+  }
+}
+async function loadReports(reset) {
+  const list = $("reports-list"), st = $("reports-status");
+  if(reset) reportsState.before = null;
+  const q = "/api/reports?limit=40" + (reportsState.kind !== "all" ? "&kind=" + reportsState.kind : "") + (reportsState.empty ? "&empty=1" : "")
+    + (!reset && reportsState.before ? "&before=" + reportsState.before : "");
+  try {
+    const d = await api(q);
+    reportsState.counts = d.counts || {}; reportsState.before = d.next_before;
+    if(reset) { list.replaceChildren(); reportsState.items = []; }
+    for(const it of d.items || []) { reportsState.items.push(it); list.append(renderReportCard(it)); }
+    renderReportFilters();
+    $("reports-more").hidden = !d.more;
+    $("reports-empty-n").textContent = d.empty ? " (" + d.empty + ")" : "";
+    st.textContent = reportsState.items.length ? "" : "Aucun compte rendu pour ce filtre.";
+    if(reset && reportsState.kind === "all" && d.items && d.items[0]) markReportsSeen(d.items[0].ts);
+    $("reports-badge").hidden = true;
+    // questions en attente : elles restent dans la conversation et dans Décisions, jamais copiées ici
+    api("/api/tasks").then(t => {
+      const n = t.waiting || 0, p = $("reports-decisions");
+      p.hidden = !n; p.textContent = n ? n + (n > 1 ? " tâches t'attendent" : " tâche t'attend") + " — réponds dans la Conversation (bouton ↪ Répondre) ou ouvre Décisions." : "";
+    }).catch(() => {});
+  } catch(e) { st.textContent = "⚠ " + e.message; }
+}
+$("reports-more").addEventListener("click", () => loadReports(false));
+$("reports-empty").addEventListener("change", ev => { reportsState.empty = ev.target.checked; loadReports(true); });
+setTimeout(refreshReportsBadge, 1200); setInterval(refreshReportsBadge, 60000);
+
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
-const GONA_VIEWS = ["chat", "kanban", "drafts", "engagements", "settings"];
+const GONA_VIEWS = ["chat", "kanban", "reports", "drafts", "engagements", "settings"];
 function openView(name, focus) {
   const view = GONA_VIEWS.includes(name) ? name : "chat";
   document.querySelectorAll(".tab").forEach(t => {
@@ -741,6 +833,7 @@ function openView(name, focus) {
   $("nav-toggle")?.setAttribute("aria-expanded", "false");
   Navigation.remember(localStorage, view);
   if (view === "drafts") loadDrafts();
+  if (view === "reports") loadReports(true);
   if (view === "kanban") loadKanban();
   if (view === "settings") loadSettings();
   if (view === "chat" && focus !== false) $("text").focus();
