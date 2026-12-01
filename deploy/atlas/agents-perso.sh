@@ -218,6 +218,8 @@ MAIL
   done
   printf '{"upstream":"http://127.0.0.1:18897","upstream_key_file":"%s/upstream_key","team_bank":"%s","tenants":[%s]}\n' "$GATE_CONF" "$TEAM_BANK" "${tenants%,}" > "$GATE_CONF/gate.json"
   chown root:hindsight-gate "$GATE_CONF/gate.json"; chmod 640 "$GATE_CONF/gate.json"
+  # La réécriture de gate.json retirerait la console de mémoire (« Ce que l'agent retient ») : on la remet si elle est installée.
+  if [ -s "$API_CONF/memory_console_token" ]; then bash "$REL/deploy/atlas/memoire-console.sh" configure; fi
   printf '{"agents":{%s}}\n' "${registry%,}" > "$API_CONF/agents.json"
   chown root:arpagona-api "$API_CONF/agents.json"; chmod 640 "$API_CONF/agents.json"
 

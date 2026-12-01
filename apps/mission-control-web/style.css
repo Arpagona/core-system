@@ -707,3 +707,15 @@ input[type=radio] {
   gap:10px;
   margin-top:12px
 }
+
+/* Ce que l'agent retient */
+.memoire-fact .memoire-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 6px}
+.memoire-text{margin:4px 0 8px;font-size:15px;overflow-wrap:anywhere}
+.portee{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;border:1px solid var(--line)}
+.portee-perso{background:#4cd7f622;color:var(--accent)}.portee-equipe{background:#ffffff14}
+.memoire-extrait{margin:8px 0;padding:8px 12px;border-left:3px solid var(--accent);background:#ffffff0d;overflow-wrap:anywhere;white-space:pre-wrap}
+.memoire-right{margin:6px 0 0}
+.btn.danger{border-color:#ff9a9a;color:#ffd0d0}.btn.danger:not(:disabled):hover{background:#ff9a9a22}
+#memoire-dialog{overflow:auto}#memoire-dialog .btn,.memoire-fact .btn{min-height:44px}
+#memoire-dialog textarea{width:100%}
+.memoire-result{margin-top:12px}.memoire-ok{color:#9be3a6}.memoire-warn{color:#ffd28a}

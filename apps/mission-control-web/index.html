@@ -26,6 +26,7 @@
   <button class="tab" data-view="missions">Missions</button>
   <p class="rail-title">Validation</p>
   <button class="tab" data-view="relances">Relances</button>
+  <button class="tab" data-view="memoire">Mémoire de l'agent</button>
   <button class="tab" data-view="drafts">Approbations</button>
   <button class="tab" data-view="engagements">Engagements</button>
   <button class="tab" data-view="audit">Journal</button>
@@ -60,6 +61,12 @@
    </form></details></section>
  <section id="view-drafts" class="page panel" hidden><p class="eyebrow">Validation humaine</p><h2>Approbations</h2><p class="hint">Vous gardez la main : l'approbation autorise ce texte exact, l'envoi est un second geste. Rien ne part sans vous.</p><div id="drafts-list" class="cards"></div></section>
  <section id="view-audit" class="page panel" hidden><p class="eyebrow">La preuve</p><h2>Journal</h2><p class="hint">Chaque connexion, décision, envoi et refus, horodaté. Aucun mot de passe, aucune clé.</p><div id="audit-list" class="cards"></div></section>
+ <section id="view-memoire" class="page panel" hidden><p class="eyebrow">Transparence</p><h2>Ce que l'agent retient</h2>
+  <p class="hint">Chaque souvenir indique sa portée : <strong>privé</strong> (vous seul) ou <strong>équipe</strong> (tous les membres). Vous pouvez en corriger ou en faire oublier : le moteur de mémoire est modifié, pas seulement l'écran. Le message d'origine d'un souvenir d'équipe n'est jamais affiché.</p>
+  <div class="kanban-tools"><label class="sr" for="memoire-search">Rechercher un souvenir</label><input id="memoire-search" type="search" placeholder="Rechercher un souvenir…" autocomplete="off">
+   <div class="filters" role="group" aria-label="Portée des souvenirs"><button id="memoire-zone-tout" class="btn on" type="button" aria-pressed="true">Tout</button><button id="memoire-zone-perso" class="btn ghost" type="button" aria-pressed="false">Privé</button><button id="memoire-zone-equipe" class="btn ghost" type="button" aria-pressed="false">Équipe</button></div></div>
+  <p id="memoire-summary" class="hint"></p><p id="memoire-status" role="status" class="status"></p><div id="memoire-list" class="cards"></div></section>
+
  <section id="view-engagements" class="page panel" hidden><p class="eyebrow">Ne rien laisser passer</p><h2>Engagements</h2><p class="hint">Les décisions datées. À l'échéance, l'agent prépare un brouillon, jamais un envoi.</p><div id="engagements-list" class="cards"></div></section>
  <section id="view-settings" class="page panel" hidden>
   <p class="eyebrow">Réglages</p><h2>Paramètres</h2>
@@ -97,4 +104,11 @@
  <form id="create-card"><label for="card-name">Titre</label><input id="card-name" required maxlength="200"><label for="card-body">Résultat attendu et prochaine action</label><textarea id="card-body" rows="4" maxlength="8000" placeholder="Livrable attendu, critère de réussite, prochaine étape…"></textarea><label for="card-assignee">Responsable</label><select id="card-assignee"></select><p class="hint">Aucun agent n'est déclenché par la création d'une carte.</p><button class="btn primary">Créer la carte</button></form>
  <div id="card-detail" hidden><p id="detail-meta" class="hint"></p><p id="detail-body"></p><p id="block-context" class="block-context" hidden></p><h3>Commentaires</h3><div id="comments"></div><form id="comment-form"><label for="comment-text">Votre commentaire</label><textarea id="comment-text" required maxlength="8000" rows="3"></textarea><button class="btn">Commenter</button></form><div id="card-actions" class="actions"></div><form id="block-form" hidden><label for="block-reason">Qu'est-ce qui empêche d'avancer ?</label><textarea id="block-reason" required maxlength="2000" rows="3" placeholder="Cause du blocage et condition pour reprendre…"></textarea><div class="actions"><button class="btn" type="submit">Confirmer le blocage</button><button id="cancel-block" class="btn ghost" type="button">Annuler</button></div></form></div><p id="card-error" role="alert" class="error"></p>
 </dialog>
-<script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="app.js"></script></body></html>
+<dialog id="memoire-dialog" aria-labelledby="memoire-dialog-title"><button id="memoire-close" class="close btn ghost" type="button" aria-label="Fermer">×</button><h2 id="memoire-dialog-title">Souvenir</h2>
+ <form id="memoire-form"><p class="hint">Souvenir concerné :</p><blockquote id="memoire-current" class="memoire-extrait"></blockquote>
+  <div id="memoire-correct-box"><label for="memoire-new">Nouveau texte</label><textarea id="memoire-new" rows="4" maxlength="2000"></textarea><p class="hint">Le moteur remplace le souvenir et recalcule les synthèses qui en dérivent. Le texte brut de l'échange d'origine n'est pas réécrit.</p></div>
+  <div id="memoire-forget-box"><p id="memoire-warning" class="memoire-warn"></p><p id="memoire-purge-line"><label class="inline-check"><input id="memoire-purge" type="checkbox"><span id="memoire-purge-label"></span></label></p></div>
+  <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
+  <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
+  <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
+<script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="app.js"></script></body></html>

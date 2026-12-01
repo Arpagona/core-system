@@ -10,11 +10,18 @@ Le portier refuse de verser dans la banque d'équipe un message électronique en
 Il écoute en boucle locale, un port par utilisateur ; il ne laisse passer que /health et les chemins
 /v1/default/banks/<banque personnelle ou banque d'équipe>/...
 
+Console de mémoire (vue « Ce que l'agent retient ») : un jeton SÉPARÉ, tenu par l'API Mission Control seule,
+donne sur un port propre les opérations de consultation, de correction et d'oubli, sur les seules banques
+connues du portier (personnelles + équipe). Aucune suppression de banque, aucune purge globale, aucune
+configuration, aucun dépôt. Le droit de chacun (propriétaire, auteur, administrateur) est décidé par l'API,
+pas ici : le portier borne seulement ce que la clé de la console peut faire.
+
 Configuration (JSON, root:hindsight-gate 0640) :
   {"upstream": "http://127.0.0.1:18897", "upstream_key_file": "/etc/hindsight-gate/upstream_key",
    "team_bank": "arpagona-equipe",
    "tenants": [{"name": "mael", "bank": "arpagona-mael", "port": 18911,
-                "token_sha256": "<hex>"}]}
+                "token_sha256": "<hex>"}],
+   "console": {"port": 18890, "token_sha256": "<hex>"}}   (« console » facultatif)
 """
 from __future__ import annotations
 
@@ -119,6 +126,61 @@ def stamp_team_retain(body: bytes, author: str) -> tuple[bytes | None, str]:
     return json.dumps(data, ensure_ascii=False).encode("utf-8"), ""
 
 
+# --- console de mémoire (consulter, corriger, oublier) --------------------------------------------
+ID_RE = r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}"
+MEM_ID_RE = rf"(?!(?:list|recall)$){ID_RE}"
+CONSOLE_ROUTES = (
+    ("GET", re.compile(rf"^/v1/default/banks/(?P<bank>[^/]+)/memories/list$")),
+    ("GET", re.compile(rf"^/v1/default/banks/(?P<bank>[^/]+)/memories/{MEM_ID_RE}$")),
+    ("PATCH", re.compile(rf"^/v1/default/banks/(?P<bank>[^/]+)/memories/{MEM_ID_RE}$")),
+    ("POST", re.compile(rf"^/v1/default/banks/(?P<bank>[^/]+)/memories/recall$")),
+    ("GET", re.compile(rf"^/v1/default/banks/(?P<bank>[^/]+)/documents/{ID_RE}$")),
+    ("GET", re.compile(rf"^/v1/default/banks/(?P<bank>[^/]+)/documents/{ID_RE}/chunks$")),
+    ("DELETE", re.compile(rf"^/v1/default/banks/(?P<bank>[^/]+)/documents/{ID_RE}$")),
+)
+CURATE_KEYS = {"text", "context", "entities", "resolve_entities", "state", "reason"}
+
+
+def console_allowed(method: str, raw_path: str, banks: set[str]) -> bool:
+    """Vrai pour une opération de la console sur une banque connue du portier, sinon faux."""
+    path = urllib.parse.urlsplit(raw_path).path
+    if "%" in path or "\\" in path or "//" in path or ".." in path.split("/") or "\x00" in path:
+        return False
+    for verb, pattern in CONSOLE_ROUTES:
+        found = pattern.match(path)
+        if verb == method and found and found.group("bank") in banks:
+            return True
+    return False
+
+
+def console_body_ok(method: str, raw_path: str, body: bytes | None) -> str | None:
+    """Raison du refus d'un corps de console, ou None. Seule la correction (PATCH) a un corps contrôlé."""
+    if method != "PATCH":
+        return None
+    try:
+        data = json.loads(body or b"{}")
+    except ValueError:
+        return "corps invalide"
+    if not isinstance(data, dict) or not data or set(data) - CURATE_KEYS:
+        return "champ de correction non autorisé"
+    if data.get("state") not in (None, "invalidated"):
+        return "seule l'invalidation est permise (jamais la remise en vigueur)"
+    return None
+
+
+class Console:
+    def __init__(self, token_sha256: str, banks: set[str]):
+        if not banks:
+            raise ValueError("console sans banque")
+        self.token_sha256, self.banks = token_sha256.lower(), set(banks)
+
+    def accepts(self, header: str) -> bool:
+        if not header.startswith("Bearer "):
+            return False
+        digest = hashlib.sha256(header[7:].encode("utf-8")).hexdigest()
+        return hmac.compare_digest(digest, self.token_sha256)
+
+
 class Tenant:
     def __init__(self, name: str, bank: str, token_sha256: str, team_bank: str | None = None):
         if not BANK_RE.match(bank) or (team_bank is not None and not BANK_RE.match(team_bank)):
@@ -135,7 +197,7 @@ class Tenant:
         return hmac.compare_digest(digest, self.token_sha256)
 
 
-def make_handler(tenant: Tenant, upstream: str, upstream_key: str):
+def make_handler(tenant: "Tenant | Console", upstream: str, upstream_key: str):
     host, _, port = upstream.removeprefix("http://").partition(":")
 
     class Handler(BaseHTTPRequestHandler):
@@ -157,17 +219,29 @@ def make_handler(tenant: Tenant, upstream: str, upstream_key: str):
         def _forward(self) -> None:
             if not tenant.accepts(self.headers.get("Authorization", "")):
                 return self._deny(401, "jeton refusé")
-            team = bool(tenant.team_bank) and allowed_path(self.path, tenant.team_bank) \
-                and not allowed_path(self.path, tenant.bank)
-            if team:
-                if not team_allowed(self.command, self.path, tenant.team_bank):
-                    return self._deny(403, "banque d'équipe : lecture, rappel et dépôt seulement")
-            elif not allowed_path(self.path, tenant.bank):
-                return self._deny(403, "banque non autorisée")
+            console = isinstance(tenant, Console)
+            team = False
+            if console:
+                if urllib.parse.urlsplit(self.path).path in ("/health", "/version"):
+                    pass
+                elif not console_allowed(self.command, self.path, tenant.banks):
+                    return self._deny(403, "console de mémoire : opération non autorisée")
+            else:
+                team = bool(tenant.team_bank) and allowed_path(self.path, tenant.team_bank) \
+                    and not allowed_path(self.path, tenant.bank)
+                if team:
+                    if not team_allowed(self.command, self.path, tenant.team_bank):
+                        return self._deny(403, "banque d'équipe : lecture, rappel et dépôt seulement")
+                elif not allowed_path(self.path, tenant.bank):
+                    return self._deny(403, "banque non autorisée")
             length = int(self.headers.get("Content-Length") or 0)
             if length < 0 or length > MAX_BODY:
                 return self._deny(413, "corps trop grand")
             body = self.rfile.read(length) if length else None
+            if console:
+                reason = console_body_ok(self.command, self.path, body)
+                if reason:
+                    return self._deny(422, reason)
             if team and self.command == "POST" and urllib.parse.urlsplit(self.path).path.endswith("/memories"):
                 body, reason = stamp_team_retain(body or b"", tenant.name)
                 if body is None:
@@ -202,6 +276,13 @@ def serve(config_path: str) -> None:
     for entry in conf["tenants"]:
         tenant = Tenant(entry["name"], entry["bank"], entry["token_sha256"], conf.get("team_bank"))
         server = ThreadingHTTPServer(("127.0.0.1", int(entry["port"])), make_handler(tenant, conf["upstream"], key))
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    entry = conf.get("console")
+    if entry:
+        banks = {t["bank"] for t in conf["tenants"]} | ({conf["team_bank"]} if conf.get("team_bank") else set())
+        console = Console(entry["token_sha256"], banks)
+        server = ThreadingHTTPServer(("127.0.0.1", int(entry["port"])), make_handler(console, conf["upstream"], key))
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Event().wait()

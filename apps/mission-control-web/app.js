@@ -164,6 +164,7 @@ async function start() {
   meUser = await res.json();
   resetKanban();
   $("who-name").textContent = meUser.name;
+  document.querySelector('.tab[data-view="memoire"]').hidden = !meUser.memoire;  // pas de mémoire branchée pour ce compte : pas d'onglet
   if (meUser.gona) {
     // Même hôte, port voisin : 8700 → 8710 (ou 18700 → 18710 sur l'iMac). La session de 90 jours est partagée.
     const sw = $("switch-gona");
@@ -617,7 +618,7 @@ if ("speechSynthesis" in window) {
 }
 
 // Une page par rubrique : la navigation latérale n'affiche qu'une section à la fois.
-const LOADERS = { relances: () => loadRelances(), engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
+const LOADERS = { relances: () => loadRelances(), memoire: () => loadMemoire(), engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
   missions: () => loadMissions(), audit: () => loadAudit(), settings: () => loadSettings() };
 function openView(name, focus) {
   const view = Navigation.pick(name);
