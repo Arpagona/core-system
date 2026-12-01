@@ -133,6 +133,8 @@ create table if not exists feed_cursors(k text primary key, v text not null);
 # Colonnes ajoutées après coup (fil vivant) : source = clé unique d'un compte rendu de fond (anti-doublon),
 # kind/ref = nature et rattachement (carte, délégation, tâche planifiée), seen = déjà montré à l'agent.
 MESSAGE_COLUMNS = (('source', 'text'), ('kind', 'text'), ('ref', 'text'), ('seen', 'integer default 1'))
+# origin = interface d'où vient le message (mc = Mission Control, tg = DM Telegram synchronisé) ; le fil reste unique.
+SUBMISSION_COLUMNS = (('origin', "text default 'mc'"),)
 MAX_NOTICES_TO_AGENT = 12
 HELP_TEXT = ('Commandes : /new (nouvelle conversation), /stop (interrompre le tour en cours), /status (état), '
              '/seuil (point d\'étape de coût des tâches), /help. /model, /reasoning et /restart se règlent côté serveur de cette instance.')
@@ -152,12 +154,17 @@ class ApiBackend:
         self._workers = {}   # conv -> queue.Queue de submissions
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
         self.script = ''     # chemin de mc_task.py donné à l'agent
+        self.mirror = None   # (kind, text, key, ref) -> miroir Telegram optionnel (telegram_sync) ; jamais bloquant
         with self._db() as c:
             c.executescript(SCHEMA)
             have = {r['name'] for r in c.execute('pragma table_info(messages)')}
             for name, decl in MESSAGE_COLUMNS:
                 if name not in have:
                     c.execute('alter table messages add column %s %s' % (name, decl))
+            have = {r['name'] for r in c.execute('pragma table_info(submissions)')}
+            for name, decl in SUBMISSION_COLUMNS:
+                if name not in have:
+                    c.execute('alter table submissions add column %s %s' % (name, decl))
             c.execute('create unique index if not exists msg_source on messages(source) where source is not null')
             if not c.execute('select 1 from conversations').fetchone():
                 self._new_conv(c)
@@ -229,7 +236,7 @@ class ApiBackend:
             cid, seen = sid, set()
             while cid and cid not in seen and len(out) < 200:
                 seen.add(cid)
-                rows = c.execute('select role,text,ts,kind,ref,submission from messages where conv=? order by id', (cid,)).fetchall()
+                rows = c.execute('select m.role,m.text,m.ts,m.kind,m.ref,m.submission,s.origin from messages m left join submissions s on s.submission=m.submission where m.conv=? order by m.id', (cid,)).fetchall()
                 out = [self._public(r, cid) for r in rows] + out
                 link = c.execute('select parent from rotations where conv=?', (cid,)).fetchone()
                 cid = link['parent'] if link else None
@@ -240,6 +247,8 @@ class ApiBackend:
         item = {'role': r['role'], 'text': r['text'], 'ts': r['ts'], 'conversation': cid}
         if r['role'] == 'user':
             item['submission'] = r['submission']
+            if r['origin'] == 'tg':
+                item['origin'] = 'telegram'
             if r['ref']:   # réponse ciblée à une tâche
                 try:
                     item['ref'] = json.loads(r['ref'])
@@ -314,6 +323,7 @@ class ApiBackend:
                 c.execute('insert into feed_cursors(k,v) values(?,?) on conflict(k) do update set v=excluded.v', (k, v))
         for n in posted:
             self._publish(cid, {"type": "feed", 'text': n['text'], 'ref': n['ref']})
+            self._mirror('notice', n['text'], 'n:' + n['source'], n['ref'])
         return len(posted)
 
     def start_feed(self, feed, interval=5):
@@ -344,7 +354,7 @@ class ApiBackend:
         return head + '\n'.join(lines) + '\n\n[Message de l\'utilisateur]\n', [r['id'] for r in rows]
 
     # -- envoi idempotent ----------------------------------------------------
-    def send(self, sid, text, submission):
+    def send(self, sid, text, submission, origin='mc'):
         self._conv(sid)
         with self._lock, self._db() as c:
             if c.execute('select 1 from submissions where submission=?', (submission,)).fetchone():
@@ -360,16 +370,29 @@ class ApiBackend:
                     steered = bool(self.client.steer(run_id, text).get('accepted'))
                 except HermesError:
                     steered = False
-            c.execute('insert into submissions(submission,conv,text,created,state,run_id) values(?,?,?,?,?,?)',
-                      (submission, sid, text, now, 'steered' if steered else 'queued', run_id if steered else None))
+            c.execute('insert into submissions(submission,conv,text,created,state,run_id,origin) values(?,?,?,?,?,?,?)',
+                      (submission, sid, text, now, 'steered' if steered else 'queued', run_id if steered else None, origin))
             c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)', (sid, 'user', text, now, submission))
+            if origin != 'mc':   # message venu d'une autre interface (Telegram) : les écrans ouverts relisent le fil
+                self._publish(sid, {'type': 'refresh'})
             if steered:
                 self._live[sid].setdefault('steered', []).append(submission)
             else:
                 self._enqueue(sid, ('run', submission, None))
         if steered:
             self._publish(sid, {'type': 'steered', 'submission': submission})
+        if origin == 'mc':
+            self._mirror('user', text, 'u:' + submission)
         return {'ok': True, 'session': sid, 'state': 'steered' if steered else 'queued', 'rotated': rotated}
+
+    def _mirror(self, kind, text, key, ref=None):
+        """Copie vers l'interface secondaire (Telegram). Un échec ici ne touche jamais le fil."""
+        if self.mirror is None:
+            return
+        try:
+            self.mirror(kind, text, key, ref)
+        except Exception:
+            pass
 
     def _enqueue(self, sid, item):
         with self._lock:
@@ -412,6 +435,8 @@ class ApiBackend:
             self._live[sid] = {'running': False, 'text': '', 'run_id': None}
         self._publish(sid, {'type': 'complete', 'text': text, 'status': 'error' if state == 'failed' else (
             'interrupted' if state == 'cancelled' else 'complete')})
+        if text:
+            self._mirror('assistant', text, 'a:' + submission)
 
     def _run_turn(self, sid, submission):
         with self._db() as c:
@@ -535,7 +560,7 @@ class ApiBackend:
         sid = self.active_id()
         return self.tasks.start(title, done_when, brief, sid, self.origin_of_turn(sid))
 
-    def reply_to_task(self, sid, text, submission, task):
+    def reply_to_task(self, sid, text, submission, task, origin='mc'):
         """Réponse ciblée (reply) : le message va à la carte (commentaire + reprise), pas à l'agent du chat."""
         self._conv(sid)
         if not self.tasks:
@@ -546,10 +571,11 @@ class ApiBackend:
         result = self.tasks.reply(task, text)   # d'abord l'effet : en cas d'échec, rien n'est enregistré
         now = time.time()
         with self._lock, self._db() as c:
-            c.execute('insert into submissions(submission,conv,text,created,state) values(?,?,?,?,?)', (submission, sid, text, now, 'done'))
+            c.execute('insert into submissions(submission,conv,text,created,state,origin) values(?,?,?,?,?,?)', (submission, sid, text, now, 'done', origin))
             c.execute('insert into messages(conv,role,text,ts,submission,ref) values(?,?,?,?,?,?)',
                       (sid, 'user', text, now, submission, json.dumps({'type': 'reply', 'task': task}, ensure_ascii=False)))
         self._publish(sid, {'type': 'feed', 'text': result['note'], 'ref': {'type': 'reply', 'task': task}})
+        self._mirror('notice', result['note'], 'r:' + submission, {'type': 'reply', 'task': task})
         return {'ok': True, 'session': sid, 'state': 'routed', 'task': task, 'note': result['note'], 'resumed': result['resumed']}
 
     # -- commandes ----------------------------------------------------------
