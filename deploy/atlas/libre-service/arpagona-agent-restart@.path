@@ -1,0 +1,10 @@
+[Unit]
+Description=Demande de redémarrage de l'agent ARPAGONA de %i (fichier restart-request)
+
+[Path]
+# Un par compte : l'instance %i ne peut redémarrer QUE arpagona-agent@%i.
+PathExists=/srv/agents/%i/.hermes/restart-request
+Unit=arpagona-agent-restart@%i.service
+
+[Install]
+WantedBy=multi-user.target
