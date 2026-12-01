@@ -146,3 +146,11 @@ sudo bash /opt/arpagona/current/deploy/atlas/rollback-hindsight.sh   # débranch
 - **Aucun outil de mémoire n'est donné à l'agent** (`memory_mode: context`) : la liste permise d'outils ne change pas.
 - **Coût** : chaque échange retenu déclenche des appels au modèle pour l'extraction puis la consolidation, en plus de la réponse.
 - **Si la mémoire tombe, le chat continue** ; il ne rappelle simplement rien.
+
+## Libre-service « brancher ses outils » (`deploy/atlas/libre-service/`)
+Les agents personnels (mael, thibaud) redémarrent eux-mêmes leur agent via `arpagona-outil redemarrer`, sans sudo.
+- `sudo bash libre-service.sh apply` : Node LTS, uv, unité path par compte, garde des réglages imposés au démarrage, skill « brancher-un-outil ».
+- `sudo bash libre-service.sh rollback` : retire les unités et scripts (config des agents conservée).
+- `sudo arpagona-agent-restart rollback <login>` : restaure la dernière config saine.
+- Journal : `~/.hermes/restart-log` (lisible par l'agent). Sauvegardes : `/var/lib/arpagona-restart/<login>/`.
+- Réglages : `/etc/arpagona/libre-service.conf` (MAX_PER_HOUR, HEALTH_TIMEOUT, IDLE_TIMEOUT).

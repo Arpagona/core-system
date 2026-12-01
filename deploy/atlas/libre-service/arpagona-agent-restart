@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Redémarrage sûr d'un agent personnel (root, lancé par arpagona-agent-restart@<login>.service).
+#   run <login>        traite restart-request : attendre la fin du tour de chat, sauvegarder, redémarrer,
+#                      vérifier la santé, sinon restaurer la dernière config saine et redémarrer.
+#   rollback <login>   restaure la dernière config saine et redémarre (retour arrière manuel).
+#   status [login]     historique, dernière config saine, sauvegardes.
+# Toutes les lectures/écritures dans le home de l'agent se font AVEC L'IDENTITÉ de l'agent (runuser) :
+# un lien symbolique piégé ne peut pas faire écrire ou lire root ailleurs.
+set -uo pipefail
+CONF=/etc/arpagona/libre-service.conf
+# shellcheck disable=SC1090
+. "$CONF"
+LOGINS="${LOGINS:-}"; MAX_PER_HOUR="${MAX_PER_HOUR:-6}"; HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-90}"; IDLE_TIMEOUT="${IDLE_TIMEOUT:-180}"
+STATE_ROOT=/var/lib/arpagona-restart
+cmd="${1:-}"; login="${2:-}"
+
+valid_login() { [[ "$1" =~ ^[a-z][a-z0-9]{1,15}$ ]] && [[ " $LOGINS " == *" $1 "* ]] && id "agent-$1" >/dev/null 2>&1; }
+as() { runuser -u "agent-$login" -- "$@"; }
+log() {  # journal lisible par l'agent
+  local line; line="$(date -Is) $*"
+  printf '%s\n' "$line" | as tee -a "$HH/restart-log" >/dev/null 2>&1 || true
+  logger -t arpagona-restart "[$login] $*"
+}
+
+[ "$(id -u)" -eq 0 ] || { echo "à lancer en root" >&2; exit 1; }
+if [ "$cmd" = status ] && [ -z "$login" ]; then for l in $LOGINS; do "$0" status "$l"; done; exit 0; fi
+valid_login "$login" || { echo "login refusé : '$login'" >&2; exit 2; }
+HH="/srv/agents/$login/.hermes"; ST="$STATE_ROOT/$login"; SVC="arpagona-agent@$login.service"
+install -d -m 750 -o root -g "agent-$login" "$ST" "$ST/good" "$ST/backups" "$ST/failed"
+exec 9>"/run/arpagona-restart-$login.lock"; flock 9
+
+port()    { as sh -c "grep -E '^API_SERVER_PORT=' '$HH/.env' | tail -1 | cut -d= -f2-" 2>/dev/null | tr -d ' "'; }
+keyval()  { as cat "$HH/api_server_key" 2>/dev/null; }
+detailed(){ local p k; p="$(port)"; k="$(keyval)"; [ -n "$p" ] && curl -s -m 5 -H "Authorization: Bearer $k" "http://127.0.0.1:$p/health/detailed"; }
+is_healthy() {
+  systemctl is-active --quiet "$SVC" || return 1
+  detailed | python3 -c 'import sys,json; d=json.load(sys.stdin); sys.exit(0 if d.get("readiness",{}).get("status")=="ok" else 1)' 2>/dev/null
+}
+is_busy() {
+  detailed | python3 -c 'import sys,json; d=json.load(sys.stdin); b=d.get("readiness",{}).get("checks",{}).get("background_queues",{}); sys.exit(0 if (b.get("active_api_runs",0) or b.get("active_delegations",0)) else 1)' 2>/dev/null
+}
+# « sain » = 3 sondes réussies de suite (≈ 12 s) : un agent qui démarre puis plante ne passe pas pour sain.
+wait_healthy() {
+  local t=$((SECONDS+HEALTH_TIMEOUT)) ok=0
+  while [ $SECONDS -lt $t ]; do
+    if is_healthy; then ok=$((ok+1)); [ "$ok" -ge 3 ] && return 0; else ok=0; fi
+    sleep 4
+  done
+  return 1
+}
+snapshot() {  # snapshot <dest> : copie config.yaml et .env (lus avec l'identité de l'agent)
+  install -d -m 750 -o root -g "agent-$login" "$1"
+  for f in config.yaml .env; do as cat "$HH/$f" > "$1/$f" 2>/dev/null; chown "root:agent-$login" "$1/$f"; chmod 640 "$1/$f"; done
+}
+restore_good() {
+  [ -s "$ST/good/config.yaml" ] || return 1
+  for f in config.yaml .env; do [ -s "$ST/good/$f" ] && as tee "$HH/$f" < "$ST/good/$f" >/dev/null; done
+  as chmod 600 "$HH/config.yaml" "$HH/.env" 2>/dev/null || true
+}
+prune() { ls -1dt "$ST"/backups/* "$ST"/failed/* 2>/dev/null | tail -n +41 | xargs -r rm -rf; }
+
+case "$cmd" in
+  status)
+    echo "== $login"; systemctl is-active "$SVC"; is_healthy && echo "santé : ok" || echo "santé : KO"
+    ls -l "$ST/good" 2>/dev/null | tail -n +2; tail -5 "$HH/restart-log" 2>/dev/null ;;
+  rollback)
+    log "retour arrière manuel demandé (root) : restauration de la dernière config saine"
+    restore_good || { log "ÉCHEC : aucune config saine enregistrée"; exit 1; }
+    systemctl reset-failed "$SVC" 2>/dev/null; systemctl restart "$SVC"
+    wait_healthy && log "OK : agent sain après retour arrière" || { log "ÉCHEC : agent non sain après retour arrière"; exit 1; } ;;
+  run)
+    REQ="$HH/restart-request"
+    reason="$(as head -c 300 "$REQ" 2>/dev/null | tr '\n' ' ')"
+    as rm -rf "$REQ"
+    # anti-boucle
+    now=$(date +%s); hist="$ST/history"; touch "$hist"
+    awk -v c=$((now-3600)) '$1>c' "$hist" > "$hist.tmp" && mv "$hist.tmp" "$hist"
+    if [ "$(wc -l < "$hist")" -ge "$MAX_PER_HOUR" ]; then
+      log "REFUS : déjà $MAX_PER_HOUR redémarrages sur la dernière heure (anti-boucle). Réessaie plus tard."; exit 0
+    fi
+    echo "$now" >> "$hist"
+    log "demande reçue (${reason:-sans motif}) : j'attends la fin du tour de chat en cours"
+    sleep 4   # laisse partir la réponse déjà générée
+    t=$((SECONDS+IDLE_TIMEOUT)); while is_busy && [ $SECONDS -lt $t ]; do sleep 2; done
+    ts="$(date +%Y%m%d-%H%M%S)"; snapshot "$ST/backups/$ts"
+    log "sauvegarde config.yaml + .env : $ST/backups/$ts ; redémarrage"
+    systemctl reset-failed "$SVC" 2>/dev/null; systemctl restart "$SVC"
+    if wait_healthy; then
+      snapshot "$ST/good"; log "OK : agent sain, config enregistrée comme dernière config saine"
+    else
+      snapshot "$ST/failed/$ts"
+      log "ÉCHEC : l'agent n'est pas sain après ${HEALTH_TIMEOUT}s. Config fautive gardée dans $ST/failed/$ts ; restauration de la dernière config saine"
+      if restore_good; then
+        systemctl reset-failed "$SVC" 2>/dev/null; systemctl restart "$SVC"
+        wait_healthy && log "RESTAURÉ : agent sain avec la dernière config saine. Corrige ta config fautive puis redemande un redémarrage." \
+                     || log "ÉCHEC GRAVE : agent toujours non sain après restauration, préviens Thibaud"
+      else
+        log "ÉCHEC GRAVE : aucune config saine enregistrée, préviens Thibaud"
+      fi
+    fi
+    prune ;;
+  *) echo "usage : $0 run|rollback <login> | status [login]" >&2; exit 2 ;;
+esac
