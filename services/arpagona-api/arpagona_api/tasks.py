@@ -225,6 +225,8 @@ class TaskService:
         notice = app.close_run(mission, state, output, cost, source, hermes)
         if task is None or task["user_id"] != user_id or task["status"] != "en_cours":
             return True  # tâche en attente d'une réponse (question posée) ou exécution ancienne
+        if state == "completed" and not output.strip():
+            output = self._fallback_summary(mission)
         final = "terminee" if state == "completed" else ("arretee" if state == "cancelled" else "echouee")
         fresh = store.mission(mission["id"])
         reason = fresh["stop_reason"] if fresh else None
@@ -242,6 +244,17 @@ class TaskService:
             self._post({"id": user_id}, task, text)
             store.audit(user_id, "tache_fin", f"{task['id']} {final}")
         return True
+
+    def _fallback_summary(self, mission) -> str:
+        """Résumé de repli quand l'agent n'a rien écrit : outils réellement appelés pendant l'exécution."""
+        try:
+            tools = self.app.store.mission_tools(mission["id"])
+        except Exception:  # noqa: BLE001 - le repli ne doit jamais empêcher de régler la tâche
+            tools = []
+        text = "Terminée sans compte rendu rédigé par l'agent."
+        if tools:
+            text += " Étapes : " + ", ".join(f"{name} ×{n}" if n > 1 else name for name, n in tools[:6]) + "."
+        return text
 
     def refresh(self, user) -> None:
         """Règle les tâches ouvertes dont l'exécution est finie (redémarrage, surveillance coupée)."""
@@ -264,7 +277,8 @@ class TaskService:
         return {"id": row["id"], "titre": row["title"], "condition": row["done_when"], "statut": row["status"],
                 "question": row["question"], "origine": row["origin_message_id"],
                 "conversation": row["conversation_id"], "debut": row["created_at"], "fin": row["ended_at"],
-                "resultat": row["result"] if row["status"] == "terminee" else None, "cout": cost}
+                "resultat": ((row["result"] or "Terminée sans compte rendu rédigé par l'agent.")
+                             if row["status"] == "terminee" else None), "cout": cost}
 
     def listing(self, user) -> dict:
         rows = self.app.store.tasks(user["id"], limit=30)
