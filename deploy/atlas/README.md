@@ -100,6 +100,24 @@ Options utiles :
 
 C'est aussi le test de compatibilité à rejouer après toute mise à niveau d'Hermès.
 
+## Terminal et fichiers pour les agents du banc (`outils-banc.sh`)
+
+Le chat Mission Control passe par le canal `api_server` de **l'agent personnel de chaque compte**
+(`/srv/agents/<login>/.hermes/config.yaml`, `platform_toolsets.api_server`). `politique-outils.sh` ne gère que le
+moteur commun de repli. Sur le banc de test seulement (le CDC N-10 garde « pas de terminal » pour la beta client) :
+
+```bash
+sudo bash deploy/atlas/outils-banc.sh apply      # sauvegarde SHA-256 + terminal + file + cwd = /srv/agents/<login>/workspace
+sudo bash deploy/atlas/outils-banc.sh status
+sudo bash deploy/atlas/outils-banc.sh rollback   # retour arrière en une commande (dernière sauvegarde)
+```
+
+Le terminal est en backend `local`, **dans le bac à sable systemd du service** `arpagona-agent@<login>` : compte Unix
+propre, `NoNewPrivileges` (sudo inopérant), home 0700, secrets d'Atlas en `InaccessiblePaths`, écriture limitée au
+home de l'agent et à `/srv/arpagona/clients`. Approbation des commandes dangereuses et plafonds de coût : inchangés.
+Risque résiduel : le terminal d'un agent lit les secrets de **son propre** `HERMES_HOME`. La recherche web utilise le
+repli sans clé d'Hermès (aucun coût, aucune clé).
+
 ## Mémoire en graphe : Hindsight, en service séparé
 
 Décision de Thibaud du 12/11/2026 (à confirmer par Maël et Stéphane) : **une instance Hermès par client**, avec Hindsight comme mémoire en graphe.
