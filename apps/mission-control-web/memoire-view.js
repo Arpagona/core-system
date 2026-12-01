@@ -29,4 +29,3 @@ const MemoireView = (() => {
   return { reasonLine, filterFacts, summary, forgetWarning, proofLines };
 })();
 if (typeof module !== "undefined") module.exports = MemoireView;
-
