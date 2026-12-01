@@ -33,6 +33,6 @@ jobs:
       - name: Vérifier JavaScript
         run: |
           node --check apps/mission-control-web/app.js
-          node --test tests/ui/pilotage.test.cjs
+          node --test tests/ui/pilotage.test.cjs tests/ui/conversation-scroll.test.cjs
       - name: Vérifier les espaces
         run: git diff --check

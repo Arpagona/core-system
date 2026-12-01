@@ -41,7 +41,10 @@ async function loadConversation() {
   const res = await fetch("/api/conversation");
   if (res.status === 401) { show("login"); return; }
   const data = await res.json();
-  $("log").replaceChildren();
+  const log = $("log");
+  // l'utilisateur était en bas (ou le fil est vide) : on le garde en bas une fois pastilles et fiches posées
+  const wasAtBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
+  log.replaceChildren();
   let pending = false, previous = null;
   for (const m of data.messages) {
     if (previous !== null && previous !== m.conversation) {
@@ -59,6 +62,7 @@ async function loadConversation() {
   }
   for (const q of data.queued || []) addMessage("user", q.text, "queued").classList.add("queued");
   renderTasks(data.tasks || []);
+  if (wasAtBottom) log.scrollTop = log.scrollHeight;  // attachToTask/renderTasks agrandissent le fil après addMessage
   const waiting = pending || (data.queued || []).length > 0;
   setBusy(waiting, waiting ? "Une réponse est en cours. Vous pouvez continuer à écrire : le message rejoint le tour ou attend la fin." : "");
   const open = (data.tasks || []).some(t => t.statut === "en_cours" || t.statut === "attend");
