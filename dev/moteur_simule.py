@@ -159,7 +159,7 @@ class Moteur:
                  "Pouvez-vous me confirmer où vous en êtes ? Je reste disponible pour en parler.\n\n"
                  "Bien cordialement,")
         res = self._outil(run, "arpagona_draft_create", self.plugin.draft,
-                          {"engagement_id": engagement["id"], "cible": engagement["client"], "corps": corps}, session)
+                          {"engagement_id": engagement["id"], "cible": engagement["client"].lower() + "@exemple.invalid", "corps": corps}, session)
         if "error" in res:
             return f"Brouillon refusé par l'API : {res['error']}."
         return f"Brouillon n°{res['id']} préparé pour {engagement['client']}. Il attend votre décision dans Approbations."

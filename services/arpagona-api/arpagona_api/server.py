@@ -15,9 +15,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
+from . import relances
 from .engagements import InvalidEngagement, fingerprint, mail_fingerprint, parse_due, validate_fields
 from .hermes import TERMINAL, HermesClient, HermesError
-from .mailer import MailError, Mailer
+from .mailer import MailError, Mailer, mailbox
 from .store import SESSION_TTL_S, Store
 from .receipt import build_receipt, tool_name
 from .kanban import KanbanClient
@@ -75,7 +76,8 @@ class App:
                  service_token: str = "", session_idle_minutes: int = 240, session_daily_hour: int = 4,
                  now=time.time, max_mission_usd: float = 0.50, max_day_usd: float = 5.00,
                  mailer: Mailer | None = None, max_month_usd: float = costguard.DEFAULT_MONTH_USD,
-                 alert_usd: float = costguard.DEFAULT_ALERT_USD, watch_interval_s: float = 3.0):
+                 alert_usd: float = costguard.DEFAULT_ALERT_USD, watch_interval_s: float = 3.0,
+                 reply_max_age_s: float = relances.DEFAULT_MAX_AGE_S):
         self.store = store
         self.hermes = hermes
         self.static_dir = static_dir.resolve()
@@ -93,6 +95,7 @@ class App:
         self.default_month_usd = max(0.0, float(max_month_usd))
         self.default_alert_usd = max(0.0, float(alert_usd))
         self.watch_interval_s = watch_interval_s
+        self.reply_max_age_s = max(60.0, float(reply_max_age_s))  # au-delà, une source ne prouve plus rien
         self._watched: set[tuple[int, str]] = set()
         self._watch_lock = threading.Lock()
         # Pont vers un second Mission Control (GONA) : clé + comptes autorisés. Vide = pont désactivé.
@@ -631,6 +634,8 @@ def make_handler(app: App):
                 return self._engagements()
             if path == "/api/drafts":
                 return self._drafts()
+            if path == "/api/devis":
+                return self._devis_list()
             if path == "/internal/engagements":
                 return self._internal_engagements()
             if path == "/internal/tasks":
@@ -661,6 +666,20 @@ def make_handler(app: App):
                 return self._decide()
             if path == "/api/drafts/send":
                 return self._draft_send()
+            if path == "/api/devis":
+                return self._devis_add()
+            if path == "/api/devis/confirmer":
+                return self._devis_confirm()
+            if path == "/api/devis/reponse":
+                return self._devis_reply()
+            if path == "/api/relances/preparer":
+                return self._relance_prepare()
+            if path == "/api/relances/reporter":
+                return self._relance_snooze()
+            if path == "/internal/devis":
+                return self._internal_devis()
+            if path == "/internal/devis/reponses":
+                return self._internal_replies()
             if path == "/internal/engagements":
                 return self._internal_record()
             if path == "/internal/drafts":
@@ -1004,6 +1023,18 @@ def make_handler(app: App):
                 return self._json(400, {"error": "identifiant invalide"})
             if type(data.get('approve')) is not bool:
                 return self._json(400, {'error': 'approve doit être un booléen'})
+            if data['approve']:
+                row = app.store.draft(draft_id)
+                if row is not None and row["user_id"] == user["id"] and row["status"] == "en_attente":
+                    try:
+                        mailbox(row["target"])
+                    except MailError:
+                        app.store.audit(user["id"], "approbation_refusee_adresse_manquante", str(draft_id))
+                        return self._json(422, {"error": "adresse manquante : la cible n'est pas une adresse courriel "
+                                                         "exacte, brouillon non approuvable"})
+                verdict, why = relances.gate(app.store, user["id"], draft_id, app.now(), app.reply_max_age_s)
+                if verdict != "ok":
+                    return self._json(409, {"error": why, "motif": verdict})
             outcome = app.store.decide_draft(draft_id, data['approve'], user["id"],
                                              str(data.get("empreinte", "")))
             if outcome == "interdit":
@@ -1180,6 +1211,10 @@ def make_handler(app: App):
                 draft_id = int(data.get("id", 0))
             except (TypeError, ValueError):
                 return self._json(400, {"error": "identifiant invalide"})
+            verdict, why = relances.gate(app.store, user["id"], draft_id, app.now(), app.reply_max_age_s)
+            if verdict != "ok":
+                app.store.audit(user["id"], "envoi_refuse_" + verdict, str(draft_id))
+                return self._json(409, {"error": why, "motif": verdict})
             # Seul le propriétaire envoie : un admin ne peut pas expédier le brouillon d'un autre compte.
             code, row = app.store.claim_send(draft_id, user["id"], str(data.get("empreinte", "")), is_admin=False)
             if code != "ok" or row is None:
@@ -1327,6 +1362,11 @@ def make_handler(app: App):
             body = str(data.get("corps", "")).strip()
             if not target or not body or len(body) > 8000:
                 return self._json(400, {"error": "cible ou corps manquant"})
+            try:
+                target = mailbox(target)
+            except MailError:
+                return self._json(422, {"error": "cible : adresse courriel exacte requise (pas un nom) ; "
+                                                 "reprenez l'adresse du dossier, ne la devinez pas"})
             subject = 'ARPAGONA — ' + engagement['subject']
             sender = app.mailer.sender if app.mailer is not None else 'contact@arpagona.com'
             draft_id = app.store.add_draft(engagement_id, user["id"], target, body,
@@ -1334,6 +1374,178 @@ def make_handler(app: App):
             app.store.release_engagement(engagement_id, "en_attente")
             app.store.audit(user["id"], "brouillon_créé", f"{draft_id} engagement {engagement_id}")
             self._json(201, {"id": draft_id, "statut": "en_attente"})
+
+        # --- devis, réponses et relances ----------------------------------------
+        def _when(self, value):
+            if type(value) in (int, float) and not isinstance(value, bool):
+                return float(value)
+            return parse_due(str(value or ""))[0]
+
+        def _relance_error(self, exc: "relances.RelanceError"):
+            return self._json(exc.status, {"error": str(exc), **exc.extra})
+
+        def _devis_view(self, user) -> list[dict]:
+            now = app.now()
+            by_quote = {f["quote_id"]: f for f in app.store.followups_for(user["id"])}
+            out = []
+            for q in app.store.quotes(user["id"]):
+                contacts = relances.contact_views(app.store, q)
+                state, reply = relances.reply_state(app.store, q, now, app.reply_max_age_s)
+                out.append({"id": q["id"], "ref": q["ref"], "client": q["client"], "objet": q["subject"],
+                            "envoye_le": q["sent_at"], "relance_le": q["follow_at"], "contacts": contacts,
+                            "reponse": {"etat": state, "recue_le": reply["received_at"] if reply else None,
+                                        "de": reply["sender"] if reply else None},
+                            "relance": relances.followup_view(app.store, q, by_quote.get(q["id"]), contacts)})
+            return out
+
+        def _devis_list(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            self._json(200, {"devis": self._devis_view(user), "validite_source_s": app.reply_max_age_s})
+
+        def _record_quote(self, user, data) -> None:
+            try:
+                ref, client, subject = (str(data.get(k, "")).strip() for k in ("ref", "client", "objet"))
+                if not ref or not client or not subject or max(len(ref), len(client), len(subject)) > 300:
+                    raise relances.RelanceError(422, "ref, client et objet sont obligatoires")
+                sent, follow = self._when(data.get("envoye_le")), self._when(data.get("relance_le"))
+                contacts = relances.parse_contacts(data.get("contacts"))
+            except InvalidEngagement as exc:
+                return self._json(422, {"error": str(exc)})
+            except relances.RelanceError as exc:
+                return self._relance_error(exc)
+            if follow < sent:
+                return self._json(422, {"error": "la relance ne peut pas précéder l'envoi du devis"})
+            if app.store.quote_by_ref(user["id"], ref):
+                return self._json(409, {"error": "ce devis existe déjà"})
+            quote_id = app.store.add_quote(user["id"], ref, client, subject, sent, follow, contacts)
+            app.store.audit(user["id"], "devis_enregistré", ref)
+            relances.scan_user(app.store, user["id"], app.now(), app.reply_max_age_s)
+            self._json(201, {"id": quote_id})
+
+        def _devis_add(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            data = self._body()
+            if not data:
+                return self._json(400, {"error": "requête invalide"})
+            self._record_quote(user, data)
+
+        def _owned_quote(self, user, data):
+            try:
+                quote = app.store.quote(int(data.get("id", 0)))
+            except (TypeError, ValueError):
+                quote = None
+            return quote if quote and quote["user_id"] == user["id"] else None
+
+        def _devis_confirm(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            data = self._body()
+            quote = self._owned_quote(user, data or {})
+            if not quote:
+                return self._json(404, {"error": "devis inconnu"})
+            app.store.attest_no_reply(quote["id"], app.now())
+            app.store.audit(user["id"], "devis_aucune_reponse_confirmee", quote["ref"])
+            relances.scan_user(app.store, user["id"], app.now(), app.reply_max_age_s)
+            self._json(200, {"statut": "confirme", "valable_s": app.reply_max_age_s})
+
+        def _devis_reply(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            data = self._body()
+            quote = self._owned_quote(user, data or {})
+            if not quote:
+                return self._json(404, {"error": "devis inconnu"})
+            sender = str((data or {}).get("de") or "déclaré par l'utilisateur")[:200]
+            app.store.add_reply(quote["id"], max(app.now(), quote["sent_at"]), sender, "manuel")
+            app.store.audit(user["id"], "devis_reponse_declaree", quote["ref"])
+            relances.scan_user(app.store, user["id"], app.now(), app.reply_max_age_s)
+            self._json(200, {"statut": "reponse_enregistree"})
+
+        def _relance_prepare(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            data = self._body()
+            if not data:
+                return self._json(400, {"error": "requête invalide"})
+            try:
+                fid = int(data.get("id", 0))
+            except (TypeError, ValueError):
+                return self._json(400, {"error": "identifiant invalide"})
+            sender = app.mailer.sender if app.mailer is not None else "contact@arpagona.com"
+            try:
+                draft_id, status, already = relances.prepare(app.store, user, fid, data.get("contact_id"),
+                                                             app.now(), app.reply_max_age_s, sender)
+            except relances.RelanceError as exc:
+                return self._relance_error(exc)
+            self._json(status, {"draft_id": draft_id, "statut": "en_attente", "deja_prepare": already})
+
+        def _relance_snooze(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            data = self._body()
+            if not data:
+                return self._json(400, {"error": "requête invalide"})
+            try:
+                fid = int(data.get("id", 0))
+            except (TypeError, ValueError):
+                return self._json(400, {"error": "identifiant invalide"})
+            try:
+                until = relances.snooze(app.store, user, fid, data.get("jours"), app.now())
+            except relances.RelanceError as exc:
+                return self._relance_error(exc)
+            self._json(200, {"statut": "reportee", "jusqu_au": until})
+
+        def _internal_devis(self) -> None:
+            user = self._service_user()
+            if not user:
+                return self._json(401, {"error": "service non autorisé"})
+            data = self._body(require_marker=False)
+            if not data:
+                return self._json(400, {"error": "requête invalide"})
+            self._record_quote(user, data)
+
+        def _internal_replies(self) -> None:
+            """Flux de réponses d'une source autorisée du compte (boîte, CRM) : réponses + instant de synchronisation."""
+            user = self._service_user()
+            if not user:
+                return self._json(401, {"error": "service non autorisé"})
+            data = self._body(require_marker=False)
+            if not data:
+                return self._json(400, {"error": "requête invalide"})
+            source = str(data.get("source", "")).strip()
+            items = data.get("reponses")
+            try:
+                synced = self._when(data.get("synchronise_le"))
+            except InvalidEngagement:
+                return self._json(400, {"error": "synchronise_le : instant ISO 8601 avec fuseau ou horodatage"})
+            if not source or len(source) > 80 or not isinstance(items, list) or len(items) > 5000:
+                return self._json(400, {"error": "source et reponses obligatoires"})
+            if synced > app.now() + 300:
+                return self._json(400, {"error": "synchronise_le est dans le futur : un flux ne peut pas se déclarer à jour d'avance"})
+            added = ignored = 0
+            for item in items:
+                try:
+                    quote = app.store.quote_by_ref(user["id"], str(item.get("ref", "")))
+                    received = self._when(item.get("recu_le"))
+                except (AttributeError, InvalidEngagement):
+                    ignored += 1
+                    continue
+                if quote is None:
+                    ignored += 1  # référence inconnue de CE compte : jamais rattachée à un autre
+                    continue
+                added += int(app.store.add_reply(quote["id"], received, str(item.get("de", ""))[:200], source))
+            app.store.set_feed(user["id"], source, synced)
+            app.store.audit(user["id"], "flux_reponses", f"{source} +{added} ignorées {ignored}")
+            relances.scan_user(app.store, user["id"], app.now(), app.reply_max_age_s)
+            self._json(200, {"ajoutees": added, "ignorees": ignored})
 
         def _internal_task_launch(self) -> None:
             user = self._service_user()
@@ -1379,6 +1591,15 @@ def make_handler(app: App):
     return Handler
 
 
+def trigger_pass(app: App) -> dict:
+    """Un passage de détection des relances de devis, pour chaque compte, chacun avec ses seules données."""
+    totals: dict[str, int] = {}
+    for user_id in app.store.user_ids():
+        for key, value in relances.scan_user(app.store, user_id, app.now(), app.reply_max_age_s).items():
+            totals[key] = totals.get(key, 0) + value
+    return totals
+
+
 def start_trigger(app: App, interval_s: float = 30.0) -> threading.Thread:
     """Déclencheur d'échéances : réveille l'agent pour un engagement arrivé à terme, sans cron externe."""
 
@@ -1389,6 +1610,10 @@ def start_trigger(app: App, interval_s: float = 30.0) -> threading.Thread:
                 if due:
                     run_due_engagement(app, due)
             except Exception:  # le déclencheur ne doit jamais mourir
+                pass
+            try:
+                trigger_pass(app)
+            except Exception:
                 pass
             time.sleep(interval_s)
 
@@ -1481,7 +1706,8 @@ def main() -> None:
               max_day_usd=float(os.environ.get("ARPAGONA_MAX_DAY_USD", "5.00")),
               max_month_usd=float(os.environ.get("ARPAGONA_MAX_MONTH_USD", str(costguard.DEFAULT_MONTH_USD))),
               alert_usd=float(os.environ.get("ARPAGONA_ALERT_MISSION_USD", str(costguard.DEFAULT_ALERT_USD))),
-              mailer=Mailer.from_env())
+              mailer=Mailer.from_env(),
+              reply_max_age_s=float(os.environ.get("ARPAGONA_REPLY_MAX_AGE_S", str(relances.DEFAULT_MAX_AGE_S))))
     bridge_file = os.environ.get("ARPAGONA_BRIDGE_KEY_FILE", "")
     if bridge_file and Path(bridge_file).is_file():
         app.bridge_key = Path(bridge_file).read_text().strip().encode("ascii")

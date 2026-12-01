@@ -270,6 +270,104 @@ $("text").addEventListener("keydown", (ev) => {
 
 
 
+const ADRESSE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+const RELANCE = { proposee: "Relance proposée", a_verifier: "Réponse non vérifiable", reportee: "Reportée",
+  preparee: "Brouillon prêt : à approuver", reponse_recue: "Le client a répondu : aucune relance", envoyee: "Relance envoyée" };
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: HEADERS, body: JSON.stringify(body) }).catch(() => null);
+  const data = r ? await r.json().catch(() => ({})) : {};
+  return { ok: !!r && r.status < 300, status: r ? r.status : 0, data };
+}
+function updateRelancesBadge(devis) {
+  const n = devis.filter(d => d.relance && ["proposee", "a_verifier"].includes(d.relance.statut)).length;
+  const tab = document.querySelector('.tab[data-view="relances"]');
+  if (!tab) return;
+  tab.textContent = "Relances";
+  if (n) { const b = document.createElement("span"); b.className = "badge"; b.textContent = String(n);
+    b.setAttribute("aria-label", n + " relance(s) à traiter"); tab.append(b); }
+}
+async function loadRelances(message, onRef) {
+  const res = await fetch("/api/devis").catch(() => null);
+  if (!res || res.status !== 200) return;
+  const data = await res.json();
+  const box = $("relances-list");
+  box.replaceChildren();
+  updateRelancesBadge(data.devis);
+  if (message && !onRef) box.append(node("p", message, "hint"));
+  if (!data.devis.length) { box.append(node("p", "Aucun devis enregistré.", "hint")); return; }
+  const df = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
+  for (const q of data.devis) {
+    const card = document.createElement("article");
+    card.className = "card"; card.dataset.devis = q.ref;
+    card.append(node("h3", q.ref + " — " + q.client + " — " + q.objet));
+    if (message && onRef === q.ref) { const m = node("p", message, "notice"); m.setAttribute("role", "status"); card.append(m); }
+    const r = q.relance;
+    const meta = document.createElement("p"); meta.className = "meta";
+    meta.append(node("span", r ? RELANCE[r.statut] : "Avant l’échéance", "tag" + (r && ["proposee", "a_verifier"].includes(r.statut) ? " wait" : "")),
+      " envoyé le " + df.format(new Date(q.envoye_le * 1000)) + " · relance prévue le " + df.format(new Date(q.relance_le * 1000)));
+    card.append(meta);
+    const rep = q.reponse;
+    card.append(node("p", rep.etat === "recue" ? "Réponse reçue le " + df.format(new Date(rep.recue_le * 1000)) + (rep.de ? " (" + rep.de + ")" : "")
+      : rep.etat === "aucune" ? "Aucune réponse reçue (vérifié à l’instant)"
+      : "Réponse non vérifiable : aucune source récente. Ce n’est pas une absence de réponse.", "meta"));
+    const choose = r && r.statut === "proposee" && r.choix_obligatoire;
+    const list = document.createElement("ul");
+    let chosen = null;
+    for (const c of q.contacts) {
+      const li = document.createElement("li");
+      if (choose && c.courriel) {
+        const label = document.createElement("label");
+        const radio = document.createElement("input"); radio.type = "radio"; radio.name = "contact-" + q.id; radio.value = c.id;
+        radio.addEventListener("change", () => { chosen = c.id; });
+        label.append(radio, " ");
+        label.append(c.nom + " — " + c.courriel + (c.homonyme ? " (même nom que d’autres contacts du dossier)" : ""));
+        li.append(label);
+      } else {
+        li.textContent = c.nom + " — " + (c.courriel || "adresse manquante") + (c.homonyme ? " (homonyme)" : "");
+      }
+      list.append(li);
+    }
+    card.append(node("p", "Destinataire(s) du dossier :", "meta"), list);
+    if (choose) card.append(node("p", "Plusieurs contacts : choisissez le bon destinataire. Rien n’est choisi à votre place.", "hint"));
+    if (r && r.blocage) card.append(node("p", "Blocage : " + r.blocage + ". Complétez le dossier, aucune adresse n’est devinée.", "hint"));
+    if (r && r.reporte_jusqu_au && r.statut === "reportee") card.append(node("p", "Reportée jusqu’au " + df.format(new Date(r.reporte_jusqu_au * 1000)) + ".", "meta"));
+    const actions = document.createElement("div"); actions.className = "actions";
+    const act = (label, cls, fn) => { const b = node("button", label, "btn" + (cls ? " " + cls : "")); b.type = "button";
+      b.addEventListener("click", async () => { b.disabled = true; await fn(); }); actions.append(b); };
+    if (r && r.actions.includes("preparer")) act("Préparer le brouillon", "", async () => {
+      const out = await post("/api/relances/preparer", { id: r.id, contact_id: chosen });
+      if (out.ok) { $("chat-status").textContent = ""; loadRelances("Brouillon préparé : rendez-vous dans Approbations pour le relire et l’approuver.", q.ref); refreshBadge(); }
+      else loadRelances(out.data.error || "Préparation impossible.", q.ref);
+    });
+    if (r && r.actions.includes("confirmer")) act("Confirmer : aucune réponse reçue", "", async () => {
+      const out = await post("/api/devis/confirmer", { id: q.id }); loadRelances(out.ok ? "Confirmation enregistrée (valable 24 h)." : (out.data.error || "Confirmation impossible."), q.ref);
+    });
+    if (r && r.actions.includes("reporter")) {
+      for (const j of [3, 7, 14]) act("Reporter de " + j + " j", "ghost", async () => {
+        const out = await post("/api/relances/reporter", { id: r.id, jours: j }); loadRelances(out.ok ? "Relance reportée de " + j + " jours." : (out.data.error || "Report impossible."), q.ref);
+      });
+    }
+    if (rep.etat !== "recue" && (!r || !["envoyee", "preparee"].includes(r.statut)))
+      act("Le client a répondu", "ghost", async () => {
+        const out = await post("/api/devis/reponse", { id: q.id }); loadRelances(out.ok ? "Réponse enregistrée : aucune relance." : (out.data.error || "Échec."), q.ref);
+      });
+    if (actions.children.length) card.append(actions);
+    box.append(card);
+  }
+}
+$("devis-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const contacts = $("devis-contacts").value.split("\n").map(l => l.trim()).filter(Boolean).map(l => {
+    const m = l.match(/^(.*?)\s*<([^>]*)>\s*$/);
+    return m ? { nom: m[1].trim(), courriel: m[2].trim() || null } : { nom: l, courriel: null };
+  });
+  const at = (v) => new Date(v + "T09:00:00").getTime() / 1000;
+  const out = await post("/api/devis", { ref: $("devis-ref").value, client: $("devis-client").value, objet: $("devis-objet").value,
+    envoye_le: at($("devis-envoye").value), relance_le: at($("devis-relance").value), contacts });
+  $("devis-status").textContent = out.ok ? "Devis enregistré." : (out.data.error || "Enregistrement impossible.");
+  if (out.ok) { $("devis-form").reset(); loadRelances(); }
+});
+
 async function loadEngagements() {
   const res = await fetch("/api/engagements");
   if (res.status !== 200) return;
@@ -327,7 +425,17 @@ async function loadDrafts() {
     envelope.className = 'meta';
     envelope.textContent = 'De : ' + (d.expediteur || 'non validé') + ' · Objet : ' + (d.sujet || 'non validé');
     card.append(h, envelope, meta, body);
-    if (d.statut === "en_attente") {
+    if (d.statut === "en_attente" && !ADRESSE.test(d.cible)) {
+      card.append(node("p", "Adresse manquante : « " + d.cible + " » n’est pas une adresse courriel. Ce brouillon ne peut pas être approuvé. Refusez-le et préparez-le depuis le dossier du devis.", "hint"));
+      const actions = document.createElement("div"); actions.className = "actions";
+      const no = document.createElement("button"); no.className = "btn ghost"; no.textContent = "Refuser";
+      no.addEventListener("click", async () => {
+        no.disabled = true;
+        await fetch("/api/drafts/decide", { method: "POST", headers: HEADERS, body: JSON.stringify({ id: d.id, approve: false, empreinte: d.empreinte }) });
+        loadDrafts();
+      });
+      actions.append(no); card.append(actions);
+    } else if (d.statut === "en_attente") {
       const actions = document.createElement("div");
       actions.className = "actions";
       const ok = document.createElement("button");
@@ -395,6 +503,7 @@ function updateBadge(drafts) {
 }
 async function refreshBadge() {
   if ($("app-view").hidden) return;
+  fetch("/api/devis").then(r => r.status === 200 ? r.json() : null).then(d => { if (d) updateRelancesBadge(d.devis); }).catch(() => {});
   const res = await fetch("/api/drafts").catch(() => null);
   if (!res || res.status !== 200) return;
   const data = await res.json();
@@ -508,7 +617,7 @@ if ("speechSynthesis" in window) {
 }
 
 // Une page par rubrique : la navigation latérale n'affiche qu'une section à la fois.
-const LOADERS = { engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
+const LOADERS = { relances: () => loadRelances(), engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
   missions: () => loadMissions(), audit: () => loadAudit(), settings: () => loadSettings() };
 function openView(name, focus) {
   const view = Navigation.pick(name);

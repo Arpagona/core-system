@@ -25,6 +25,7 @@
   <button class="tab" data-view="kanban">Kanban</button>
   <button class="tab" data-view="missions">Missions</button>
   <p class="rail-title">Validation</p>
+  <button class="tab" data-view="relances">Relances</button>
   <button class="tab" data-view="drafts">Approbations</button>
   <button class="tab" data-view="engagements">Engagements</button>
   <button class="tab" data-view="audit">Journal</button>
@@ -45,6 +46,18 @@
  <section id="view-missions" class="page panel" hidden><p class="eyebrow">Ce qui travaille</p><h2>Missions</h2>
   <p class="hint">Chaque demande longue devient une mission : ce qu'elle fait, ce qu'elle a coûté, et un bouton pour l'arrêter. <span id="budget"></span></p>
   <div id="missions-list" class="cards"></div></section>
+ <section id="view-relances" class="page panel" hidden><p class="eyebrow">Ne pas laisser un devis sans suite</p><h2>Relances de devis</h2><p class="hint">À l'échéance, Agent Core vérifie si le client a répondu. Il ne propose une relance que s'il en est sûr. L'adresse affichée vient du dossier du devis. Rien ne part sans votre approbation.</p><div id="relances-list" class="cards"></div>
+  <details class="card" id="devis-new"><summary>Enregistrer un devis</summary>
+   <form id="devis-form" class="stack">
+    <label>Référence <input id="devis-ref" required maxlength="100"></label>
+    <label>Client <input id="devis-client" required maxlength="300"></label>
+    <label>Objet <input id="devis-objet" required maxlength="300"></label>
+    <label>Envoyé le <input id="devis-envoye" type="date" required></label>
+    <label>Relance prévue le <input id="devis-relance" type="date" required></label>
+    <label>Contacts, un par ligne : Nom &lt;adresse&gt; <textarea id="devis-contacts" rows="3" required placeholder="Claire Durand &lt;claire@exemple.invalid&gt;"></textarea></label>
+    <div class="actions"><button class="btn" type="submit">Enregistrer</button></div>
+    <p id="devis-status" class="hint" role="status"></p>
+   </form></details></section>
  <section id="view-drafts" class="page panel" hidden><p class="eyebrow">Validation humaine</p><h2>Approbations</h2><p class="hint">Vous gardez la main : l'approbation autorise ce texte exact, l'envoi est un second geste. Rien ne part sans vous.</p><div id="drafts-list" class="cards"></div></section>
  <section id="view-audit" class="page panel" hidden><p class="eyebrow">La preuve</p><h2>Journal</h2><p class="hint">Chaque connexion, décision, envoi et refus, horodaté. Aucun mot de passe, aucune clé.</p><div id="audit-list" class="cards"></div></section>
  <section id="view-engagements" class="page panel" hidden><p class="eyebrow">Ne rien laisser passer</p><h2>Engagements</h2><p class="hint">Les décisions datées. À l'échéance, l'agent prépare un brouillon, jamais un envoi.</p><div id="engagements-list" class="cards"></div></section>
