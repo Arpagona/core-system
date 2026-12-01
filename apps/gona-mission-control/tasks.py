@@ -139,9 +139,40 @@ class TaskBoard:
                         reason = str(json.loads(why['payload'] or '{}').get('reason') or '')
                     except ValueError:
                         reason = ''
-                return dict(row), (last['kind'] if last else None), reason
+                card = dict(row)
+                if not str(card.get('result') or '').strip():
+                    card['result'] = self._fallback_result(c, task)
+                return card, (last['kind'] if last else None), reason
         except sqlite3.Error:
             return None, None, ''
+
+    @staticmethod
+    def _fallback_result(c, task):
+        """Carte sans champ result : résumé de l'événement completed, puis du dernier essai, puis du dernier
+        worker_result, puis du dernier commentaire. Chaîne vide si rien n'existe."""
+        def payload(row):
+            try:
+                p = json.loads(row[0] or '{}')
+            except (ValueError, TypeError):
+                return {}
+            return p if isinstance(p, dict) else {}
+        for kind in ('completed', 'worker_result'):
+            for row in c.execute('select payload from task_events where task_id=? and kind=? order by id desc limit 5', (task, kind)):
+                p = payload(row)
+                text = str(p.get('summary') or p.get('result') or '').strip()
+                if text:
+                    return text
+            if kind == 'completed':
+                try:
+                    r = c.execute("select summary from task_runs where task_id=? and coalesce(summary,'')!='' "
+                                  "order by id desc limit 1", (task,)).fetchone()
+                except sqlite3.Error:
+                    r = None
+                if r and str(r[0]).strip():
+                    return str(r[0])
+        r = c.execute("select body from task_comments where task_id=? and coalesce(body,'')!='' order by id desc limit 1",
+                      (task,)).fetchone()
+        return str(r[0]) if r else ''
 
     def _steps(self, board, task, limit=14):
         path = self.kanban_path(board)

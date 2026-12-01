@@ -51,6 +51,26 @@ class TasksTests(unittest.TestCase):
         snap = self.tb.snapshot()
         self.assertEqual(snap['tasks'][0]['origin'], 'imac-mc-s1'); self.assertEqual(snap['running'], 1)
 
+    def test_done_pill_falls_back_to_completed_event_summary(self):
+        a = self.start('A', 's-a2')
+        self.sql("update tasks set status='done', result=NULL where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'completed',
+                 json.dumps({'result_len': 0, 'summary': '/tmp/t2_c.txt contient « rouge ». PR #101 fusionnée.'}), 2)
+        item = self.tb.snapshot()['tasks'][0]
+        self.assertEqual(item['state'], 'done')
+        self.assertEqual(item['result'], '/tmp/t2_c.txt contient « rouge ». PR #101 fusionnée.')
+
+    def test_done_pill_prefers_result_then_worker_result_then_comment(self):
+        a = self.start('A', 's-a3')
+        self.sql("update tasks set status='done', result='Résultat direct' where id=?", a)
+        self.assertEqual(self.tb.snapshot()['tasks'][0]['result'], 'Résultat direct')
+        self.sql("update tasks set result='' where id=?", a)
+        self.sql("insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)", a, 'gpt5', 'Dernier commentaire', 3)
+        self.assertEqual(self.tb.snapshot()['tasks'][0]['result'], 'Dernier commentaire')
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'worker_result',
+                 json.dumps({'summary': 'Résumé worker'}), 4)
+        self.assertEqual(self.tb.snapshot()['tasks'][0]['result'], 'Résumé worker')
+
     def test_pill_states_follow_the_card_and_survive_restart(self):
         a, b = self.start('A', 's-a1'), self.start('B', 's-b1')
         self.sql("update tasks set status='running' where id=?", a)
