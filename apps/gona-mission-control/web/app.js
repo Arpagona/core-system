@@ -76,6 +76,10 @@ function addNotice(m) {
     const b = node("button", "Ouvrir la carte", "btn ghost notice-open"); b.type = "button";
     b.onclick = () => openCard(ref.task); el.appendChild(b);
   }
+  if(ref.type === "relance") {
+    const b = node("button", "Ouvrir Relances", "btn ghost notice-open"); b.type = "button";
+    b.onclick = () => openView("relances"); el.appendChild(b);
+  }
   if(window.Tasks && ref.task && (ref.type === "kanban" || ref.type === "checkpoint")) Tasks.noticeButtons(el, ref);
   if(m.ts) { const t = document.createElement("time"); t.className = "msg-time"; t.textContent = stamp(m.ts); el.appendChild(t); }
   $("log").appendChild(el); $("log").scrollTop = $("log").scrollHeight;
@@ -396,6 +400,7 @@ function handleStream(data) {
   if(data.type === "notice" && data.text) { $("chat-status").textContent = String(data.text).replace(/\s+/g, " ").slice(0, 160); return; }
   // Compte rendu de fond arrivé pendant un tour : ajouté sans toucher à la bulle en cours ; sinon le fil est relu.
   if(data.type === "feed") {
+    if(data.ref && data.ref.type === "relance" && typeof Relances !== "undefined") Relances.refreshBadge();   // signal spontané : pastille + message dans le fil
     if(isReportRef(data.ref)) { reportsChanged(); return; }   // compte rendu : onglet dédié, jamais dans le dialogue
     if(stream && stream.active) addNotice({text: data.text, ref: data.ref, ts: Date.now() / 1000});
     else loadConversation(true).catch(() => {});
@@ -819,7 +824,7 @@ $("reports-empty").addEventListener("change", ev => { reportsState.empty = ev.ta
 setTimeout(refreshReportsBadge, 1200); setInterval(refreshReportsBadge, 60000);
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
-const GONA_VIEWS = ["chat", "kanban", "reports", "drafts", "engagements", "settings"];
+const GONA_VIEWS = ["chat", "kanban", "reports", "relances", "drafts", "engagements", "settings"];
 function openView(name, focus) {
   const view = GONA_VIEWS.includes(name) ? name : "chat";
   document.querySelectorAll(".tab").forEach(t => {
@@ -833,6 +838,7 @@ function openView(name, focus) {
   $("nav-toggle")?.setAttribute("aria-expanded", "false");
   Navigation.remember(localStorage, view);
   if (view === "drafts") loadDrafts();
+  if (view === "relances") Relances.load();
   if (view === "reports") loadReports(true);
   if (view === "kanban") loadKanban();
   if (view === "settings") loadSettings();

@@ -25,6 +25,7 @@ import backend_api
 import feed
 import reports
 import tasks
+import relances
 import telegram_sync
 import session_rotation
 import bridge_token
@@ -89,6 +90,14 @@ if config.BACKEND == 'api':
         _feed = feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json')
         _feed.reports = reports.Reports(API, PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json', PROFILE / 'cron/output')
         API.start_feed(_feed)
+if API and os.environ.get('GONA_MC_RELANCES', '1') != '0':   # relances de devis (données propres à GONA ; coupure : GONA_MC_RELANCES=0)
+    _src = os.environ.get('GONA_MC_RELANCES_SOURCE', str(PROFILE / 'scripts/relances_reponses_ro.py'))
+    API.relances = relances.Relances(API, config.DATA_DIR / 'relances.db',
+                                     relances.CommandSource(['/usr/bin/python3', _src]) if _src and Path(_src).is_file() else None,
+                                     sync_every=float(os.environ.get('GONA_MC_RELANCES_SYNC_S', relances.SYNC_EVERY_S)),
+                                     retry_every=float(os.environ.get('GONA_MC_RELANCES_RETRY_S', relances.RETRY_EVERY_S)))
+    if os.environ.get('GONA_MC_RELANCES_LOOP', '1') != '0':
+        API.start_relances()
 TG = None
 if API and os.environ.get('GONA_MC_TELEGRAM', '1') != '0':
     # Interface secondaire Telegram (opt-in : sans telegram_sync.json activé, ce bloc ne fait rien).
@@ -573,12 +582,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/kiosk.js', '/navigation.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/kiosk.js', '/navigation.js', '/relances.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -632,6 +641,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not (API and API.tasks):
                     return self.send(200, {'tasks': [], 'running': 0, 'waiting': 0, 'threshold': 0, 'enabled': False})
                 return self.send(200, dict(API.tasks.snapshot(), enabled=True))
+            if u.path == '/api/relances':
+                if not (API and API.relances):
+                    return self.send(200, {'devis': [], 'a_traiter': 0, 'source': {'configuree': False}, 'enabled': False})
+                return self.send(200, dict(API.relances.snapshot(), enabled=True))
             if u.path == '/api/task':
                 if not (API and API.tasks):
                     raise ValueError('Tâches indisponibles')
@@ -776,6 +789,22 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Réponse invalide')
                     payload['answer'] = b['answer']
                 return self.send(200, live_op(payload, timeout=60))
+            if self.path.startswith('/api/relances/'):
+                if not (API and API.relances):
+                    raise relances.RelanceError('Relances indisponibles', 503)
+                op, R = self.path.rsplit('/', 1)[-1], API.relances
+                if op == 'devis':
+                    return self.send(201, {'id': R.add_quote(b.get('ref'), b.get('client'), b.get('objet'), b.get('envoye_le'),
+                                                              b.get('relance_le'), b.get('contacts'), fictif=bool(b.get('fictif')))})
+                if op == 'confirmer':
+                    return self.send(200, R.confirm(b.get('id')))
+                if op == 'reponse':
+                    return self.send(200, R.declare_reply(b.get('id')))
+                if op == 'preparer':
+                    return self.send(201, R.prepare(b.get('id'), b.get('contact_id')))
+                if op == 'reporter':
+                    return self.send(200, R.snooze(b.get('id'), b.get('jours')))
+                return self.send(404, {'error': 'Opération inconnue'})
             if self.path.startswith('/api/task/'):
                 if not (API and API.tasks):
                     raise UserError('Tâches de fond indisponibles')
@@ -801,6 +830,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Décision invalide')
                 return self.send(200, json.loads(ask('decide', b['target'], b['action'])))
             return self.send(404, {'error':'Opération interdite'})
+        except relances.RelanceError as e:
+            self.send(e.status, dict(e.extra, error=str(e)))
         except (UserError, tasks.TaskError) as e:
             self.send(400, {'error': str(e)})
         except (ValueError, TypeError) as e:

@@ -25,6 +25,7 @@
   <button class="tab" data-view="kanban">Kanban</button>
   <button class="tab" data-view="reports">Comptes rendus<span id="reports-badge" class="badge" hidden></span></button>
   <p class="rail-title">Validation</p>
+  <button class="tab" data-view="relances">Relances<span id="relances-badge" class="badge" hidden></span></button>
   <button class="tab" data-view="drafts">Décisions</button><button hidden class="tab" data-view="engagements">Engagements</button>
   <p class="rail-title">Compte</p>
   <button class="tab" data-view="settings">Paramètres</button>
@@ -48,6 +49,21 @@
   <p id="reports-decisions" class="report-decisions" hidden></p>
   <div id="reports-list" class="cards"></div><p id="reports-status" role="status" class="status"></p>
   <div class="actions"><button id="reports-more" class="btn ghost" type="button" hidden>Voir plus ancien</button> <label class="hint"><input id="reports-empty" type="checkbox"> Afficher l'historique sans contenu conservé<span id="reports-empty-n"></span></label></div></section>
+ <section id="view-relances" class="page panel" hidden><p class="eyebrow">Ne pas laisser un devis sans suite</p><h2>Relances de devis</h2>
+  <p class="hint">À l'échéance, GONA vérifie si le client a répondu (messagerie en lecture seule). Elle ne propose une relance que si elle en est sûre, et te prévient dans la conversation. L'adresse vient du dossier du devis. Rien ne part sans toi.</p>
+  <div id="relances-list" class="cards"></div>
+  <details class="card" id="devis-new"><summary>Enregistrer un devis</summary>
+   <form id="devis-form" class="stack">
+    <label>Référence <input id="devis-ref" required maxlength="100"></label>
+    <label>Client <input id="devis-client" required maxlength="300"></label>
+    <label>Objet <input id="devis-objet" required maxlength="300"></label>
+    <label>Envoyé le <input id="devis-envoye" type="date" required></label>
+    <label>Relance prévue le <input id="devis-relance" type="date" required></label>
+    <label>Contacts, un par ligne : Nom &lt;adresse&gt; <textarea id="devis-contacts" rows="3" required placeholder="Claire Durand &lt;claire@exemple.invalid&gt;"></textarea></label>
+    <label><input id="devis-fictif" type="checkbox"> Dossier fictif (recette : pas de copie Telegram, purgeable)</label>
+    <div class="actions"><button class="btn" type="submit">Enregistrer</button></div>
+    <p id="devis-status" class="hint" role="status"></p>
+   </form></details></section>
  <section id="view-drafts" class="page panel" hidden><p class="eyebrow">Validation humaine</p><h2>Décisions</h2><p class="hint">Questions GONA · même source que ask.py · aucun envoi automatique.</p><div id="drafts-list" class="cards"></div></section>
  <section id="view-engagements" class="page panel" hidden><p class="eyebrow">Ne rien laisser passer</p><h2>Engagements</h2><p class="hint">Les décisions datées. À l'échéance, l'agent prépare un brouillon, jamais un envoi.</p><div id="engagements-list" class="cards"></div></section>
  <section id="view-settings" class="page panel" hidden>
@@ -78,4 +94,4 @@
  <form id="task-reply-form"><label for="task-reply-text">Répondre à cette tâche</label><textarea id="task-reply-text" rows="3" maxlength="8000" required></textarea>
   <div class="actions"><button class="btn primary" type="submit">Répondre</button><button id="task-stop" class="btn danger" type="button">■ Stop</button><button id="task-open-card" class="btn ghost" type="button">Ouvrir la carte</button></div></form>
  <p id="task-error" role="alert" class="error"></p></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="kiosk.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="relances.js"></script><script src="kiosk.js"></script></body></html>
