@@ -1,6 +1,6 @@
 /* Navigation : une page à la fois. Aucun effet réseau. */
 const Navigation = (() => {
-  const VIEWS = ["chat", "kanban", "reports", "relances", "missions", "drafts", "engagements", "audit", "settings"];
+  const VIEWS = ["chat", "kanban", "reports", "relances", "memoire", "missions", "drafts", "engagements", "audit", "settings"];
   const KEY = "arpagona.vue", DENSITY = "arpagona.densite";
   function pick(value) { return VIEWS.includes(value) ? value : "chat"; }
   function remember(storage, view) { try { storage.setItem(KEY, pick(view)); } catch (e) {} }

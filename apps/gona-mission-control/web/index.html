@@ -24,6 +24,7 @@
   <button class="tab on" data-view="chat" aria-current="page">Conversation</button>
   <button class="tab" data-view="kanban">Kanban</button>
   <button class="tab" data-view="reports">Comptes rendus<span id="reports-badge" class="badge" hidden></span></button>
+  <button class="tab" data-view="memoire" hidden>Mémoire de l'agent</button>
   <p class="rail-title">Validation</p>
   <button class="tab" data-view="relances">Relances<span id="relances-badge" class="badge" hidden></span></button>
   <button class="tab" data-view="drafts">Décisions</button><button hidden class="tab" data-view="engagements">Engagements</button>
@@ -64,6 +65,11 @@
     <div class="actions"><button class="btn" type="submit">Enregistrer</button></div>
     <p id="devis-status" class="hint" role="status"></p>
    </form></details></section>
+ <section id="view-memoire" class="page panel" hidden><p class="eyebrow">Transparence</p><h2>Ce que l'agent retient</h2>
+  <p class="hint">Chaque souvenir indique sa portée et sa source. Tu peux en corriger ou en faire oublier : le moteur de mémoire est modifié, pas seulement l'écran. Rien n'est partagé avec Atlas ni avec l'équipe depuis cette installation.</p>
+  <div class="kanban-tools"><label class="sr" for="memoire-search">Rechercher un souvenir</label><input id="memoire-search" type="search" placeholder="Rechercher un souvenir…" autocomplete="off">
+   <div class="filters" role="group" aria-label="Portée des souvenirs"><button id="memoire-zone-tout" class="btn on" type="button" aria-pressed="true">Tout</button><button id="memoire-zone-perso" class="btn ghost" type="button" aria-pressed="false">Privé</button><button id="memoire-zone-equipe" class="btn ghost" type="button" aria-pressed="false">Équipe</button></div></div>
+  <p id="memoire-summary" class="hint"></p><p id="memoire-status" role="status" class="status"></p><div id="memoire-list" class="cards"></div></section>
  <section id="view-drafts" class="page panel" hidden><p class="eyebrow">Validation humaine</p><h2>Décisions</h2><p class="hint">Questions GONA · même source que ask.py · aucun envoi automatique.</p><div id="drafts-list" class="cards"></div></section>
  <section id="view-engagements" class="page panel" hidden><p class="eyebrow">Ne rien laisser passer</p><h2>Engagements</h2><p class="hint">Les décisions datées. À l'échéance, l'agent prépare un brouillon, jamais un envoi.</p><div id="engagements-list" class="cards"></div></section>
  <section id="view-settings" class="page panel" hidden>
@@ -94,4 +100,11 @@
  <form id="task-reply-form"><label for="task-reply-text">Répondre à cette tâche</label><textarea id="task-reply-text" rows="3" maxlength="8000" required></textarea>
   <div class="actions"><button class="btn primary" type="submit">Répondre</button><button id="task-stop" class="btn danger" type="button">■ Stop</button><button id="task-open-card" class="btn ghost" type="button">Ouvrir la carte</button></div></form>
  <p id="task-error" role="alert" class="error"></p></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="relances.js"></script><script src="kiosk.js"></script></body></html>
+<dialog id="memoire-dialog" aria-labelledby="memoire-dialog-title"><button id="memoire-close" class="close btn ghost" type="button" aria-label="Fermer">×</button><h2 id="memoire-dialog-title">Souvenir</h2>
+ <form id="memoire-form"><p class="hint">Souvenir concerné :</p><blockquote id="memoire-current" class="memoire-extrait"></blockquote>
+  <div id="memoire-correct-box"><label for="memoire-new">Nouveau texte</label><textarea id="memoire-new" rows="4" maxlength="2000"></textarea><p class="hint">Le moteur remplace le souvenir et recalcule les synthèses qui en dérivent. Le texte brut de l'échange d'origine n'est pas réécrit.</p></div>
+  <div id="memoire-forget-box"><p id="memoire-warning" class="memoire-warn"></p><p id="memoire-purge-line"><label class="inline-check"><input id="memoire-purge" type="checkbox"><span id="memoire-purge-label"></span></label></p></div>
+  <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
+  <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
+  <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="relances.js"></script><script src="kiosk.js"></script></body></html>
