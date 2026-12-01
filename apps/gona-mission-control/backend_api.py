@@ -171,6 +171,7 @@ class ApiBackend:
         self._subs = {}      # conv -> [queue.Queue]
         self._live = {}      # conv -> {'running': bool, 'text': str, 'run_id': str|None}
         self._workers = {}   # conv -> queue.Queue de submissions
+        self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
         self.script = ''     # chemin de mc_task.py donné à l'agent
         self.mirror = None   # (kind, text, key, ref) -> miroir Telegram optionnel (telegram_sync) ; jamais bloquant
@@ -343,7 +344,8 @@ class ApiBackend:
                 c.execute('insert into feed_cursors(k,v) values(?,?) on conflict(k) do update set v=excluded.v', (k, v))
         for n in posted:
             self._publish(cid, {"type": "feed", 'text': n['text'], 'ref': n['ref']})
-            self._mirror('notice', n['text'], 'n:' + n['source'], n['ref'])
+            if not n['ref'].get('recette'):   # données fictives de recette : jamais copiées vers Telegram
+                self._mirror('notice', n['text'], 'n:' + n['source'], n['ref'])
         return len(posted)
 
     def start_feed(self, feed, interval=5):
@@ -358,8 +360,20 @@ class ApiBackend:
                         self.tasks.tick()
                 except Exception:
                     pass
+
                 time.sleep(interval)
         threading.Thread(target=loop, daemon=True, name='mc-feed').start()
+
+    def start_relances(self, interval=5):
+        """Fil propre aux relances : la lecture de la messagerie (lente) ne retarde jamais le fil vivant."""
+        def loop():
+            while True:
+                try:
+                    self.relances.tick()
+                except Exception:
+                    pass
+                time.sleep(interval)
+        threading.Thread(target=loop, daemon=True, name='mc-relances').start()
 
     def publish_active(self, event):
         """Événement pour les écrans ouverts sur la conversation active (ex. nouveaux comptes rendus)."""
