@@ -82,7 +82,7 @@
     if (state !== "idle") return;
     if (!window.MC || !MC.session()) { show("idle", "Conversation non chargée"); return; }
     // GONA occupée : le message vocal rejoint le tour en cours (comme un message tapé), plus de refus.
-    const natif = !navigator.mediaDevices?.getUserMedia && window.AndroidMic;   // appli Android : micro natif (HTTP = pas de getUserMedia)
+    const natif = !!window.AndroidMic;   // appli Android : micro natif toujours préféré (en HTTPS la WebView expose getUserMedia mais refuse la capture sans onPermissionRequest)
     if (!natif && (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)) { show("idle", "Micro indisponible dans ce navigateur"); return; }
     const id = ++gen; pendingRelease = false;
     if (natif) {
