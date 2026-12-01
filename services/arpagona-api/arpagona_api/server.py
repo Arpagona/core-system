@@ -25,6 +25,7 @@ from .kanban import KanbanClient
 from .agents import AgentRegistry
 from . import bridge_token
 from . import costguard
+from .memoire import Console as MemoireConsole, Memoire, MemoireConfig, MemoireError
 from .tasks import TaskError, TaskService
 
 COOKIE = "arpagona_session"
@@ -40,7 +41,7 @@ COMMANDS_HELP = ("Commandes : /new ouvre une nouvelle conversation (l'agent repa
 LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_S = 60
 # Fichiers d'interface dont l'empreinte décide du rechargement des clients déjà ouverts.
-UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "style.css")
+UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "memoire-view.js", "memoire-ui.js", "style.css")
 _UI_STAMP: dict[str, object] = {"key": None, "value": ""}
 
 
@@ -108,6 +109,8 @@ class App:
         self.kanban: KanbanClient | None = None
         # Registre d'agents personnels : s'il est chargé, chaque compte n'atteint QUE son propre agent.
         self.agents: AgentRegistry | None = None
+        # « Ce que l'agent retient » : console de mémoire (Hindsight). Absente = la vue répond 503, rien d'autre ne change.
+        self.memoire: Memoire | None = None
         self._fails: dict[str, tuple[int, float]] = {}
         self._fails_lock = threading.Lock()
 
@@ -608,6 +611,7 @@ def make_handler(app: App):
                 me = {"login": user["login"], "name": user["display_name"],
                       "role": user["role"], "admin": user["role"] == "admin",
                       "mail": app.mailer is not None,
+                      "memoire": app.memoire is not None and app.memoire.member(user["login"]),
                       "team": app.team_logins() if user["login"] in app.team_logins() else []}
                 if app.bridge_key and user["login"] in app.bridge_logins:
                     me["gona"] = True  # bouton de bascule vers GONA : jamais pour les autres comptes
@@ -630,6 +634,10 @@ def make_handler(app: App):
                 return self._audit()
             if path == "/api/export":
                 return self._export()
+            if path == "/api/memoire":
+                return self._memoire_list()
+            if path == "/api/memoire/source":
+                return self._memoire_source()
             if path == "/api/engagements":
                 return self._engagements()
             if path == "/api/drafts":
@@ -662,6 +670,8 @@ def make_handler(app: App):
                 return self._task_stop()
             if path == "/api/couts":
                 return self._couts_set()
+            if path in ("/api/memoire/corriger", "/api/memoire/oublier"):
+                return self._memoire_write(path.rsplit("/", 1)[1])
             if path == "/api/drafts/decide":
                 return self._decide()
             if path == "/api/drafts/send":
@@ -756,6 +766,71 @@ def make_handler(app: App):
                     card["can_decide"] = card.get("assignee") == login
             app.store.audit(user["id"], "kanban_" + op, str(status) + " " + str(data.get("id", ""))[:64])
             return self._json(status, result)
+
+        # --- « Ce que l'agent retient » --------------------------------------
+        def _memoire_user(self):
+            user = self._user()
+            if not user:
+                self._json(401, {"error": "non connecté"})
+                return None
+            if app.memoire is None:
+                self._json(503, {"error": "mémoire non branchée sur cette instance"})
+                return None
+            return user
+
+        def _memoire_fail(self, user, action: str, zone: str, memory_id: str, exc: MemoireError):
+            # Journal : zone, identifiant court, issue. Jamais le contenu d'un souvenir.
+            app.store.audit(user["id"], f"memoire_{action}_refus" if exc.status in (400, 403, 404, 409, 422) else
+                            f"memoire_{action}_echec", f"{zone} {str(memory_id)[:8]} {exc.status}")
+            return self._json(exc.status, {"error": exc.message})
+
+        def _memoire_list(self):
+            user = self._memoire_user()
+            if not user:
+                return
+            query = parse_qs(urlsplit(self.path).query)
+            zone = query.get("zone", ["tout"])[0]
+            try:
+                data = app.memoire.list_facts(user["login"], user["role"] == "admin", zone, query.get("q", [""])[0])
+            except MemoireError as exc:
+                return self._memoire_fail(user, "lire", zone, "-", exc)
+            app.store.audit(user["id"], "memoire_lire", f"{zone} {len(data['faits'])}")
+            return self._json(200, data)
+
+        def _memoire_source(self):
+            user = self._memoire_user()
+            if not user:
+                return
+            memory_id = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
+            try:
+                data = app.memoire.source_excerpt(user["login"], memory_id)
+            except MemoireError as exc:
+                return self._memoire_fail(user, "source", "perso", memory_id, exc)
+            app.store.audit(user["id"], "memoire_source", f"perso {memory_id[:8]}")
+            return self._json(200, data)
+
+        def _memoire_write(self, op: str):
+            user = self._memoire_user()
+            if not user:
+                return
+            data = self._body()
+            if data is None:
+                return self._json(400, {"error": "requête invalide"})
+            zone, memory_id = str(data.get("zone", "")), str(data.get("id", ""))
+            admin = user["role"] == "admin"
+            try:
+                if op == "corriger":
+                    result = app.memoire.correct(user["login"], admin, zone, memory_id, str(data.get("empreinte", "")),
+                                                 str(data.get("texte", "")), data.get("confirme"))
+                else:
+                    result = app.memoire.forget(user["login"], admin, zone, memory_id, str(data.get("empreinte", "")),
+                                                data.get("confirme"), data.get("purger_source") is True)
+            except MemoireError as exc:
+                return self._memoire_fail(user, op, zone, memory_id, exc)
+            proof = result["verification"]
+            app.store.audit(user["id"], f"memoire_{op}", f"{zone} {memory_id[:8]} verifie={proof['verifie']}"
+                            + (f" source_supprimee={proof.get('source_supprimee')}" if op == "oublier" else ""))
+            return self._json(200, result)
 
         # --- fichiers statiques ---------------------------------------------
         def _static(self, path: str) -> None:
@@ -1726,6 +1801,10 @@ def main() -> None:
         kanban_token = Path(kanban_file).read_text(encoding="ascii").strip()
         if kanban_token:
             app.kanban = KanbanClient(kanban_token, os.environ.get("ARPAGONA_KANBAN_URL", "http://127.0.0.1:8701"))
+    memory_file = os.environ.get("ARPAGONA_MEMORY_FILE", "")
+    if memory_file:
+        conf = MemoireConfig.load(memory_file)
+        app.memoire = Memoire(conf, MemoireConsole(conf.console_url, conf.console_token))
     registry_file = os.environ.get("ARPAGONA_AGENTS_FILE", "")
     if registry_file:
         app.agents = AgentRegistry.load(registry_file)

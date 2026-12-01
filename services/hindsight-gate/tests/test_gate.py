@@ -27,7 +27,7 @@ class Upstream:
                 self.end_headers()
                 self.wfile.write(body)
 
-            do_GET = do_POST = do_PUT = do_DELETE = _all
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _all
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -189,6 +189,87 @@ class TeamZoneTest(unittest.TestCase):
     def test_banque_equipe_distincte_des_banques_personnelles(self):
         with self.assertRaises(ValueError):
             gate.Tenant("x", TEAM, "00", TEAM)
+
+
+def call_full(server, method, path, token, body=None):
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    conn.request(method, path, json.dumps(body) if body is not None else None, headers)
+    status = conn.getresponse().status
+    conn.close()
+    return status
+
+
+class ConsoleTest(unittest.TestCase):
+    """Console de mémoire : jeton propre, banques connues seulement, opérations bornées."""
+
+    def setUp(self):
+        self.up = Upstream()
+        console = gate.Console(hashlib.sha256(b"jeton-console").hexdigest(), {"arpagona-mael", "arpagona-thibaud", TEAM})
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), gate.make_handler(console, self.up.url, "cle-amont"))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        for s in (self.server, self.up.server):
+            s.shutdown()
+            s.server_close()
+
+    def test_operations_permises_sur_les_banques_connues(self):
+        for bank in ("arpagona-mael", "arpagona-thibaud", TEAM):
+            base = f"/v1/default/banks/{bank}"
+            self.assertEqual(call_full(self.server, "GET", base + "/memories/list?limit=50&state=valid", "jeton-console"), 200)
+            self.assertEqual(call_full(self.server, "GET", base + "/memories/abc-123", "jeton-console"), 200)
+            self.assertEqual(call_full(self.server, "PATCH", base + "/memories/abc-123", "jeton-console",
+                                       {"text": "[oublié]", "context": ""}), 200)
+            self.assertEqual(call_full(self.server, "PATCH", base + "/memories/abc-123", "jeton-console",
+                                       {"state": "invalidated", "reason": "oubli demandé"}), 200)
+            self.assertEqual(call_full(self.server, "POST", base + "/memories/recall", "jeton-console", {"query": "x"}), 200)
+            self.assertEqual(call_full(self.server, "GET", base + "/documents/doc_1", "jeton-console"), 200)
+            self.assertEqual(call_full(self.server, "GET", base + "/documents/doc_1/chunks", "jeton-console"), 200)
+            self.assertEqual(call_full(self.server, "DELETE", base + "/documents/doc_1", "jeton-console"), 200)
+        method, path, auth, _ = self.up.seen[-1]
+        self.assertEqual((method, auth), ("DELETE", "Bearer cle-amont"))
+
+    def test_jeton_requis_et_jeton_d_agent_inutile(self):
+        base = f"/v1/default/banks/{TEAM}/memories/list"
+        self.assertEqual(call_full(self.server, "GET", base, None), 401)
+        self.assertEqual(call_full(self.server, "GET", base, "jeton-mael"), 401)
+        self.assertEqual(self.up.seen, [])
+
+    def test_ce_que_la_console_ne_peut_jamais_faire(self):
+        before = len(self.up.seen)
+        refused = [
+            ("DELETE", f"/v1/default/banks/{TEAM}"),                      # suppression de banque
+            ("DELETE", f"/v1/default/banks/{TEAM}/memories"),             # purge globale
+            ("DELETE", f"/v1/default/banks/{TEAM}/observations"),         # purge des observations
+            ("POST", f"/v1/default/banks/{TEAM}/memories"),               # dépôt
+            ("PATCH", f"/v1/default/banks/{TEAM}/config"),                # configuration
+            ("PATCH", f"/v1/default/banks/{TEAM}/memories/list"),         # « list » n'est pas un identifiant
+            ("GET", "/v1/default/banks"),                                  # liste des banques
+            ("GET", "/v1/default/banks/arpagona-banc/memories/list"),    # banque hors périmètre
+            ("GET", "/v1/default/banks/arpagona-mael-bis/memories/list"),
+            ("GET", f"/v1/default/banks/{TEAM}/export"),
+            ("POST", f"/v1/default/banks/{TEAM}/reflect"),
+            ("GET", f"/v1/default/banks/{TEAM}/memories/a/../../arpagona-banc/memories/list"),
+            ("GET", f"/v1/default/banks/{TEAM}/memories/%2e%2e"),
+            ("GET", f"/v1/default/banks/{TEAM}//memories/list"),
+        ]
+        for method, path in refused:
+            self.assertEqual(call_full(self.server, method, path, "jeton-console", {}), 403, (method, path))
+        self.assertEqual(len(self.up.seen), before)  # rien n'est arrivé jusqu'à Hindsight
+
+    def test_correction_bornee(self):
+        path = f"/v1/default/banks/{TEAM}/memories/abc"
+        self.assertEqual(call_full(self.server, "PATCH", path, "jeton-console", {"state": "valid"}), 422)   # pas de remise en vigueur
+        self.assertEqual(call_full(self.server, "PATCH", path, "jeton-console", {"tags": ["zone:perso"]}), 422)
+        self.assertEqual(call_full(self.server, "PATCH", path, "jeton-console", {}), 422)
+        self.assertEqual(call_full(self.server, "PATCH", path, "jeton-console", {"text": "ok"}), 200)
+
+    def test_console_sans_banque_refusee(self):
+        with self.assertRaises(ValueError):
+            gate.Console("00", set())
 
 
 if __name__ == "__main__":

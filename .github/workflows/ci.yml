@@ -25,7 +25,7 @@ jobs:
       - name: Compiler les plugins, la recette d'isolation et les outils de développement
         run: /usr/bin/python3 -m py_compile plugins/arpagona-core/__init__.py plugins/arpagona-mail/__init__.py plugins/arpagona-equipe/__init__.py deploy/atlas/migrate_kanban_equipe.py deploy/atlas/libre-service/guard.py services/cf-access/cf_access.py services/cf-access/verify_server.py tests/e2e/isolation_agents.py dev/*.py
       - name: Syntaxe des scripts de déploiement des agents personnels
-        run: bash -n deploy/atlas/agents-perso.sh && bash -n deploy/atlas/rollback-agents-perso.sh && bash -n deploy/atlas/outils-banc.sh && bash -n deploy/atlas/cloudflare/retour-arriere.sh && bash -n deploy/atlas/libre-service/libre-service.sh && bash -n deploy/atlas/libre-service/arpagona-agent-restart && bash -n deploy/atlas/libre-service/arpagona-outil
+        run: bash -n deploy/atlas/agents-perso.sh && bash -n deploy/atlas/memoire-console.sh && bash -n deploy/atlas/rollback-agents-perso.sh && bash -n deploy/atlas/outils-banc.sh && bash -n deploy/atlas/cloudflare/retour-arriere.sh && bash -n deploy/atlas/libre-service/libre-service.sh && bash -n deploy/atlas/libre-service/arpagona-agent-restart && bash -n deploy/atlas/libre-service/arpagona-outil
       - name: Parcours complet sur poste local (moteur et Kanban simulés)
         run: /usr/bin/python3 -m unittest discover -s tests/dev -v
       - name: Contrôles de sécurité ciblés
@@ -33,6 +33,8 @@ jobs:
       - name: Vérifier JavaScript
         run: |
           node --check apps/mission-control-web/app.js
-          node --test tests/ui/pilotage.test.cjs tests/ui/conversation-scroll.test.cjs
+          node --check apps/mission-control-web/memoire-view.js
+          node --check apps/mission-control-web/memoire-ui.js
+          node --test tests/ui/pilotage.test.cjs tests/ui/conversation-scroll.test.cjs tests/ui/memoire.test.cjs
       - name: Vérifier les espaces
         run: git diff --check
