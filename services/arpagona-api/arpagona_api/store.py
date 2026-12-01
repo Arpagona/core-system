@@ -170,6 +170,13 @@ CREATE TABLE IF NOT EXISTS followups (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS followup_notices (
+    id INTEGER PRIMARY KEY,
+    followup_id INTEGER NOT NULL REFERENCES followups(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at REAL NOT NULL,
+    message_id INTEGER
+);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY,
     ts REAL NOT NULL,
@@ -957,6 +964,35 @@ class Store:
                         f" WHERE id = ? AND status IN ({marks})",
                         (new, snooze_until, now, followup_id, *expected))
         return cur.rowcount == 1
+
+    def notify_followup(self, followup, text: str, now: float) -> bool:
+        """Annonce la proposition dans la conversation du compte, une seule fois par proposition.
+
+        Une proposition = un passage à « proposee » (updated_at). Un message déjà posté depuis ce passage
+        bloque le suivant ; un report puis une nouvelle échéance rouvrent un cycle. Un seul acteur écrit
+        (verrou + transaction) : jamais de doublon, même si deux passages se chevauchent.
+        """
+        conv = self.conversation_for(followup["user_id"])
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                current = self._db.execute("SELECT status, updated_at FROM followups WHERE id=?",
+                                           (followup["id"],)).fetchone()
+                if current is None or current["status"] != "proposee":
+                    return False
+                if self._db.execute("SELECT 1 FROM followup_notices WHERE followup_id=? AND created_at>=?",
+                                    (followup["id"], current["updated_at"])).fetchone():
+                    return False
+                cur = self._db.execute(
+                    "INSERT INTO messages(conversation_id, role, content, status, created_at)"
+                    " VALUES (?,?,?,?,?)", (conv["id"], "assistant", text, "done", now))
+                self._db.execute("INSERT INTO followup_notices(followup_id, user_id, created_at, message_id)"
+                                 " VALUES (?,?,?,?)", (followup["id"], followup["user_id"], now, cur.lastrowid))
+                self._db.execute("COMMIT")
+                return True
+            finally:
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
 
     def prepare_followup(self, followup_id: int, user_id: int, contact_id: int, client: str, subject: str,
                          decision: str, due_tz: str, target: str, body: str, mail_subject: str,
