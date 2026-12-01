@@ -118,6 +118,7 @@ async function loadConversation(force) {
     if(m.role==="notice") addNotice(m);
     else { const el = addMessage(m.role==="user"?"user":"assistant",m.text || m.content || "","",null,m.ts);
       if(m.submission) el.dataset.submission = m.submission;
+      if(m.origin === "telegram") el.append(node("small", "📱 envoyé depuis Telegram", "msg-note"));
       if(m.ref && m.ref.type === "reply") el.append(node("small", "↪ réponse à la tâche " + m.ref.task, "msg-note")); }
   }
   for(const b of cmdBubbles) $("log").append(b);
@@ -399,6 +400,7 @@ function handleStream(data) {
     else loadConversation(true).catch(() => {});
     return;
   }
+  if(data.type === "refresh") { if(!(stream && stream.active)) loadConversation(true).catch(() => {}); return; }   // message arrivé d'une autre interface (Telegram)
   if(data.type === "info" && data.info) { return; }
   if(data.type === "gap") {
     if(stream) stream.active = false;

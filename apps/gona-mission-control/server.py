@@ -24,6 +24,7 @@ import config
 import backend_api
 import feed
 import tasks
+import telegram_sync
 import session_rotation
 import bridge_token
 
@@ -85,6 +86,14 @@ if config.BACKEND == 'api':
         API.script = str(ROOT / 'mc_task.py')
     if os.environ.get('GONA_MC_FEED', '1') != '0':
         API.start_feed(feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json'))
+TG = None
+if API and os.environ.get('GONA_MC_TELEGRAM', '1') != '0':
+    # Interface secondaire Telegram (opt-in : sans telegram_sync.json activé, ce bloc ne fait rien).
+    TG = telegram_sync.TelegramSync(API, config.DATA_DIR / 'telegram_sync.json',
+                                    os.environ.get('GONA_MC_TG_ENV_FILE') or PROFILE / '.env',
+                                    os.environ.get('GONA_MC_TG_API_BASE') or telegram_sync.API_BASE)
+    API.mirror = TG.mirror
+    TG.start()
 COMMANDS = [
     {'command': '/status', 'description': 'Modèle, réflexion et état du fil', 'arg': False},
     {'command': '/model', 'description': 'Choisir le fournisseur puis le modèle', 'arg': False},
@@ -610,6 +619,8 @@ class Handler(BaseHTTPRequestHandler):
                     sid = q['id'][0]
                     return self.send(200, API.messages(sid) if u.path.endswith('/messages') else API.reply(sid, q['submission'][0]))
                 return self.send(200, old_api(self.path))
+            if u.path == '/api/telegram/status':
+                return self.send(200, TG.status() if TG else {'enabled': False})
             if u.path == '/api/tasks':
                 if not (API and API.tasks):
                     return self.send(200, {'tasks': [], 'running': 0, 'waiting': 0, 'threshold': 0, 'enabled': False})
@@ -694,6 +705,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(st, data)
             if self.path == '/api/logout':
                 return self.send(200, {'ok':True}, cookie='')
+            if self.path == '/api/telegram/inbound':   # appelé par le plugin de la passerelle (jeton local), jamais par le navigateur
+                if not TG:
+                    return self.send(200, {'action': 'passthrough', 'reason': 'unavailable'})
+                return self.send(200, TG.inbound(b))
             if self.path == '/api/chat':
                 sid = valid_session(b.get('id'))
                 text, submission = b.get('text'), b.get('submission_id')
