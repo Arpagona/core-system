@@ -151,6 +151,19 @@ class TasksTest(unittest.TestCase):
         self.assertAlmostEqual(fiche["cout"], 0.0025)
         self.assertEqual(self.store.mission_for_run(run)["status"], "terminee")
 
+    def test_fin_sans_resume_de_l_agent_repli_lisible(self):
+        task_id, c = self.launch()
+        run = self.run_of(task_id)
+        self.engines["alice"].runs[run] = ""
+        self.engines["alice"].status[run] = "completed"
+        task = wait_for(lambda: (t := self.store.task(task_id, self.uid("alice")))["status"] == "terminee" and t)
+        self.assertIn("sans compte rendu", task["result"])
+        conv = json.loads(c.call("GET", "/api/conversation")[1])
+        done = [m for m in conv["messages"] if m["task"] == task_id and m["role"] == "assistant"]
+        self.assertIn("sans compte rendu", done[0]["text"])
+        fiche = json.loads(c.call("GET", f"/api/tasks/show?id={task_id}")[1])
+        self.assertIn("sans compte rendu", fiche["resultat"])
+
     def test_question_puis_reponse_reprend_la_meme_session(self):
         task_id, c = self.launch()
         session = f"arpagona-task-{task_id}"
