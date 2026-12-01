@@ -83,7 +83,10 @@ def make_hook(home: Path):
     url = os.environ.get("GONA_MC_URL", "https://127.0.0.1:8710")
 
     async def on_dispatch(event=None, gateway=None, **_kw):
-        if not eligible(event) or not serves_profile(gateway, event.source, home):
+        if not eligible(event):
+            return None
+        if not serves_profile(gateway, event.source, home):
+            logger.info("mc-telegram-sync : DM texte admis mais profil non servi ; passerelle seule")
             return None
         src = event.source
         payload = {
@@ -100,7 +103,10 @@ def make_hook(home: Path):
                 last = type(exc).__name__
                 continue
             if isinstance(answer, dict) and answer.get("action") == "handled":
+                logger.info("mc-telegram-sync : remis à Mission Control (handled%s)",
+                            ", doublon" if answer.get("duplicate") else "")
                 return {"action": "skip", "reason": "mc-sync"}
+            logger.info("mc-telegram-sync : passthrough (%s)", (answer or {}).get("reason") if isinstance(answer, dict) else "réponse inattendue")
             return None
         logger.warning("mc-telegram-sync : Mission Control injoignable (%s) ; la passerelle traite le message", last)
         return None

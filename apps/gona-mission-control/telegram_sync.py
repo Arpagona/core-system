@@ -302,6 +302,21 @@ class TelegramSync:
         return {'enabled': cfg['enabled'], 'outbox': counts, 'last_error': self.last_error}
 
 
+def plugin_problems(profile):
+    """Le plugin doit vivre dans le dossier du PROFIL (un gestionnaire de plugins par profil dans la passerelle
+    multiplex) et figurer dans plugins.enabled de ce profil. Retourne la liste des manques."""
+    out = []
+    if not (Path(profile) / 'plugins' / 'mc-telegram-sync' / '__init__.py').is_file():
+        out.append('plugin absent de %s/plugins/mc-telegram-sync' % profile)
+    try:
+        cfg = (Path(profile) / 'config.yaml').read_text(encoding='utf-8')
+    except OSError:
+        cfg = ''
+    if not re.search(r'^\s*-\s*mc-telegram-sync\s*$', cfg, re.M):
+        out.append('mc-telegram-sync absent de plugins.enabled du profil')
+    return out
+
+
 def _cli(argv):
     import config
     cfg_path = config.DATA_DIR / 'telegram_sync.json'
@@ -316,6 +331,8 @@ def _cli(argv):
         cfg_path.write_text(json.dumps({'enabled': True, 'chat_id': ids[0], 'enabled_at': time.time(), 'mirror_mc_user': True}))
         cfg_path.chmod(0o600)
         print('Synchronisation activée pour le DM du propriétaire.')
+        for m in plugin_problems(config.PROFILE):
+            print('ATTENTION : %s ; le DM ne sera pas routé vers MC (hermes -p <profil> plugins enable mc-telegram-sync).' % m)
     elif cmd == 'disable':
         try:
             cfg = json.loads(cfg_path.read_text())
@@ -331,6 +348,8 @@ def _cli(argv):
         except (OSError, ValueError):
             cfg = {}
         print('activée' if cfg.get('enabled') is True else 'coupée')
+        for m in plugin_problems(config.PROFILE):
+            print('ATTENTION : %s' % m)
     return 0
 
 
