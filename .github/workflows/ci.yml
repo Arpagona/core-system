@@ -24,5 +24,6 @@ jobs:
           node --check apps/mission-control-web/app.js
           node --check apps/gona-mission-control/web/app.js
           node --check apps/gona-mission-control/web/pilotage-ui.js
+          node --check apps/gona-mission-control/web/live.js
       - name: Vérifier les espaces
         run: git diff --check

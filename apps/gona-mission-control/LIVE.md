@@ -1,0 +1,43 @@
+# Mode vocal Live (GONA Mission Control)
+
+Conversation vocale en direct avec l'agent Hermes de la session, depuis l'icône 📞 de la zone de saisie.
+Le micro 🎙 (dictée) et la lecture 🔊 restent le mode standard, indépendants.
+
+## Ce que fait le Live
+- **Parole/silence** : détecteur d'énergie adaptatif dans le navigateur (bruit de fond suivi, hystérésis, pré-roulement).
+- **Reconnaissance** : faster-whisper local (`small`, int8, français) dans un processus chaud (`live_worker.py`).
+- **Agent** : le texte part dans la **même session Hermes** que le chat (`/api/chat` avec `live: true`). Mémoire, SOUL, outils,
+  Hindsight : identiques au chat. Le tour reçoit seulement une consigne d'oral (phrases courtes, sans markdown).
+- **Voix** : Piper local (`fr_FR-siwis-medium`), phrase par phrase au fil du flux SSE (`/api/stream`), lecture continue Web Audio.
+- **Barge-in** : si l'utilisateur parle pendant que GONA parle, le son est coupé net, le tour moteur est arrêté
+  (`/api/live/interrupt`) et la nouvelle phrase part. Pendant la réflexion (rien dit encore), la phrase rejoint le tour (steer).
+- **Mémoire** : transcription et réponse sont écrites dans le fil et la session Hermes comme un message tapé.
+- **États** : écoute · je t'entends · transcription · réflexion · parole (barre sous le fil).
+- Pas d'écoute permanente : le micro n'est ouvert que pendant l'appel (Échap ou « Raccrocher » le coupe).
+
+## Choix de transport (documenté à la demande)
+WebRTC n'est pas utilisé en V1. Derrière Cloudflare Tunnel + Access il n'y a pas d'UDP entrant ; WebRTC aurait demandé un TURN
+ou un fournisseur média. Comme VAD et annulation d'écho tournent dans le navigateur, seuls des **énoncés complets** montent
+(WAV 16 kHz, ≈ 32 Ko/s de parole) en HTTPS, et la réponse descend en SSE + audio HTTPS. Même chemin que le chat : aucune
+ouverture réseau, compatible web, appli Android (WebView) et kiosque iMac. Coût : 0 € (tout local).
+
+## Routes
+| Route | Rôle |
+|---|---|
+| `POST /api/live/stt` | WAV mono 16 kHz 16 bits (≤ 3 Mo) → `{text}` |
+| `POST /api/live/tts` | `{text}` → WAV (Piper) |
+| `POST /api/live/interrupt` | `{id}` → arrête le tour en cours (barge-in) |
+| `POST /api/chat` | champ `live: true` : consigne d'oral pour ce tour |
+| `GET /api/me` | `live: true` si le Live est disponible (l'icône 📞 n'apparaît que dans ce cas) |
+
+## Exploitation
+- Prérequis : `MC_VOICE_PYTHON` = interpréteur ayant `faster_whisper` et `piper` (même variable que la dictée) ; voix Piper dans
+  `~/.hermes/profiles/gpt5/cache/piper-voices/` (`LIVE_PIPER_VOICE` pour en changer).
+- Coupure : `GONA_MC_LIVE=0` (l'icône disparaît, routes en 404). Mémoire : le processus voix (~1 Go) s'arrête après 15 min sans appel.
+- Casque conseillé : sur haut-parleur, le seuil de barge-in est doublé pour limiter l'écho résiduel.
+- Android : l'appli doit autoriser la capture audio du WebView (`onPermissionRequest`, appli ≥ v0.13).
+
+## Tests
+- `python3 -m unittest tests.test_live` : VAD, découpe en phrases, WAV, voix locale (faux processus), consigne d'oral, barge-in, HTTP.
+- `tests/e2e/live_e2e.mjs` : vrai Chrome, micro simulé par fichier (`--use-file-for-fake-audio-capture`), mesure fin de parole → premier son
+  et interruption (voir en-tête du fichier pour le banc).

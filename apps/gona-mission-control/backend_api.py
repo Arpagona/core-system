@@ -117,6 +117,7 @@ import time
 from contextlib import closing
 from datetime import datetime
 
+import live_voice
 import reports
 import session_rotation
 
@@ -171,6 +172,7 @@ class ApiBackend:
         self._subs = {}      # conv -> [queue.Queue]
         self._live = {}      # conv -> {'running': bool, 'text': str, 'run_id': str|None}
         self._workers = {}   # conv -> queue.Queue de submissions
+        self._voice_subs = set()   # submissions envoyées en mode vocal Live (consigne d'oral pour ce tour)
         self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
         self.script = ''     # chemin de mc_task.py donné à l'agent
@@ -444,8 +446,12 @@ class ApiBackend:
         return out + '\n[Message de l\'utilisateur]\n', [r['id'] for r in rows] + [r['key'] for r in reps]
 
     # -- envoi idempotent ----------------------------------------------------
-    def send(self, sid, text, submission, origin='mc'):
+    def send(self, sid, text, submission, origin='mc', live=False):
         self._conv(sid)
+        if live:
+            self._voice_subs.add(submission)
+            if len(self._voice_subs) > 200:
+                self._voice_subs.pop()
         with self._lock, self._db() as c:
             if c.execute('select 1 from submissions where submission=?', (submission,)).fetchone():
                 return {'ok': True, 'session': sid, 'state': 'duplicate'}
@@ -536,6 +542,8 @@ class ApiBackend:
             prefix, notice_ids = self._notices_for_agent(c)
             c.execute("update submissions set state='running' where submission=?", (submission,))
         instructions = link['handoff'] if link else None
+        if submission in self._voice_subs:   # tour vocal Live : même agent, mêmes outils et mémoire ; seul le style change
+            instructions = (instructions + '\n\n' + live_voice.INSTRUCTIONS) if instructions else live_voice.INSTRUCTIONS
         if self.tasks:
             try:
                 ctx = self.tasks.agent_context()
@@ -622,6 +630,19 @@ class ApiBackend:
             self._finish(sid, submission, 'La réponse n’a pas abouti (%s). Renvoie le message si besoin.' % why, 'failed', steered)
 
     POLL_S = 2
+
+    def interrupt(self, sid):
+        """Barge-in du mode Live : arrête le tour en cours (la parole de l'utilisateur prime)."""
+        self._conv(sid)
+        live = self._live.get(sid) or {}
+        run_id = live.get('run_id') if live.get('running') else None
+        if not run_id:
+            return {'ok': True, 'stopped': False}
+        try:
+            self.client.stop(run_id)
+        except HermesError:
+            return {'ok': True, 'stopped': False}
+        return {'ok': True, 'stopped': True}
 
     # -- flux SSE -----------------------------------------------------------
     def subscribe(self, sid):
