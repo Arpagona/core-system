@@ -41,3 +41,12 @@ ouverture réseau, compatible web, appli Android (WebView) et kiosque iMac. Coû
 - `python3 -m unittest tests.test_live` : VAD, découpe en phrases, WAV, voix locale (faux processus), consigne d'oral, barge-in, HTTP.
 - `tests/e2e/live_e2e.mjs` : vrai Chrome, micro simulé par fichier (`--use-file-for-fake-audio-capture`), mesure fin de parole → premier son
   et interruption (voir en-tête du fichier pour le banc).
+
+## Banc de test (règle : jamais la session réelle de l'utilisateur)
+- Profil Hermes jetable `live-bench` (clone sans Hindsight, mémoire coupée, modèle gpt-6.1-terra sur l'abonnement Codex, 0 €),
+  servi par la passerelle sous `/p/live-bench`. MC de banc : `tests/e2e/sandbox_live_real.py 8761 8762` avec
+  `BENCH_KEY_FILE=<clé du profil live-bench>` ; base MC neuve = conversation neuve = session Hermes neuve.
+- Mesures du 02/12 (Chrome réel, micro simulé, voix locale chaude) : fin de parole → premier son 3,6 s à 6,7 s
+  (VAD 0,75 · STT 0,7–1,4 · moteur → 1er texte 1,4–4,6 s · TTS 0,4–0,6). Le moteur domine ; le Live demande un raisonnement
+  `low` (`LIVE_REASONING`) sauf réglage explicite. Barge-in : son coupé 2 → 0 sources, phrase suivante transcrite et jouée.
+- Android : émulateur Android 15 (WebView de l'appli), `tests/e2e/android_live.mjs`, getUserMedia autorisé, 📞 visible, « Je t'écoute » + Raccrocher.
