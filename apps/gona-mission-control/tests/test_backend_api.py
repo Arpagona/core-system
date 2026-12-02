@@ -21,7 +21,7 @@ class FakeHermes(http.server.BaseHTTPRequestHandler):
             if key in FakeHermes.keys: return self._json({'run_id': FakeHermes.keys[key]})
             FakeHermes.started += 1; rid = 'run_%d' % FakeHermes.started
             FakeHermes.keys[key] = rid; FakeHermes.runs[rid] = {'input': body['input'], 'session': body['session_id'], 'status': 'running',
-                                                         'instructions': body.get('instructions')}
+                                                         'instructions': body.get('instructions'), 'model_options': body.get('model_options')}
             return self._json({'run_id': rid})
         if self.path.endswith('/steer'):
             run = FakeHermes.runs[self.path.split('/')[3]]

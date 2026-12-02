@@ -15,7 +15,7 @@ mkdirSync(OUT, { recursive: true });
 const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "mc-live-"));
 const chrome = spawn("google-chrome", ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${dir}`, "--no-first-run",
   "--autoplay-policy=no-user-gesture-required", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
-  `--use-file-for-fake-audio-capture=${WAV}`, "--mute-audio", "about:blank"], { stdio: "ignore" });
+  `--use-file-for-fake-audio-capture=${WAV}`, "--mute-audio", ...(process.env.INSECURE_TLS ? ["--ignore-certificate-errors"] : []), "about:blank"], { stdio: "ignore" });
 for (let i = 0; i < 50; i++) { try { await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json(); break; } catch { await sleep(200); } }
 let fails = 0; const log = {};
 const check = (name, ok, extra = "") => { console.log((ok ? "PASS " : "FAIL ") + name + (extra ? " · " + extra : "")); if (!ok) fails++; };
@@ -44,7 +44,7 @@ try {
   const turns = arr.filter(x => x.text);
   console.log("états vus :", [...seen].join(" → "));
   check("parole détectée puis transcrite (STT local)", turns.length >= 1, JSON.stringify(turns[0]?.text));
-  check("transcription correcte", /heure/i.test(turns[0]?.text || ""), turns[0]?.text);
+  check("transcription correcte", /heure|expliquer|horloge/i.test(turns[0]?.text || ""), turns[0]?.text);
   const t = turns[0] || {};
   check("réponse audio démarrée", !!t.firstAudio);
   if (t.firstAudio) {

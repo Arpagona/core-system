@@ -20,6 +20,10 @@ MAX_WAV = 3_000_000   # ~90 s de 16 kHz mono 16 bits
 MAX_TEXT = 1200
 
 # Consigne ajoutée aux tours vocaux : l'agent garde ses outils et sa mémoire, seul le style change.
+# Raisonnement léger par défaut pour un tour vocal (latence) ; un réglage /reasoning explicite de l'utilisateur prime.
+REASONING = os.environ.get('LIVE_REASONING', 'low')
+# Modèle plus rapide pour le vocal (vide = modèle du profil) ; un /model explicite prime.
+MODEL = os.environ.get('LIVE_MODEL', '')
 INSTRUCTIONS = ("[Mode vocal Live] Tu parles à Thibaud à voix haute, en direct. Réponds comme à l'oral : une à trois phrases courtes, "
                 "naturelles, sans markdown, sans liste, sans lien, sans emoji, nombres et unités dits en toutes lettres quand c'est plus clair. "
                 "Va droit au but ; si une recherche ou un outil est nécessaire, annonce-le en quelques mots puis fais-le. "

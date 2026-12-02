@@ -559,8 +559,10 @@ class ApiBackend:
         self._publish(sid, {'type': 'writing'})
         try:
             cfg = self.settings()
+            vocal = submission in self._voice_subs
             run_id = self.client.start_run(prefix + text, session, submission, instructions=instructions,
-                                           model=cfg.get('model'), provider=cfg.get('provider'), reasoning=cfg.get('reasoning'))
+                                           model=(cfg.get('model') or (live_voice.MODEL if vocal else None) or None), provider=cfg.get('provider'),
+                                           reasoning=(cfg.get('reasoning') or live_voice.REASONING) if vocal else cfg.get('reasoning'))
         except HermesError as exc:
             return self._finish(sid, submission, 'Le moteur est indisponible (%s). Renvoie le message plus tard.' % exc, 'failed')
         with self._db() as c:

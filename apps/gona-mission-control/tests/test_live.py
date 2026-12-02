@@ -130,6 +130,14 @@ class LiveBackendTests(ApiBackendTests):
         self.assertEqual(runs[0]['session'], runs[1]['session'])              # même session Hermes = mémoire commune
         self.assertEqual([m['text'] for m in self.be.messages(sid)['messages'] if m['role'] == 'user'], ['dicté', 'tapé'])
 
+    def test_live_turn_uses_light_reasoning_unless_user_set_one(self):
+        sid = self.be.active_id()
+        self.be.send(sid, 'dicté', 'imac-mc-live0003', live=True); self.wait(sid, 'imac-mc-live0003')
+        self.be.send(sid, 'tapé', 'imac-mc-text0003'); self.wait(sid, 'imac-mc-text0003')
+        runs = list(FakeHermes.runs.values())
+        self.assertEqual(runs[0]['model_options'], {'reasoning': {'enabled': True, 'effort': 'low'}})   # latence : raisonnement léger en vocal
+        self.assertIsNone(runs[1]['model_options'])                                                     # le chat tapé ne change pas
+
     def test_interrupt_stops_running_turn_only(self):
         sid = self.be.active_id()
         self.assertEqual(self.be.interrupt(sid), {'ok': True, 'stopped': False})   # rien à arrêter
