@@ -80,6 +80,32 @@ class AlphaTests(unittest.TestCase):
         self.assertIn(b'ARPAGONA',self.request('/')[2])
         self.assertEqual(self.request('/api/me',auth=False,extra={'Cookie':'gona_mc=fixture-cookie'})[0],200)
 
+    def test_pilotage_endpoints_fixture_only(self):
+        import pilotage
+        from datetime import date
+        today = date.today().isoformat()
+        f = self.root / 'pilotage-state.json'
+        f.write_text(json.dumps({'version': 1, 'actions': [
+            {'id': 'p1', 'date': today, 'titre': 'Contact fictif', 'type': 'contact', 'resultat': 'message_envoye', 'fait': False}],
+            'vision': {}, 'objectifs': {}, 'historique': []}))
+        with patch.object(server, 'PILOTAGE', pilotage.Pilotage(f)):
+            self.assertEqual(self.request('/api/pilotage', auth=False)[0], 401)
+            self.assertEqual(self.request('/api/pilotage/cocher', {'id': 'p1', 'fait': True}, auth=False, extra={'X-Gona': '1'})[0], 401)
+            self.assertTrue(self.request('/api/me')[2]['pilotage'])
+            snap = self.request('/api/pilotage')[2]
+            self.assertTrue(snap['enabled']); self.assertEqual(snap['calcul']['total'], 0)
+            code, _, r = self.request('/api/pilotage/cocher', {'id': 'p1', 'fait': True})
+            self.assertEqual((code, r['points'], r['total']), (200, 10, 10))
+            self.assertEqual(self.request('/api/pilotage/cocher', {'id': 'p1', 'fait': True})[2]['total'], 10)
+            self.assertEqual(json.loads(f.read_text())['actions'][0]['fait'], True)
+            self.assertEqual(self.request('/api/pilotage/cocher', {'id': 'nope', 'fait': True})[0], 404)
+            self.assertEqual(self.request('/api/pilotage/cocher', {'id': 'p1', 'fait': 'oui'})[0], 400)
+            self.assertEqual(self.request('/api/pilotage/cocher', {'id': 'p1', 'fait': False})[2]['total'], 0)
+        with patch.object(server, 'PILOTAGE', pilotage.Pilotage(self.root / 'absent.json')):
+            self.assertFalse(self.request('/api/me')[2]['pilotage'])
+            self.assertEqual(self.request('/api/pilotage')[2], {'enabled': False})
+            self.assertEqual(self.request('/api/pilotage/cocher', {'id': 'p1', 'fait': True})[0], 404)
+
     def test_login_logout(self):
         self.assertEqual(self.request('/api/login',{'password':'fixture-token'},auth=False,extra={'X-Gona':'1'})[0],200)
         self.assertEqual(self.request('/api/logout',{})[0],200)

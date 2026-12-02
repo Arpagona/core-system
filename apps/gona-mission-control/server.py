@@ -27,6 +27,7 @@ import memoire
 import reports
 import tasks
 import relances
+import pilotage
 import telegram_sync
 import session_rotation
 import bridge_token
@@ -105,6 +106,7 @@ if os.environ.get('GONA_MC_MEMOIRE', '1') != '0' and Path(_mem_conf).is_file():
     _c = memoire.MemoireConfig.load(_mem_conf)
     MEMOIRE = memoire.Memoire(_c, memoire.Console(_c.console_url, _c.console_token, set(_c.banks.values())))
 MEMOIRE_AUDIT = config.DATA_DIR / 'memoire-audit.jsonl'
+PILOTAGE = pilotage.Pilotage()   # pilotage stratégique : fichier d'état unique ; absent = onglet caché (autre installation)
 TG = None
 if API and os.environ.get('GONA_MC_TELEGRAM', '1') != '0':
     # Interface secondaire Telegram (opt-in : sans telegram_sync.json activé, ce bloc ne fait rien).
@@ -638,12 +640,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -652,10 +654,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == '/api/me':
                 me = {'name':'Thibaud · GONA / gpt5', 'backend': 'api' if API else 'telegram',
-                      'memoire': bool(MEMOIRE and self.memoire_login() in MEMOIRE.config.banks)}
+                      'memoire': bool(MEMOIRE and self.memoire_login() in MEMOIRE.config.banks),
+                      'pilotage': PILOTAGE.enabled}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
+            if u.path == '/api/pilotage':
+                if not PILOTAGE.enabled:
+                    return self.send(200, {'enabled': False})
+                return self.send(200, dict(PILOTAGE.snapshot(), enabled=True))
             if u.path == '/api/memoire':
                 return self.memoire_call('list', q)
             if u.path == '/api/memoire/source':
@@ -850,6 +857,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Réponse invalide')
                     payload['answer'] = b['answer']
                 return self.send(200, live_op(payload, timeout=60))
+            if self.path == '/api/pilotage/cocher':
+                return self.send(200, PILOTAGE.cocher(b.get('id'), b.get('fait')))
             if self.path.startswith('/api/relances/'):
                 if not (API and API.relances):
                     raise relances.RelanceError('Relances indisponibles', 503)
@@ -893,6 +902,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Décision invalide')
                 return self.send(200, json.loads(ask('decide', b['target'], b['action'])))
             return self.send(404, {'error':'Opération interdite'})
+        except pilotage.PilotageError as e:
+            self.send(e.status, {'error': str(e)})
         except relances.RelanceError as e:
             self.send(e.status, dict(e.extra, error=str(e)))
         except (UserError, tasks.TaskError) as e:
