@@ -75,7 +75,13 @@ class Vad {
   }
 }
 
-if (typeof module !== "undefined") module.exports = { cleanForSpeech, splitSentences, encodeWav, Vad };
+// PCM16 little-endian en base64 (micro natif de l'appli Android) → Float32 [-1, 1].
+function b64ToFloat(b64) {
+  const bin = atob(b64), n = bin.length >> 1, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v & 0x8000) v -= 0x10000; out[i] = v / 32768; }
+  return out;
+}
+if (typeof module !== "undefined") module.exports = { cleanForSpeech, splitSentences, encodeWav, Vad, b64ToFloat };
 
 // ---- Interface ---------------------------------------------------------------------------------------
 if (typeof document !== "undefined") (() => {
@@ -99,13 +105,21 @@ if (typeof document !== "undefined") (() => {
   }
 
   // --- capture ---
-  function onFrame(ev) {
+  function onFrame(ev) { if (on) processFrame(ev.inputBuffer.getChannelData(0), ctx.sampleRate); }
+  // Micro natif de l'appli Android (AudioRecord, PCM16 16 kHz mono, base64) → Float32, même chemin que le micro du navigateur.
+  const native = { on: false, info: "" };
+  window.MCLiveMic = {
+    onPcm(b64) { if (on && native.on) { try { processFrame(b64ToFloat(b64), RATE); } catch (_) {} } },
+    onError(name) { if (on && native.on) stop("Micro natif interrompu : " + String(name).slice(0, 40)); },
+    onStop(why) { if (on && native.on) stop("Mode Live arrêté (" + String(why).slice(0, 20) + ")"); },
+  };
+  function processFrame(x, sampleRate) {
     if (!on) return;
-    const x = ev.inputBuffer.getChannelData(0), ms = x.length / ctx.sampleRate * 1000;
+    const ms = x.length / sampleRate * 1000;
     let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * x[i];
     const rms = Math.sqrt(s / x.length);
     // rééchantillonnage 16 kHz (moyenne par boîte)
-    const ratio = ctx.sampleRate / RATE, pcm = [];
+    const ratio = sampleRate / RATE, pcm = [];
     for (let i = 0; i < x.length; i++) { acc += x[i]; nacc++; if (nacc >= ratio - resid) { const v = Math.max(-1, Math.min(1, acc / nacc)); pcm.push(v * 32767 | 0); resid = (nacc + resid) - ratio; acc = 0; nacc = 0; } }
     const frame = Int16Array.from(pcm);
     if (meter) meter.style.setProperty("--lvl", Math.min(1, rms * 12).toFixed(2));
@@ -229,18 +243,47 @@ if (typeof document !== "undefined") (() => {
   async function startB() {
     if (on) return;
     if (!window.MC || !MC.session()) { $("chat-status").textContent = "Conversation non chargée"; return; }
-    if (!navigator.mediaDevices?.getUserMedia) { $("chat-status").textContent = "Micro indisponible dans ce navigateur"; return; }
+    const natif = window.AndroidLiveMic && typeof window.AndroidLiveMic.start === "function";
+    if (!natif && !navigator.mediaDevices?.getUserMedia) { $("chat-status").textContent = "Micro indisponible dans ce navigateur"; return; }
     try { window.MCVoice && MCVoice.stopAll && MCVoice.stopAll(); } catch (_) {}
     on = true; bar.hidden = false; setState("listening", "Ouverture du micro…");
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
-      ctx = new AC({ latencyHint: "interactive" }); await ctx.resume();
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      src = ctx.createMediaStreamSource(stream);
-      proc = ctx.createScriptProcessor(2048, 1, 1); proc.onaudioprocess = onFrame;
-      const mute = ctx.createGain(); mute.gain.value = 0;
-      src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
-    } catch (e) { teardown(); $("chat-status").textContent = "Micro refusé ou indisponible · le mode Live n’a pas démarré"; return; }
+      ctx = new AC({ latencyHint: "interactive" });   // créé pendant le geste (autoplay), repris après le micro
+      let natifErr = "";
+      if (natif) {
+        // Appli Android ≥ v0.14 : micro natif en flux (AudioRecord). getUserMedia du WebView échoue (NotReadableError) sur certains téléphones.
+        await ctx.resume();
+        let r = ""; try { r = String(window.AndroidLiveMic.start()); } catch (e) { r = "error:" + ((e && e.name) || "js"); }
+        if (r.startsWith("ok")) { native.on = true; native.info = r.slice(3); }
+        else natifErr = r.replace(/^error:/, "");
+      }
+      if (!native.on) {
+        if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("micro natif : " + (natifErr || "indisponible")), { name: "NativeMicError" });
+        // Micro d'abord, contexte audio ensuite. Certains Android (WebView) renvoient NotReadableError
+        // « Could not start audio source » avec les contraintes de traitement : on retente plus simple.
+        const essais = [
+          { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+          { audio: { echoCancellation: true } },
+          { audio: true },
+        ];
+        let derniere = null;
+        for (const c of essais) {
+          try { stream = await navigator.mediaDevices.getUserMedia(c); break; }
+          catch (err) {
+            derniere = err;
+            if (err && err.name === "NotAllowedError") break;
+            await new Promise(r => setTimeout(r, 300));
+          }
+        }
+        if (!stream) throw derniere || new Error("micro indisponible");
+        await ctx.resume();
+        src = ctx.createMediaStreamSource(stream);
+        proc = ctx.createScriptProcessor(2048, 1, 1); proc.onaudioprocess = onFrame;
+        const mute = ctx.createGain(); mute.gain.value = 0;
+        src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+      }
+    } catch (e) { teardown(); $("chat-status").textContent = "Micro refusé ou indisponible · le mode Live n’a pas démarré (" + ((e && e.name) || "?") + (e && e.message ? " : " + String(e.message).slice(0, 80) : "") + (window.AndroidMic ? " · appli" : "") + ")"; return; }
     vad = new Vad(); ring = []; utt = []; runActive = false; skip = 0; buf = ""; first = true; spoken = false; turn = null;
     es = new EventSource("/api/stream?id=" + encodeURIComponent(MC.session()));
     es.onmessage = ev => { try { onStream(JSON.parse(ev.data)); } catch (_) {} };
@@ -252,6 +295,7 @@ if (typeof document !== "undefined") (() => {
     try { es && es.close(); } catch (_) {} es = null;
     try { proc && (proc.onaudioprocess = null, proc.disconnect()); src && src.disconnect(); } catch (_) {}
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+    if (native.on) { native.on = false; try { window.AndroidLiveMic.stop(); } catch (_) {} }
     try { ctx && ctx.close(); } catch (_) {}
     ctx = stream = proc = src = null; utt = []; ring = []; queue = [];
     bar.hidden = true; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false");
@@ -298,7 +342,7 @@ if (typeof document !== "undefined") (() => {
   document.addEventListener("keydown", e => { if ((on || rtOn) && e.key === "Escape") stopAll(); });
   window.addEventListener("pagehide", () => { if (on) teardown(); if (rtOn) { MCLiveRT.stop(); rtOn = false; } });
 
-  window.MCLive = { active: () => on || rtOn, mode: () => (rtOn ? "A" : on ? "B" : ""), fast: () => ({ ...fast }), playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop: stopAll, start,
+  window.MCLive = { active: () => on || rtOn, mode: () => (rtOn ? "A" : on ? "B" : ""), fast: () => ({ ...fast }), nativeMic: () => native.on ? native.info : "", playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop: stopAll, start,
     _vad: () => ({ floor: vad.floor, thr: vad.threshold() }) };
 
   // Disponibilité : l'icône n'existe que si le serveur propose le Live.

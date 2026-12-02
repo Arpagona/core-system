@@ -50,6 +50,13 @@ class PureClientTests(unittest.TestCase):
         self.assertEqual(r['sentences'], ['Bonjour Thibaud.', 'Il fait 20.5 degrés, M. Dupont arrive ?'])
         self.assertEqual(r['rest'], 'Oui. ')
 
+    def test_native_pcm_base64_to_float(self):
+        # PCM16 little-endian : 0, 16384, -16384, 32767, -32768 → micro natif Android (AndroidLiveMic.onPcm)
+        import base64, struct
+        b64 = base64.b64encode(struct.pack('<5h', 0, 16384, -16384, 32767, -32768)).decode()
+        r = self.run_js("process.stdout.write(JSON.stringify(Array.from(m.b64ToFloat(%s))))" % json.dumps(b64))
+        self.assertEqual(r[:3], [0, 0.5, -0.5]); self.assertAlmostEqual(r[3], 32767 / 32768); self.assertEqual(r[4], -1)
+
     def test_final_flushes_and_cleans(self):
         r = self.run_js("process.stdout.write(JSON.stringify(m.splitSentences('**Fait** : voir [le lien](http://x.test/a) ```code``` ok', true, false)))")
         self.assertEqual(r['sentences'], ['Fait : voir le lien ok']); self.assertEqual(r['rest'], '')
