@@ -275,3 +275,25 @@ details.column summary span{color:#9eabc4}
 #memoire-dialog{overflow:auto}#memoire-dialog .btn,.memoire-fact .btn{min-height:44px}
 #memoire-dialog textarea{width:100%}
 .memoire-result{margin-top:12px}.memoire-ok{color:#9be3a6}.memoire-warn{color:#ffd28a}
+
+/* Pilotage (02/12) : même charte, aucune nouvelle couleur hors palette existante */
+.cap-score{border:1px solid #4cd7f655;background:#4cd7f60d;border-radius:14px;padding:14px 16px}
+.cap-niveau{margin:0;font-size:1.05rem;color:var(--accent);font-weight:600}
+.cap-points{margin:2px 0 8px;font-size:1.6rem;font-weight:700}
+.cap-bar{height:8px;border-radius:99px;background:#ffffff1c;overflow:hidden;margin:6px 0}
+.cap-bar span{display:block;height:100%;background:var(--accent);border-radius:99px}
+.cap-block h3{margin:0 0 10px}
+.cap-actions,.cap-missions,.cap-echeances,.cap-opps,.cap-histo{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.cap-action{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.cap-action label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;min-height:40px}
+.cap-action input{width:22px;height:22px;flex:0 0 auto;margin-top:2px}
+.cap-action.fait{border-color:#3ecf8e;background:#3ecf8e12}
+.cap-action.fait strong{text-decoration:line-through;opacity:.8}
+.cap-action p{margin:4px 0 0}
+.cap-obj p{margin:6px 0 0}
+.cap-horizon{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0}
+.cap-horizon summary{cursor:pointer;font-weight:600}
+.cap-histo li,.cap-echeances li,.cap-opps li{font-size:14px;color:var(--dim)}
+.cap-missions li{border-left:3px solid var(--accent);padding-left:10px}
+.cap-horizons{display:grid;gap:8px;width:100%}
+.cap-horizon{display:block;width:100%;max-width:none;box-sizing:border-box}

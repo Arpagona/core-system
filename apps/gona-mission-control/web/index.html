@@ -25,6 +25,8 @@
   <button class="tab" data-view="kanban">Kanban</button>
   <button class="tab" data-view="reports">Comptes rendus<span id="reports-badge" class="badge" hidden></span></button>
   <button class="tab" data-view="memoire" hidden>Mémoire de l'agent</button>
+  <p class="rail-title" id="rail-cap" hidden>Cap</p>
+  <button class="tab" data-view="pilotage" hidden>Pilotage</button>
   <p class="rail-title">Validation</p>
   <button class="tab" data-view="relances">Relances<span id="relances-badge" class="badge" hidden></span></button>
   <button class="tab" data-view="drafts">Décisions</button><button hidden class="tab" data-view="engagements">Engagements</button>
@@ -65,6 +67,9 @@
     <div class="actions"><button class="btn" type="submit">Enregistrer</button></div>
     <p id="devis-status" class="hint" role="status"></p>
    </form></details></section>
+ <section id="view-pilotage" class="page panel" hidden><p class="eyebrow">Du cap à la prochaine action</p><h2>Pilotage</h2>
+  <p class="hint">GONA décide les priorités et prépare. Tu gardes le veto, les envois, l'argent et les engagements. Cocher une case écrit dans le fichier de pilotage ; rien n'est envoyé d'ici.</p>
+  <div id="pilotage-root" class="cards" aria-live="polite"></div></section>
  <section id="view-memoire" class="page panel" hidden><p class="eyebrow">Transparence</p><h2>Ce que l'agent retient</h2>
   <p class="hint">Chaque souvenir indique sa portée et sa source. Tu peux en corriger ou en faire oublier : le moteur de mémoire est modifié, pas seulement l'écran. Rien n'est partagé avec Atlas ni avec l'équipe depuis cette installation.</p>
   <div class="kanban-tools"><label class="sr" for="memoire-search">Rechercher un souvenir</label><input id="memoire-search" type="search" placeholder="Rechercher un souvenir…" autocomplete="off">
@@ -107,4 +112,4 @@
   <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
   <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
   <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="relances.js"></script><script src="kiosk.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="relances.js"></script><script src="pilotage-ui.js"></script><script src="kiosk.js"></script></body></html>
