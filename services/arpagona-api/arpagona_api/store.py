@@ -347,6 +347,16 @@ class Store:
             uid = row["id"]
             self._db.execute("BEGIN")
             try:
+                # Relances d'abord (les relances pointent vers devis, contacts et brouillons), puis le reste.
+                q = "(SELECT id FROM quotes WHERE user_id = ?)"
+                self._db.execute("DELETE FROM followup_notices WHERE user_id = ?", (uid,))
+                self._db.execute("DELETE FROM followups WHERE user_id = ?", (uid,))
+                self._db.execute(f"DELETE FROM quote_replies WHERE quote_id IN {q}", (uid,))
+                self._db.execute(f"DELETE FROM quote_contacts WHERE quote_id IN {q}", (uid,))
+                self._db.execute("DELETE FROM quotes WHERE user_id = ?", (uid,))
+                self._db.execute("DELETE FROM reply_feeds WHERE user_id = ?", (uid,))
+                self._db.execute("DELETE FROM chat_tasks WHERE user_id = ?", (uid,))
+                self._db.execute("DELETE FROM queued_messages WHERE user_id = ?", (uid,))
                 self._db.execute("DELETE FROM drafts WHERE user_id = ?", (uid,))
                 self._db.execute("DELETE FROM cost_limits WHERE user_id = ?", (uid,))
                 self._db.execute("DELETE FROM missions WHERE user_id = ?", (uid,))

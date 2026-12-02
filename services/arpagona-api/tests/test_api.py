@@ -7,6 +7,7 @@ import http.client
 import json
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -316,6 +317,30 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(alice.call("GET", "/api/me")[0], 401)
         self.assertIsNone(self.store.check_password("alice", PASSWORD_A))
         self.assertIsNotNone(self.store.check_password("bruno", PASSWORD_B))
+
+    def test_suppression_de_compte_complete_relances_taches_file(self):
+        """Un compte avec devis, relance, avis, flux, tâche de fond et message en file se supprime sans erreur FK."""
+        alice = Client(self.port)
+        alice.login("alice", PASSWORD_A)
+        alice.call("POST", "/api/chat", {"text": "bonjour"})
+        uid = self.store.check_password("alice", PASSWORD_A)["id"]
+        bruno = self.store.check_password("bruno", PASSWORD_B)["id"]
+        now = time.time()
+        conv = self.store.conversation_for(uid)
+        qid = self.store.add_quote(uid, "D-1", "Client", "Sujet", now, now, [("Chef", "c@example.test")])
+        self.store.add_reply(qid, now, "c@example.test", "test")
+        self.store.set_feed(uid, "test", now)
+        self.store.ensure_followup(qid, uid, "proposee", now)
+        self.store.notify_followup(self.store.followup_for_quote(qid), "Relance proposée", now)
+        self.store.add_task(uid, conv["id"], None, "T", "fini", "brief")
+        self.store.queue_message(conv["id"], uid, "en file", now)
+        qb = self.store.add_quote(bruno, "D-1", "Autre", "Sujet", now, now, [("X", None)])
+        self.assertTrue(self.store.delete_user("alice"))
+        for table in ("quotes", "quote_contacts", "quote_replies", "followups", "followup_notices",
+                      "reply_feeds", "chat_tasks", "queued_messages"):
+            n = self.store._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            self.assertEqual(n, {"quotes": 1, "quote_contacts": 1}.get(table, 0), table)
+        self.assertIsNotNone(self.store.quote(qb))
 
     def test_cle_d_idempotence_unique_apres_suppression(self):
         """Un compte supprimé puis un nouveau compte réutilisent les mêmes numéros de ligne : la clé doit différer."""
