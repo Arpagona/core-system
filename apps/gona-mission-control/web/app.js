@@ -335,7 +335,12 @@ function handleStream(data) {
   if(data.type === "snapshot") {
     for(const p of data.prompts || []) if(!findControl(p.prompt_id)) controlCard(p);
     if(data.running) setBusy(true, "GONA travaille…");
-    else if(!(data.prompts || []).length) setBusy(false, "");
+    else if(!(data.prompts || []).length) {
+      setBusy(false, "");
+      // Reconnexion du flux : si le tour s'est fini pendant la coupure, « complete » n'est jamais arrivé.
+      // Sans cette remise à zéro, stream.active reste vrai et le fil ne se redessine plus (figé jusqu'au rechargement).
+      if(stream.active) { stream.active = false; loadConversation(true).catch(() => {}); }
+    }
     return;
   }
   if(data.type === "writing") {
@@ -1038,9 +1043,10 @@ $("create-card").addEventListener("submit", async ev => {
 });
 // Chien de garde : si « occupé » dure sans aucun signe du flux et que le serveur dit qu'aucun tour n'est en cours, on libère le bouton.
 setInterval(async()=>{
-  if($("app-view").hidden || !busy) { lastBusyOn = 0; return; }
+  const streamStuck = !!(stream && stream.active);   // flux marqué « actif » : même sans bouton occupé, il peut être resté bloqué
+  if($("app-view").hidden || !(busy || streamStuck)) { lastBusyOn = 0; return; }
   if(!lastBusyOn) lastBusyOn = Date.now();
-  if(Date.now() - Math.max(lastBusyOn, lastStreamSign) < 45000) return;
+  if(Date.now() - (busy ? Math.max(lastBusyOn, lastStreamSign) : lastStreamSign) < 45000) return;
   try {
     const r = await api("/api/channel/idle?id=" + encodeURIComponent(session));
     if(r && r.idle) { sessionStorage.removeItem(PENDING); if(stream) stream.active = false; setBusy(false, ""); lastBusyOn = 0; await loadConversation(true).catch(()=>{}); }
