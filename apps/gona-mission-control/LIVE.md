@@ -36,6 +36,11 @@ ouverture réseau, compatible web, appli Android (WebView) et kiosque iMac. Coû
 - Coupure : `GONA_MC_LIVE=0` (l'icône disparaît, routes en 404). Mémoire : le processus voix (~1 Go) s'arrête après 15 min sans appel.
 - Casque conseillé : sur haut-parleur, le seuil de barge-in est doublé pour limiter l'écho résiduel.
 - Android : l'appli doit autoriser la capture audio du WebView (`onPermissionRequest`, appli ≥ v0.13).
+- Android ≥ v0.14 : micro natif en flux. Sur certains téléphones, `getUserMedia` du WebView échoue (`NotReadableError : Could not start audio source`).
+  L'appli expose `AndroidLiveMic` (`start()` → `ok:SOURCE:aec|noaec` ou `error:NOM`, `stop()`) : `AudioRecord` 16 kHz mono PCM16, source
+  VOICE_COMMUNICATION (annulation d'écho système) puis VOICE_RECOGNITION puis MIC, blocs de 80 ms poussés à `window.MCLiveMic.onPcm(base64)`
+  (`onError(nom)`, `onStop('pause')` si l'appli passe en arrière-plan). `live.js` l'utilise s'il existe, sinon `getUserMedia` (3 essais, nom d'erreur affiché).
+  VAD, barge-in et états sont inchangés (même `processFrame`). `AndroidMic` (dictée) reste séparé.
 
 ## Tests
 - `python3 -m unittest tests.test_live` : VAD, découpe en phrases, WAV, voix locale (faux processus), consigne d'oral, barge-in, HTTP.
@@ -50,6 +55,9 @@ ouverture réseau, compatible web, appli Android (WebView) et kiosque iMac. Coû
   (VAD 0,75 · STT 0,7–1,4 · moteur → 1er texte 1,4–4,6 s · TTS 0,4–0,6). Le moteur domine ; le Live demande un raisonnement
   `low` (`LIVE_REASONING`) sauf réglage explicite. Barge-in : son coupé 2 → 0 sources, phrase suivante transcrite et jouée.
 - Android : émulateur Android 15 (WebView de l'appli), `tests/e2e/android_live.mjs`, getUserMedia autorisé, 📞 visible, « Je t'écoute » + Raccrocher.
+- Android micro natif (v0.14) : `tests/e2e/android_live_native.mjs` — parole injectée dans le micro virtuel de l'émulateur (`tests/e2e/android_inject_audio.py`, gRPC `injectAudio`),
+  vérifie : écoute via AudioRecord, énoncé transcrit, réponse de l'agent du banc, libération du micro au raccroché et en arrière-plan. Variante de test de l'APK
+  (cleartext `localhost` autorisé) ; l'APK livré est inchangé hormis cela.
 
 ## Live rapide (voie A, réglage ⚡, désactivé par défaut)
 Voix Realtime d'OpenAI (WebRTC) payée par l'**abonnement** : le serveur utilise le jeton OAuth Codex de Hermes (`~/.hermes/auth.json`,
