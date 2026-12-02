@@ -297,3 +297,21 @@ details.column summary span{color:#9eabc4}
 .cap-missions li{border-left:3px solid var(--accent);padding-left:10px}
 .cap-horizons{display:grid;gap:8px;width:100%}
 .cap-horizon{display:block;width:100%;max-width:none;box-sizing:border-box}
+
+/* Mode vocal Live (02/12) : icône 📞 + barre d'état (écoute / réflexion / parole) ; la charte existante est réutilisée */
+.live-call.on{background:#3ecf8e22;border-color:#3ecf8e}
+.live-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:#ffffff0d}
+.live-bar[hidden]{display:none}
+.live-dot{width:12px;height:12px;border-radius:50%;background:#8a93a6;flex:0 0 auto}
+.live-bar[data-state=listening] .live-dot{background:#3ecf8e;animation:livepulse 1.6s ease-in-out infinite}
+.live-bar[data-state=hearing] .live-dot,.live-bar[data-state=transcribing] .live-dot{background:var(--accent)}
+.live-bar[data-state=thinking] .live-dot{background:#ffd28a;animation:livepulse .8s ease-in-out infinite}
+.live-bar[data-state=speaking] .live-dot{background:#7aa2ff;animation:livepulse .5s ease-in-out infinite}
+.live-bar[data-state=error] .live-dot{background:#ff6b6b}
+.live-meter{--lvl:0;width:64px;height:6px;border-radius:99px;background:#ffffff1c;position:relative;overflow:hidden}
+.live-meter::after{content:"";position:absolute;inset:0;width:calc(var(--lvl)*100%);background:var(--accent);border-radius:99px}
+.live-line{flex:1 1 100%;font-size:14px;color:var(--dim);overflow-wrap:anywhere}
+.live-line:empty{display:none}
+.live-bar .btn{min-height:44px;margin-left:auto}
+@keyframes livepulse{50%{transform:scale(1.35);opacity:.6}}
+@media (prefers-reduced-motion:reduce){.live-dot{animation:none!important}}

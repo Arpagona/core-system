@@ -22,6 +22,7 @@ import bridge
 import gate
 import config
 import backend_api
+import live_voice
 import feed
 import memoire
 import reports
@@ -107,6 +108,14 @@ if os.environ.get('GONA_MC_MEMOIRE', '1') != '0' and Path(_mem_conf).is_file():
     MEMOIRE = memoire.Memoire(_c, memoire.Console(_c.console_url, _c.console_token, set(_c.banks.values())))
 MEMOIRE_AUDIT = config.DATA_DIR / 'memoire-audit.jsonl'
 PILOTAGE = pilotage.Pilotage()   # pilotage stratégique : fichier d'état unique ; absent = onglet caché (autre installation)
+LIVE = live_voice.LiveVoice() if live_voice.enabled() else None   # voix locale du mode Live (STT + TTS), modèles chargés à la demande
+if LIVE:
+    def _live_reaper():
+        while True:
+            time.sleep(60)
+            LIVE.reap_idle()
+    import threading as _th
+    _th.Thread(target=_live_reaper, daemon=True).start()
 TG = None
 if API and os.environ.get('GONA_MC_TELEGRAM', '1') != '0':
     # Interface secondaire Telegram (opt-in : sans telegram_sync.json activé, ce bloc ne fait rien).
@@ -640,12 +649,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/live.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -655,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/me':
                 me = {'name':'Thibaud · GONA / gpt5', 'backend': 'api' if API else 'telegram',
                       'memoire': bool(MEMOIRE and self.memoire_login() in MEMOIRE.config.banks),
-                      'pilotage': PILOTAGE.enabled}
+                      'pilotage': PILOTAGE.enabled, 'live': bool(LIVE)}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
@@ -753,6 +762,30 @@ class Handler(BaseHTTPRequestHandler):
                 if 0 < n <= 4000:
                     print('voix-trace', (self.headers.get('User-Agent') or '')[:40], self.rfile.read(n).decode('utf-8', 'replace')[:1500], flush=True)
                 return self.send(200, {'ok': True})
+            if self.path in ('/api/live/stt', '/api/live/tts'):   # mode Live : voix locale rapide (Whisper + Piper chauds), 0 €
+                if not self.authorized():
+                    return self.send(401, {'error':'Authentification requise'})
+                if not LIVE:
+                    return self.send(404, {'error':'Mode Live indisponible'})
+                n = int(self.headers.get('Content-Length','0'))
+                if not 0 < n <= live_voice.MAX_WAV:
+                    return self.send(413, {'error':'Audio ou texte vide ou trop gros'})
+                raw = self.rfile.read(n); t0 = time.time()
+                try:
+                    if self.path.endswith('stt'):
+                        text = LIVE.stt(raw)
+                        print('live stt %.2fs %d octets' % (time.time() - t0, n), flush=True)
+                        return self.send(200, {'text': text})
+                    data = LIVE.tts(json.loads(raw).get('text', ''))
+                except (ValueError, TypeError):
+                    return self.send(400, {'error':'Entrée invalide'})
+                except RuntimeError:
+                    return self.send(503, {'error':'Voix locale indisponible'})
+                print('live tts %.2fs %d octets' % (time.time() - t0, len(data)), flush=True)
+                self.send_response(200); self.send_header('Content-Type', 'audio/wav')
+                self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store')
+                self.end_headers(); self.wfile.write(data)
+                return
             if self.path in ('/api/voice/transcribe', '/api/voice/speak'):
                 if not self.authorized():
                     return self.send(401, {'error':'Authentification requise'})
@@ -817,7 +850,7 @@ class Handler(BaseHTTPRequestHandler):
                     sid, rotated = rotate_if_due(sid)
                 for attempt in range(4 if rotated else 1):
                     try:
-                        r = API.send(sid, text, submission) if API else old_api('/api/channel/send', {'id':sid, 'profile':config.PROFILE_NAME, 'text':text, 'submission_id':submission})
+                        r = API.send(sid, text, submission, live=bool(b.get('live'))) if API else old_api('/api/channel/send', {'id':sid, 'profile':config.PROFILE_NAME, 'text':text, 'submission_id':submission})
                         break
                     except RuntimeError as e:  # nouvelle session pas encore visible côté lecture
                         if attempt == 3 or 'active' not in str(e):
@@ -828,6 +861,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not r.get('ok'):
                     return self.send(502, r)
                 return self.send(200, r)
+            if self.path == '/api/live/interrupt':   # barge-in : arrête le tour en cours
+                sid = valid_session(b.get('id'))
+                return self.send(200, API.interrupt(sid) if API else {'ok': True, 'stopped': False})
             if self.path == '/api/command':
                 sid = valid_session(b.get('id'))
                 text = b.get('command')

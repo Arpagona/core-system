@@ -30,7 +30,9 @@
   const said = new Set(), queue = [];
   const keyOf = t => (t || "").replace(/\s+/g, " ").trim().slice(0, 240);
   function remember(k) { said.add(k); if (said.size > 60) said.delete(said.values().next().value); }
+  const liveOn = () => !!(window.MCLive && window.MCLive.active());   // pendant un appel Live, la lecture 🔊 se tait : le Live parle seul
   function say(text) {
+    if (liveOn()) return false;
     const k = keyOf(text);
     trace("say " + (said.has(k) ? "déjà lu" : state) + " len=" + (text || "").length);
     if (!k || said.has(k) || queue.some(t => keyOf(t) === k)) return false;
@@ -79,7 +81,7 @@
   }
 
   async function start() {
-    if (state !== "idle") return;
+    if (state !== "idle" || liveOn()) return;
     if (!window.MC || !MC.session()) { show("idle", "Conversation non chargée"); return; }
     // GONA occupée : le message vocal rejoint le tour en cours (comme un message tapé), plus de refus.
     const natif = !!window.AndroidMic;   // appli Android : micro natif toujours préféré (en HTTPS la WebView expose getUserMedia mais refuse la capture sans onPermissionRequest)
@@ -242,7 +244,7 @@
     });
   }
   window.MCVoice = {
-    enabled, busy: () => state !== "idle", unlock, state: () => state, trace, flush,
+    enabled, busy: () => state !== "idle" || liveOn(), stopAll, unlock, state: () => state, trace, flush,
     say: text => enabled() && say(text),
     seen: text => remember(keyOf(text)),          // historique déjà affiché : jamais relu
     speakText: text => enabled() && say(text)
