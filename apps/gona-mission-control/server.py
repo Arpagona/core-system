@@ -23,6 +23,7 @@ import gate
 import config
 import backend_api
 import live_voice
+import live_rt
 import feed
 import memoire
 import reports
@@ -116,6 +117,7 @@ if LIVE:
             LIVE.reap_idle()
     import threading as _th
     _th.Thread(target=_live_reaper, daemon=True).start()
+RT = live_rt.LiveRealtime() if (LIVE and API) else None   # Live rapide (Realtime via jeton Codex) : réglage désactivé par défaut, repli sur la voie B
 TG = None
 if API and os.environ.get('GONA_MC_TELEGRAM', '1') != '0':
     # Interface secondaire Telegram (opt-in : sans telegram_sync.json activé, ce bloc ne fait rien).
@@ -649,12 +651,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/live.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -664,7 +666,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/me':
                 me = {'name':'Thibaud · GONA / gpt5', 'backend': 'api' if API else 'telegram',
                       'memoire': bool(MEMOIRE and self.memoire_login() in MEMOIRE.config.banks),
-                      'pilotage': PILOTAGE.enabled, 'live': bool(LIVE)}
+                      'pilotage': PILOTAGE.enabled, 'live': bool(LIVE),
+                      'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
@@ -861,6 +864,33 @@ class Handler(BaseHTTPRequestHandler):
                 if not r.get('ok'):
                     return self.send(502, r)
                 return self.send(200, r)
+            if self.path == '/api/live/fast':   # réglage « Live rapide » (désactivé par défaut) : jamais d'effet externe, juste un drapeau
+                if not RT:
+                    return self.send(404, {'error': 'Live rapide indisponible'})
+                if not isinstance(b.get('enabled'), bool):
+                    raise ValueError('enabled requis')
+                API._set('live_fast', '1' if b['enabled'] else '')
+                return self.send(200, {'available': RT.available(), 'enabled': b['enabled']})
+            if self.path == '/api/live/rt/offer':   # signalisation WebRTC : SDP → SDP (le serveur garde le jeton et la clé éphémère)
+                if not RT or API.settings().get('live_fast') != '1':
+                    return self.send(409, {'fallback': True, 'reason': 'disabled'})
+                t0 = time.time()
+                try:
+                    r = RT.offer(b.get('sdp'))
+                except live_rt.RtError as e:
+                    print('live rt offer FAIL %s status=%s %.2fs' % (e.code, e.status, time.time() - t0), flush=True)
+                    return self.send(502, {'fallback': True, 'reason': e.code})
+                print('live rt offer ok %.2fs (%s)' % (time.time() - t0, RT.last), flush=True)
+                return self.send(200, r)
+            if self.path == '/api/live/rt/transcript':   # échange direct (sans Hermes) : écrit dans le fil, rappelé à Hermes au prochain tour
+                sid = valid_session(b.get('id'))
+                if not RT:
+                    return self.send(404, {'error': 'Live rapide indisponible'})
+                u, a = b.get('user'), b.get('assistant')
+                key = b.get('key')
+                if not (isinstance(u, str) and isinstance(a, str) and isinstance(key, str) and re.fullmatch(r'[A-Za-z0-9_.-]{6,80}', key)):
+                    raise ValueError('Entrée invalide')
+                return self.send(200, API.note_live_exchange(sid, u, a, key))
             if self.path == '/api/live/interrupt':   # barge-in : arrête le tour en cours
                 sid = valid_session(b.get('id'))
                 return self.send(200, API.interrupt(sid) if API else {'ok': True, 'stopped': False})

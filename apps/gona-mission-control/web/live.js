@@ -95,7 +95,7 @@ if (typeof document !== "undefined") (() => {
   function setState(s, text) {
     st = s; if (!bar) return;
     bar.dataset.state = s; lab.textContent = text || LABELS[s] || s;
-    btn.classList.toggle("on", on); btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.classList.toggle("on", on || rtOn); btn.setAttribute("aria-pressed", (on || rtOn) ? "true" : "false");
   }
 
   // --- capture ---
@@ -226,7 +226,7 @@ if (typeof document !== "undefined") (() => {
   }
 
   // --- démarrage / arrêt ---
-  async function start() {
+  async function startB() {
     if (on) return;
     if (!window.MC || !MC.session()) { $("chat-status").textContent = "Conversation non chargée"; return; }
     if (!navigator.mediaDevices?.getUserMedia) { $("chat-status").textContent = "Micro indisponible dans ce navigateur"; return; }
@@ -258,14 +258,49 @@ if (typeof document !== "undefined") (() => {
   }
   function stop(msg) { teardown(); setState("idle"); try { $("chat-status").textContent = msg || "Mode Live terminé · la conversation reste dans le fil"; MC.refresh().catch(() => {}); } catch (_) {} }
 
-  btn.addEventListener("click", e => { e.preventDefault(); on ? stop() : start(); });
-  end.addEventListener("click", () => stop());
-  document.addEventListener("keydown", e => { if (on && e.key === "Escape") stop(); });
-  window.addEventListener("pagehide", () => { if (on) teardown(); });
+  // --- Live rapide (voie A, Realtime) : réglage ⚡ désactivé par défaut ; toute panne → voie B ci-dessus ---
+  const fastBtn = $("livefast");
+  let fast = { available: false, enabled: false }, rtOn = false;
+  const FAIL_TEXT = { insufficient_quota: "quota Realtime épuisé", unauthorized: "jeton refusé", cooldown: "en pause après une erreur", disabled: "réglage désactivé",
+    no_token: "jeton absent", token_expired: "jeton expiré", timeout: "délai dépassé", webrtc: "connexion WebRTC perdue", closed: "connexion fermée", network: "réseau" };
+  function paintFast() { if (!fastBtn) return; fastBtn.hidden = !fast.available; fastBtn.classList.toggle("on", fast.enabled); fastBtn.setAttribute("aria-pressed", fast.enabled ? "true" : "false"); }
+  const rtUi = { state: (s, t) => { if (rtOn) { bar.hidden = false; setState(s, t); } }, heard: t => { heard.textContent = t; }, said: t => { said.textContent = t; } };
+  function rtDown() { rtOn = false; bar.hidden = true; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false"); }
+  async function startFast() {
+    rtOn = true; bar.hidden = false; heard.textContent = ""; said.textContent = ""; btn.classList.add("on"); btn.setAttribute("aria-pressed", "true");
+    setState("listening", "Connexion Live rapide…");
+    const t0 = clock();
+    const r = await MCLiveRT.start({ session: () => MC.session(), ui: rtUi, timings, onFail: why => fallbackToB(why) });
+    if (r.ok) { timings.push({ mode: "A", connect: clock() - t0 }); $("chat-status").textContent = "Live rapide actif · parle naturellement, interromps-moi quand tu veux"; return true; }
+    rtDown(); notifyFallback(r.reason); return false;
+  }
+  function notifyFallback(why) { const m = "Live rapide indisponible (" + (FAIL_TEXT[why] || String(why).slice(0, 40)) + ") · mode standard"; $("chat-status").textContent = m; timings.push({ mode: "A", fallback: String(why).slice(0, 60) }); return m; }
+  async function fallbackToB(why) { rtDown(); const m = notifyFallback(why); await startB(); if (on) $("chat-status").textContent = m; }
+  async function start() {
+    if (on || rtOn) return;
+    if (!window.MC || !MC.session()) { $("chat-status").textContent = "Conversation non chargée"; return; }
+    let note = "";
+    if (fast.available && fast.enabled && window.MCLiveRT) { if (await startFast()) return; note = $("chat-status").textContent; }
+    await startB();
+    if (note && on) $("chat-status").textContent = note;
+  }
+  function stopAll(msg) { if (rtOn) { MCLiveRT.stop(); rtDown(); setState("idle"); try { $("chat-status").textContent = msg || "Mode Live terminé · la conversation reste dans le fil"; MC.refresh().catch(() => {}); } catch (_) {} } else stop(msg); }
+  if (fastBtn) fastBtn.addEventListener("click", e => {
+    e.preventDefault(); const want = !fast.enabled;
+    fetch("/api/live/fast", { method: "POST", headers: H, body: JSON.stringify({ enabled: want }) }).then(r => r.json()).then(d => {
+      if (typeof d.enabled === "boolean") { fast = { available: !!d.available, enabled: d.enabled }; paintFast(); }
+      $("chat-status").textContent = fast.enabled ? "Live rapide activé (OpenAI Realtime · repli automatique sur le mode standard)" : "Live rapide désactivé · mode standard";
+    }).catch(() => {});
+  });
 
-  window.MCLive = { active: () => on, playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop, start,
+  btn.addEventListener("click", e => { e.preventDefault(); (on || rtOn) ? stopAll() : start(); });
+  end.addEventListener("click", () => stopAll());
+  document.addEventListener("keydown", e => { if ((on || rtOn) && e.key === "Escape") stopAll(); });
+  window.addEventListener("pagehide", () => { if (on) teardown(); if (rtOn) { MCLiveRT.stop(); rtOn = false; } });
+
+  window.MCLive = { active: () => on || rtOn, mode: () => (rtOn ? "A" : on ? "B" : ""), fast: () => ({ ...fast }), playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop: stopAll, start,
     _vad: () => ({ floor: vad.floor, thr: vad.threshold() }) };
 
   // Disponibilité : l'icône n'existe que si le serveur propose le Live.
-  fetch("/api/me", { headers: H }).then(r => r.json()).then(m => { btn.hidden = !m.live; }).catch(() => { btn.hidden = true; });
+  fetch("/api/me", { headers: H }).then(r => r.json()).then(m => { btn.hidden = !m.live; const f = m.live_fast || {}; fast = { available: !!f.available, enabled: !!f.enabled }; paintFast(); }).catch(() => { btn.hidden = true; });
 })();

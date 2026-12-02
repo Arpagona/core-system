@@ -172,6 +172,7 @@ class ApiBackend:
         self._subs = {}      # conv -> [queue.Queue]
         self._live = {}      # conv -> {'running': bool, 'text': str, 'run_id': str|None}
         self._workers = {}   # conv -> queue.Queue de submissions
+        self._rt_pending = {}      # conv -> échanges vocaux directs (Live rapide) à rappeler à Hermes au prochain tour
         self._voice_subs = set()   # submissions envoyées en mode vocal Live (consigne d'oral pour ce tour)
         self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
@@ -481,6 +482,24 @@ class ApiBackend:
             self._mirror('user', text, 'u:' + submission)
         return {'ok': True, 'session': sid, 'state': 'steered' if steered else 'queued', 'rotated': rotated}
 
+    def note_live_exchange(self, sid, user, assistant, key):
+        """Live rapide : échange traité directement par la voix Realtime (salutation, politesse). Écrit dans le fil (idempotent
+        par clé) et sera rappelé à Hermes au prochain tour, pour que la session reste la mémoire unique."""
+        self._conv(sid)
+        user, assistant = ' '.join(user.split())[:1200], ' '.join(assistant.split())[:1200]
+        if not user or not assistant:
+            return {'ok': True, 'stored': False}
+        now = time.time()
+        with self._lock, self._db() as c:
+            if c.execute('select 1 from messages where source=?', ('rt:' + key + ':u',)).fetchone():
+                return {'ok': True, 'stored': False}
+            c.execute('insert into messages(conv,role,text,ts,source) values(?,?,?,?,?)', (sid, 'user', user, now, 'rt:' + key + ':u'))
+            c.execute('insert into messages(conv,role,text,ts,source) values(?,?,?,?,?)', (sid, 'assistant', assistant, now + 0.001, 'rt:' + key + ':a'))
+            self._rt_pending.setdefault(sid, []).append((user, assistant))
+            del self._rt_pending[sid][:-8]
+        self._publish(sid, {'type': 'refresh'})
+        return {'ok': True, 'stored': True}
+
     def _mirror(self, kind, text, key, ref=None):
         """Copie vers l'interface secondaire (Telegram). Un échec ici ne touche jamais le fil."""
         if self.mirror is None:
@@ -541,6 +560,11 @@ class ApiBackend:
             link = c.execute('select handoff from rotations where conv=? and sent=0', (sid,)).fetchone()
             prefix, notice_ids = self._notices_for_agent(c)
             c.execute("update submissions set state='running' where submission=?", (submission,))
+        direct = self._rt_pending.pop(sid, [])
+        if direct:   # échanges de la voix Realtime déjà dits à voix haute : la session Hermes les connaît
+            prefix = ('[Échanges vocaux directs (Live rapide), déjà dits à voix haute]\n'
+                      + ''.join('- Thibaud : %s\n- GONA : %s\n' % d for d in direct)
+                      + (prefix or '[Message de l\'utilisateur]\n'))
         instructions = link['handoff'] if link else None
         if submission in self._voice_subs:   # tour vocal Live : même agent, mêmes outils et mémoire ; seul le style change
             instructions = (instructions + '\n\n' + live_voice.INSTRUCTIONS) if instructions else live_voice.INSTRUCTIONS

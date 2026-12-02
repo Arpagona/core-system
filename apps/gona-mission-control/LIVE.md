@@ -50,3 +50,23 @@ ouverture réseau, compatible web, appli Android (WebView) et kiosque iMac. Coû
   (VAD 0,75 · STT 0,7–1,4 · moteur → 1er texte 1,4–4,6 s · TTS 0,4–0,6). Le moteur domine ; le Live demande un raisonnement
   `low` (`LIVE_REASONING`) sauf réglage explicite. Barge-in : son coupé 2 → 0 sources, phrase suivante transcrite et jouée.
 - Android : émulateur Android 15 (WebView de l'appli), `tests/e2e/android_live.mjs`, getUserMedia autorisé, 📞 visible, « Je t'écoute » + Raccrocher.
+
+## Live rapide (voie A, réglage ⚡, désactivé par défaut)
+Voix Realtime d'OpenAI (WebRTC) payée par l'**abonnement** : le serveur utilise le jeton OAuth Codex de Hermes (`~/.hermes/auth.json`,
+**lecture seule**, jamais rafraîchi ici). Jamais de clé API ni de moyen de paiement (`live_rt.py` ne lit aucune clé, un test le garde).
+- **Réglage** : bouton ⚡ à côté de 📞 (visible si le serveur le propose). Enregistré côté serveur (`settings.live_fast`), absent = désactivé.
+  Désactivé : aucun appel vers OpenAI. Coupure totale : `GONA_MC_LIVE_RT=0`.
+- **Chemin** : le navigateur envoie son SDP à `POST /api/live/rt/offer` ; le serveur crée la clé éphémère (`/v1/realtime/client_secrets`, session
+  figée côté serveur : consigne + outil `delegate_to_hermes`) puis relaie `/v1/realtime/calls`. Le navigateur ne voit aucun secret, la CSP ne change pas.
+  Le média va directement navigateur ↔ OpenAI.
+- **Outil `delegate_to_hermes`** : la demande (transcription exacte) part dans la **même session Hermes** (`/api/chat`, `live: true`) ; la réponse revient
+  par le flux SSE et la voix Realtime la dit. Les échanges directs (bonjour, merci) sont écrits dans le fil (`POST /api/live/rt/transcript`) et rappelés
+  à Hermes au tour suivant.
+- **Repli automatique sur la voie B** : jeton absent/expiré, `insufficient_quota`, 401, 4xx/5xx à l'offre, erreur Realtime en cours d'appel, WebRTC
+  coupé, ouverture > 12 s. Message lisible dans la barre d'état. Après quota/401, pause de 10 min côté serveur (pas de martèlement).
+- **Facturation : NON PROUVÉE.** L'appel passe avec le jeton Codex, mais OpenAI ne documente pas qui paie (abonnement ou organisation Platform).
+  À vérifier par Thibaud dans platform.openai.com → Usage (ligne `gpt-realtime`). Usage non documenté : peut cesser sans préavis → repli B.
+- **Mesures** (banc live-bench, Chrome réel, micro simulé, 02/12) : A, fin de parole → 1er son (« Je regarde ») 0,75–0,86 s ; réponse Hermes dite 6,2–6,9 s
+  (Hermes ≈ 4,6 s). B, fin de parole → 1er son 5,3–7,0 s. A change la *réactivité perçue* (accusé immédiat, bavardage direct) ; le temps de la réponse
+  d'Hermes reste le facteur dominant dans les deux voies.
+- **Tests** : `python3 -m unittest tests.test_live_rt` ; e2e `tests/e2e/live_rt_e2e.mjs <dossier> a|fallback` (banc isolé uniquement, voir plus haut).

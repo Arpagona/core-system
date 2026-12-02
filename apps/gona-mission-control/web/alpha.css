@@ -300,6 +300,7 @@ details.column summary span{color:#9eabc4}
 
 /* Mode vocal Live (02/12) : icône 📞 + barre d'état (écoute / réflexion / parole) ; la charte existante est réutilisée */
 .live-call.on{background:#3ecf8e22;border-color:#3ecf8e}
+.live-fast.on{background:#ffd28a26;border-color:#ffd28a}
 .live-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:#ffffff0d}
 .live-bar[hidden]{display:none}
 .live-dot{width:12px;height:12px;border-radius:50%;background:#8a93a6;flex:0 0 auto}
