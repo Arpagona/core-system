@@ -1,0 +1,131 @@
+# Prise à modules d'Agent Core
+
+**Proposition** (Mael, 03/12/2026), à relire par Thibaud : ce n'est pas un contrat validé à trois.
+
+Un module ajoute **un écran** à Agent Core (un bouton dans le menu et sa page) sans toucher au code du noyau.
+C'est le point d'extension n° 5 (« Interface ») de [`INTEGRER-UNE-BRIQUE.md`](INTEGRER-UNE-BRIQUE.md), rendu branchable.
+Les capacités de l'agent restent des outils Hermès (point n° 1).
+
+- Sans module, Agent Core est **strictement identique** : même menu, mêmes 9 écrans du noyau.
+- Le dossier des modules est **relu à chaque demande** : brancher ou débrancher ne demande pas de redémarrer.
+- Un module **cassé** (réglage illisible, écran absent, nom interdit) est mis de côté avec sa raison ; le noyau et les autres modules continuent.
+- L'écran d'un module s'affiche **dans un cadre** : s'il plante, seul son cadre est touché.
+
+## Format
+
+Un module = un dossier dans le dossier des modules :
+
+```
+/etc/arpagona/modules/          ← ARPAGONA_MODULES_DIR (défaut : /etc/arpagona/modules)
+  <id>/
+    module.json                 le réglage du module (obligatoire)
+    index.html                  son écran (nom réglable)
+    …                           ses autres fichiers : .js, .css, .json, .svg, .png
+```
+
+Le nom du dossier est l'**identifiant** du module : minuscules, chiffres et tirets, 40 caractères au plus,
+et jamais le nom d'un écran du noyau (`chat`, `kanban`, `missions`, `relances`, `memoire`, `drafts`,
+`engagements`, `audit`, `settings`).
+
+`module.json` :
+
+| Champ | Obligatoire | Valeur | Défaut |
+|---|---|---|---|
+| `titre` | oui | le texte du bouton dans le menu (40 caractères au plus) | — |
+| `ecran` | non | le fichier `.html` de l'écran, dans le dossier du module | `index.html` |
+| `actif` | non | `true` ou `false` (`false` = débranché, comme si le dossier n'existait pas) | `true` |
+| `ordre` | non | nombre ; les modules sont rangés par ordre, puis par identifiant | `100` |
+| `groupe` | non | le titre de rubrique au-dessus du bouton dans le menu | `Modules` |
+
+Tout autre champ est ignoré par le noyau : un module peut y garder ses propres réglages.
+**Aucun secret** dans le dossier d'un module : ses fichiers, `module.json` compris, sont lisibles par tout compte connecté.
+
+## Ce que fournit un module
+
+- **Un écran** : une page HTML ordinaire, avec ses scripts et styles dans son dossier.
+  Elle est servie à l'adresse `/modules/<id>/<fichier>` et affichée dans un cadre de la page d'Agent Core.
+- **Rien d'autre côté noyau** : le module n'ajoute aucune route au serveur et aucun outil à l'agent.
+  Son écran peut appeler l'API d'Agent Core comme l'interface du noyau (même session, en-tête `X-Arpagona: 1`
+  sur les requêtes qui écrivent), avec les **mêmes droits** que la personne connectée.
+- Les règles de sécurité de la page s'appliquent aussi à l'écran du module : il ne charge que des fichiers
+  d'Agent Core (`default-src 'self'`), pas de script ni de service extérieur.
+
+Ce que le noyau garantit :
+
+- `GET /api/modules` (connecté) rend la liste : les modules actifs (`statut: "actif"`, `titre`, `groupe`, `ordre`,
+  `ecran`), puis les modules mis de côté (`statut: "ignore"`, `raison`).
+- Les fichiers d'un module ne sont servis qu'à un compte connecté, seulement si le module est actif,
+  jamais en dehors de son dossier, et seulement pour les types `.html .css .js .json .svg .png`.
+- Seul l'écran d'un module peut s'afficher dans un cadre, et seulement dans Agent Core lui-même
+  (`X-Frame-Options: SAMEORIGIN`) ; tout le reste garde `DENY`.
+
+Pas encore là (à décider à trois) : des routes serveur propres à un module, et un droit d'accès par module.
+
+## Brancher
+
+Sur le serveur, avec les droits d'administration :
+
+```sh
+sudo install -d -m 755 /etc/arpagona/modules
+sudo cp -r bonjour /etc/arpagona/modules/
+sudo chmod -R a+rX /etc/arpagona/modules/bonjour
+```
+
+Puis recharger la page d'Agent Core : le bouton du module apparaît. Pas de redémarrage.
+
+Le service doit pouvoir **lire** le dossier (il tourne avec son propre compte). Pour un autre dossier,
+régler `ARPAGONA_MODULES_DIR` dans l'environnement du service puis le redémarrer (une seule fois).
+
+Vérifier : `GET /api/modules` (connecté) liste le module avec `"statut": "actif"`. S'il est `"ignore"`, la `raison` dit quoi corriger.
+
+## Débrancher
+
+Au choix :
+
+- mettre `"actif": false` dans son `module.json` (le dossier reste, prêt à être rebranché) ;
+- ou retirer le dossier : `sudo mkdir -p /root/modules-retires && sudo mv /etc/arpagona/modules/bonjour /root/modules-retires/` (rien n’est effacé).
+
+Recharger la page : le bouton disparaît, et Agent Core revient au menu du noyau.
+
+## Exemple
+
+Le module d’essai « Bonjour » (fichiers prêts à copier : [`exemples/module-bonjour/`](exemples/module-bonjour/)) :
+
+```
+bonjour/
+  module.json
+  index.html
+  bonjour.js
+```
+
+`module.json` :
+
+```json
+{ "titre": "Bonjour", "groupe": "Modules", "ordre": 10 }
+```
+
+`index.html` :
+
+```html
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Bonjour</title></head>
+<body>
+  <h1>Bonjour</h1>
+  <p id="qui">…</p>
+  <script src="bonjour.js"></script>
+</body></html>
+```
+
+`bonjour.js` (facultatif, montre l'appel à l'API d'Agent Core avec la session de la personne connectée) :
+
+```js
+fetch("/api/me").then(r => r.json()).then(me => {
+  document.getElementById("qui").textContent = "Connecté : " + me.name;
+});
+```
+
+Les scripts doivent être dans des fichiers `.js` du module : la sécurité de la page refuse le code écrit
+directement dans le HTML.
+
+Résultat : un bouton « Bonjour » sous la rubrique « Modules », juste au-dessus de « Compte » ; son écran affiche le nom de la personne connectée.
+Tests : `services/arpagona-api/tests/test_modules.py` (noyau) et `tests/ui/modules.test.cjs` (menu).
