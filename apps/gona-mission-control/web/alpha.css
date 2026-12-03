@@ -314,6 +314,18 @@ details.column summary span{color:#9eabc4}
 .live-line{flex:1 1 100%;font-size:14px;color:var(--dim);overflow-wrap:anywhere}
 .live-line:empty{display:none}
 .live-bar .btn{min-height:44px;margin-left:auto}
+.live-bar #live-mute{margin-left:auto}.live-bar #live-mute+.btn{margin-left:0}
+.live-bar #live-mute.on{background:#ffd28a22;border-color:#ffd28a88}
+/* Écran d'appel (appli Android ≥ v0.15, window.AndroidLiveCall) : le Live prend tout l'écran, comme un appel. */
+.app-call .live-bar:not([hidden]){position:fixed;inset:0;z-index:2000;margin:0;border:0;border-radius:0;flex-direction:column;flex-wrap:nowrap;justify-content:center;align-items:center;gap:18px;padding:32px 24px calc(32px + env(safe-area-inset-bottom));background:#0b1220;text-align:center}
+.app-call .live-bar .live-dot{width:28px;height:28px}
+.app-call .live-bar .live-meter{width:160px;height:8px}
+.app-call .live-bar strong{font-size:1.5rem}
+.app-call .live-bar .live-line{flex:0 1 auto;max-width:32rem;font-size:1rem;max-height:30vh;overflow:auto}
+.app-call .live-bar .btn{margin:0;min-width:240px;min-height:60px;border-radius:30px;font-size:1.1rem}
+.app-call .live-bar #live-mute,.app-call .live-bar #live-end{margin:0}
+.app-call .live-bar #live-end{order:3;background:#e5484d;border-color:#e5484d;color:#fff}
+.app-call .live-bar #live-mute{order:2}
 @keyframes livepulse{50%{transform:scale(1.35);opacity:.6}}
 @media (prefers-reduced-motion:reduce){.live-dot{animation:none!important}}
 

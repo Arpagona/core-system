@@ -42,6 +42,24 @@ ouverture réseau, compatible web, appli Android (WebView) et kiosque iMac. Coû
   (`onError(nom)`, `onStop('pause')` si l'appli passe en arrière-plan). `live.js` l'utilise s'il existe, sinon `getUserMedia` (3 essais, nom d'erreur affiché).
   VAD, barge-in et états sont inchangés (même `processFrame`). `AndroidMic` (dictée) reste séparé.
 
+## Live « comme un appel » (appli Android ≥ v0.15)
+Le Live se comporte comme le mode vocal de ChatGPT : écran d'appel, notification d'appel persistante, conversation qui continue en arrière-plan et écran verrouillé.
+- **Écran d'appel** : dans l'appli (`window.AndroidLiveCall` présent), la barre Live prend tout l'écran : état, ce que GONA a entendu/dit, boutons **Couper le micro** et **Raccrocher**.
+  Sur le web et l'iMac la barre reste en place ; le bouton « Couper le micro » y est aussi (voie B).
+- **Service au premier plan** (`LiveCallService`, types `microphone|mediaPlayback`) : démarré par `AndroidLiveCall.begin()` quand le micro est ouvert, arrêté par `end()`.
+  Il garde le processus en vie : le micro natif (AudioRecord) et le son de la page continuent appli en arrière-plan, autre appli au premier plan, écran éteint.
+  Verrou CPU partiel + verrou Wi-Fi tant que l'appel dure ; mode audio `MODE_IN_COMMUNICATION` + focus audio vocal ; haut-parleur, ou casque filaire/USB/Bluetooth s'il est branché.
+- **Notification d'appel** (`Notification.CallStyle`, Android 12+ ; boutons simples avant) : chronomètre, état (« Je t'écoute », « Je parle »…), **Raccrocher**, **Couper le micro**.
+  Toucher la notification ramène à l'écran d'appel. Le texte du bouton Raccrocher est fourni par Android (langue du téléphone).
+- **Raccrocher depuis la notification** : le micro natif est fermé tout de suite côté Java, la page reçoit `MCLive.stop()`, le service, la notification et le mode audio sont rendus.
+- **Couper le micro** : la capture continue mais plus rien n'est envoyé à la page (coupure native), et la page n'analyse plus rien (`MCLive.mute(bool)`, `MCLive.muted()`).
+- **Appel GSM entrant / autre appli qui prend l'audio** : perte transitoire du focus → micro en attente (« En attente »), repris à la fin ; perte définitive → fin d'appel.
+- **Pas de ConnectionService** : l'intégration téléphone native (écran d'appel système, casque) demande un compte d'appel et la permission `MANAGE_OWN_CALLS`,
+  sans gain pour une app sideload ; le focus audio + CallStyle donnent déjà l'essentiel. Repli si le service ne peut pas démarrer (permission micro absente) : Live au premier plan seulement, message à l'écran.
+- **Voie A (Realtime ⚡)** : pas d'appel en arrière-plan (WebRTC dans la page) ; désactivée par défaut.
+- Contrat page ↔ appli : `AndroidLiveCall.begin()` → `ok` | `error:NOM` · `end()` · `state(texte)` · `muted(bool)` · `active()` ; retour : `MCLive.stop(msg)`, `MCLive.mute(bool)`.
+- Test : `tests/e2e/android_live_appel.mjs` (émulateur Android 15, banc isolé) : notification, service, arrière-plan, écran éteint, toucher la notification, micro coupé/rouvert, raccrocher.
+
 ## Tests
 - `python3 -m unittest tests.test_live` : VAD, découpe en phrases, WAV, voix locale (faux processus), consigne d'oral, barge-in, HTTP.
 - `tests/e2e/live_e2e.mjs` : vrai Chrome, micro simulé par fichier (`--use-file-for-fake-audio-capture`), mesure fin de parole → premier son
