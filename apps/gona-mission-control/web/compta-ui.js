@@ -66,6 +66,7 @@ const Compta = (() => {
       b.append(el("strong", "Profil d'émetteur à compléter avant la première facture. "), el("span", "Manque : " + etat.manquants.join(", ") + "."), btn("Compléter", () => { sub = "emetteur"; render(); }));
       root.append(b);
     }
+    if (etat.a_valider && etat.a_valider.length) root.append(aValider(etat.a_valider));
     const t = etat.tableau;
     const kp = el("div", null, "cp-kpis");
     const kpi = (titre, val, sous, urg) => { const k = el("div", null, "cp-kpi"); if (urg) k.dataset.urgence = urg; k.append(el("p", titre, "cp-kpi-t"), el("p", val, "cp-kpi-v"), el("p", sous, "cp-kpi-s")); return k; };
@@ -375,10 +376,60 @@ const Compta = (() => {
     });
   }
 
+
+  // Devis préparés par GONA (commande vocale ou chat) : aperçu, correction à la voix, validation par Thibaud. Rien ne part d'ici.
+  function aValider(liste) {
+    const box = el("section", null, "cp-prep", { "aria-label": "Devis préparés par GONA" });
+    box.append(el("h3", "Devis préparés par GONA — à valider (" + liste.filter((x) => x.prep === "a_valider").length + ")", "cp-prep-t"));
+    for (const q of liste) {
+      const card = el("article", null, "cp-prep-card"); card.dataset.prep = q.prep; card.dataset.id = q.id;
+      const tete = el("div", null, "cp-prep-head");
+      tete.append(el("strong", (q.client && q.client.name) || "Client à choisir"), el("span", q.total, "cp-prep-total"));
+      tete.append(el("span", q.prep === "valide" ? "✔ Validé : prêt à envoyer par toi" : "À valider", "cp-prep-etat"));
+      card.append(tete);
+      const ul = el("ul", null, "cp-prep-lines");
+      for (const l of q.lignes) ul.append(el("li", l.desc + " — " + l.qty + " × " + l.pu + (Number(l.remise) ? " (−" + l.remise + " %)" : "") + " = " + l.total));
+      card.append(ul);
+      card.append(el("p", "Validité : " + fd(q.valid_until) + " · Délai : " + (q.delai || "—"), "cp-prep-m"));
+      for (const h of q.hypotheses || []) card.append(el("p", "Hypothèse : " + h, "cp-prep-h"));
+      if (q.manquants_avant_validation.length) card.append(el("p", "À compléter avant validation : " + q.manquants_avant_validation.join(", "), "cp-msg"));
+      if (q.a_completer_client && q.a_completer_client.length) card.append(el("p", "Fiche client : " + q.a_completer_client.join(", ") + " (facultatif)", "cp-prep-h"));
+      if (q.corrections && q.corrections.length) card.append(el("p", "Dernières corrections : " + q.corrections.slice(-3).join(" ; "), "cp-prep-m"));
+      const a = el("div", null, "cp-actions");
+      a.append(btn("Aperçu PDF", () => window.open(base() + "/pdf/" + q.id, "_blank", "noopener")));
+      a.append(btn("Corriger à la voix", () => corrigerVoix(q)));
+      if (q.prep === "a_valider") a.append(btn("Valider ce devis", async () => {
+        if (await confirmer("Valider ce devis ?", "Tu valides le contenu. Rien n'est envoyé : tu l'envoies toi-même, puis tu cliques « Marquer comme envoyé » dans l'onglet Devis (il reçoit alors son numéro).", "Valider")) {
+          try { await post("devis_valider", { id: q.id, phrase: "bouton Valider" }); message = "Devis validé. Il reste à l'envoyer toi-même."; await load(true); }
+          catch (e) { message = e.message; render(); }
+        }
+      }, "primary"));
+      a.append(btn("Supprimer", async () => { if (await confirmer("Supprimer ce brouillon ?", "Pas encore numéroté : aucun trou dans la séquence.", "Supprimer")) { try { await post("doc_supprimer", { id: q.id }); await load(true); } catch (e) { message = e.message; render(); } } }));
+      card.append(a); box.append(card);
+    }
+    return box;
+  }
+  function corrigerVoix(q) {
+    const input = document.getElementById("text"); if (!input) return;
+    const tab = document.querySelector('button[data-view="chat"]'); if (tab) tab.click();
+    input.value = "[Compta " + (etat ? etat.nom : "") + "] Corrige le devis n° " + q.id + (demo ? " (démo)" : "") + " : ";
+    input.dispatchEvent(new Event("input", { bubbles: true })); input.focus();
+  }
+  // Le brouillon apparaît tout seul quand GONA le prépare (voix ou chat) : on relit l'état toutes les 4 s tant que l'onglet est ouvert.
+  const sigOf = (e) => JSON.stringify((e.a_valider || []).map((x) => [x.id, x.prep, x.total, x.client && x.client.name, x.lignes.length, (x.corrections || []).length]));
+  setInterval(async () => {
+    const root = $c("compta-root"), v = $c("view-compta");
+    if (!root || !v || v.hidden || document.hidden || !entity || (($c("compta-dialog") || {}).open)) return;
+    try {
+      const e = await api(base() + "?demo=" + (demo ? 1 : 0));
+      if (etat && sigOf(e) !== sigOf(etat)) { etat = e; message = ""; render(); }
+    } catch (x) { /* réseau : on réessaie au prochain passage */ }
+  }, 4000);
+
   function parler() {
     const input = document.getElementById("text"); if (!input) return;
     const tab = document.querySelector('button[data-view="chat"]'); if (tab) tab.click();
-    input.value = "[Compta " + (etat ? etat.nom : "") + "] Prépare un devis (brouillon seulement) pour : ";
+    input.value = "[Compta " + (etat ? etat.nom : "") + "] Prépare-moi un devis de … euros pour … chez … ";
     input.dispatchEvent(new Event("input", { bubbles: true })); input.focus();
   }
 

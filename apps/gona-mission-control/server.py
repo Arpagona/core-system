@@ -117,6 +117,8 @@ def _pdca_pilotage():
         return None
 PDCA = pdca.Pdca(card=lambda ident: read_kanban(ident)['task'], cards=lambda: read_kanban()['tasks'], pilotage=_pdca_pilotage)   # deux PDCA (LAB3D, ARPAGONA) : lecture seule sur les cartes ; fichier absent = onglet caché
 COMPTA = compta.Compta()   # onglet Compta : devis/factures LAB3D et ARPAGONA (bases séparées) ; GONA_MC_COMPTA=0 le coupe
+if API and COMPTA.enabled and os.environ.get('GONA_MC_COMPTA_VOCAL', '1') != '0':   # consigne « devis à la voix » donnée à l'agent (coupure : GONA_MC_COMPTA_VOCAL=0)
+    API.compta_script = str(ROOT / 'mc_compta.py')
 PILOTAGE = pilotage.Pilotage()   # pilotage stratégique : fichier d'état unique ; absent = onglet caché (autre installation)
 LIVE = live_voice.LiveVoice() if live_voice.enabled() else None   # voix locale du mode Live (STT + TTS), modèles chargés à la demande
 if LIVE:
@@ -711,6 +713,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, C.save_client(entity, b, actor, demo=bool(b.get('demo'))))
         if op == 'doc':
             return self.send(200, C.save_doc(entity, b, actor, demo=bool(b.get('demo'))))
+        if op == 'client_chercher':
+            res = C.chercher_clients(entity, b.get('q') or b.get('client') or '', bool(b.get('demo')))
+            return self.send(200, {'ok': True, 'niveau': res['niveau'], 'clients': [C._client_court(x) for x in res['clients']]})
+        if op == 'devis_vocal':
+            return self.send(200, C.devis_vocal(entity, b, actor, demo=bool(b.get('demo'))))
+        if op == 'devis_corriger':
+            return self.send(200, C.devis_corriger(entity, b.get('id'), b, actor))
+        if op == 'devis_valider':
+            return self.send(200, C.devis_valider(entity, b.get('id'), actor, b.get('phrase') or ''))
         if op == 'doc_supprimer':
             return self.send(200, C.supprimer_brouillon(entity, b.get('id'), actor))
         if op == 'devis_statut':

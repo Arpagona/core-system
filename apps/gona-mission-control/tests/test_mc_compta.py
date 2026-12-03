@@ -36,6 +36,10 @@ class McComptaTests(unittest.TestCase):
         self.assertEqual(mc_compta.main(['pdf', 'lab3d', '1', '--out', str(out)]), 0)
         self.assertEqual(out.read_bytes(), b'%PDF-fixture')
         self.assertEqual(H.seen[-1][2], 'tok')
+        self.assertEqual(mc_compta.main(['devis-vocal', 'lab3d', '--client', 'Martin', '--montant', '300', '--prestation', 'Scan', '--demo']), 0)
+        self.assertEqual(H.seen[-1][1:], ('/api/compta/lab3d/devis_vocal', {'client': 'Martin', 'prestation': 'Scan', 'montant': '300', 'demo': True}))
+        self.assertEqual(mc_compta.main(['devis-corriger', 'lab3d', '7', '--montant', '350', '--ajouter', 'Déplacement:2:40']), 0)
+        self.assertEqual(H.seen[-1][1:], ('/api/compta/lab3d/devis_corriger', {'id': 7, 'montant': '350', 'ajouter': {'desc': 'Déplacement', 'qty': '2', 'pu_ht': '40'}}))
         srv.shutdown()
 
 
