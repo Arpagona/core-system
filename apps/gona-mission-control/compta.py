@@ -17,6 +17,7 @@ Bibliothèque standard seulement.
 """
 import contextlib
 import csv
+import difflib
 import hashlib
 import io
 import json
@@ -25,6 +26,7 @@ import re
 import sqlite3
 import subprocess
 import threading
+import unicodedata
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from pathlib import Path
@@ -40,7 +42,7 @@ MODES = ('virement', 'cheque', 'cb', 'especes', 'prelevement', 'autre')
 TVA_TAUX = ('0', '2.1', '5.5', '10', '20')
 KINDS_LIGNE = ('service', 'bien')
 HUMAN_ONLY = {'devis_statut', 'emettre', 'envoye', 'paiement', 'paiement_annuler', 'avoir', 'profil',
-              'profil_confirmer', 'facture_supprimer'}
+              'profil_confirmer', 'facture_supprimer', 'devis_valider'}
 URGENCES = {'rouge': 'Urgent', 'orange': 'À surveiller', 'vert': 'À jour'}
 RANG = {'vert': 0, 'orange': 1, 'rouge': 2}
 DELAI_FACTURE_J = 30
@@ -103,6 +105,16 @@ def now():
 
 def txt(v, n=300):
     return re.sub(r'[\x00-\x08\x0b-\x1f]', '', str(v or '')).strip()[:n]
+
+
+_STOP = {'chez', 'le', 'la', 'les', 'de', 'du', 'des', 'sarl', 'sas', 'eurl', 'sasu', 'ei', 'monsieur', 'madame', 'm', 'mme', 'mr', 'societe', 'ets'}
+
+
+def _norm(s):
+    """Nom comparable : sans accents, sans casse, sans étiquette [DEMO]."""
+    s = re.sub(r'\[[^\]]*\]', ' ', str(s or ''))
+    s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode().lower()
+    return ' '.join(re.findall(r'[a-z0-9]+', s))
 
 
 # ------------------------------------------------------------------ calcul
@@ -223,6 +235,13 @@ class Compta:
         c.row_factory = sqlite3.Row
         c.execute('PRAGMA journal_mode=WAL'); c.execute('PRAGMA foreign_keys=ON')
         c.executescript(SQL)
+        cols = {r[1] for r in c.execute('PRAGMA table_info(docs)')}
+        for col in ('prep', 'prep_info'):          # devis préparé à la voix : NULL | a_valider | valide (migration douce)
+            if col not in cols:
+                try:
+                    c.execute('ALTER TABLE docs ADD COLUMN %s TEXT' % col)
+                except sqlite3.OperationalError:
+                    pass
         if not c.execute("SELECT 1 FROM meta WHERE k='emetteur'").fetchone():
             p = dict(PROFIL_DEFAUT, code=CODES[entity], nom_commercial=ENTITES[entity])
             c.execute("INSERT INTO meta VALUES('emetteur',?)", (json.dumps(p),))
@@ -399,6 +418,9 @@ class Compta:
                     sets = ','.join('%s=?' % k for k in fields) + ',updated_at=?'
                     c.execute('UPDATE docs SET ' + sets + ' WHERE id=?', list(fields.values()) + [ts, cur['id']])
                     did = cur['id']
+                    if cur.get('prep') == 'valide':      # toute modification annule la validation
+                        c.execute("UPDATE docs SET prep='a_valider' WHERE id=?", (did,))
+                        self._log(c, actor, 'devis_validation_annulee', did, {'motif': 'modifié'})
                 else:
                     if typ == 'devis' and not fields['valid_until']:
                         fields['valid_until'] = (self.today() + timedelta(days=int(prof.get('validite_devis_jours') or 30))).isoformat()
@@ -438,6 +460,8 @@ class Compta:
                 if d['type'] != 'devis' or d['status'] not in ordre[statut]:
                     raise ComptaError('Transition impossible : %s → %s' % (d['status'], statut), 409)
                 if statut == 'envoye':
+                    if d.get('prep') == 'a_valider':
+                        raise ComptaError('Devis préparé par GONA : valide-le d\'abord (bouton « Valider »)', 409)
                     manq = self._manques_devis(c, d, self.profil(entity, bool(d['demo'])))
                     if manq:
                         raise ComptaError('Devis incomplet : ' + ', '.join(manq), 422, {'manquants': manq})
@@ -453,6 +477,269 @@ class Compta:
                 return self._doc(c, d['id'])
             finally:
                 c.close()
+
+    # -------------------------------------------------------- devis par commande vocale
+    # L'agent comprend la phrase ; ce module fait le travail déterministe : retrouver le client, poser un brouillon,
+    # appliquer une correction, journaliser. Rien ne part vers un tiers ; la validation est humaine (HUMAN_ONLY).
+    def chercher_clients(self, entity, requete, demo=False):
+        """Clients dont le nom correspond à la requête. Liste vide = absent ; plusieurs = homonymes. Jamais de croisement d'entités."""
+        nq = _norm(requete)
+        toks = [t for t in nq.split() if t not in _STOP] or nq.split()
+        if not toks:
+            return {'niveau': 'aucun', 'clients': []}
+        exact, tous, proches = [], [], []
+        with self.lock:
+            c = self._db(entity)
+            try:
+                rows = [dict(r) for r in c.execute('SELECT * FROM clients WHERE demo=? AND archived=0 ORDER BY name', (1 if demo else 0,))]
+            finally:
+                c.close()
+        for cl in rows:
+            nn = _norm(cl['name'])
+            nt = nn.split()
+            if nn == nq:
+                exact.append(cl)
+            elif all(any(w == t or w.startswith(t) for w in nt) for t in toks):
+                tous.append(cl)
+            elif difflib.SequenceMatcher(None, nq, nn).ratio() >= 0.8:
+                proches.append(cl)
+        for niveau, lst in (('exact', exact), ('tous_les_mots', tous), ('approchant', proches)):
+            if lst:
+                return {'niveau': niveau, 'clients': lst}
+        return {'niveau': 'aucun', 'clients': []}
+
+    @staticmethod
+    def _client_court(cl):
+        return {k: cl.get(k) for k in ('id', 'name', 'kind', 'ville', 'siren', 'email') if cl.get(k) not in (None, '')}
+
+    def _resoudre_client(self, entity, data, actor, demo):
+        """→ (client, None) ou (None, question). Demande si homonyme, absent ou approchant ; crée seulement sur ordre explicite."""
+        if data.get('client_id'):
+            with self.lock:
+                c = self._db(entity)
+                try:
+                    cl = self._client(c, int(data['client_id']))
+                finally:
+                    c.close()
+            if bool(cl.get('demo')) != bool(demo):
+                raise ComptaError('Client hors du jeu de données demandé (réel / [DEMO])', 409)
+            return cl, None
+        nouveau = data.get('nouveau_client')
+        if nouveau:
+            nom = nouveau if isinstance(nouveau, str) else (nouveau or {}).get('name')
+            kind = (nouveau or {}).get('kind') if isinstance(nouveau, dict) else None
+            cl = self.save_client(entity, dict(nouveau if isinstance(nouveau, dict) else {}, name=nom, kind=kind or 'particulier'), actor, demo=demo)
+            return cl, None
+        nom = txt(data.get('client'), 160)
+        if not nom:
+            return None, {'question': 'client_manquant', 'message': 'Pour quel client ?'}
+        res = self.chercher_clients(entity, nom, demo)
+        cands = [self._client_court(x) for x in res['clients']]
+        if res['niveau'] == 'aucun':
+            return None, {'question': 'client_absent', 'cherche': nom, 'candidats': [],
+                          'message': 'Je ne trouve aucun client « %s » chez %s. On le crée ? Il me faut son nom complet, et s\'il s\'agit d\'un particulier ou d\'une entreprise.' % (nom, ENTITES[entity])}
+        if len(cands) > 1:
+            return None, {'question': 'homonyme', 'cherche': nom, 'candidats': cands,
+                          'message': '%d clients correspondent à « %s » : %s. Lequel ?' % (len(cands), nom, ' ; '.join('%s%s' % (x['name'], ' (%s)' % x['ville'] if x.get('ville') else '') for x in cands))}
+        if res['niveau'] == 'approchant':
+            return None, {'question': 'client_incertain', 'cherche': nom, 'candidats': cands,
+                          'message': 'Je ne trouve pas « %s » tel quel. Tu veux dire %s ?' % (nom, cands[0]['name'])}
+        return res['clients'][0], None
+
+    def _resume_devis(self, entity, d):
+        prof = self.profil(entity, bool(d['demo']))
+        with self.lock:
+            c = self._db(entity)
+            try:
+                manq = self._manques_devis(c, d, prof)
+            finally:
+                c.close()
+        lignes = []
+        for i, l in enumerate(d['lines'], 1):
+            tot = cents(D(l['qty']) * D(l['pu_ht']) * (1 - D(l['remise']) / 100))
+            lignes.append({'n': i, 'desc': l['desc'], 'qty': l['qty'], 'pu': eur(cents(D(l['pu_ht']))), 'remise': l['remise'], 'total': eur(tot)})
+        info = d.get('prep_info') if isinstance(d.get('prep_info'), dict) else (json.loads(d['prep_info']) if d.get('prep_info') else {})
+        cl = d.get('client') or {}
+        a_completer = [x for x, k in (('adresse du client', 'address'), ('e-mail du client', 'email')) if not cl.get(k)]
+        regime = d['tva_regime']
+        total = eur(d['ttc_c']) + (' (HT = TTC, TVA non applicable art. 293 B)' if regime == 'franchise' else ' TTC (%s HT)' % eur(d['ht_c']))
+        statut = d.get('prep') or 'brouillon'
+        parle = 'Devis pour %s : %s, total %s. Validité jusqu\'au %s.' % (
+            cl.get('name', 'client à choisir'), ' ; '.join('%s (%s)' % (l['desc'], l['total']) for l in lignes) or 'aucune ligne',
+            total, d.get('valid_until') or '—')
+        if manq:
+            parle += ' Il manque : %s.' % ', '.join(manq)
+        return {'ok': True, 'statut': 'brouillon_pret' if statut == 'a_valider' else statut, 'entity': entity, 'id': d['id'], 'demo': bool(d['demo']),
+                'client': self._client_court(cl) if cl else None, 'lignes': lignes, 'total': total, 'valid_until': d.get('valid_until'),
+                'delai': d.get('delay_text'), 'regime_tva': regime, 'manquants_avant_validation': manq, 'a_completer_client': a_completer,
+                'hypotheses': info.get('hypotheses', []), 'a_dit': parle,
+                'suite': 'Affiché dans Compta › « Devis préparés par GONA ». Corrections : devis-corriger. Validation : bouton « Valider » (Thibaud seul). Rien n\'est envoyé.'}
+
+    def devis_vocal(self, entity, data, actor='agent', demo=False):
+        """Brouillon de devis à partir d'une demande parlée déjà structurée par l'agent. Réponse : brouillon prêt OU question à poser."""
+        data = data or {}
+        self._ent(entity)
+        cl, q = self._resoudre_client(entity, data, actor, demo)
+        if q:
+            return dict(q, ok=True, statut='question')
+        hyp = []
+        regime = self.profil(entity, demo)['tva_regime']
+        lignes = data.get('lignes')
+        if not lignes:
+            presta = txt(data.get('prestation'), 400)
+            if not presta:
+                return {'ok': True, 'statut': 'question', 'question': 'prestation_manquante', 'message': 'Quelle prestation faut-il écrire sur le devis ?'}
+            if data.get('montant') in (None, ''):
+                return {'ok': True, 'statut': 'question', 'question': 'montant_manquant', 'message': 'Quel montant pour « %s » ?' % presta}
+            m = D(data['montant'])
+            if m <= 0:
+                raise ComptaError('Le montant doit être positif')
+            qty = D(data.get('quantite'), '1')
+            if data.get('ttc') and regime != 'franchise':
+                m = (m / (1 + D('20') / 100)).quantize(Decimal('0.01'))
+                hyp.append('Montant donné TTC : converti en HT au taux de 20 % (à vérifier)')
+            elif regime != 'franchise':
+                hyp.append('Montant pris hors taxes ; TVA à 20 % ajoutée (à vérifier)')
+            lignes = [{'desc': presta, 'qty': str(qty), 'pu_ht': str(m), 'kind': data.get('kind') or 'service'}]
+            if qty != 1 and data.get('montant_total'):
+                lignes[0]['pu_ht'] = str((m / qty).quantize(Decimal('0.01')))
+        delai = txt(data.get('delai'), 200)
+        if not delai and not data.get('service_date'):
+            delai = 'Délai à convenir avec le client à l\'acceptation du devis'
+            hyp.append('Délai : « à convenir » (à préciser par une correction)')
+        if not data.get('valid_until') and not data.get('validite_jours'):
+            hyp.append('Validité : %d jours (réglage de l\'émetteur)' % int(self.profil(entity, demo).get('validite_devis_jours') or 30))
+        doc = {'type': 'devis', 'client_id': cl['id'], 'lines': lignes, 'delay_text': delai, 'notes': data.get('notes') or '',
+               'service_date': data.get('service_date'), 'valid_until': data.get('valid_until')}
+        if data.get('validite_jours'):
+            doc['valid_until'] = (self.today() + timedelta(days=int(data['validite_jours']))).isoformat()
+        d = self.save_doc(entity, doc, actor, demo=demo)
+        info = {'source': 'vocal', 'phrase': txt(data.get('phrase'), 500), 'hypotheses': hyp, 'prepare_le': now().isoformat(timespec='seconds')}
+        with self.lock:
+            c = self._db(entity)
+            try:
+                c.execute("UPDATE docs SET prep='a_valider', prep_info=? WHERE id=?", (json.dumps(info, ensure_ascii=False), d['id']))
+                self._log(c, actor, 'devis_vocal', d['id'], {'phrase': info['phrase'], 'hypotheses': hyp})
+                self._snapshot(entity, c, 'devis vocal #%d' % d['id'])
+            finally:
+                c.close()
+        return self._resume_devis(entity, self.document(entity, d['id']))
+
+    def devis_corriger(self, entity, did, ch, actor='agent'):
+        """Corrections parlées → modifications structurées d'un brouillon. Annule une validation éventuelle."""
+        ch = ch or {}
+        d = self.document(entity, did)
+        if d['type'] != 'devis' or d['status'] != 'brouillon' or d['locked']:
+            raise ComptaError('Seul un devis encore en brouillon se corrige', 409)
+        demo = bool(d['demo'])
+        lines = [dict(l) for l in d['lines']]
+        mods = []
+
+        def idx(key='ligne'):
+            n = int(ch.get(key) or 1)
+            if not 1 <= n <= len(lines):
+                raise ComptaError('Ligne %d inexistante (le devis en a %d)' % (n, len(lines)))
+            return n - 1
+        if len(lines) > 1 and any(k in ch for k in ('montant', 'prestation', 'quantite', 'remise_pct')) and not ch.get('ligne'):
+            return {'ok': True, 'statut': 'question', 'question': 'ligne_ambigue',
+                    'message': 'Le devis a %d lignes : laquelle corriger (%s) ?' % (len(lines), ' ; '.join('%d %s' % (i + 1, l['desc']) for i, l in enumerate(lines)))}
+        if 'montant' in ch:
+            i = idx(); avant = eur(cents(D(lines[i]['pu_ht'])))
+            lines[i]['pu_ht'] = str(D(ch['montant']))
+            mods.append('Montant ligne %d : %s → %s' % (i + 1, avant, eur(cents(D(ch['montant'])))))
+        if ch.get('prestation'):
+            i = idx(); mods.append('Prestation ligne %d : « %s » → « %s »' % (i + 1, lines[i]['desc'], txt(ch['prestation'], 400)))
+            lines[i]['desc'] = txt(ch['prestation'], 400)
+        if 'quantite' in ch:
+            i = idx(); mods.append('Quantité ligne %d : %s → %s' % (i + 1, lines[i]['qty'], D(ch['quantite'])))
+            lines[i]['qty'] = str(D(ch['quantite']))
+        if 'remise_pct' in ch:
+            i = idx(); r = D(ch['remise_pct'])
+            if not 0 <= r <= 100:
+                raise ComptaError('Remise entre 0 et 100 %')
+            mods.append('Remise ligne %d : %s %% → %s %%' % (i + 1, lines[i]['remise'], r)); lines[i]['remise'] = str(r)
+        if ch.get('ajouter'):
+            a = ch['ajouter']
+            if not isinstance(a, dict) or not a.get('desc'):
+                raise ComptaError('Ligne à ajouter : désignation obligatoire')
+            lines.append({'desc': txt(a['desc'], 400), 'qty': str(D(a.get('qty'), '1')), 'pu_ht': str(D(a.get('pu_ht'), '0')), 'kind': a.get('kind') or 'service'})
+            mods.append('Ligne ajoutée : « %s » (%s × %s)' % (lines[-1]['desc'], lines[-1]['qty'], eur(cents(D(lines[-1]['pu_ht'])))))
+        if ch.get('supprimer_ligne'):
+            i = idx('supprimer_ligne')
+            if len(lines) == 1:
+                raise ComptaError('Un devis garde au moins une ligne')
+            mods.append('Ligne supprimée : « %s »' % lines.pop(i)['desc'])
+        client_id = d['client_id']
+        if any(ch.get(k) for k in ('client', 'client_id', 'nouveau_client')):
+            cl, q = self._resoudre_client(entity, ch, actor, demo)
+            if q:
+                return dict(q, ok=True, statut='question')
+            if cl['id'] != client_id:
+                mods.append('Client : %s → %s' % ((d.get('client') or {}).get('name', '—'), cl['name'])); client_id = cl['id']
+        fields = dict(id=d['id'], type='devis', client_id=client_id, lines=lines, delay_text=d['delay_text'], notes=d['notes'],
+                      service_date=d['service_date'], due_date=d['due_date'], valid_until=d['valid_until'], po_number=d['po_number'],
+                      delivery_address=d['delivery_address'])
+        if ch.get('delai'):
+            mods.append('Délai : « %s » → « %s »' % (d['delay_text'] or '—', txt(ch['delai'], 200))); fields['delay_text'] = txt(ch['delai'], 200)
+        if ch.get('validite_jours'):
+            fields['valid_until'] = (self.today() + timedelta(days=int(ch['validite_jours']))).isoformat()
+            mods.append('Validité jusqu\'au %s' % fields['valid_until'])
+        if ch.get('valid_until'):
+            fields['valid_until'] = ch['valid_until']; mods.append('Validité jusqu\'au %s' % ch['valid_until'])
+        if ch.get('service_date'):
+            fields['service_date'] = ch['service_date']; mods.append('Début de prestation : %s' % ch['service_date'])
+        if ch.get('notes'):
+            fields['notes'] = txt(ch['notes'], 1500); mods.append('Note ajoutée')
+        if not mods:
+            return {'ok': True, 'statut': 'question', 'question': 'rien_a_corriger', 'message': 'Je n\'ai rien compris à corriger. Que faut-il changer ?'}
+        was_valid = d.get('prep') == 'valide'
+        self.save_doc(entity, fields, actor, demo=demo)
+        with self.lock:
+            c = self._db(entity)
+            try:
+                info = json.loads(c.execute('SELECT prep_info FROM docs WHERE id=?', (d['id'],)).fetchone()[0] or '{}')
+                info.setdefault('corrections', []).extend(mods)
+                c.execute("UPDATE docs SET prep=COALESCE(prep,'a_valider') , prep_info=? WHERE id=?", (json.dumps(info, ensure_ascii=False), d['id']))
+                c.execute("UPDATE docs SET prep='a_valider' WHERE id=? AND prep IS NOT NULL", (d['id'],))
+                self._log(c, actor, 'devis_correction', d['id'], {'modifications': mods})
+                self._snapshot(entity, c, 'devis corrigé #%d' % d['id'])
+            finally:
+                c.close()
+        r = self._resume_devis(entity, self.document(entity, d['id']))
+        r.update(statut='corrige', modifications=mods, validation_annulee=was_valid)
+        r['a_dit'] = 'C\'est modifié : ' + ' ; '.join(mods) + '. ' + r['a_dit']
+        return r
+
+    def devis_valider(self, entity, did, actor='human', phrase=''):
+        """Validation par Thibaud d'un devis préparé : prêt à être envoyé PAR LUI. N'envoie rien, ne numérote pas."""
+        self._guard('devis_valider', actor)
+        with self.lock:
+            c = self._db(entity)
+            try:
+                d = self._doc(c, did)
+                if d['type'] != 'devis' or d['status'] != 'brouillon' or d.get('prep') not in ('a_valider', 'valide'):
+                    raise ComptaError('Ce devis n\'est pas en attente de validation', 409)
+                manq = self._manques_devis(c, d, self.profil(entity, bool(d['demo'])))
+                if manq:
+                    raise ComptaError('Devis incomplet : ' + ', '.join(manq), 422, {'manquants': manq})
+                c.execute("UPDATE docs SET prep='valide' WHERE id=?", (d['id'],))
+                self._log(c, actor, 'devis_valide', d['id'], {'phrase': txt(phrase, 200)})
+                self._snapshot(entity, c, 'devis validé #%d' % d['id'])
+            finally:
+                c.close()
+        return self.document(entity, did)
+
+    def a_valider(self, entity, demo=False, docs=None):
+        """Brouillons préparés par GONA, en attente de la validation de Thibaud (ou validés, pas encore envoyés)."""
+        if docs is None:
+            docs, _ = self.liste(entity, demo)
+        out = []
+        for d in docs:
+            if d['type'] == 'devis' and d['status'] == 'brouillon' and d.get('prep') in ('a_valider', 'valide'):
+                r = self._resume_devis(entity, self.document(entity, d['id']))
+                r['prep'] = d['prep']; r['source'] = (d.get('prep_info') or {}).get('source'); r['corrections'] = (d.get('prep_info') or {}).get('corrections', [])
+                out.append(r)
+        return out
 
     def _manques_devis(self, c, d, prof):
         m = []
@@ -747,6 +1034,10 @@ class Compta:
             f = c.execute("SELECT id,number,status FROM docs WHERE type='facture' AND ref_id=?", (d['id'],)).fetchone()
             d['facture_liee'] = dict(f) if f else None
         d['verrouille'] = bool(d['locked'])
+        try:
+            d['prep_info'] = json.loads(d.get('prep_info') or 'null')
+        except ValueError:
+            d['prep_info'] = None
         return d
 
     def liste(self, entity, demo=False):
@@ -853,7 +1144,7 @@ class Compta:
         docs, clients = self.liste(entity, demo)
         pe = self.profil_etat(entity)
         return {'entity': entity, 'nom': ENTITES[entity], 'demo': demo, 'docs': docs, 'clients': clients,
-                'tableau': self.tableau(entity, demo, docs), 'profil': pe['profil'], 'manquants': pe['manquants'], 'pret': pe['pret'],
+                'tableau': self.tableau(entity, demo, docs), 'a_valider': self.a_valider(entity, demo, docs), 'profil': pe['profil'], 'manquants': pe['manquants'], 'pret': pe['pret'],
                 'regime': self.profil(entity, demo)['tva_regime'], 'a_demo': self._a_demo(entity), 'serie': self._serie(entity, 'FA', demo)}
 
     def resume(self):
@@ -861,7 +1152,8 @@ class Compta:
         out = []
         for e in ENTITES:
             t = self.tableau(e, False)
-            out.append({'id': e, 'nom': ENTITES[e], 'urgence': t['urgence'], 'impayes_n': t['impayes_n'], 'relances_n': len(t['relances'])})
+            out.append({'id': e, 'nom': ENTITES[e], 'urgence': t['urgence'], 'impayes_n': t['impayes_n'], 'relances_n': len(t['relances']),
+                        'a_valider_n': len(self.a_valider(e, False))})
         return out
 
     def _a_demo(self, entity):

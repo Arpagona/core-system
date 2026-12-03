@@ -10,6 +10,22 @@ import urllib.request
 from pathlib import Path
 
 
+COMPTA_VOCAL_INSTRUCTIONS = (
+    "Devis à la voix (onglet Compta). Si Thibaud demande un devis (« prépare-moi un devis de 300 euros pour <prestation> chez <client> »), "
+    "structure la phrase puis lance : python3 {script} devis-vocal <lab3d|arpagona> --client \"<nom>\" --montant <nombre> --prestation \"<texte>\" "
+    "--phrase \"<phrase de Thibaud>\". Entité : LAB3D = impression 3D, prototypes, scan, Etsy ; ARPAGONA = conseil IA, agents, formation ; si ce n'est pas clair, demande. "
+    "N'invente ni client, ni prix, ni délai. Lis le champ \"statut\" de la réponse JSON : « question » → pose exactement la question du champ \"message\" "
+    "(client absent, homonyme, montant ou prestation manquant), puis relance avec --client-id <id> ou --nouveau-client \"<nom complet>\" --type pro|particulier, "
+    "seulement après sa réponse ; « brouillon_pret » → dis en 2 phrases le contenu (champ \"a_dit\"), les hypothèses, ce qui manque, et que le devis est affiché dans "
+    "Compta › « Devis préparés par GONA ». Corrections parlées (« mets 350 », « ajoute un déplacement à 40 », « 10 % de remise », « délai deux semaines », « change de client ») : "
+    "python3 {script} devis-corriger <entité> <id> avec --montant, --prestation, --quantite, --remise-pct, --ajouter \"désignation:quantité:prix\", --supprimer-ligne, "
+    "--delai, --validite-jours, --client ; relis les modifications annoncées. « Annule ce devis » → devis-annuler. "
+    "Tu ne valides JAMAIS et tu n'envoies JAMAIS un devis : la validation est un bouton réservé à Thibaud (l'outil la refuse). Si Thibaud dit « valide », "
+    "réponds qu'il confirme en appuyant sur « Valider » dans l'onglet Compta (le devis y est prêt), et que l'envoi au client reste fait par lui. "
+    "Données de démonstration : ajoute --demo."
+)
+
+
 class HermesError(RuntimeError):
     """Erreur présentable sans divulguer les paramètres de connexion."""
 
@@ -177,6 +193,7 @@ class ApiBackend:
         self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
         self.script = ''     # chemin de mc_task.py donné à l'agent
+        self.compta_script = ''   # chemin de mc_compta.py (devis à la voix) ; vide = pas de consigne
         self.mirror = None   # (kind, text, key, ref) -> miroir Telegram optionnel (telegram_sync) ; jamais bloquant
         with self._db() as c:
             c.executescript(SCHEMA)
@@ -578,6 +595,9 @@ class ApiBackend:
             if ctx:
                 prefix = ctx + prefix
             guide = self.tasks.instructions(self.script)
+            instructions = (instructions + '\n\n' + guide) if instructions else guide
+        if self.compta_script:
+            guide = COMPTA_VOCAL_INSTRUCTIONS.format(script=self.compta_script)
             instructions = (instructions + '\n\n' + guide) if instructions else guide
         self._live[sid] = {'running': True, 'text': '', 'run_id': None, 'sub': submission}
         self._publish(sid, {'type': 'writing'})
