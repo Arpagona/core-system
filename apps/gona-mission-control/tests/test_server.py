@@ -106,6 +106,25 @@ class AlphaTests(unittest.TestCase):
             self.assertEqual(self.request('/api/pilotage')[2], {'enabled': False})
             self.assertEqual(self.request('/api/pilotage/cocher', {'id': 'p1', 'fait': True})[0], 404)
 
+    def test_pdca_endpoint_fixture_only(self):
+        import pdca
+        f = self.root / 'pdca.json'
+        f.write_text(json.dumps({'version': 1, 'domaines': {'lab3d': {'nom': 'LAB3D', 'tenant': 'lab3d', 'suite': [
+            {'action': 'Imprimer la coupelle', 'duree': '15 min', 'echeance': '2000-01-01'}]}}}))
+        with patch.object(server, 'PDCA', pdca.Pdca(f)):
+            self.assertEqual(self.request('/api/pdca', auth=False)[0], 401)
+            self.assertTrue(self.request('/api/me')[2]['pdca'])
+            snap = self.request('/api/pdca')[2]
+            self.assertTrue(snap['enabled'])
+            p = snap['domaines']['lab3d']['prochaine']
+            self.assertEqual((p['action'], p['duree'], p['urgence']), ('Imprimer la coupelle', '15 min', 'rouge'))
+            self.assertEqual(self.request('/api/pdca', {'x': 1}, extra={'X-Gona': '1'})[0] in (404, 405, 400), True)
+            f.write_text('pas du json')
+            self.assertEqual(self.request('/api/pdca')[0], 500)
+        with patch.object(server, 'PDCA', pdca.Pdca(self.root / 'absent.json')):
+            self.assertFalse(self.request('/api/me')[2]['pdca'])
+            self.assertEqual(self.request('/api/pdca')[2], {'enabled': False})
+
     def test_login_logout(self):
         self.assertEqual(self.request('/api/login',{'password':'fixture-token'},auth=False,extra={'X-Gona':'1'})[0],200)
         self.assertEqual(self.request('/api/logout',{})[0],200)
