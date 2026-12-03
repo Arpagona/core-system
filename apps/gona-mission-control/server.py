@@ -29,6 +29,7 @@ import memoire
 import reports
 import tasks
 import relances
+import pdca
 import pilotage
 import telegram_sync
 import session_rotation
@@ -108,6 +109,12 @@ if os.environ.get('GONA_MC_MEMOIRE', '1') != '0' and Path(_mem_conf).is_file():
     _c = memoire.MemoireConfig.load(_mem_conf)
     MEMOIRE = memoire.Memoire(_c, memoire.Console(_c.console_url, _c.console_token, set(_c.banks.values())))
 MEMOIRE_AUDIT = config.DATA_DIR / 'memoire-audit.jsonl'
+def _pdca_pilotage():
+    try:
+        return PILOTAGE.load() if PILOTAGE.enabled else None
+    except pilotage.PilotageError:
+        return None
+PDCA = pdca.Pdca(card=lambda ident: read_kanban(ident)['task'], cards=lambda: read_kanban()['tasks'], pilotage=_pdca_pilotage)   # deux PDCA (LAB3D, ARPAGONA) : lecture seule sur les cartes ; fichier absent = onglet caché
 PILOTAGE = pilotage.Pilotage()   # pilotage stratégique : fichier d'état unique ; absent = onglet caché (autre installation)
 LIVE = live_voice.LiveVoice() if live_voice.enabled() else None   # voix locale du mode Live (STT + TTS), modèles chargés à la demande
 if LIVE:
@@ -651,12 +658,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -666,11 +673,15 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/me':
                 me = {'name':'Thibaud · GONA / gpt5', 'backend': 'api' if API else 'telegram',
                       'memoire': bool(MEMOIRE and self.memoire_login() in MEMOIRE.config.banks),
-                      'pilotage': PILOTAGE.enabled, 'live': bool(LIVE),
+                      'pilotage': PILOTAGE.enabled, 'pdca': PDCA.enabled, 'live': bool(LIVE),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
+            if u.path == '/api/pdca':
+                if not PDCA.enabled:
+                    return self.send(200, {'enabled': False})
+                return self.send(200, PDCA.snapshot())
             if u.path == '/api/pilotage':
                 if not PILOTAGE.enabled:
                     return self.send(200, {'enabled': False})
@@ -738,6 +749,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/decisions':
                 return self.send(200, {'text':ask('list')})
             return self.send(404, {'error':'Route inconnue'})
+        except pdca.PdcaError as e:
+            self.send(e.status, {'error': str(e)})
         except (ValueError, TypeError) as e:
             self.send(400, {'error': 'Session active requise ; actualiser le fil' if 'Session active requise' in str(e) else 'Requête invalide'})
         except Exception:

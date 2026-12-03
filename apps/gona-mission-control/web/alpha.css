@@ -316,3 +316,25 @@ details.column summary span{color:#9eabc4}
 .live-bar .btn{min-height:44px;margin-left:auto}
 @keyframes livepulse{50%{transform:scale(1.35);opacity:.6}}
 @media (prefers-reduced-motion:reduce){.live-dot{animation:none!important}}
+
+/* PDCA (03/12) : une seule chose à lire ; couleur + mot, jamais la couleur seule. Palette existante. */
+.pdca-tabs{display:flex;gap:8px;margin:0 0 14px}
+.pdca-tab{flex:1 1 0;min-height:52px;border:1px solid var(--line);border-radius:12px;background:transparent;color:inherit;font-size:1.1rem;font-weight:700;cursor:pointer;border-bottom:4px solid transparent}
+.pdca-tab.on{background:#4cd7f614;border-color:#4cd7f655}
+.pdca-tab[data-urgence=rouge]{border-bottom-color:#ff6b6b}.pdca-tab[data-urgence=orange]{border-bottom-color:#f59e51}.pdca-tab[data-urgence=vert]{border-bottom-color:#3ecf8e}
+.pdca-next{border:1px solid var(--line);border-left:12px solid #3ecf8e;border-radius:16px;padding:22px 24px;background:#ffffff08}
+.pdca-next[data-urgence=rouge]{border-left-color:#ff6b6b;background:#ff6b6b14}
+.pdca-next[data-urgence=orange]{border-left-color:#f59e51;background:#f59e5114}
+.pdca-next[data-urgence=vert]{border-left-color:#3ecf8e;background:#3ecf8e12}
+.pdca-badge{margin:0 0 8px;font-weight:700;font-size:1rem;letter-spacing:.02em}
+.pdca-next[data-urgence=rouge] .pdca-badge{color:#ff8f8f}.pdca-next[data-urgence=orange] .pdca-badge{color:#ffb77a}.pdca-next[data-urgence=vert] .pdca-badge{color:#7fe3b1}
+.pdca-action{margin:0 0 12px;font-size:clamp(1.5rem,3.4vw,2.3rem);line-height:1.2;font-weight:700;overflow-wrap:anywhere}
+.pdca-meta{margin:0 0 14px;font-size:1.15rem;color:var(--dim)}
+.pdca-open{min-height:48px;font-size:1rem}
+.pdca-detail{margin-top:18px;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.pdca-detail summary{cursor:pointer;font-weight:600;min-height:40px;display:flex;align-items:center}
+.pdca-bloc{margin:14px 0 0}.pdca-bloc h3{margin:0 0 6px;font-size:1rem}
+.pdca-lettre{display:inline-block;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:6px;background:#4cd7f622;color:var(--accent)}
+.pdca-liste{margin:0;padding-left:20px;display:grid;gap:4px}
+.pdca-lien{background:none;border:0;color:var(--accent);cursor:pointer;padding:0;font:inherit;text-align:left;text-decoration:underline}
+.pdca-objectif{margin:0 0 4px;font-weight:600}
