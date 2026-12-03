@@ -75,6 +75,7 @@ class DevisVocalTests(unittest.TestCase):
         c = self.c.devis_corriger('lab3d', did, {'montant': 350})
         self.assertEqual(c['statut'], 'corrige'); self.assertIn('300,00 € → 350,00 €', c['modifications'][0]); self.assertIn('350,00', c['total'])
         c = self.c.devis_corriger('lab3d', did, {'remise_pct': 10, 'delai': '2 semaines', 'validite_jours': 60})
+        self.assertFalse([h for h in c['hypotheses'] if h.startswith(('Délai', 'Validité'))])   # hypothèses levées par la correction
         self.assertIn('315,00', c['total']); self.assertEqual(c['valid_until'], '2027-02-01'); self.assertEqual(c['delai'], '2 semaines')
         c = self.c.devis_corriger('lab3d', did, {'ajouter': {'desc': 'Déplacement', 'qty': 1, 'pu_ht': 40}})
         self.assertEqual(len(c['lignes']), 2)
