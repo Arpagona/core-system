@@ -21,7 +21,13 @@ class BandeauFixe(unittest.TestCase):
         self.assertIn("body{padding-top:var(--bar-h)}", bloc_mobile())
 
     def test_tiroir_menu_sous_le_bandeau(self):
-        self.assertIn(".rail{top:calc(var(--bar-h) + 8px)", bloc_mobile())
+        self.assertIn(".rail{top:calc(var(--bar-h) + 4px)", bloc_mobile())
+
+    def test_bandeau_mince_et_cible_tactile(self):
+        b = bloc_mobile()
+        self.assertIn("--bar-h:calc(30px + env(safe-area-inset-top", b)
+        # zone tactile étendue : le bouton fait 26 px, la zone cliquable 40 px (8 + 24 + 8, bord compris)
+        self.assertRegex(b, r"#nav-toggle::before,\.bar #user-toggle::before\{content:\"\";position:absolute;[^}]*top:-8px;bottom:-8px")
 
     def test_bureau_non_touche(self):
         # la colonne de droite reste sticky, pleine hauteur, dans la requête ≥ 1001 px
