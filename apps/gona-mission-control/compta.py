@@ -699,6 +699,9 @@ class Compta:
             try:
                 info = json.loads(c.execute('SELECT prep_info FROM docs WHERE id=?', (d['id'],)).fetchone()[0] or '{}')
                 info.setdefault('corrections', []).extend(mods)
+                for cle, mot in (('delai', 'Délai'), ('validite_jours', 'Validité'), ('valid_until', 'Validité'), ('montant', 'Montant')):
+                    if ch.get(cle):                      # une hypothèse corrigée par Thibaud n'est plus une hypothèse
+                        info['hypotheses'] = [h for h in info.get('hypotheses', []) if not h.startswith(mot)]
                 c.execute("UPDATE docs SET prep=COALESCE(prep,'a_valider') , prep_info=? WHERE id=?", (json.dumps(info, ensure_ascii=False), d['id']))
                 c.execute("UPDATE docs SET prep='a_valider' WHERE id=? AND prep IS NOT NULL", (d['id'],))
                 self._log(c, actor, 'devis_correction', d['id'], {'modifications': mods})
