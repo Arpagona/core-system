@@ -390,16 +390,15 @@ details.column summary span{color:#9eabc4}
 .cp-prep-lines{margin:6px 0;padding-left:18px}.cp-prep-m{margin:4px 0;color:var(--dim);font-size:.92rem}.cp-prep-h{margin:4px 0;color:#ffb77a;font-size:.92rem}
 
 /* ===== Refonte interface (03/12), version sobre : bandeau en colonne à droite, menu Pilotage discret.
-   Contraste AA : texte ≥ 9:1, étiquettes de groupe #aab6cb sur #131b2e ≈ 7:1. Variante A = accent cyan ; B = monochrome + filet dégradé 1 px. */
+   Contraste AA : texte ≥ 9:1, étiquettes de groupe #aab6cb sur #131b2e ≈ 7:1. Monochrome + filet dégradé pastel de 1 px (choix de Thibaud, variante B). */
 :root{
   /* Sobre : valeurs relevées sur arpagona.com (fond #0F172A, surface #131B2E, violet #5706D4 en halo flou, cyan #4CD7F6, rayon 2-4 px, étiquettes 10 px gras espacées) */
-  --halo-violet:#5706d44d;--halo-cyan:#4cd7f614;
+  --halo-violet:#3b4a7a33;--halo-cyan:#ffffff08;
   --soft:linear-gradient(90deg,#ff6b8a99,#ffb86b99,#f4e58599,#8be59a99,#6ee7d899,#6ea8ff99,#a58bff99,#e08bd699);
   --soft-v:linear-gradient(180deg,#ff6b8a99,#ffb86b99,#f4e58599,#8be59a99,#6ee7d899,#6ea8ff99,#a58bff99,#e08bd699);
-  --act:#4cd7f6;--act-bg:#4cd7f614;--filet:none;
+  --act:#e8edf7;--act-bg:#ffffff12;--filet:var(--soft);
   --bandeau-w:176px;
 }
-html[data-ui=b]{--halo-violet:#3b4a7a33;--halo-cyan:#ffffff08;--act:#e8edf7;--act-bg:#ffffff12;--filet:var(--soft)}
 input[type=checkbox],input[type=radio]{width:auto;margin:0}
 .inline-check{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:13px}
 .kanban-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;margin:6px 0 12px}
@@ -426,15 +425,15 @@ input[type=checkbox],input[type=radio]{width:auto;margin:0}
 /* Menu Pilotage sobre : surface neutre, groupes en petites capitales, un seul accent pour l'état actif */
 .rail{border:1px solid #ffffff14;border-radius:6px;background:#131b2eb3;padding:16px 10px 14px;backdrop-filter:blur(12px)}
 .rail-brand{margin:2px 10px 10px;padding-bottom:12px;font-family:'Space Grotesk',Inter,system-ui,sans-serif;font-weight:700;font-size:16px;letter-spacing:.16em;text-transform:uppercase;color:#f3f5fc;position:relative}
-.rail-brand::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:#ffffff1f}
-html[data-ui=b] .rail-brand::after{background:var(--soft)}
+.rail-brand::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--soft)}
+
 .rail-title{display:block;margin:18px 10px 4px;font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#aab6cb}
 .rail-title:first-of-type{margin-top:8px}
 .rail .tab{border:0;border-radius:4px;position:relative;transition:background .15s,color .15s}
 .rail .tab:hover{background:#ffffff0d;color:#fff}
 .rail .tab.on{color:#fff;font-weight:600;background:var(--act-bg)}
 .rail .tab.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--act)}
-html[data-ui=b] .rail .tab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:1px;background:var(--soft)}
+.rail .tab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:1px;background:var(--soft)}
 .rail .tab .badge{background:#ffffff1f;color:#f3f5fc;border:1px solid #ffffff26}
 
 /* Bureau : le bandeau devient une colonne étroite à droite, collée à la hauteur de l'écran */
@@ -443,8 +442,7 @@ html[data-ui=b] .rail .tab.on::after{content:"";position:absolute;left:10px;righ
   body.app-on>.layout{grid-column:1;grid-row:1;width:100%;margin:0}
   body.app-on>footer{grid-column:1;grid-row:2}
   body.app-on>.bar{grid-column:2;grid-row:1 / span 2;position:sticky;top:0;align-self:start;height:100dvh;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:16px;padding:22px 14px 18px;border-bottom:0;border-left:1px solid #ffffff14;background:#0b1226b3;backdrop-filter:blur(12px);overflow:auto}
-  body.app-on>.bar::after{left:auto;right:0;top:0;bottom:0;width:1px;height:auto;background:var(--soft-v);opacity:0}
-  html[data-ui=b] body.app-on>.bar::after{opacity:1}
+  body.app-on>.bar::after{left:auto;right:0;top:0;bottom:0;width:1px;height:auto;background:var(--soft-v);}
   body.app-on .brand{flex-direction:column;gap:10px;text-align:center}
   body.app-on .brand-logo{width:84px;height:84px;border-radius:6px}
   body.app-on .brand-logo img{width:62px;height:62px}

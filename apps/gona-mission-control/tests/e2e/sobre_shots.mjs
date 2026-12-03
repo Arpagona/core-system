@@ -5,9 +5,9 @@ import { mkdirSync } from "node:fs";
 const OUT = process.argv[2] || "."; mkdirSync(OUT, { recursive: true });
 const b = await launch(Number(process.env.CDP_PORT || 9391));
 try {
-  for (const ui of ["a", "b"]) for (const [n, vp] of Object.entries({ bureau1440: { width: 1440, height: 900 }, imac1920: { width: 1920, height: 1000 }, mobile390: { width: 390, height: 844, mobile: true } })) {
+  for (const ui of ["b"]) for (const [n, vp] of Object.entries({ bureau1440: { width: 1440, height: 900 }, imac1920: { width: 1920, height: 1000 }, mobile390: { width: 390, height: 844, mobile: true } })) {
     const p = await newPage(b.port, vp);
-    await p.goto(`${process.env.BASE}/?ui=${ui}&t=${process.env.TOKEN}`, 2500);
+    await p.goto(`${process.env.BASE}/?t=${process.env.TOKEN}`, 2500);
     await p.waitFor(`!document.getElementById("app-view").hidden`, 10000);
     await p.eval(`document.querySelector('.rail .tab[data-view="chat"]')?.click()`); await sleep(600);
     await p.shot(`${OUT}/${ui.toUpperCase()}-${n}-chat.png`);
