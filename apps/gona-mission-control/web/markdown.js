@@ -3,7 +3,7 @@
 (function (root) {
   const ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   const MEDIA = /MEDIA:((?:\/|~\/)[^\s<>"']+?\.(?:png|jpe?g|gif|webp|bmp))/gi;
-  const FILE = /MEDIA:((?:\/|~\/)[^\s<>"']+?\.(?:apk|pdf|zip|txt|md|csv|json|stl|3mf|step|stp|docx|xlsx|pptx|mp3|mp4|gcode))/gi;
+  const FILE = /MEDIA:((?:\/|~\/)[^\s<>"']+?\.(?:apk|pdf|zip|txt|md|csv|json|stl|3mf|step|stp|docx|xlsx|pptx|mp3|mp4|gcode|log|html|tsv|ya?ml|wav|m4a|ogg|gz|7z|svg|odt|ods))/gi;
   const esc = s => String(s).replace(/[&<>"']/g, c => ENTITIES[c]);
 
   function inlineText(text) {
@@ -20,7 +20,7 @@
       return '<a class="msg-file" href="/api/file?path=' + encodeURIComponent(p) + '" download>📎 ' + esc(p.split("/").pop()) + '</a>';
     });
     s = s.replace(/\u0000M(\d+)\u0000/g, (_, i) =>
-      '<img class="msg-media" src="/api/media?path=' + encodeURIComponent(media[+i]) + '" alt="" loading="lazy">');
+      '<img class="msg-media" src="/api/media?path=' + encodeURIComponent(media[+i]) + '" alt="' + esc(media[+i].split("/").pop()) + '" title="Agrandir" tabindex="0" role="button" loading="lazy">');
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
     s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -111,6 +111,30 @@
     }
     flush();
     return out.join("");
+  }
+
+  // Images du fil : clic = plein écran ; image illisible = pastille avec le nom (jamais d'icône cassée muette).
+  if (typeof document !== "undefined") {
+    let box = null;
+    const open = img => {
+      if (!box) {
+        box = document.createElement("dialog"); box.className = "media-lightbox";
+        box.innerHTML = '<button type="button" class="media-close" aria-label="Fermer">×</button><img alt="">';
+        box.addEventListener("click", () => box.close());
+        document.body.appendChild(box);
+      }
+      const big = box.querySelector("img"); big.src = img.currentSrc || img.src; big.alt = img.alt || "";
+      if (!box.open) box.showModal();
+    };
+    document.addEventListener("click", e => { const t = e.target; if (t && t.matches && t.matches("img.msg-media")) open(t); });
+    document.addEventListener("keydown", e => {
+      const t = e.target; if ((e.key === "Enter" || e.key === " ") && t && t.matches && t.matches("img.msg-media")) { e.preventDefault(); open(t); }
+    });
+    document.addEventListener("error", e => {
+      const t = e.target; if (!t || !t.matches || !t.matches("img.msg-media")) return;
+      const a = document.createElement("a"); a.className = "msg-file"; a.textContent = "🖼 " + (t.alt || "image") + " (indisponible)";
+      a.href = t.src.replace("/api/media", "/api/file"); a.setAttribute("download", ""); t.replaceWith(a);
+    }, true);
   }
 
   root.renderMarkdown = renderMarkdown;

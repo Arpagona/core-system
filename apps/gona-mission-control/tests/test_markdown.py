@@ -47,6 +47,14 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn('/api/media?path=', out)
         self.assertIn('%2Ftmp%2Fa%26b.png', out)
 
+    def test_media_image_alt_and_file_pill(self):
+        out = self.render('Voici :\n\nMEDIA:~/.hermes/profiles/gpt5/reports/x/a.png\n\nMEDIA:/tmp/rapport.log')
+        self.assertIn('class="msg-media"', out)
+        self.assertIn('alt="a.png"', out)
+        self.assertIn('/api/file?path=%2Ftmp%2Frapport.log', out)
+        self.assertIn('📎 rapport.log', out)
+        self.assertNotIn('MEDIA:', out)
+
 
 if __name__ == '__main__':
     unittest.main()

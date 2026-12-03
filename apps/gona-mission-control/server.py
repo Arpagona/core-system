@@ -151,6 +151,8 @@ MEDIA_ROOTS = (ROOT, config.HOME / 'projects', config.HOME / 'Pictures', config.
                config.HOME / 'Desktop', Path('/tmp'), PROFILE / 'cache') + config.MEDIA_EXTRA
 IMAGE_EXT = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
              '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp'}
+MEDIA_ROOTS = MEDIA_ROOTS + (PROFILE / 'reports', config.HOME / 'Documents', config.HOME / 'lab3d-venture-zero',
+                             config.HOME / 'enseignement')   # mêmes dossiers que la pastille 📎 (rapports, captures)
 DENIED_MEDIA_NAMES = {'.env', '.ssh', '.gnupg', '.netrc', 'token', 'credentials',
                       'id_rsa', 'id_ed25519', '.git-credentials'}
 
@@ -303,7 +305,12 @@ FILE_EXT = {'.apk': 'application/vnd.android.package-archive', '.pdf': 'applicat
             '.stp': 'application/step', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-            '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.gcode': 'text/plain; charset=utf-8'}
+            '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.gcode': 'text/plain; charset=utf-8',
+            '.log': 'text/plain; charset=utf-8', '.html': 'text/plain; charset=utf-8', '.tsv': 'text/plain; charset=utf-8',
+            '.yaml': 'text/plain; charset=utf-8', '.yml': 'text/plain; charset=utf-8', '.wav': 'audio/wav',
+            '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.gz': 'application/gzip', '.7z': 'application/x-7z-compressed',
+            '.svg': 'application/octet-stream', '.odt': 'application/vnd.oasis.opendocument.text',
+            '.ods': 'application/vnd.oasis.opendocument.spreadsheet'}
 DENIED_FILE_WORDS = ('secret', 'token', 'password', 'passwd', 'credential', '.jks', '.pass', 'private', 'id_rsa', '.env', '.ssh', '.gnupg')
 FILE_ROOTS = (PROFILE / 'cache', config.HOME / 'Downloads', config.HOME / 'Desktop', config.HOME / 'Documents',
               config.HOME / 'lab3d-venture-zero', config.HOME / 'enseignement', PROFILE / 'reports') + config.MEDIA_EXTRA
