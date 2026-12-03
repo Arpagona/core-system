@@ -331,7 +331,7 @@ details.column summary span{color:#9eabc4}
 .pdca-action{margin:0 0 12px;font-size:clamp(1.5rem,3.4vw,2.3rem);line-height:1.2;font-weight:700;overflow-wrap:anywhere}
 .pdca-meta{margin:0 0 14px;font-size:1.15rem;color:var(--dim)}
 .pdca-open{min-height:48px;font-size:1rem}
-.pdca-detail{margin-top:18px;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.pdca-detail{display:block;width:100%;max-width:none;box-sizing:border-box;margin-top:18px;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
 .pdca-detail summary{cursor:pointer;font-weight:600;min-height:40px;display:flex;align-items:center}
 .pdca-bloc{margin:14px 0 0}.pdca-bloc h3{margin:0 0 6px;font-size:1rem}
 .pdca-lettre{display:inline-block;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:6px;background:#4cd7f622;color:var(--accent)}
