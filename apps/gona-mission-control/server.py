@@ -31,6 +31,7 @@ import tasks
 import relances
 import pdca
 import pilotage
+import compta
 import telegram_sync
 import session_rotation
 import bridge_token
@@ -115,6 +116,7 @@ def _pdca_pilotage():
     except pilotage.PilotageError:
         return None
 PDCA = pdca.Pdca(card=lambda ident: read_kanban(ident)['task'], cards=lambda: read_kanban()['tasks'], pilotage=_pdca_pilotage)   # deux PDCA (LAB3D, ARPAGONA) : lecture seule sur les cartes ; fichier absent = onglet caché
+COMPTA = compta.Compta()   # onglet Compta : devis/factures LAB3D et ARPAGONA (bases séparées) ; GONA_MC_COMPTA=0 le coupe
 PILOTAGE = pilotage.Pilotage()   # pilotage stratégique : fichier d'état unique ; absent = onglet caché (autre installation)
 LIVE = live_voice.LiveVoice() if live_voice.enabled() else None   # voix locale du mode Live (STT + TTS), modèles chargés à la demande
 if LIVE:
@@ -651,6 +653,90 @@ class Handler(BaseHTTPRequestHandler):
         # Session Atlas reconnue : cookie signé, non expiré, compte autorisé (jamais les autres comptes du banc).
         return bool(BRIDGE_KEY and bridge and bridge_token.verify(BRIDGE_KEY, bridge, config.BRIDGE_LOGINS))
 
+    def is_agent(self):
+        """Jeton de service sans session navigateur = l'agent. Il prépare ; les actes engageants restent à Thibaud."""
+        tok = self.headers.get('X-MC-Token', '')
+        if not tok or not hmac.compare_digest(tok, TOKEN):
+            return False
+        try:
+            c = SimpleCookie(self.headers.get('Cookie', ''))
+            v = c['gona_mc'].value if 'gona_mc' in c else ''
+        except Exception:
+            v = ''
+        return not hmac.compare_digest(v, COOKIE)
+
+    def compta_get(self, path, q):
+        if not COMPTA.enabled:
+            return self.send(404, {'error': 'Compta désactivée'})
+        parts = [x for x in path.split('/') if x][2:]          # après api/compta
+        if not parts:
+            return self.send(200, {'enabled': True, 'entites': COMPTA.resume(), 'agent': self.is_agent()})
+        entity = parts[0]
+        demo = q.get('demo', ['0'])[0] == '1'
+        if len(parts) == 1:
+            return self.send(200, COMPTA.etat(entity, demo))
+        what = parts[1]
+        if what in ('pdf', 'facturx') and len(parts) == 3:
+            fx = what == 'facturx' or q.get('facturx', ['0'])[0] == '1'
+            data = COMPTA.pdf(entity, int(parts[2]), facturx=fx)
+            d = COMPTA.document(entity, int(parts[2]))
+            name = re.sub(r'[^A-Za-z0-9_.-]', '_', d['number'] or 'brouillon-%s' % d['id']) + ('-facturx' if fx else '') + '.pdf'
+            self.send_response(200); self.send_header('Content-Type', 'application/pdf')
+            self.send_header('Content-Length', str(len(data))); self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Disposition', 'inline; filename="%s"' % name); self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers(); self.wfile.write(data)
+            return
+        if what == 'xml' and len(parts) == 3:
+            return self.send(200, COMPTA.facturx_xml(entity, int(parts[2])).encode(), 'application/xml; charset=utf-8')
+        if what == 'doc' and len(parts) == 3:
+            return self.send(200, COMPTA.document(entity, int(parts[2])))
+        if what == 'relance' and len(parts) == 3:
+            return self.send(200, COMPTA.relance_texte(entity, int(parts[2])))
+        if what == 'recettes.csv':
+            return self.send(200, COMPTA.recettes_csv(entity, q.get('annee', [None])[0], demo).encode('utf-8-sig'), 'text/csv; charset=utf-8')
+        if what == 'controle':
+            return self.send(200, COMPTA.controle(entity))
+        return self.send(404, {'error': 'Route inconnue'})
+
+    def compta_post(self, path, b):
+        if not COMPTA.enabled:
+            return self.send(404, {'error': 'Compta désactivée'})
+        parts = [x for x in path.split('/') if x][2:]
+        if len(parts) != 2:
+            return self.send(404, {'error': 'Opération inconnue'})
+        entity, op = parts
+        actor = 'agent' if self.is_agent() else 'human'
+        C = COMPTA
+        if op == 'client':
+            return self.send(200, C.save_client(entity, b, actor, demo=bool(b.get('demo'))))
+        if op == 'doc':
+            return self.send(200, C.save_doc(entity, b, actor, demo=bool(b.get('demo'))))
+        if op == 'doc_supprimer':
+            return self.send(200, C.supprimer_brouillon(entity, b.get('id'), actor))
+        if op == 'devis_statut':
+            return self.send(200, C.devis_statut(entity, b.get('id'), b.get('statut'), actor))
+        if op == 'convertir':
+            return self.send(200, C.convertir(entity, b.get('id'), actor))
+        if op == 'emettre':
+            return self.send(200, C.emettre(entity, b.get('id'), actor, b.get('service_date'), b.get('due_date')))
+        if op == 'envoye':
+            return self.send(200, C.envoye(entity, b.get('id'), actor, b.get('canal') or 'manuel'))
+        if op == 'paiement':
+            return self.send(200, C.paiement(entity, b.get('id'), b.get('amount'), b.get('date'), b.get('mode') or 'virement', b.get('ref') or '', actor))
+        if op == 'paiement_annuler':
+            return self.send(200, C.annuler_paiement(entity, b.get('payment_id'), b.get('motif'), actor))
+        if op == 'avoir':
+            return self.send(200, C.avoir(entity, b.get('id'), b.get('reason'), b.get('lines'), actor))
+        if op == 'profil':
+            return self.send(200, C.set_profil(entity, b, actor))
+        if op == 'profil_confirmer':
+            return self.send(200, C.confirmer_profil(entity, actor))
+        if op == 'demo_charger':
+            return self.send(200, C.demo_charger(entity, actor))
+        if op == 'demo_retirer':
+            return self.send(200, C.demo_retirer(entity, actor))
+        return self.send(404, {'error': 'Opération inconnue'})
+
     def do_GET(self):
         u = urlsplit(self.path)
         q = parse_qs(u.query)
@@ -658,12 +744,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -673,11 +759,13 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/me':
                 me = {'name':'Thibaud · GONA / gpt5', 'backend': 'api' if API else 'telegram',
                       'memoire': bool(MEMOIRE and self.memoire_login() in MEMOIRE.config.banks),
-                      'pilotage': PILOTAGE.enabled, 'pdca': PDCA.enabled, 'live': bool(LIVE),
+                      'pilotage': PILOTAGE.enabled, 'pdca': PDCA.enabled, 'compta': COMPTA.enabled, 'live': bool(LIVE),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
+            if u.path.startswith('/api/compta'):
+                return self.compta_get(u.path, q)
             if u.path == '/api/pdca':
                 if not PDCA.enabled:
                     return self.send(200, {'enabled': False})
@@ -751,6 +839,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {'error':'Route inconnue'})
         except pdca.PdcaError as e:
             self.send(e.status, {'error': str(e)})
+        except compta.ComptaError as e:
+            self.send(e.status, dict(e.extra, error=str(e)))
         except (ValueError, TypeError) as e:
             self.send(400, {'error': 'Session active requise ; actualiser le fil' if 'Session active requise' in str(e) else 'Requête invalide'})
         except Exception:
@@ -840,6 +930,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(404, {'error':'Indisponible'})
                 st, data = imac_kiosk_api.close(self.headers.get('Host',''))
                 return self.send(st, data)
+            if self.path.startswith('/api/compta/'):
+                return self.compta_post(self.path, b)
             if self.path == '/api/logout':
                 return self.send(200, {'ok':True}, cookie='')
             if self.path == '/api/telegram/inbound':   # appelé par le plugin de la passerelle (jeton local), jamais par le navigateur
@@ -983,6 +1075,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {'error':'Opération interdite'})
         except pilotage.PilotageError as e:
             self.send(e.status, {'error': str(e)})
+        except compta.ComptaError as e:
+            self.send(e.status, dict(e.extra, error=str(e)))
         except relances.RelanceError as e:
             self.send(e.status, dict(e.extra, error=str(e)))
         except (UserError, tasks.TaskError) as e:
