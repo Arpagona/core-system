@@ -500,3 +500,13 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
 .media-lightbox img{max-width:96vw;max-height:94vh;object-fit:contain;border-radius:8px}
 .media-lightbox::backdrop{background:#000d}
 .media-lightbox .media-close{position:fixed;top:12px;right:14px;width:44px;height:44px;border-radius:50%;border:0;background:#ffffff30;color:#fff;font-size:26px}
+
+/* Bandeau toujours affiché (tablette et téléphone, 03/12) : fixé en haut, au-dessus du contenu, sous l'encoche ;
+   le corps est décalé de sa hauteur pour que rien ne soit masqué. Les zones qui défilent en interne
+   (conversation, listes, colonnes) défilent sous lui. Le bureau (colonne à droite) n'est pas touché. */
+@media (max-width:1000px){
+  :root{--bar-h:calc(56px + env(safe-area-inset-top,0px))}
+  body{padding-top:var(--bar-h)}
+  .bar{position:fixed;top:0;left:0;right:0;z-index:40;height:var(--bar-h);padding-top:calc(6px + env(safe-area-inset-top,0px));backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);background:#0b1226f2}
+  .rail{top:calc(var(--bar-h) + 8px);max-height:calc(100dvh - var(--bar-h) - 20px)}
+}
