@@ -1,6 +1,6 @@
 // Onglet PDCA : un onglet par projet, la tâche suivante en grand avec son urgence (couleur + mot), carte cliquable,
 // détail P/D/C/A replié, desktop + mobile. Lecture seule : aucun message, aucune écriture.
-// Usage : TOKEN=<jeton> node pdca_e2e.mjs <dossier captures> ; env GONA (défaut http://127.0.0.1:8751), VP=desktop|mobile, LIVE=1 (pas de test de contenu précis)
+// Usage : TOKEN=<jeton> node pdca_e2e.mjs <dossier captures> ; env GONA (défaut http://127.0.0.1:8751), VP=desktop|mobile, CDP_INSECURE=1 (HTTPS à certificat local)
 import { launch, newPage, sleep } from "./cdp.mjs";
 const OUT = process.argv[2] || ".";
 const BASE = process.env.GONA || "http://127.0.0.1:8751", TOKEN = process.env.TOKEN;
@@ -35,7 +35,10 @@ try {
     await p.eval(`document.querySelector("#pdca-root .pdca-detail summary").click()`);
     const txt = await p.eval(`document.querySelector("#pdca-root .pdca-detail").textContent`);
     for (const k of ["Plan", "Do", "Check", "Act"]) check(name + " " + dom + " : détail contient " + k, txt.includes(k));
+    await p.cmd("Emulation.setDeviceMetricsOverride", { width: vp.width, height: vp.mobile ? 2600 : 1500, deviceScaleFactor: vp.mobile ? 2 : 1, mobile: !!vp.mobile });
+    await sleep(300);
     await p.shot(`${OUT}/${name}-pdca-${dom}-detail.png`);
+    await p.cmd("Emulation.setDeviceMetricsOverride", { width: vp.width, height: vp.height, deviceScaleFactor: vp.mobile ? 2 : 1, mobile: !!vp.mobile });
     await p.eval(`document.querySelector("#pdca-root .pdca-detail summary").click()`);
     const hasCard = await p.eval(`!!document.querySelector("#pdca-root .pdca-open")`);
     if (hasCard) {

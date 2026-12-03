@@ -10,7 +10,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 export async function launch(port = 9333) {
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "mc-e2e-"));
   const proc = spawn("google-chrome", ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`,
-    "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required",
+    "--no-first-run", ...(process.env.CDP_INSECURE ? ["--ignore-certificate-errors"] : []), "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required",
     "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--mute-audio", "about:blank"],
     { stdio: "ignore" });
   for (let i = 0; i < 50; i++) {
