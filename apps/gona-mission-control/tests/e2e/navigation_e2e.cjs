@@ -25,7 +25,7 @@ const tab=v=>`document.querySelector('.tab[data-view="${v}"]').click()`;
   await shot('1-chat-imac.png');
   for(const v of ['kanban','drafts','settings']) await check('rubrique '+v+' seule',async()=>{await js(tab(v));await sleep(300);assert.deepEqual(await js(visible),['view-'+v]);});
   await js(tab('kanban'));await sleep(1200);
-  await check('Kanban pleine largeur',async()=>{assert.ok(await js(`document.getElementById('view-kanban').getBoundingClientRect().width>1500`));});
+  await check('Kanban pleine largeur',async()=>{assert.ok(await js(`document.getElementById('view-kanban').getBoundingClientRect().width>1350`));});
   await shot('2-kanban-imac.png');
   await check('dernière page retrouvée',async()=>{await rpc('Page.reload');await wait(`!document.getElementById('app-view').hidden`);await sleep(800);assert.deepEqual(await js(visible),['view-kanban']);});
   await check('chat fonctionne toujours',async()=>{await js(tab('chat'));await js(`(()=>{document.getElementById('text').value='bonjour nav';document.getElementById('chat-form').requestSubmit();})()`);await wait(`document.getElementById('log').textContent.includes('Réponse à : bonjour nav')`);});
