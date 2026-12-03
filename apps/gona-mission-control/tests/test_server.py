@@ -250,6 +250,15 @@ class AlphaTests(unittest.TestCase):
             self.assertEqual(self.request('/api/media?path=/etc/passwd')[0],400)
             self.assertEqual(self.request('/api/media?path=relative.png')[0],400)
 
+    def test_media_reports_dir_is_allowed_secrets_are_not(self):
+        self.assertIn(server.PROFILE / 'reports', server.MEDIA_ROOTS)
+        rep = self.root / 'reports'; rep.mkdir()
+        pic = rep / 'cap.png'; pic.write_bytes(b'\x89PNG\r\n\x1a\nfixture')
+        sec = self.root / '.ssh'; sec.mkdir(); (sec / 'x.png').write_bytes(b'\x89PNG')
+        with patch.object(server, 'MEDIA_ROOTS', (self.root,)):
+            self.assertEqual(self.request('/api/media?path=' + str(pic))[0], 200)
+            self.assertEqual(self.request('/api/media?path=' + str(sec / 'x.png'))[0], 400)
+
     def test_sse_relays_sanitized_lines(self):
         fake=self.root/'live.py'
         fake.write_text('import json,sys\njson.load(sys.stdin)\n'
