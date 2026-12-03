@@ -5,8 +5,9 @@
 <body>
 <header class="bar">
  <button id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu</button>
- <a class="brand" href="/"><img src="logo.png" alt="" width="52" height="52"><h1>ARPAGONA <small>GONA</small></h1></a>
- <div class="bar-right"><time id="clock" aria-live="off"></time>
+ <a class="brand" href="/"><span class="brand-logo"><img src="logo.png" alt="" width="52" height="52"></span><h1>ARPAGONA <small>GONA</small></h1></a>
+ <button id="user-toggle" class="btn ghost user-toggle" type="button" aria-controls="bar-right" aria-expanded="false" aria-label="Compte, date et heure">👤</button>
+ <div id="bar-right" class="bar-right"><time id="clock" aria-live="off"></time>
   <div id="who" hidden><a id="switch-atlas" class="btn ghost" href="#" hidden title="Basculer vers le banc Atlas (même session)">⇄ Atlas</a> <span id="who-name"></span> <button id="logout" class="btn ghost">Déconnexion</button></div>
   <button id="kiosk-close" class="kiosk-close" hidden aria-label="Fermer Agent Core" title="Fermer Agent Core (retour au bureau)">✕</button></div>
 </header>
@@ -20,21 +21,21 @@
 </main>
 <main id="app-view" class="layout" hidden>
  <nav id="nav" class="rail" aria-label="Sections">
-  <p class="rail-title">Pilotage</p>
-  <button class="tab on" data-view="chat" aria-current="page">Conversation</button>
-  <button class="tab" data-view="kanban">Kanban</button>
-  <button class="tab" data-view="reports">Comptes rendus<span id="reports-badge" class="badge" hidden></span></button>
-  <button class="tab" data-view="memoire" hidden>Mémoire de l'agent</button>
-  <p class="rail-title" id="rail-cap" hidden>Cap</p>
-  <button class="tab" data-view="pdca" hidden>PDCA</button>
-  <button class="tab" data-view="pilotage" hidden>Pilotage</button>
-  <p class="rail-title" id="rail-compta" hidden>Comptabilité</p>
-  <button class="tab" data-view="compta" hidden>Compta<span id="compta-badge" class="badge" hidden></span></button>
-  <p class="rail-title">Validation</p>
-  <button class="tab" data-view="relances">Relances<span id="relances-badge" class="badge" hidden></span></button>
-  <button class="tab" data-view="drafts">Décisions</button><button hidden class="tab" data-view="engagements">Engagements</button>
-  <p class="rail-title">Compte</p>
-  <button class="tab" data-view="settings">Paramètres</button>
+  <p class="rail-brand">Pilotage</p>
+  <p class="rail-title" data-g="pilotage">Au quotidien</p>
+  <button class="tab" data-view="chat" data-g="pilotage" aria-current="page">Conversation</button>
+  <button class="tab" data-view="kanban" data-g="pilotage">Kanban</button>
+  <button class="tab" data-view="drafts" data-g="pilotage">Décisions</button><button hidden class="tab" data-view="engagements" data-g="pilotage">Engagements</button>
+  <button class="tab" data-view="reports" data-g="pilotage">Comptes rendus<span id="reports-badge" class="badge" hidden></span></button>
+  <p class="rail-title" id="rail-cap" data-g="cap" hidden>Cap</p>
+  <button class="tab" data-view="pdca" data-g="cap" hidden>PDCA</button>
+  <button class="tab" data-view="pilotage" data-g="cap" hidden>Stratégie</button>
+  <p class="rail-title" id="rail-compta" data-g="compta" hidden>Comptabilité</p>
+  <button class="tab" data-view="compta" data-g="compta" hidden>Compta<span id="compta-badge" class="badge" hidden></span></button>
+  <button class="tab" data-view="relances" data-g="compta">Relances<span id="relances-badge" class="badge" hidden></span></button>
+  <p class="rail-title" data-g="reglages">Réglages</p>
+  <button class="tab" data-view="memoire" data-g="reglages" hidden>Mémoire de l'agent</button>
+  <button class="tab" data-view="settings" data-g="reglages">Paramètres</button>
  </nav>
  <div class="workspace">
  <section id="view-chat" class="chat panel">
@@ -75,7 +76,7 @@
   <div id="pdca-root" aria-live="polite"></div></section>
  <section id="view-compta" class="page panel" hidden><p class="eyebrow">Devis, factures, encaissements</p><h2>Compta</h2>
   <div id="compta-root" aria-live="polite"></div><dialog id="compta-dialog" class="cp-dialog"></dialog></section>
- <section id="view-pilotage" class="page panel" hidden><p class="eyebrow">Du cap à la prochaine action</p><h2>Pilotage</h2>
+ <section id="view-pilotage" class="page panel" hidden><p class="eyebrow">Du cap à la prochaine action</p><h2>Stratégie</h2>
   <p class="hint">GONA décide les priorités et prépare. Tu gardes le veto, les envois, l'argent et les engagements. Cocher une case écrit dans le fichier de pilotage ; rien n'est envoyé d'ici.</p>
   <div id="pilotage-root" class="cards" aria-live="polite"></div></section>
  <section id="view-memoire" class="page panel" hidden><p class="eyebrow">Transparence</p><h2>Ce que l'agent retient</h2>
@@ -97,7 +98,7 @@
  </section>
  <section id="view-kanban" class="kanban panel" hidden>
   <div class="section-head"><div><p class="eyebrow">Du cap à l'action</p><h2>Kanban</h2></div><button id="new-card" class="btn">+ Nouvelle carte</button></div>
-  <label><input type="checkbox" id="mine-projects"> À moi · décisions</label> <label for="tenant-filter">Domaine</label><select id="tenant-filter"><option value="">Tous</option></select> <label><input id="history-filter" type="checkbox"> Historique hors projets</label><section id="gate" class="gate"></section><div id="mission-groups"></div><p id="kanban-status" role="status" class="status"></p><div id="board" class="board"></div>
+  <div class="kanban-filters"><label class="inline-check"><input type="checkbox" id="mine-projects"> À moi · décisions</label> <label class="inline-check" for="tenant-filter">Domaine <select id="tenant-filter"><option value="">Tous</option></select></label> <label class="inline-check"><input id="history-filter" type="checkbox"> Historique hors projets</label></div><section id="gate" class="gate"></section><div id="mission-groups"></div><p id="kanban-status" role="status" class="status"></p><div id="board" class="board"></div>
  </section>
  </div>
 </main>

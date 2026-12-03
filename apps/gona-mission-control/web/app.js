@@ -45,6 +45,7 @@ function show(view) {
   $("login-view").hidden = view !== "login";
   $("app-view").hidden = view !== "app";
   $("who").hidden = view !== "app";
+  document.body.classList.toggle("app-on", view === "app");   // refonte 03/12 : bandeau en colonne à droite une fois connecté
 }
 
 function stamp(ts) {
