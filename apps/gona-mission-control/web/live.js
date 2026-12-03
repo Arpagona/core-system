@@ -87,13 +87,10 @@ if (typeof module !== "undefined") module.exports = { cleanForSpeech, splitSente
 if (typeof document !== "undefined") (() => {
   const $ = id => document.getElementById(id);
   const btn = $("livebtn"); if (!btn) return;
-  const mute = $("live-mute"), call = window.AndroidLiveCall && typeof window.AndroidLiveCall.begin === "function" ? window.AndroidLiveCall : null;   // appli Android ≥ v0.15 : le Live est un appel
-  if (call) document.documentElement.classList.add("app-call");
   const bar = $("live-bar"), dot = $("live-dot"), lab = $("live-state"), heard = $("live-heard"), said = $("live-said"), end = $("live-end"), meter = $("live-meter");
   const H = { "X-Arpagona": "1", "X-Gona": "1", "Content-Type": "application/json" };
   const RATE = 16000, MAX_UTT_MS = 40000;
   const LABELS = { listening: "Je t’écoute", hearing: "Je t’entends…", transcribing: "Je transcris…", thinking: "Je réfléchis…", speaking: "Je parle · interromps-moi quand tu veux", error: "Erreur" };
-  let muted = false;
   let on = false, st = "idle", ctx = null, stream = null, proc = null, src = null, es = null;
   let vad = new Vad(), ring = [], utt = [], uttMs = 0, voicedMs = 0, gen = 0, turn = null, skip = 0, runActive = false;
   let nextAt = 0, sources = new Set(), queue = [], pumping = false, spoken = false, resid = 0, acc = 0, nacc = 0;
@@ -104,7 +101,6 @@ if (typeof document !== "undefined") (() => {
   function setState(s, text) {
     st = s; if (!bar) return;
     bar.dataset.state = s; lab.textContent = text || LABELS[s] || s;
-    if (call && (on || rtOn) && s !== "idle") { try { call.state(s === "speaking" ? "Je parle" : s === "listening" ? "Je t’écoute" : s === "thinking" ? "Je réfléchis…" : s === "error" ? "Erreur" : "Je t’entends…"); } catch (_) {} }
     btn.classList.toggle("on", on || rtOn); btn.setAttribute("aria-pressed", (on || rtOn) ? "true" : "false");
   }
 
@@ -119,7 +115,6 @@ if (typeof document !== "undefined") (() => {
   };
   function processFrame(x, sampleRate) {
     if (!on) return;
-    if (muted) { if (meter) meter.style.setProperty("--lvl", "0"); return; }   // micro coupé : rien n'est analysé ni envoyé
     const ms = x.length / sampleRate * 1000;
     let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * x[i];
     const rms = Math.sqrt(s / x.length);
@@ -171,15 +166,6 @@ if (typeof document !== "undefined") (() => {
       t.sent = clock();
     } catch (e) { setState("error", "Envoi impossible : " + String(e.message || e).slice(0, 60)); setTimeout(back, 2000); return; }
     try { MC.refresh().catch(() => {}); } catch (_) {}
-  }
-
-  // Couper / rouvrir le micro sans raccrocher (bouton de l'écran d'appel, notification Android, appel GSM).
-  function setMuted(m) {
-    m = !!m; if (m === muted) return; muted = m;
-    if (muted) { vad.speaking = false; utt = []; ring = []; uttMs = 0; voicedMs = 0; if (on && st === "hearing") setState(runActive ? "thinking" : (sources.size ? "speaking" : "listening")); }
-    if (mute) { mute.setAttribute("aria-pressed", muted ? "true" : "false"); mute.textContent = muted ? "🔇 Micro coupé" : "🎙 Couper le micro"; mute.classList.toggle("on", muted); }
-    if (call) { try { call.muted(muted); } catch (_) {} }
-    try { $("chat-status").textContent = muted ? "Micro coupé · GONA ne t’entend plus" : "Micro rouvert · parle naturellement"; } catch (_) {}
   }
 
   function back() { if (!on) return; vad.speaking = false; if (!sources.size && !queue.length && !runActive) setState("listening"); else if (st === "hearing" || st === "transcribing") setState(runActive ? "thinking" : (sources.size ? "speaking" : "listening")); }
@@ -260,7 +246,7 @@ if (typeof document !== "undefined") (() => {
     const natif = window.AndroidLiveMic && typeof window.AndroidLiveMic.start === "function";
     if (!natif && !navigator.mediaDevices?.getUserMedia) { $("chat-status").textContent = "Micro indisponible dans ce navigateur"; return; }
     try { window.MCVoice && MCVoice.stopAll && MCVoice.stopAll(); } catch (_) {}
-    on = true; if (mute) mute.hidden = false; bar.hidden = false; setState("listening", "Ouverture du micro…");
+    on = true; bar.hidden = false; setState("listening", "Ouverture du micro…");
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       ctx = new AC({ latencyHint: "interactive" });   // créé pendant le geste (autoplay), repris après le micro
@@ -298,8 +284,6 @@ if (typeof document !== "undefined") (() => {
         src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
       }
     } catch (e) { teardown(); $("chat-status").textContent = "Micro refusé ou indisponible · le mode Live n’a pas démarré (" + ((e && e.name) || "?") + (e && e.message ? " : " + String(e.message).slice(0, 80) : "") + (window.AndroidMic ? " · appli" : "") + ")"; return; }
-    muted = false; if (mute) { mute.setAttribute("aria-pressed", "false"); mute.textContent = "🎙 Couper le micro"; mute.classList.remove("on"); }
-    if (call) { let r = ""; try { r = String(call.begin()); } catch (e) { r = "error:js"; } if (!r.startsWith("ok")) $("chat-status").textContent = "Appel en arrière-plan indisponible (" + r.replace(/^error:/, "") + ") · le Live s’arrête si tu quittes l’appli"; }
     vad = new Vad(); ring = []; utt = []; runActive = false; skip = 0; buf = ""; first = true; spoken = false; turn = null;
     es = new EventSource("/api/stream?id=" + encodeURIComponent(MC.session()));
     es.onmessage = ev => { try { onStream(JSON.parse(ev.data)); } catch (_) {} };
@@ -312,7 +296,6 @@ if (typeof document !== "undefined") (() => {
     try { proc && (proc.onaudioprocess = null, proc.disconnect()); src && src.disconnect(); } catch (_) {}
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch (_) {}
     if (native.on) { native.on = false; try { window.AndroidLiveMic.stop(); } catch (_) {} }
-    muted = false; if (call) { try { call.end(); } catch (_) {} }
     try { ctx && ctx.close(); } catch (_) {}
     ctx = stream = proc = src = null; utt = []; ring = []; queue = [];
     bar.hidden = true; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false");
@@ -328,7 +311,7 @@ if (typeof document !== "undefined") (() => {
   const rtUi = { state: (s, t) => { if (rtOn) { bar.hidden = false; setState(s, t); } }, heard: t => { heard.textContent = t; }, said: t => { said.textContent = t; } };
   function rtDown() { rtOn = false; bar.hidden = true; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false"); }
   async function startFast() {
-    rtOn = true; if (mute) mute.hidden = true; bar.hidden = false; heard.textContent = ""; said.textContent = ""; btn.classList.add("on"); btn.setAttribute("aria-pressed", "true");
+    rtOn = true; bar.hidden = false; heard.textContent = ""; said.textContent = ""; btn.classList.add("on"); btn.setAttribute("aria-pressed", "true");
     setState("listening", "Connexion Live rapide…");
     const t0 = clock();
     const r = await MCLiveRT.start({ session: () => MC.session(), ui: rtUi, timings, onFail: why => fallbackToB(why) });
@@ -346,7 +329,6 @@ if (typeof document !== "undefined") (() => {
     if (note && on) $("chat-status").textContent = note;
   }
   function stopAll(msg) { if (rtOn) { MCLiveRT.stop(); rtDown(); setState("idle"); try { $("chat-status").textContent = msg || "Mode Live terminé · la conversation reste dans le fil"; MC.refresh().catch(() => {}); } catch (_) {} } else stop(msg); }
-  if (mute) mute.addEventListener("click", () => { if (on) setMuted(!muted); });
   if (fastBtn) fastBtn.addEventListener("click", e => {
     e.preventDefault(); const want = !fast.enabled;
     fetch("/api/live/fast", { method: "POST", headers: H, body: JSON.stringify({ enabled: want }) }).then(r => r.json()).then(d => {
@@ -360,7 +342,7 @@ if (typeof document !== "undefined") (() => {
   document.addEventListener("keydown", e => { if ((on || rtOn) && e.key === "Escape") stopAll(); });
   window.addEventListener("pagehide", () => { if (on) teardown(); if (rtOn) { MCLiveRT.stop(); rtOn = false; } });
 
-  window.MCLive = { active: () => on || rtOn, mode: () => (rtOn ? "A" : on ? "B" : ""), fast: () => ({ ...fast }), nativeMic: () => native.on ? native.info : "", playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop: stopAll, start, mute: setMuted, muted: () => muted, appCall: () => !!call,
+  window.MCLive = { active: () => on || rtOn, mode: () => (rtOn ? "A" : on ? "B" : ""), fast: () => ({ ...fast }), nativeMic: () => native.on ? native.info : "", playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop: stopAll, start,
     _vad: () => ({ floor: vad.floor, thr: vad.threshold() }) };
 
   // Disponibilité : l'icône n'existe que si le serveur propose le Live.

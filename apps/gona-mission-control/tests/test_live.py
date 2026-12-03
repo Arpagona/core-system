@@ -50,14 +50,6 @@ class PureClientTests(unittest.TestCase):
         self.assertEqual(r['sentences'], ['Bonjour Thibaud.', 'Il fait 20.5 degrés, M. Dupont arrive ?'])
         self.assertEqual(r['rest'], 'Oui. ')
 
-    def test_app_call_contract(self):
-        # Appli Android ≥ v0.15 : le Live est un appel (AndroidLiveCall) ; la page garde le contrat avec l'appli.
-        js = (ROOT / 'web/live.js').read_text(encoding='utf-8'); html = (ROOT / 'web/index.html').read_text(encoding='utf-8')
-        for token in ('AndroidLiveCall', 'call.begin()', 'call.end()', 'call.state(', 'call.muted(', 'mute: setMuted', 'app-call'):
-            self.assertIn(token, js)
-        self.assertIn('id="live-mute"', html); self.assertIn('id="live-end"', html)
-        self.assertIn('.app-call .live-bar', (ROOT / 'web/alpha.css').read_text(encoding='utf-8'))
-
     def test_native_pcm_base64_to_float(self):
         # PCM16 little-endian : 0, 16384, -16384, 32767, -32768 → micro natif Android (AndroidLiveMic.onPcm)
         import base64, struct
