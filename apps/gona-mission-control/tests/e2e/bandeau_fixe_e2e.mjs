@@ -67,6 +67,10 @@ try {
     await p.shot(`${OUT}/${PRE}mobile390-${v}.png`);
     await p.eval(`document.querySelectorAll(".filler").forEach(e=>e.remove())`);
   }
+  // Bandeau mince : hauteur ≤ 32 px (hors encoche) ; Menu et 👤 gardent une cible tactile ≥ 40 px (zone qui déborde du bouton)
+  const th = await p.eval(`(()=>{const h=document.querySelector("header.bar").getBoundingClientRect().height; const hit=id=>{const e=document.getElementById(id); const q=e.getBoundingClientRect(); const cx=q.left+q.width/2, cy=q.top+q.height/2; const ok=(x,y)=>{const t=document.elementFromPoint(x,y); return !!t&&(t===e||e.contains(t));}; return {w:q.width,okDown:ok(cx,cy+18),okL:ok(q.left-2,cy),okR:ok(q.right+2,cy)};}; const logo=document.querySelector(".brand-logo").getBoundingClientRect(); return {h,menu:hit("nav-toggle"),user:hit("user-toggle"),logoW:logo.width,fs:parseFloat(getComputedStyle(document.querySelector(".bar h1")).fontSize)}})()`);
+  check("bandeau mince : hauteur ≤ 32 px, logo ≥ 22 px, texte ≥ 13 px", th.h <= 32 && th.logoW >= 22 && th.fs >= 13, JSON.stringify(th));
+  check("Menu et 👤 : cible tactile ≥ 40 px de haut (zone étendue) et ≥ 40 px de large", th.menu.okDown && th.user.okDown && th.menu.w + 6 >= 40 && th.user.w + 6 >= 40, JSON.stringify(th));
   // Menu : tiroir ouvert sous le bandeau, bandeau toujours là
   await p.eval(`(()=>{document.querySelector('.rail .tab[data-view="chat"]').click(); window.scrollTo(0,0);})()`);
   await p.eval(`(()=>{if(document.getElementById("nav").offsetParent===null) document.getElementById("nav-toggle").click();})()`); await sleep(300);

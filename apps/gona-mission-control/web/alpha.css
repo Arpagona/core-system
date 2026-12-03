@@ -505,8 +505,25 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
    le corps est décalé de sa hauteur pour que rien ne soit masqué. Les zones qui défilent en interne
    (conversation, listes, colonnes) défilent sous lui. Le bureau (colonne à droite) n'est pas touché. */
 @media (max-width:1000px){
-  :root{--bar-h:calc(56px + env(safe-area-inset-top,0px))}
+  :root{--bar-h:calc(30px + env(safe-area-inset-top,0px))}
   body{padding-top:var(--bar-h)}
-  .bar{position:fixed;top:0;left:0;right:0;z-index:40;height:var(--bar-h);padding-top:calc(6px + env(safe-area-inset-top,0px));backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);background:#0b1226f2}
-  .rail{top:calc(var(--bar-h) + 8px);max-height:calc(100dvh - var(--bar-h) - 20px)}
+  .bar{position:fixed;top:0;left:0;right:0;z-index:40;height:var(--bar-h);padding:calc(2px + env(safe-area-inset-top,0px)) 8px 2px;gap:6px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);background:#0b1226f2}
+  .rail{top:calc(var(--bar-h) + 4px);max-height:calc(100dvh - var(--bar-h) - 20px)}
+  /* Bandeau mince (03/12) : 56 px → 30 px (hors encoche). Une seule ligne : logo, ARPAGONA GONA, Menu, 👤.
+     Boutons de 26 px à l’œil, zone tactile ≥ 40 px (::before déborde du bouton, le bandeau ne grossit pas). */
+  .layout .chat,.layout .page{height:calc(100dvh - var(--bar-h) - 32px)}
+  .layout .kanban{min-height:calc(100dvh - var(--bar-h) - 32px)}
+  .bar #nav-toggle,.bar #user-toggle{position:relative;min-height:26px;height:26px;min-width:0;padding:0 8px;font-size:13px;line-height:1;border-radius:8px}
+  .bar #nav-toggle::before,.bar #user-toggle::before{content:"";position:absolute;left:-6px;right:-6px;top:-8px;bottom:-8px}
+  body.app-on .bar #user-toggle{min-width:36px;min-height:26px;height:26px;font-size:14px}
+  .bar .brand{gap:6px;height:26px;align-items:center}
+  .bar .brand-logo{width:24px;height:24px;border-radius:6px}.bar .brand-logo img{width:18px;height:18px}
+  .bar h1{display:flex;align-items:baseline;gap:5px;font-size:14px;line-height:1;white-space:nowrap}
+  .bar small{margin:0;font-size:11px}
+}
+@media (max-width:720px){
+  .layout .chat,.layout .page{height:calc(100dvh - var(--bar-h) - 22px)}
+  .layout .kanban{height:auto;min-height:calc(100dvh - var(--bar-h) - 22px)}
+  .bar .brand-logo{width:24px;height:24px;border-radius:6px}.bar .brand-logo img{width:18px;height:18px}
+  .bar h1{font-size:14px}
 }
