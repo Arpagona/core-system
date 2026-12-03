@@ -80,6 +80,36 @@ class AlphaTests(unittest.TestCase):
         self.assertIn(b'ARPAGONA',self.request('/')[2])
         self.assertEqual(self.request('/api/me',auth=False,extra={'Cookie':'gona_mc=fixture-cookie'})[0],200)
 
+
+    def test_compta_endpoints_humain_agent_et_pdf(self):
+        import compta
+        from pathlib import Path as _P
+        C = compta.Compta(self.root / 'compta-http', git=False)
+        with patch.object(server, 'COMPTA', C):
+            self.assertEqual(self.request('/api/compta', auth=False)[0], 401)
+            self.assertEqual(self.request('/api/compta/lab3d/doc', {'type': 'devis'}, auth=False, extra={'X-Gona': '1'})[0], 401)
+            self.assertTrue(self.request('/api/me')[2]['compta'])
+            self.assertEqual([e['id'] for e in self.request('/api/compta')[2]['entites']], ['lab3d', 'arpagona'])
+            self.assertEqual(self.request('/api/compta/inconnue')[0], 404)
+            human = {'Cookie': 'gona_mc=fixture-cookie', 'X-Gona': '1'}
+            # démo : chargée par Thibaud (navigateur), pièces visibles seulement avec demo=1
+            code, _, r = self.request('/api/compta/lab3d/demo_charger', {}, auth=False, extra=human)
+            self.assertEqual(code, 200); self.assertTrue(r['a_demo'])
+            self.assertEqual(self.request('/api/compta/lab3d?demo=0')[2]['docs'], [])
+            docs = self.request('/api/compta/lab3d?demo=1')[2]['docs']
+            fac = [d for d in docs if d['type'] == 'facture'][0]
+            code, h, pdf = self.request('/api/compta/lab3d/pdf/%d' % fac['id'])
+            self.assertEqual((code, h['Content-Type']), (200, 'application/pdf')); self.assertTrue(pdf.startswith(b'%PDF-1.7'))
+            self.assertEqual(self.request('/api/compta/arpagona/pdf/%d' % fac['id'])[0], 404)   # cloisonné
+            # l'agent (jeton seul) prépare un brouillon mais ne peut ni émettre ni encaisser
+            code, _, d = self.request('/api/compta/lab3d/doc', {'type': 'facture', 'lines': [{'desc': 'x', 'qty': '1', 'pu_ht': '10'}]})
+            self.assertEqual(code, 200); self.assertEqual(d['status'], 'brouillon')
+            for op, body in (('emettre', {'id': d['id']}), ('profil_confirmer', {}), ('paiement', {'id': fac['id'], 'amount': '1'})):
+                c2, _, e = self.request('/api/compta/lab3d/' + op, body)
+                self.assertEqual(c2, 403, op)
+            # le navigateur de Thibaud, lui, peut valider
+            self.assertEqual(self.request('/api/compta/lab3d/paiement', {'id': fac['id'], 'amount': '1', 'demo': True}, auth=False, extra=human)[0], 200)
+
     def test_pilotage_endpoints_fixture_only(self):
         import pilotage
         from datetime import date
