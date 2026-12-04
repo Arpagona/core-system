@@ -39,7 +39,8 @@ try {
     check(`firefox ${label} : fil chargé`, await until(`document.querySelectorAll("#log .msg").length > 0`, 10000), await ev(`document.querySelectorAll("#log .msg").length`));
     check(`firefox ${label} : Kanban chargé`, await until(`document.querySelectorAll("#board .column").length >= 3 && /cartes au total/.test(document.getElementById("kanban-status").textContent)`, 15000));
     check(`firefox ${label} : flux direct ouvert`, await until(`document.getElementById("chat-status").textContent === "" || /travaille|écrit/.test(document.getElementById("chat-status").textContent)`, 5000), await ev(`document.getElementById("chat-status").textContent`));
-    check(`firefox ${label} : boutons du composeur visibles`, await ev(`["attachbtn","modelbtn","speakerbtn","voicebtn","send"].every(id=>{const r=document.getElementById(id).getBoundingClientRect();return r.width>0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1})`));
+    await ev(`document.getElementById("composer-menu").hidden=false;1`);
+    check(`firefox ${label} : boutons du composeur visibles (menu ＋ ouvert)`, await ev(`["attachbtn","modelbtn","speakerbtn","voicebtn","send"].every(id=>{const r=document.getElementById(id).getBoundingClientRect();return r.width>0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1})`));
     check(`firefox ${label} : aucun débordement horizontal`, (await ev(`document.documentElement.scrollWidth - innerWidth`)) <= 0);
     const sw = await ev(`(()=>{const a=document.getElementById("switch-atlas");return a&&!a.hidden?a.href:""})()`);
     check(`firefox ${label} : lien ⇄ Atlas présent`, !!sw, sw);
