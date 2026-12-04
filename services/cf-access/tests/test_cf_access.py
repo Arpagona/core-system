@@ -18,6 +18,8 @@ import verify_server  # noqa: E402
 TEAM = "equipe-test.cloudflareaccess.com"
 AUD_ATLAS = "a" * 64
 AUD_GONA = "b" * 64
+CLIENT_ID = "bras-test-0123456789abcdef.access"  # Client ID public d'essai (jamais un secret)
+SERVICE = {"email": None, "sub": "", "common_name": CLIENT_ID, "type": "app"}  # forme d'un JWT de clé de service
 NOW = 1_800_000_000
 
 
@@ -85,6 +87,7 @@ def token(priv, claims=None, kid="k1", alg="RS256", header_extra=None):
     base = {"iss": f"https://{TEAM}", "aud": [AUD_ATLAS], "email": "thibaud@example.test",
             "iat": NOW - 10, "nbf": NOW - 10, "exp": NOW + 600, "type": "app"}
     base.update(claims or {})
+    base = {k: v for k, v in base.items() if v is not None}  # None = claim absent
     head = {"alg": alg, "kid": kid, "typ": "JWT"}
     head.update(header_extra or {})
     signed = f"{b64(json.dumps(head).encode())}.{b64(json.dumps(base).encode())}"
@@ -100,6 +103,48 @@ class VerifierTests(unittest.TestCase):
     def verifier(self, aud=AUD_ATLAS, emails=("thibaud@example.test", "mael@example.test"), now=NOW, fetch=None):
         return cf_access.AccessVerifier(TEAM, aud, emails, fetcher=fetch or (lambda team: jwks(self.good)),
                                         now=lambda: now)
+
+    def bras(self, ids=(CLIENT_ID,)):
+        return cf_access.AccessVerifier(TEAM, AUD_ATLAS, (), fetcher=lambda team: jwks(self.good),
+                                        now=lambda: NOW, service_tokens=ids)
+
+    def test_cle_connue_acceptee_sur_atlas_bras(self):
+        claims = self.bras().verify(token(self.good, SERVICE))
+        self.assertEqual(claims["common_name"], CLIENT_ID)
+
+    def test_cle_inconnue_refusee_sur_atlas_bras(self):
+        for cid in ("autre-cle.access", CLIENT_ID.upper(), CLIENT_ID + "x", ""):
+            with self.assertRaises(cf_access.AccessDenied):
+                self.bras().verify(token(self.good, {**SERVICE, "common_name": cid}))
+        with self.assertRaises(cf_access.AccessDenied):  # claim absent
+            self.bras().verify(token(self.good, {**SERVICE, "common_name": None}))
+
+    def test_liste_vide_refuse_tout(self):
+        for ids in ((), ("",), (" ", "")):
+            with self.assertRaises(cf_access.AccessDenied):
+                self.bras(ids).verify(token(self.good, SERVICE))
+            with self.assertRaises(cf_access.AccessDenied):  # même un common_name vide
+                self.bras(ids).verify(token(self.good, {**SERVICE, "common_name": ""}))
+
+    def test_jeton_de_personne_refuse_sur_atlas_bras(self):
+        with self.assertRaises(cf_access.AccessDenied):
+            self.bras().verify(token(self.good))
+        # personne qui porterait aussi le Client ID : refusée (e-mail présent)
+        with self.assertRaises(cf_access.AccessDenied):
+            self.bras().verify(token(self.good, {"common_name": CLIENT_ID}))
+
+    def test_cle_refusee_sur_atlas(self):
+        with self.assertRaises(cf_access.AccessDenied):
+            self.verifier().verify(token(self.good, SERVICE))
+        with self.assertRaises(cf_access.AccessDenied):  # même si la liste de comptes est vide
+            self.verifier(emails=()).verify(token(self.good, SERVICE))
+
+    def test_atlas_bras_garde_les_controles_du_jeton(self):
+        for claims in ({"aud": [AUD_GONA]}, {"exp": NOW - 100}, {"nbf": NOW + 600}, {"iss": "https://autre.cloudflareaccess.com"}):
+            with self.assertRaises(cf_access.AccessDenied):
+                self.bras().verify(token(self.good, {**SERVICE, **claims}))
+        with self.assertRaises(cf_access.AccessDenied):
+            self.bras().verify(token(self.evil, SERVICE))  # signature d'une autre clé
 
     def test_jeton_valide(self):
         claims = self.verifier().verify(token(self.good))
@@ -195,7 +240,8 @@ class ServerTests(unittest.TestCase):
         cls.good = key("good", 1)
         env = {"CF_ACCESS_TEAM_DOMAIN": TEAM, "CF_ACCESS_AUD_ATLAS": AUD_ATLAS, "CF_ACCESS_AUD_GONA": AUD_GONA,
                "CF_ACCESS_EMAILS_ATLAS": "thibaud@example.test,mael@example.test",
-               "CF_ACCESS_EMAILS_GONA": "thibaud@example.test"}
+               "CF_ACCESS_EMAILS_GONA": "thibaud@example.test",
+               "CF_ACCESS_SERVICE_TOKENS_ATLAS": f"autre.access, {CLIENT_ID}"}
         verifiers = verify_server.build_verifiers(env, fetcher=lambda team: jwks(cls.good))
         for v in verifiers.values():
             v._now = lambda: NOW
@@ -235,6 +281,24 @@ class ServerTests(unittest.TestCase):
 
     def test_jeton_atlas_refuse_sur_gona(self):
         self.assertEqual(self.call("/verify/gona", token(self.good))[0], 401)
+
+    def test_atlas_bras_http(self):
+        self.assertEqual(self.call("/verify/atlas-bras", token(self.good, SERVICE)), (204, None))
+        self.assertEqual(self.call("/verify/atlas-bras", token(self.good, {**SERVICE, "common_name": "inconnue.access"}))[0], 401)
+        self.assertEqual(self.call("/verify/atlas-bras")[0], 401)
+        self.assertEqual(self.call("/verify/atlas-bras", token(self.good))[0], 401)  # personne refusée
+        self.assertEqual(self.call("/verify/atlas", token(self.good, SERVICE))[0], 401)  # clé refusée sur atlas
+        self.assertEqual(self.call("/verify/gona", token(self.good, {**SERVICE, "aud": [AUD_GONA]}))[0], 401)
+
+    def test_atlas_bras_liste_absente_ou_vide_refuse_tout(self):
+        base = {"CF_ACCESS_TEAM_DOMAIN": TEAM, "CF_ACCESS_AUD_ATLAS": AUD_ATLAS}
+        for extra in ({}, {"CF_ACCESS_SERVICE_TOKENS_ATLAS": ""}, {"CF_ACCESS_SERVICE_TOKENS_ATLAS": " , "}):
+            v = verify_server.build_verifiers({**base, **extra}, fetcher=lambda team: jwks(self.good))
+            self.assertIn("atlas-bras", v)
+            v["atlas-bras"]._now = lambda: NOW
+            with self.assertRaises(cf_access.AccessDenied):
+                v["atlas-bras"].verify(token(self.good, SERVICE))
+        self.assertNotIn("atlas-bras", verify_server.build_verifiers({"CF_ACCESS_TEAM_DOMAIN": TEAM}))
 
     def test_route_inconnue_ou_application_non_configuree(self):
         self.assertEqual(self.call("/verify/autre", token(self.good))[0], 403)

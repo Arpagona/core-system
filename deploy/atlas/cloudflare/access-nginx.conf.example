@@ -20,6 +20,31 @@ server {
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
     }
+    # Bras Ductia (programme Windows sur les PC clients SolidWorks) : clé de service Cloudflare Access.
+    # Seul ce préfixe accepte une clé (/verify/atlas-bras) ; partout ailleurs une clé reste refusée.
+    # `^~` + normalisation nginx : /bras/../x et /bras/%2e%2e/x sont réduits à /x AVANT le choix de la
+    # location, donc ne sortent pas du préfixe (testé). Le relais du noyau exige en plus le jeton Ductia.
+    location = /_cf_verify_bras {
+        internal;
+        proxy_pass http://cf_verify/verify/atlas-bras;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+    }
+    location ^~ /api/modules/ductia/bras/ {
+        auth_request /_cf_verify_bras;
+        auth_request_set $cf_user $upstream_http_x_auth_user;
+        proxy_set_header Host atlas.arpagona.com;
+        include /etc/arpagona-tls/atlas-access-header.conf;   # secret partagé nginx -> API (identité Access vérifiée)
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Real-IP "";
+        proxy_set_header X-Auth-User $cf_user;                # vide pour une clé de service (pas d'e-mail)
+        add_header Strict-Transport-Security 'max-age=31536000' always;
+        proxy_read_timeout 120s;          # attente longue de l'ordre : 25 s (>= 60 s exigé)
+        proxy_send_timeout 120s;
+        proxy_request_buffering off;      # fichiers SolidWorks transmis au fil de l'eau, sans copie disque
+        client_max_body_size 100m;        # limite Cloudflare : 100 Mo par requête (plan Free/Pro)
+        proxy_pass http://127.0.0.1:8700;
+    }
     location / {
         auth_request /_cf_verify;
         auth_request_set $cf_user $upstream_http_x_auth_user;

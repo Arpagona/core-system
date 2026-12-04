@@ -46,7 +46,8 @@ class ChainTests(unittest.TestCase):
 
         class Backend(BaseHTTPRequestHandler):
             def do_GET(self):
-                seen.append((self.server.server_address[1], self.headers.get("X-Auth-User"), self.headers.get("Host")))
+                seen.append((self.server.server_address[1], self.headers.get("X-Auth-User"), self.headers.get("Host"),
+                             self.path))
                 body = b"backend"
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
@@ -59,7 +60,8 @@ class ChainTests(unittest.TestCase):
 
         env = {"CF_ACCESS_TEAM_DOMAIN": t.TEAM, "CF_ACCESS_AUD_ATLAS": t.AUD_ATLAS, "CF_ACCESS_AUD_GONA": t.AUD_GONA,
                "CF_ACCESS_EMAILS_ATLAS": "thibaud@example.test,mael@example.test",
-               "CF_ACCESS_EMAILS_GONA": "thibaud@example.test"}
+               "CF_ACCESS_EMAILS_GONA": "thibaud@example.test",
+               "CF_ACCESS_SERVICE_TOKENS_ATLAS": t.CLIENT_ID}
         verifiers = verify_server.build_verifiers(env, fetcher=lambda team: t.jwks(cls.good))
         for v in verifiers.values():
             v._now = lambda: t.NOW
@@ -107,8 +109,8 @@ class ChainTests(unittest.TestCase):
             s.server_close()
         cls.tmp.cleanup()
 
-    def get(self, which, tok=None, host=None):
-        req = urllib.request.Request(f"http://127.0.0.1:{self.ports[which]}/api/me")
+    def get(self, which, tok=None, host=None, path="/api/me"):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.ports[which]}{path}")
         if tok:
             req.add_header(cf_access.HEADER, tok)
         if host:
@@ -134,7 +136,7 @@ class ChainTests(unittest.TestCase):
         for flag in ("Secure", "HttpOnly", "SameSite=Strict"):
             self.assertIn(flag, cookie)
         self.assertIn("Strict-Transport-Security", headers)
-        self.assertEqual(self.seen[-1][1:], ("thibaud@example.test", "atlas.arpagona.com"))
+        self.assertEqual(self.seen[-1][1:3], ("thibaud@example.test", "atlas.arpagona.com"))
 
     def test_mael_passe_sur_atlas_pas_sur_gona(self):
         mael = {"email": "mael@example.test"}
@@ -152,6 +154,66 @@ class ChainTests(unittest.TestCase):
         req.add_header("X-Auth-User", "pirate@example.test")
         urllib.request.urlopen(req).close()
         self.assertEqual(self.seen[-1][1], "thibaud@example.test")
+
+    BRAS = "/api/modules/ductia/bras/"
+
+    def raw(self, path, tok=None, method="GET"):
+        """Requête avec chemin brut (urllib ne normalise pas, mais on évite toute réécriture côté client)."""
+        with socket.create_connection(("127.0.0.1", self.ports["atlas"]), 5) as s:
+            head = f"{method} {path} HTTP/1.1\r\nHost: atlas.arpagona.com\r\nConnection: close\r\nContent-Length: 0\r\n"
+            if tok:
+                head += f"{cf_access.HEADER}: {tok}\r\n"
+            s.sendall((head + "\r\n").encode())
+            data = b""
+            while chunk := s.recv(4096):
+                data += chunk
+        return int(data.split(b" ", 2)[1])
+
+    def cle(self, **extra):
+        return t.token(self.good, {**t.SERVICE, **extra})
+
+    def test_cle_passe_sur_bras_seulement(self):
+        before = len(self.seen)
+        for path in (self.BRAS + "etat", self.BRAS + "ordre?logiciel=solidworks&attente=25", self.BRAS + "fichier/42"):
+            self.assertEqual(self.get("atlas", self.cle(), path=path)[0], 200, path)
+        self.assertEqual(len(self.seen), before + 3)
+        # X-Auth-User vide pour une clé (pas d'e-mail) et secret partagé transmis
+        self.assertFalse(self.seen[-1][1])  # nginx n'envoie pas un en-tête vide
+        self.assertEqual(self.seen[-1][2], "atlas.arpagona.com")
+        # partout ailleurs, la clé est refusée et le backend n'est pas atteint
+        before = len(self.seen)
+        for path in ("/", "/api/me", "/api/modules/ductia/", "/api/modules/autre/bras/etat",
+                     "/api/modules/ductia/brasx/etat", "/api/modules/ductia/bras-autre/etat"):
+            self.assertEqual(self.get("atlas", self.cle(), path=path)[0], 401, path)
+        self.assertEqual(len(self.seen), before)
+        # sans « / » final : nginx répond par une redirection vers le préfixe lui-même, sans atteindre le backend
+        self.assertEqual(self.raw("/api/modules/ductia/bras", self.cle()), 301)
+        self.assertEqual(len(self.seen), before)
+
+    def test_cle_inconnue_ou_personne_refusee_sur_bras(self):
+        before = len(self.seen)
+        self.assertEqual(self.get("atlas", self.cle(common_name="inconnue.access"), path=self.BRAS + "etat")[0], 401)
+        self.assertEqual(self.get("atlas", t.token(self.good), path=self.BRAS + "etat")[0], 401)
+        self.assertEqual(self.get("atlas", self.cle(aud=[t.AUD_GONA]), path=self.BRAS + "etat")[0], 401)
+        self.assertEqual(self.get("atlas", path=self.BRAS + "etat")[0], 401)
+        self.assertEqual(self.get("atlas", "a.b.c", path=self.BRAS + "etat")[0], 401)
+        self.assertEqual(len(self.seen), before)  # sans jeton valide, le backend n'est jamais atteint
+        # la clé n'ouvre pas GONA
+        self.assertEqual(self.get("gona", self.cle(aud=[t.AUD_GONA]), path=self.BRAS + "etat")[0], 401)
+
+    def test_chemins_pieges_ne_sortent_pas_du_prefixe(self):
+        pieges = ("/api/modules/ductia/bras/../../autre", "/api/modules/ductia/bras/%2e%2e/%2e%2e/autre",
+                  "/api/modules/ductia/bras/%2E%2E/%2E%2E/autre", "/api/modules/ductia/bras/..%2f..%2fautre",
+                  "/api/modules/ductia/bras/../../../me", "/api/modules/ductia/bras/.%2e/.%2e/autre",
+                  "/api/modules/ductia/bras//../../autre", "/api/modules/ductia/bras/./../../autre",
+                  "/api/modules/ductia/bras%2f..%2f..%2fautre", "/api/modules/ductia/../bras/../../autre")
+        before = len(self.seen)
+        for path in pieges:
+            self.assertEqual(self.raw(path, self.cle()), 401, path)
+        self.assertEqual(len(self.seen), before, "le backend a été atteint par un chemin piégé")
+        # un chemin qui reste dans le préfixe après normalisation passe, et le backend ne voit jamais /autre
+        self.assertEqual(self.raw("/api/modules/ductia/bras/a/../etat", self.cle()), 200)
+        self.assertTrue(self.seen[-1][3].startswith(self.BRAS) or self.seen[-1][3].startswith("/api/modules/ductia/bras/"))
 
 
 if __name__ == "__main__":
