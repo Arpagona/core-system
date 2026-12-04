@@ -88,6 +88,54 @@ class LectureDuDossier(unittest.TestCase):
         self.assertIsNone(M.resolve_file(folder, "module.py"))
         self.assertIsNotNone(M.resolve_file(folder, "index.html"))
 
+    def test_nom_avec_retour_a_la_ligne_refuse(self):
+        # Avec re.match, « $ » accepte un « \\n » final : l'identifiant doit être refusé comme les autres.
+        poser(self.root, "abc\n", {"titre": "NL"})
+        result = M.load(self.root)
+        self.assertEqual([m["statut"] for m in result], ["ignore"])
+        self.assertIsNone(M.active_folder(self.root, "abc\n"))
+
+    def test_dossier_module_lien_symbolique_refuse(self):
+        dehors = Path(self.tmp.name) / "dehors"
+        dehors.mkdir()
+        (dehors / "module.json").write_text('{"titre": "Evade"}', encoding="utf-8")
+        (dehors / "index.html").write_text("<p>dehors</p>", encoding="utf-8")
+        (self.root / "lien-dossier").symlink_to(dehors, target_is_directory=True)
+        result = M.load(self.root)
+        self.assertEqual([(m["id"], m["statut"]) for m in result], [("lien-dossier", "ignore")])
+        self.assertIn("lien symbolique", result[0]["raison"])
+        self.assertIsNone(M.active_folder(self.root, "lien-dossier"))
+        self.assertIsNone(M.read_file(self.root / "lien-dossier", "index.html"))
+
+    def test_module_json_lien_symbolique_refuse(self):
+        dehors = Path(self.tmp.name) / "conf.json"
+        dehors.write_text('{"titre": "Evade"}', encoding="utf-8")
+        folder = poser(self.root, "conf-lien", None)
+        (folder / "module.json").symlink_to(dehors)
+        result = M.load(self.root)
+        self.assertEqual([(m["id"], m["statut"]) for m in result], [("conf-lien", "ignore")])
+        self.assertIn("lien symbolique", result[0]["raison"])
+
+    def test_aucun_lien_symbolique_suivi_dans_un_module(self):
+        folder = poser(self.root, "bonjour", {"titre": "Bonjour"})
+        dehors = Path(self.tmp.name) / "dehors"
+        dehors.mkdir()
+        (dehors / "x.html").write_text("non", encoding="utf-8")
+        (folder / "lien.html").symlink_to(dehors / "x.html")
+        (folder / "lien-sous").symlink_to(dehors, target_is_directory=True)
+        (folder / "meme.html").symlink_to(folder / "index.html")
+        for name in ("lien.html", "lien-sous/x.html", "meme.html"):
+            self.assertIsNone(M.read_file(folder, name), name)
+            self.assertIsNone(M.resolve_file(folder, name), name)
+        self.assertEqual(M.read_file(folder, "index.html")[0], "<p>écran</p>".encode("utf-8"))
+
+    def test_fichier_special_ou_dossier_refuse(self):
+        folder = poser(self.root, "bonjour", {"titre": "Bonjour"})
+        (folder / "sous.html").mkdir()
+        self.assertIsNone(M.read_file(folder, "sous.html"))
+        self.assertIsNone(M.read_file(folder, ""))
+        self.assertIsNone(M.read_file(folder, "./index.html"))
+
 
 class ApiModules(unittest.TestCase):
     def setUp(self):
@@ -172,6 +220,19 @@ class ApiModules(unittest.TestCase):
             self.assertIn(status, (200, 404), path)
             if path.endswith("module.json"):
                 self.assertEqual(status, 200)  # le réglage du module est lisible : il ne contient aucun secret
+
+    def test_lien_symbolique_en_dossier_module_404(self):
+        client = self.start(self.root)
+        dehors = Path(self.tmp.name) / "dehors"
+        dehors.mkdir()
+        (dehors / "module.json").write_text('{"titre": "Evade"}', encoding="utf-8")
+        (dehors / "index.html").write_text("dehors", encoding="utf-8")
+        (self.root / "lien-dossier").symlink_to(dehors, target_is_directory=True)
+        modules = json.loads(client.call("GET", "/api/modules")[1])["modules"]
+        self.assertEqual([(m["id"], m["statut"]) for m in modules], [("lien-dossier", "ignore")])
+        status, raw, _ = client.call("GET", "/modules/lien-dossier/index.html")
+        self.assertEqual(status, 404)
+        self.assertNotEqual(raw, "dehors")
 
 
 if __name__ == "__main__":

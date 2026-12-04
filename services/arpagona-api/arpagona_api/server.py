@@ -854,11 +854,11 @@ def make_handler(app: App):
             _, _, rest = path.partition("/modules/")
             mid, _, name = rest.partition("/")
             folder = modules_lib.active_folder(app.modules_dir, mid)
-            target = modules_lib.resolve_file(folder, name) if folder and name else None
-            if target is None:
+            found = modules_lib.read_file(folder, name) if folder and name else None
+            if found is None:
                 return self._json(404, {"error": "inconnu"})
-            body = target.read_bytes()
-            self._headers(200, modules_lib.FILE_TYPES[target.suffix], len(body), frame_self=True)
+            body, suffix = found
+            self._headers(200, modules_lib.FILE_TYPES[suffix], len(body), frame_self=True)
             self.wfile.write(body)
 
         # --- fichiers statiques ---------------------------------------------

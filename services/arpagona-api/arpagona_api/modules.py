@@ -11,7 +11,9 @@ Voir docs/MODULES.md.
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 from pathlib import Path
 
 DEFAULT_DIR = "/etc/arpagona/modules"
@@ -33,17 +35,19 @@ def _ignored(mid: str, reason: str) -> dict:
 def _read_one(folder: Path) -> dict | None:
     """Lit un module. Rend None pour un dossier débranché ("actif": false)."""
     mid = folder.name
-    if not ID_RE.match(mid):
+    if not ID_RE.fullmatch(mid):
         return _ignored(mid[:40], "nom de dossier invalide (minuscules, chiffres, tirets ; 40 caractères au plus)")
     if mid in BASE_VIEWS:
         return _ignored(mid, "ce nom est celui d'un écran du noyau")
-    conf = folder / "module.json"
+    if folder.is_symlink():
+        return _ignored(mid, "le dossier du module est un lien symbolique : refusé")
     try:
-        if not conf.is_file():
-            return _ignored(mid, "module.json absent")
-        if conf.stat().st_size > MAX_MODULE_JSON:
-            return _ignored(mid, "module.json trop gros")
-        data = json.loads(conf.read_text(encoding="utf-8"))
+        if (folder / "module.json").is_symlink():
+            return _ignored(mid, "module.json est un lien symbolique : refusé")
+        raw = read_file(folder, "module.json", max_size=MAX_MODULE_JSON)
+        if raw is None:
+            return _ignored(mid, "module.json absent, illisible ou trop gros")
+        data = json.loads(raw[0].decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         return _ignored(mid, f"module.json illisible : {type(exc).__name__}")
     if not isinstance(data, dict):
@@ -59,8 +63,7 @@ def _read_one(folder: Path) -> dict | None:
     ecran = data.get("ecran", "index.html")
     if not isinstance(ecran, str) or not ecran.endswith(".html"):
         return _ignored(mid, "« ecran » doit être un fichier .html du module")
-    target = resolve_file(folder, ecran)
-    if target is None:
+    if resolve_file(folder, ecran) is None:
         return _ignored(mid, f"écran {ecran!r} introuvable dans le dossier du module")
     ordre = data.get("ordre", 100)
     if isinstance(ordre, bool) or not isinstance(ordre, (int, float)):
@@ -72,16 +75,61 @@ def _read_one(folder: Path) -> dict | None:
             "ecran": f"/modules/{mid}/{ecran}"}
 
 
-def resolve_file(folder: Path, name: str) -> Path | None:
-    """Un fichier du module, jamais en dehors de son dossier, d'un type servi."""
+def _open_regular(folder: Path, name: str) -> tuple[int, str] | None:
+    """Ouvre UNE fois un fichier du module : (descripteur, extension), ou None.
+
+    Aucun lien symbolique n'est suivi (dossier du module, sous-dossiers, fichier) : chaque niveau
+    est ouvert avec O_NOFOLLOW depuis le précédent, puis fstat contrôle un fichier ordinaire.
+    Pas de resolve() puis lecture : il n'y a pas de fenêtre entre le contrôle et l'ouverture.
+    """
+    parts = name.split("/")
+    if not name or any(p in ("", ".", "..") or "\0" in p for p in parts):
+        return None
+    suffix = os.path.splitext(parts[-1])[1]
+    if suffix not in FILE_TYPES:
+        return None
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    dirfd = None
+    fd = None
     try:
-        root = folder.resolve()
-        target = (root / name).resolve()
-    except (OSError, RuntimeError):
+        dirfd = os.open(folder, flags | os.O_DIRECTORY)
+        for part in parts[:-1]:
+            nxt = os.open(part, flags | os.O_DIRECTORY, dir_fd=dirfd)
+            os.close(dirfd)
+            dirfd = nxt
+        fd = os.open(parts[-1], flags | os.O_NONBLOCK, dir_fd=dirfd)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+    except (OSError, ValueError):
+        if fd is not None:
+            os.close(fd)
         return None
-    if root not in target.parents or not target.is_file() or target.suffix not in FILE_TYPES:
+    finally:
+        if dirfd is not None:
+            os.close(dirfd)
+    return fd, suffix
+
+
+def read_file(folder: Path, name: str, max_size: int | None = None) -> tuple[bytes, str] | None:
+    """Le contenu d'un fichier du module et son extension, ou None (voir _open_regular)."""
+    opened = _open_regular(folder, name)
+    if opened is None:
         return None
-    return target
+    fd, suffix = opened
+    with os.fdopen(fd, "rb") as fh:
+        if max_size is not None and os.fstat(fh.fileno()).st_size > max_size:
+            return None
+        return fh.read(), suffix
+
+
+def resolve_file(folder: Path, name: str) -> Path | None:
+    """Le chemin d'un fichier du module s'il existe, d'un type servi, sans lien symbolique."""
+    opened = _open_regular(folder, name)
+    if opened is None:
+        return None
+    os.close(opened[0])
+    return folder / name
 
 
 def load(modules_dir: Path | None) -> list[dict]:
@@ -106,7 +154,7 @@ def load(modules_dir: Path | None) -> list[dict]:
 
 def active_folder(modules_dir: Path | None, mid: str) -> Path | None:
     """Le dossier d'un module actif et valide, sinon None (ses fichiers ne sont pas servis)."""
-    if modules_dir is None or not ID_RE.match(mid):
+    if modules_dir is None or not ID_RE.fullmatch(mid):
         return None
     for m in load(modules_dir):
         if m["id"] == mid and m["statut"] == "actif":
