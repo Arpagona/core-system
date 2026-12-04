@@ -7,6 +7,10 @@ Configuration par variables d'environnement (aucun secret : l'audience et le dom
   CF_ACCESS_AUD_GONA      identifiant d'audience de l'application GONA
   CF_ACCESS_EMAILS_ATLAS  comptes autorisés, séparés par des virgules (Thibaud, Maël)
   CF_ACCESS_EMAILS_GONA   comptes autorisés (Thibaud seul)
+  CF_ACCESS_SERVICE_TOKENS_ATLAS  Client ID (jamais le secret) des clés de service admises sur
+                          /verify/atlas-bras, séparés par des virgules. Absente ou vide = tout refusé.
+/verify/atlas-bras : même équipe et même audience qu'Atlas, mêmes contrôles de jeton, mais n'accepte que
+une clé de service listée (claim common_name). /verify/atlas refuse toujours les clés de service.
 Une application sans audience configurée refuse tout (fermé par défaut).
 """
 from __future__ import annotations
@@ -25,6 +29,9 @@ def build_verifiers(env=os.environ, fetcher=None) -> dict[str, AccessVerifier]:
         if team and aud:
             kwargs = {"fetcher": fetcher} if fetcher else {}
             out[app] = AccessVerifier(team, aud, env.get(f"CF_ACCESS_EMAILS_{app.upper()}", "").split(","), **kwargs)
+            if app == "atlas":
+                tokens = env.get("CF_ACCESS_SERVICE_TOKENS_ATLAS", "").split(",")
+                out["atlas-bras"] = AccessVerifier(team, aud, (), service_tokens=tokens, **kwargs)
     return out
 
 

@@ -3,6 +3,11 @@
 Défense en profondeur : l'origine refuse toute requête dont le jeton est absent, mal signé (RS256),
 expiré, émis par une autre équipe, destiné à une autre application (`aud`) ou à un compte non autorisé.
 Échec = fermé : sans clé connue, tout est refusé.
+
+Deux modes d'identité, jamais mélangés :
+- personne : claim `email`, liste `allowed_emails` (/verify/atlas, /verify/gona) ;
+- clé de service (Service Token) : claim `common_name` = Client ID, liste `service_tokens`
+  (/verify/atlas-bras). Une clé n'a pas d'e-mail. Liste vide = tout refusé.
 """
 from __future__ import annotations
 
@@ -67,12 +72,14 @@ class AccessVerifier:
     """Une instance par application Access : `aud` propre, comptes autorisés propres."""
 
     def __init__(self, team_domain: str, audience: str, allowed_emails=(), fetcher=fetch_jwks,
-                 now=time.time, ttl_s: int = 3600, min_refresh_s: int = 60):
+                 now=time.time, ttl_s: int = 3600, min_refresh_s: int = 60, service_tokens=None):
         if not team_domain or not audience:
             raise ValueError("domaine d'équipe et audience obligatoires")
         self.team_domain = team_domain
         self.audience = audience
         self.allowed = {e.strip().lower() for e in allowed_emails if e.strip()}
+        # None = mode personne. Une liste (même vide) = mode clé de service : seuls ces Client ID passent.
+        self.service_tokens = None if service_tokens is None else {c.strip() for c in service_tokens if c.strip()}
         self._fetcher = fetcher
         self._now = now
         self._ttl = ttl_s
@@ -133,6 +140,13 @@ class AccessVerifier:
         auds = aud if isinstance(aud, list) else [aud]
         if self.audience not in auds:
             raise AccessDenied("audience inattendue")
+        if self.service_tokens is not None:
+            client_id = claims.get("common_name")
+            if claims.get("email") or not isinstance(client_id, str) or client_id not in self.service_tokens:
+                raise AccessDenied("clé de service non autorisée")
+            return claims
+        if claims.get("common_name") and not claims.get("email"):
+            raise AccessDenied("clé de service refusée hors /verify/atlas-bras")
         email = str(claims.get("email", "")).lower()
         if self.allowed and email not in self.allowed:
             raise AccessDenied("compte non autorisé")
