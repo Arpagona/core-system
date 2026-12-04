@@ -539,3 +539,32 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
   .bar .brand-logo{width:24px;height:24px;border-radius:6px}.bar .brand-logo img{width:18px;height:18px}
   .bar h1{font-size:14px}
 }
+
+/* Menu ＋ du composeur (04/12) : seuls Stop, ＋, Live, micro et Envoyer restent visibles ; le reste est dans le panneau. */
+.more-wrap{display:inline-flex;position:relative}
+.composer-actions #morebtn{width:44px;min-width:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:1.35rem;line-height:1;position:relative}
+.composer-actions #morebtn[aria-expanded=true]{background:#ffffff1c;border-color:#ffffff40}
+.composer-actions #morebtn.has-on::after{content:"";position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:#ffd28a}
+.composer-menu[hidden]{display:none}
+.composer-menu{position:absolute;z-index:30;left:0;bottom:calc(100% + 6px);min-width:260px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:2px;padding:6px;background:#0b1430;border:1px solid #ffffff30;border-radius:14px;box-shadow:0 12px 30px #0008}
+.composer-actions #composer-menu>.btn{width:100%;min-width:0;height:auto;min-height:44px;padding:8px 12px;border:0;border-radius:10px;background:transparent;justify-content:flex-start;align-items:center;text-align:left;gap:10px;display:flex;font-size:.95rem;font-weight:500;opacity:1;align-self:auto;box-shadow:none;white-space:nowrap}
+.composer-actions #composer-menu>.btn:hover,.composer-actions #composer-menu>.btn:focus-visible{background:#ffffff14;outline:0}
+.composer-actions #composer-menu>.btn:focus-visible{box-shadow:0 0 0 2px #7dd3fc inset}
+.composer-actions #composer-menu>.btn[hidden]{display:none!important}
+#composer-menu #attachbtn::after{content:"Joindre un fichier"}
+#composer-menu #modelbtn{font-size:0}
+#composer-menu #modelbtn::before{content:"⚙"!important;display:inline-block;width:1.3em;text-align:center;font-size:.95rem}
+#composer-menu #modelbtn::after{content:"Modèle et voix";font-size:.95rem}
+#composer-menu #speakerbtn[aria-pressed=true]::after{content:"Réponse vocale · activée"}
+#composer-menu #speakerbtn[aria-pressed=false]::after{content:"Réponse en texte seul"}
+#composer-menu #livefast::after{content:"Live rapide · expérimental"}
+#composer-menu #livefast.on::after{content:"Live rapide · activé"}
+#composer-menu #speakerbtn.on{border:0;box-shadow:none}
+#composer-menu #speakerbtn:not(.on){opacity:1}
+@media (max-width:720px){
+  .composer-actions #morebtn{height:56px;min-height:56px;align-self:center}
+  .composer-actions #livebtn{width:56px;min-width:56px;height:56px;min-height:56px;padding:0;font-size:1.3rem;display:inline-flex;align-items:center;justify-content:center}
+  .composer-actions #livebtn[hidden]{display:none!important}
+  .composer-actions #composer-menu>.btn{min-height:48px;font-size:1rem}
+  .composer-menu{min-width:min(280px,calc(100vw - 24px))}
+}

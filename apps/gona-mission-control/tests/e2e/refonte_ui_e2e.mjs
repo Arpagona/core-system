@@ -28,8 +28,9 @@ try {
     check(name + " : sobre — pas de dégradé vif sur le titre, pas de pastille de groupe, état actif en teinte unie", grad.t === "none" && (grad.dots === "none" || grad.dots === "normal") && /rgba?\(/.test(grad.on), JSON.stringify(grad));
     const bandeau = await p.eval(`({time:document.querySelector("#clock .clock-time").textContent, date:document.querySelector("#clock .clock-date").textContent, who:document.getElementById("who-name").textContent.trim(), logout:!!document.getElementById("logout").offsetParent, logo:!!document.querySelector(".brand-logo img").offsetParent})`);
     check(name + " : heure, date, nom, déconnexion, logo présents", /^\d\d:\d\d$/.test(bandeau.time) && bandeau.date.length > 5 && bandeau.who.length > 2 && bandeau.logout && bandeau.logo, JSON.stringify(bandeau));
+    await p.eval(`document.getElementById("composer-menu").hidden=false;1`);
     const fn = await p.eval(`["attachbtn","voicebtn","speakerbtn","modelbtn","send"].map(id=>{const e=document.getElementById(id); if(!e) return id+":absent"; const r=e.getBoundingClientRect(); return (r.width>0&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight)?null:id+":hors cadre";}).filter(Boolean)`);
-    check(name + " : micro, pièce jointe, voix, modèle, envoyer visibles dans le cadre", fn.length === 0, fn.join(","));
+    check(name + " : micro, pièce jointe, voix, modèle, envoyer (menu ＋ ouvert) visibles dans le cadre", fn.length === 0, fn.join(","));
     check(name + " : zone des tâches de fond présente", await p.eval(`!!document.getElementById("tasks-line") && !!document.getElementById("tasks-panel")`));
     await p.shot(`${OUT}/${name}-chat.png`);
     for (const v of VIEWS) {
@@ -55,8 +56,9 @@ try {
     check("mobile : en-tête compact (≤ 60 px), pas de colonne", bar.h <= 60 && bar.w >= 380, `${bar.w}x${bar.h}`);
     const w = await p.eval(`({iw:innerWidth, sw:document.documentElement.scrollWidth})`);
     check("mobile : fenêtre = 390 px, aucun débordement", w.iw === 390 && w.sw <= 390, JSON.stringify(w));
+    await p.eval(`document.getElementById("composer-menu").hidden=false;1`);
     const fn = await p.eval(`["attachbtn","voicebtn","speakerbtn","modelbtn","send"].map(id=>{const e=document.getElementById(id); if(!e) return id+":absent"; const r=e.getBoundingClientRect(); return (r.width>0&&r.left>=0&&r.right<=innerWidth)?null:id+":hors cadre "+Math.round(r.left)+"→"+Math.round(r.right);}).filter(Boolean)`);
-    check("mobile : micro, pièce jointe, voix, modèle, envoyer dans l'écran", fn.length === 0, fn.join(","));
+    check("mobile : micro, pièce jointe, voix, modèle, envoyer (menu ＋ ouvert) dans l'écran", fn.length === 0, fn.join(","));
     await p.eval(`document.getElementById("nav-toggle").click()`); await sleep(300);
     const nav = await rect(p, "#nav");
     check("mobile : le menu Pilotage s'ouvre en tiroir sous l'en-tête", nav.shown && nav.y >= bar.b - 1 && nav.r <= 390, JSON.stringify(nav));
