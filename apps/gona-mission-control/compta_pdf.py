@@ -7,13 +7,18 @@ Factur-X : le XML CII est produit et peut être joint au PDF (fichier `factur-x.
 Ce PDF n'est PAS validé PDF/A-3 (polices non incorporées, pas de profil ICC) : il sert à préparer l'export. La
 conformité réelle (validateur + plateforme agréée) reste à établir avant le 01/09/2027.
 """
+import functools
 import hashlib
+import os
+import struct
 import unicodedata
 import zlib
 from datetime import date
 from xml.sax.saxutils import escape
 
 W, H = 595.0, 842.0
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets')
+LOGO_H = 71.0          # hauteur du logo sur la page : 25 mm
 MARGE = 42.0
 HELV = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278] + [556] * 10 + \
     [278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722,
@@ -38,6 +43,65 @@ def _w(ch, bold):
 
 def largeur(s, size, bold=False):
     return sum(_w(c, bold) for c in s) * size / 1000.0
+
+
+@functools.lru_cache(maxsize=8)
+def _png(chemin, mtime):
+    """Décode un PNG 8 bits (gris, gris+alpha, RGB, RGBA ; non entrelacé) -> (largeur, hauteur, rgb, alpha|None)."""
+    with open(chemin, 'rb') as f:
+        b = f.read()
+    if b[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError('PNG attendu')
+    i, idat, w = 8, b'', None
+    while i < len(b):
+        n, t = struct.unpack('>I4s', b[i:i + 8])
+        d = b[i + 8:i + 8 + n]
+        if t == b'IHDR':
+            w, h, prof, ct, _, _, il = struct.unpack('>IIBBBBB', d)
+            if prof != 8 or ct not in (0, 2, 4, 6) or il:
+                raise ValueError('PNG non géré (8 bits, non entrelacé requis)')
+        elif t == b'IDAT':
+            idat += d
+        i += 12 + n
+    nc = {0: 1, 2: 3, 4: 2, 6: 4}[ct]
+    raw, st = zlib.decompress(idat), w * nc
+    cur, prev, rows = bytearray(st), bytearray(st), []
+    for y in range(h):
+        o = y * (st + 1)
+        ft, line = raw[o], raw[o + 1:o + 1 + st]
+        for x in range(st):
+            a = cur[x - nc] if x >= nc else 0
+            up = prev[x]
+            c = prev[x - nc] if x >= nc else 0
+            if ft == 0: v = line[x]
+            elif ft == 1: v = line[x] + a
+            elif ft == 2: v = line[x] + up
+            elif ft == 3: v = line[x] + ((a + up) >> 1)
+            else:
+                pa, pb, pc = abs(up - c), abs(a - c), abs(a + up - 2 * c)
+                v = line[x] + (a if pa <= pb and pa <= pc else (up if pb <= pc else c))
+            cur[x] = v & 255
+        rows.append(bytes(cur)); prev, cur = cur, prev
+    px = b''.join(rows)
+    if ct == 6:
+        return w, h, bytes(px[k] for j in range(0, len(px), 4) for k in (j, j + 1, j + 2)), px[3::4]
+    if ct == 4:
+        return w, h, bytes(px[k] for j in range(0, len(px), 2) for k in (j, j, j)), px[1::2]
+    if ct == 0:
+        return w, h, bytes(px[k] for k in range(len(px)) for _ in range(3)), None
+    return w, h, px, None
+
+
+def charger_logo(prof):
+    """Logo de l'émetteur (réglage `logo` du profil = nom de fichier dans assets/) -> (largeur px, hauteur px, rgb, alpha) ou None."""
+    nom = os.path.basename(str((prof or {}).get('logo') or ''))
+    if not nom.lower().endswith('.png'):
+        return None
+    chemin = os.path.join(ASSETS, nom)
+    try:
+        return _png(chemin, os.stat(chemin).st_mtime_ns)
+    except (OSError, ValueError, zlib.error):
+        return None          # logo absent ou illisible : le document reste émis, sans logo
 
 
 def _enc(s):
@@ -100,23 +164,36 @@ class Page:
     def ligne(self, x1, y1, x2, y2, gris=0.6, ep=0.5):
         self.ops.append(b'%.3f G %.2f w %.2f %.2f m %.2f %.2f l S' % (gris, ep, x1, y1, x2, y2))
 
+    def image(self, x, y, w, h):
+        self.ops.append(b'q %.2f 0 0 %.2f %.2f %.2f cm /Im1 Do Q' % (w, h, x, y))
+
     def filigrane(self, s):
         self.ops.append(b'q 0.5 0.8660 -0.8660 0.5 170 250 cm BT /F2 64 Tf 0.86 g 0 0 Td (' + _enc(s) + b') Tj ET Q')
 
 
-def _pdf(pages, titre, auteur, date_iso, xml=None):
+def _pdf(pages, titre, auteur, date_iso, xml=None, logo=None):
     objs = []
     add = lambda b: (objs.append(b), len(objs))[1]
     f1 = add(b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>')
     f2 = add(b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>')
     f3 = add(b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>')
+    xobj = ''
+    if logo:
+        lw, lh, rgb, alpha = logo
+        sm = ''
+        if alpha is not None:
+            ab = zlib.compress(alpha, 9)
+            sm = ' /SMask %d 0 R' % add(('<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 /Length %d /Filter /FlateDecode >>\nstream\n' % (lw, lh, len(ab))).encode() + ab + b'\nendstream')
+        ib = zlib.compress(rgb, 9)
+        im = add(('<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8%s /Length %d /Filter /FlateDecode >>\nstream\n' % (lw, lh, sm, len(ib))).encode() + ib + b'\nendstream')
+        xobj = ' /XObject << /Im1 %d 0 R >>' % im
     pages_id = len(objs) + 1 + 2 * len(pages)       # réservé : l'objet /Pages vient après les pages
     kids = []
     for p in pages:
         body = zlib.compress(b'\n'.join(p.ops), 9)
         cid = add(b'<< /Length %d /Filter /FlateDecode >>\nstream\n' % len(body) + body + b'\nendstream')
-        kids.append(add(('<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 %d 0 R /F2 %d 0 R /F3 %d 0 R >> >> /Contents %d 0 R >>'
-                         % (pages_id, W, H, f1, f2, f3, cid)).encode()))
+        kids.append(add(('<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 %d 0 R /F2 %d 0 R /F3 %d 0 R >>%s >> /Contents %d 0 R >>'
+                         % (pages_id, W, H, f1, f2, f3, xobj, cid)).encode()))
     assert len(objs) + 1 == pages_id
     add(('<< /Type /Pages /Kids [%s] /Count %d >>' % (' '.join('%d 0 R' % k for k in kids), len(kids))).encode())
     cat = '/Type /Catalog /Pages %d 0 R' % pages_id
@@ -194,12 +271,18 @@ def rendre(d, prof, facturx=False):
 
     # --- en-tête
     y = H - MARGE
-    pg.texte(MARGE, y - 4, ('[DEMO] ' if demo else '') + titre, 22, True)
-    pg.texte(MARGE, y - 20, 'N° ' + numero, 11, True)
+    logo = charger_logo(prof)
+    tx = MARGE
+    if logo:                                   # logo de l'émetteur : en haut à gauche, 25 mm de haut ; titre à sa droite
+        lw = LOGO_H * logo[0] / logo[1]
+        pg.image(MARGE, y + 10 - LOGO_H, lw, LOGO_H)
+        tx = MARGE + lw + 18
+    pg.texte(tx, y - 4, ('[DEMO] ' if demo else '') + titre, 22, True)
+    pg.texte(tx, y - 20, 'N° ' + numero, 11, True)
     if d['ref_number'] and typ == 'avoir':
-        pg.texte(MARGE, y - 33, 'Avoir sur la facture ' + d['ref_number'], 9)
+        pg.texte(tx, y - 33, 'Avoir sur la facture ' + d['ref_number'], 9)
     elif d['ref_number'] and typ == 'facture':
-        pg.texte(MARGE, y - 33, 'Suite au devis ' + d['ref_number'], 9)
+        pg.texte(tx, y - 33, 'Suite au devis ' + d['ref_number'], 9)
     dates = []
     if typ == 'devis':
         dates = [('Date du devis', d['issue_date'] or '(à la validation)'), ('Valable jusqu\'au', fdate(d['valid_until']) if d['valid_until'] else '—')]
@@ -214,7 +297,7 @@ def rendre(d, prof, facturx=False):
     for lab, v in dates:
         pg.texte(W - MARGE, yy, '%s : %s' % (lab, v), 9, droite=True)
         yy -= 12
-    y -= 62
+    y -= 74 if logo else 62
     # --- émetteur / client
     colw = (W - 2 * MARGE - 20) / 2
     pg.rect(MARGE, y - 100, colw, 100, 0.965)
@@ -343,7 +426,7 @@ def rendre(d, prof, facturx=False):
         p.texte(MARGE, 28, ('[DEMO] ' if demo else '') + pied, 7.5, gris=0.4)
         p.texte(W - MARGE, 28, 'Page %d/%d' % (i, n), 7.5, gris=0.4, droite=True)
     xml = cii_xml(d, prof).encode('utf-8') if facturx and typ != 'devis' else None
-    return _pdf(pages, '%s %s' % (titre.capitalize(), numero), prof.get('nom') or 'GONA Compta', d.get('issue_date') or d.get('created_at', '')[:10], xml)
+    return _pdf(pages, '%s %s' % (titre.capitalize(), numero), prof.get('nom') or 'GONA Compta', d.get('issue_date') or d.get('created_at', '')[:10], xml, logo)
 
 
 # ------------------------------------------------------------------ Factur-X (CII, EN 16931)

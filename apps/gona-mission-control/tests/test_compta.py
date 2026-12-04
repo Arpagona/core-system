@@ -325,6 +325,41 @@ class ComptaTests(unittest.TestCase):
         res = c.sauvegarder(Path(self.tmp.name) / 'bk')
         self.assertTrue(all(r['integrity'] == 'ok' for r in res))
 
+    # --- logo de l'émetteur
+    def _doc_simple(self, e):
+        self.pret(e)
+        cl = self.client(e)
+        return self.c.save_doc(e, {'type': 'devis', 'client_id': cl['id'], 'lines': [{'desc': 'Prestation', 'qty': '5', 'pu_ht': '80', 'tva': '0'}]})
+
+    def test_logo_lab3d_dans_le_pdf_et_pas_arpagona(self):
+        a = self.c.pdf('lab3d', self._doc_simple('lab3d')['id'])
+        b = self.c.pdf('arpagona', self._doc_simple('arpagona')['id'])
+        self.assertIn(b'/Subtype /Image', a)
+        self.assertIn(b'/SMask', a)
+        self.assertIn(b'/XObject', a)
+        self.assertNotIn(b'/Subtype /Image', b)             # ARPAGONA : rendu inchangé, sans logo
+        self.assertEqual(self.c.profil('lab3d')['logo'], 'logo-lab3d.png')
+        self.assertEqual(self.c.profil('arpagona')['logo'], '')
+
+    def test_logo_lab3d_sur_facture_demo_et_emise(self):
+        self.pret('lab3d')
+        self.c.demo_charger('lab3d')
+        demo = [d for d in self.c.liste('lab3d', demo=True)[0] if d['type'] == 'facture'][0]
+        self.assertIn(b'/Subtype /Image', self.c.pdf('lab3d', demo['id']))
+        f = self.facture()
+        self.c.emettre('lab3d', f['id'])
+        self.assertIn(b'/Subtype /Image', self.c.pdf('lab3d', f['id']))
+
+    def test_logo_absent_ou_chemin_piege_ne_casse_pas_le_pdf(self):
+        import compta_pdf
+        self.assertIsNone(compta_pdf.charger_logo({'logo': 'inexistant.png'}))
+        self.assertIsNone(compta_pdf.charger_logo({'logo': '../../etc/passwd'}))
+        self.assertIsNone(compta_pdf.charger_logo({'logo': 'logo-lab3d.txt'}))
+        self.assertIsNone(compta_pdf.charger_logo({}))
+        w, h, rgb, alpha = compta_pdf.charger_logo({'logo': 'logo-lab3d.png'})
+        self.assertEqual((len(rgb), len(alpha)), (w * h * 3, w * h))
+        self.assertEqual(set(rgb[:3]), {0x12, 0x0F, 0x22})
+
 
 if __name__ == '__main__':
     unittest.main()
