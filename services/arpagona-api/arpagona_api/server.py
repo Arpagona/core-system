@@ -25,6 +25,7 @@ from .kanban import KanbanClient
 from .agents import AgentRegistry
 from . import bridge_token
 from . import costguard
+from . import modules as modules_lib
 from .memoire import Console as MemoireConsole, Memoire, MemoireConfig, MemoireError
 from .tasks import TaskError, TaskService
 
@@ -78,7 +79,7 @@ class App:
                  now=time.time, max_mission_usd: float = 0.50, max_day_usd: float = 5.00,
                  mailer: Mailer | None = None, max_month_usd: float = costguard.DEFAULT_MONTH_USD,
                  alert_usd: float = costguard.DEFAULT_ALERT_USD, watch_interval_s: float = 3.0,
-                 reply_max_age_s: float = relances.DEFAULT_MAX_AGE_S):
+                 reply_max_age_s: float = relances.DEFAULT_MAX_AGE_S, modules_dir: Path | None = None):
         self.store = store
         self.hermes = hermes
         self.static_dir = static_dir.resolve()
@@ -98,6 +99,8 @@ class App:
         self.watch_interval_s = watch_interval_s
         self.reply_max_age_s = max(60.0, float(reply_max_age_s))  # au-delà, une source ne prouve plus rien
         self._watched: set[tuple[int, str]] = set()
+        # Prise à modules (docs/MODULES.md) : None = aucun module, Agent Core identique.
+        self.modules_dir = Path(modules_dir) if modules_dir else None
         self._watch_lock = threading.Lock()
         # Pont vers un second Mission Control (GONA) : clé + comptes autorisés. Vide = pont désactivé.
         self.bridge_key: bytes = b""
@@ -516,16 +519,19 @@ def make_handler(app: App):
             return
 
         # --- utilitaires ---------------------------------------------------
-        def _headers(self, status: int, ctype: str, length: int | None, extra: dict | None = None) -> None:
+        def _headers(self, status: int, ctype: str, length: int | None, extra: dict | None = None,
+                     frame_self: bool = False) -> None:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             if length is not None:
                 self.send_header("Content-Length", str(length))
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
+            # Seul l'écran d'un module peut s'afficher dans un cadre, et seulement dans Agent Core lui-même.
+            self.send_header("X-Frame-Options", "SAMEORIGIN" if frame_self else "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy",
-                             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+                             "default-src 'self'; frame-ancestors " + ("'self'" if frame_self else "'none'")
+                             + "; base-uri 'none'; form-action 'self'")
             self.send_header("Cache-Control", "no-store")
             # Une connexion par requête : un corps non lu (requête refusée) ne peut pas être pris pour la suivante.
             self.send_header("Connection", "close")
@@ -648,6 +654,10 @@ def make_handler(app: App):
                 return self._internal_engagements()
             if path == "/internal/tasks":
                 return self._internal_task_list()
+            if path == "/api/modules":
+                return self._modules_list()
+            if path.startswith("/modules/"):
+                return self._module_file(path)
             if path.startswith("/api/"):
                 return self._json(404, {"error": "inconnu"})
             return self._static(path)
@@ -831,6 +841,25 @@ def make_handler(app: App):
             app.store.audit(user["id"], f"memoire_{op}", f"{zone} {memory_id[:8]} verifie={proof['verifie']}"
                             + (f" source_supprimee={proof.get('source_supprimee')}" if op == "oublier" else ""))
             return self._json(200, result)
+
+        # --- prise à modules (docs/MODULES.md) -------------------------------
+        def _modules_list(self) -> None:
+            if not self._user():
+                return self._json(401, {"error": "non connecté"})
+            return self._json(200, {"modules": modules_lib.load(app.modules_dir)})
+
+        def _module_file(self, path: str) -> None:
+            if not self._user():
+                return self._json(401, {"error": "non connecté"})
+            _, _, rest = path.partition("/modules/")
+            mid, _, name = rest.partition("/")
+            folder = modules_lib.active_folder(app.modules_dir, mid)
+            found = modules_lib.read_file(folder, name) if folder and name else None
+            if found is None:
+                return self._json(404, {"error": "inconnu"})
+            body, suffix = found
+            self._headers(200, modules_lib.FILE_TYPES[suffix], len(body), frame_self=True)
+            self.wfile.write(body)
 
         # --- fichiers statiques ---------------------------------------------
         def _static(self, path: str) -> None:
@@ -1782,7 +1811,8 @@ def main() -> None:
               max_month_usd=float(os.environ.get("ARPAGONA_MAX_MONTH_USD", str(costguard.DEFAULT_MONTH_USD))),
               alert_usd=float(os.environ.get("ARPAGONA_ALERT_MISSION_USD", str(costguard.DEFAULT_ALERT_USD))),
               mailer=Mailer.from_env(),
-              reply_max_age_s=float(os.environ.get("ARPAGONA_REPLY_MAX_AGE_S", str(relances.DEFAULT_MAX_AGE_S))))
+              reply_max_age_s=float(os.environ.get("ARPAGONA_REPLY_MAX_AGE_S", str(relances.DEFAULT_MAX_AGE_S))),
+              modules_dir=Path(os.environ.get("ARPAGONA_MODULES_DIR", modules_lib.DEFAULT_DIR)))
     bridge_file = os.environ.get("ARPAGONA_BRIDGE_KEY_FILE", "")
     if bridge_file and Path(bridge_file).is_file():
         app.bridge_key = Path(bridge_file).read_text().strip().encode("ascii")

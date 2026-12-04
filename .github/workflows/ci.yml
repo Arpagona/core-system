@@ -35,6 +35,6 @@ jobs:
           node --check apps/mission-control-web/app.js
           node --check apps/mission-control-web/memoire-view.js
           node --check apps/mission-control-web/memoire-ui.js
-          node --test tests/ui/pilotage.test.cjs tests/ui/conversation-scroll.test.cjs tests/ui/memoire.test.cjs
+          node --test tests/ui/pilotage.test.cjs tests/ui/conversation-scroll.test.cjs tests/ui/memoire.test.cjs tests/ui/navigation.test.cjs tests/ui/modules.test.cjs
       - name: Vérifier les espaces
         run: git diff --check

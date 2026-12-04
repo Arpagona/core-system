@@ -177,8 +177,48 @@ async function start() {
   }
   show("app");
   await loadConversation();
+  await loadModules();
   openView(Navigation.restore(localStorage));
   refreshBadge();
+}
+
+// Prise à modules (docs/MODULES.md) : chaque module ajoute un bouton et un écran, affiché dans un cadre.
+// Sans module, ou si /api/modules ne répond pas, le menu reste celui du noyau.
+async function loadModules() {
+  document.querySelectorAll("[data-module]").forEach(el => el.remove());
+  let entries = [];
+  try {
+    const res = await fetch("/api/modules", { headers: { "X-Arpagona": "1" } });
+    if (res.status === 200) entries = Navigation.fromModules((await res.json()).modules);
+  } catch (e) { entries = []; }
+  Navigation.setModules(entries);
+  if (!entries.length) return;
+  const before = [...document.querySelectorAll("#nav .rail-title")].pop();  // « Compte » reste en bas
+  const workspace = document.querySelector("#app-view .workspace");
+  let groupe = null;
+  for (const m of entries) {
+    if (m.groupe !== groupe) {
+      groupe = m.groupe;
+      const title = document.createElement("p");
+      title.className = "rail-title"; title.dataset.module = ""; title.textContent = groupe;
+      $("nav").insertBefore(title, before);
+    }
+    const tab = document.createElement("button");
+    tab.className = "tab"; tab.dataset.view = m.view; tab.dataset.module = m.id; tab.textContent = m.titre;
+    tab.addEventListener("click", () => openView(m.view));
+    $("nav").insertBefore(tab, before);
+    const section = document.createElement("section");
+    section.id = "view-" + m.view; section.className = "page panel module-view"; section.hidden = true; section.dataset.module = m.id;
+    const frame = document.createElement("iframe");
+    frame.title = m.titre; frame.className = "module-frame"; frame.dataset.src = m.ecran;
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-downloads");
+    section.appendChild(frame);
+    workspace.appendChild(section);
+  }
+}
+function openModuleFrame(view) {
+  const frame = document.querySelector("#view-" + view + " .module-frame");
+  if (frame && !frame.getAttribute("src")) frame.setAttribute("src", frame.dataset.src);  // chargé à la première ouverture
 }
 
 $("login-form").addEventListener("submit", async (ev) => {
@@ -634,7 +674,8 @@ function openView(name, focus) {
     if (on) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
   });
   $("app-view").dataset.view = view;
-  for (const v of Navigation.VIEWS) $("view-" + v).hidden = v !== view;
+  for (const v of Navigation.all()) { const el = $("view-" + v); if (el) el.hidden = v !== view; }
+  if (view.startsWith("module-")) openModuleFrame(view);
   document.body.classList.remove("nav-open");
   $("nav-toggle")?.setAttribute("aria-expanded", "false");
   Navigation.remember(localStorage, view);
