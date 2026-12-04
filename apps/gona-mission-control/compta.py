@@ -37,6 +37,7 @@ import compta_pdf
 TZ = ZoneInfo('Europe/Paris')
 ENTITES = {'lab3d': 'LAB3D', 'arpagona': 'ARPAGONA'}
 CODES = {'lab3d': 'L3D', 'arpagona': 'ARP'}
+LOGOS = {'lab3d': 'logo-lab3d.png'}     # logo par défaut de l'émetteur (fichier dans assets/) ; ARPAGONA : son logo viendra plus tard
 SCHEMA_VERSION = 1
 MODES = ('virement', 'cheque', 'cb', 'especes', 'prelevement', 'autre')
 TVA_TAUX = ('0', '2.1', '5.5', '10', '20')
@@ -63,7 +64,7 @@ PROFIL_DEFAUT = {
     'forme': 'ei', 'nom': '', 'nom_commercial': '', 'forme_societe': '', 'capital': '', 'siren': '', 'adresse': '',
     'cp': '', 'ville': '', 'tva_regime': 'franchise', 'tva_intra': '', 'rcs': '', 'email': '', 'tel': '', 'iban': '',
     'mediateur': '', 'option_debits': False, 'delai_jours': DELAI_FACTURE_J,
-    'micro': False, 'activite': 'services', 'debut_activite': '',
+    'micro': False, 'activite': 'services', 'debut_activite': '', 'logo': '',
     'penalites': "Taux d'intérêt appliqué par la BCE à son opération de refinancement la plus récente, majoré de 10 points de pourcentage",
     'escompte': 'Escompte pour paiement anticipé : néant', 'validite_devis_jours': 30, 'code': '', 'confirme': False,
 }
@@ -276,9 +277,16 @@ class Compta:
         with self.lock:
             c = self._db(entity)
             try:
-                return dict(PROFIL_DEFAUT, **json.loads(c.execute("SELECT v FROM meta WHERE k='emetteur'").fetchone()[0]))
+                return self._avec_logo(entity, dict(PROFIL_DEFAUT, **json.loads(c.execute("SELECT v FROM meta WHERE k='emetteur'").fetchone()[0])))
             finally:
                 c.close()
+
+    @staticmethod
+    def _avec_logo(entity, prof):
+        """Réglage `logo` de l'émetteur ; à défaut, logo propre à l'entité. Présentation seulement : hors de l'empreinte du document."""
+        prof = dict(prof)
+        prof['logo'] = prof.get('logo') or LOGOS.get(entity, '')
+        return prof
 
     def set_profil(self, entity, data, actor='human'):
         self._guard('profil', actor)
@@ -1207,7 +1215,7 @@ class Compta:
 
     def pdf(self, entity, did, facturx=False):
         d, prof = self._pieces(entity, did)
-        return compta_pdf.rendre(d, prof, facturx=facturx)
+        return compta_pdf.rendre(d, self._avec_logo(entity, prof), facturx=facturx)
 
     def facturx_xml(self, entity, did):
         d, prof = self._pieces(entity, did)
@@ -1219,7 +1227,7 @@ class Compta:
         try:
             dest = self.root / entity / 'pieces'
             dest.mkdir(parents=True, exist_ok=True)
-            (dest / (d['number'] + '.pdf')).write_bytes(compta_pdf.rendre(d, d['issuer_snap'], facturx=False))
+            (dest / (d['number'] + '.pdf')).write_bytes(compta_pdf.rendre(d, self._avec_logo(entity, d['issuer_snap']), facturx=False))
         except Exception:
             pass
 
