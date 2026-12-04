@@ -8,8 +8,10 @@ Les capacités de l'agent restent des outils Hermès (point n° 1).
 
 - Sans module, Agent Core est **strictement identique** : même menu, mêmes 9 écrans du noyau.
 - Le dossier des modules est **relu à chaque demande** : brancher ou débrancher ne demande pas de redémarrer.
-- Un module **cassé** (réglage illisible, écran absent, nom interdit) est mis de côté avec sa raison ; le noyau et les autres modules continuent.
-- L'écran d'un module s'affiche **dans un cadre** : s'il plante, seul son cadre est touché.
+- Un module **cassé** (réglage illisible, écran absent, nom interdit) est mis de côté avec sa raison ; le noyau et les autres modules continuent. (Cela vaut pour une erreur de réglage ; un module de confiance reste du code qui s'exécute dans la page.)
+- L'écran d'un module s'affiche **dans un cadre**, mais ce cadre **n'isole pas** : même origine, mêmes droits que la personne connectée.
+  **Un module est du code de confiance**, au même niveau que le noyau (il lit la page, appelle l'API avec la session, écrit comme elle).
+- **Règle** : seuls des modules **relus par Thibaud et Maël** sont posés. Jamais de code tiers non relu.
 
 ## Format
 
@@ -48,7 +50,8 @@ Tout autre champ est ignoré par le noyau : un module peut y garder ses propres 
   Son écran peut appeler l'API d'Agent Core comme l'interface du noyau (même session, en-tête `X-Arpagona: 1`
   sur les requêtes qui écrivent), avec les **mêmes droits** que la personne connectée.
 - Les règles de sécurité de la page s'appliquent aussi à l'écran du module : il ne charge que des fichiers
-  d'Agent Core (`default-src 'self'`), pas de script ni de service extérieur.
+  d'Agent Core (`default-src 'self'`), pas de script ni de service extérieur. Elles bloquent aussi le **style
+  écrit dans le HTML** (`style="…"`, `<style>`) : le CSS va dans un fichier `.css` du module.
 
 Ce que le noyau garantit :
 
@@ -58,6 +61,13 @@ Ce que le noyau garantit :
   jamais en dehors de son dossier, et seulement pour les types `.html .css .js .json .svg .png`.
 - Seul l'écran d'un module peut s'afficher dans un cadre, et seulement dans Agent Core lui-même
   (`X-Frame-Options: SAMEORIGIN`) ; tout le reste garde `DENY`.
+
+Limites à connaître :
+
+- **50 modules au plus** : au-delà (ordre alphabétique des dossiers), les suivants sont ignorés sans message.
+- **Aucun lien symbolique** : un dossier-module, un `module.json` ou un fichier de module qui est un lien symbolique est refusé
+  (le dossier de module est alors « ignoré » avec sa raison, le fichier rend 404). Chaque fichier est ouvert une seule fois, sans suivre de lien.
+- Le dossier des modules doit appartenir à **root** et ne pas être inscriptible par d'autres : qui y écrit pose du code exécuté dans l'interface.
 
 Pas encore là (à décider à trois) : des routes serveur propres à un module, et un droit d'accès par module.
 
@@ -73,6 +83,7 @@ sudo chmod -R a+rX /etc/arpagona/modules/bonjour
 
 Puis recharger la page d'Agent Core : le bouton du module apparaît. Pas de redémarrage.
 
+Le dossier et son contenu appartiennent à root (`sudo chown -R root:root /etc/arpagona/modules`) et ne sont pas inscriptibles par les autres.
 Le service doit pouvoir **lire** le dossier (il tourne avec son propre compte). Pour un autre dossier,
 régler `ARPAGONA_MODULES_DIR` dans l'environnement du service puis le redémarrer (une seule fois).
 
