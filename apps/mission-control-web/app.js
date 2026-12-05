@@ -683,6 +683,27 @@ function openView(name, focus) {
   if (view === "chat" && focus !== false) $("text").focus();
 }
 for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => openView(tab.dataset.view));
+// Retour Android (05/12) : le bouton ou le geste retour de l'appli appelle window.MCBack().
+// true = la page a géré (fenêtre fermée, menu fermé, ou retour à la conversation par défaut) ; false = déjà sur la conversation → l'appli passe en arrière-plan.
+window.MCBack = function () {
+  if (window.MCLive && window.MCLive.active && window.MCLive.active()) return false;   // appel en cours : arrière-plan
+  const dialogs = document.querySelectorAll("dialog[open]");
+  if (dialogs.length) { try { dialogs[dialogs.length - 1].close(); } catch (e) {} return true; }
+  if (document.body.classList.contains("nav-open")) { document.body.classList.remove("nav-open"); $("nav-toggle")?.setAttribute("aria-expanded", "false"); return true; }
+  if ($("app-view").dataset.view !== "chat") { openView("chat", false); return true; }
+  return false;
+};
+// Anciennes versions de l'appli Android (≤ v0.17) : leur retour fait « page précédente » et retombait sur l'écran « Connexion… ».
+// Une entrée de garde dans l'historique garde le retour dans la page. Chrome ignore les entrées créées sans geste : les gardes se posent pendant un toucher.
+if ((window.AndroidMic || window.AndroidLiveCall || window.AndroidLiveMic) && !window.AndroidBack) {
+  // Pile de 6 gardes posées pendant un toucher ; chaque retour en consomme une, le toucher suivant les complète.
+  const PROFONDEUR = 6;
+  const garde = () => { try { let n = (history.state && history.state.mcGarde) || 0; while (n < PROFONDEUR) history.pushState({ mcGarde: ++n }, ""); } catch (e) {} };
+  try { if (!history.state || history.state.mcGarde === undefined) history.replaceState({ mcGarde: 0 }, ""); } catch (e) {}
+  addEventListener("pointerdown", garde, true);
+  addEventListener("keydown", garde, true);
+  addEventListener("popstate", () => { window.MCBack(); });
+}
 $("nav-toggle")?.addEventListener("click", () => {
   const open = document.body.classList.toggle("nav-open");
   $("nav-toggle").setAttribute("aria-expanded", String(open));
