@@ -9,6 +9,7 @@ map $http_x_forwarded_proto $cf_proto { default https; }
 server {
     listen 127.0.0.1:8720;                 # atlas.arpagona.com -> API Atlas
     server_name atlas.arpagona.com;
+    absolute_redirect off;                 # redirections relatives : jamais http://…:872x (port interne, CSP)
     client_max_body_size 110m;
     proxy_buffering off;
     proxy_read_timeout 900s;
@@ -31,6 +32,9 @@ server {
         proxy_set_header Content-Length "";
     }
     location ^~ /api/modules/ductia/bras/ {
+        # nginx choisit la location sur le chemin NORMALISÉ mais transmet le chemin BRUT (proxy_pass sans URI) :
+        # un chemin brut hors du préfixe (/api/me/../modules/ductia/bras/x) ne doit pas passer avec la clé.
+        if ($request_uri !~ "^/api/modules/ductia/bras/") { return 400; }
         auth_request /_cf_verify_bras;
         auth_request_set $cf_user $upstream_http_x_auth_user;
         proxy_set_header Host atlas.arpagona.com;
@@ -61,6 +65,7 @@ server {
 server {
     listen 127.0.0.1:8721;                 # gona.arpagona.com -> tunnel inversé Ryzen
     server_name gona.arpagona.com;
+    absolute_redirect off;                 # redirections relatives : jamais http://…:872x (port interne, CSP)
     client_max_body_size 110m;
     proxy_buffering off;
     proxy_read_timeout 900s;

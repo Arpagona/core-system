@@ -140,3 +140,23 @@ directement dans le HTML.
 
 Résultat : un bouton « Bonjour » sous la rubrique « Modules », juste au-dessus de « Compte » ; son écran affiche le nom de la personne connectée.
 Tests : `services/arpagona-api/tests/test_modules.py` (noyau) et `tests/ui/modules.test.cjs` (menu).
+
+## Relais vers le service d'un module (proposition du 04/12/2026, à relire par Thibaud)
+
+Proposition et code : Maël Cariou.
+
+Un module qui a besoin d'un **service à lui** (état, calculs, fichiers) le déclare dans `module.json` :
+
+| Champ | Valeur | Défaut |
+|---|---|---|
+| `service` | adresse locale du service : `http://127.0.0.1:<port>` (boucle locale seulement) | aucun : pas de relais |
+| `public` | liste de préfixes relayés **sans session web** (ex. `["bras/"]`) ; le service vérifie alors son propre jeton | `[]` |
+| `taille_max_mo` | taille maximale d'une requête relayée (fichiers), en Mo, 512 au plus | `64` |
+
+Le noyau relaie `GET` et `POST` `/api/modules/<id>/<chemin>` vers `<service>/<chemin>` :
+- avec la **session de la personne connectée** (sinon 401), et l'en-tête `X-Arpagona: 1` pour un `POST` ;
+- il ajoute `X-Arpagona-Login`, `X-Arpagona-Nom`, `X-Arpagona-Role` (jamais pris du navigateur) et, si
+  `ARPAGONA_MODULES_KEY_FILE` est réglé, `X-Arpagona-Module-Key` (secret partagé avec les services des modules) ;
+- chaque `POST` réussi est écrit au **journal** (`module:<id>`) ;
+- service arrêté : 503 ; module débranché ou chemin qui remonte (`..`) : 404.
+Même modèle que `/api/kanban/` relayé vers `kanban-bridge`. Essais : `services/arpagona-api/tests/test_modules_relais.py`.

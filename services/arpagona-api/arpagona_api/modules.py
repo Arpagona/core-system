@@ -160,3 +160,42 @@ def active_folder(modules_dir: Path | None, mid: str) -> Path | None:
         if m["id"] == mid and m["statut"] == "actif":
             return modules_dir / mid
     return None
+
+
+# --- Relais vers le service d'un module (proposition du 04/12/2026, à relire par Thibaud) -------------
+# Un module peut déclarer dans module.json un service local : "service": "http://127.0.0.1:<port>".
+# Le noyau relaie alors /api/modules/<id>/<chemin> vers <service>/<chemin>, avec l'identité de la personne
+# connectée (jamais celle donnée par le navigateur). Sans "service", rien ne change.
+# "public": ["bras/"] : préfixes relayés SANS session web (le service vérifie lui-même son jeton) — pour un
+# programme comme le bras d'un PC, qui n'a pas de session de navigateur.
+SERVICE_RE = re.compile(r"^http://(127\.0\.0\.1|localhost)(:\d{1,5})?$")
+PUBLIC_RE = re.compile(r"^[a-z0-9][a-z0-9_/-]{0,60}/$")
+MAX_RELAIS_MO = 512
+
+
+def service_of(modules_dir: Path | None, mid: str) -> dict | None:
+    """Le service déclaré par un module actif : {"url", "public", "taille_max"} ; None sinon."""
+    folder = active_folder(modules_dir, mid)
+    if folder is None:
+        return None
+    try:
+        data = json.loads((folder / "module.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    url = data.get("service")
+    if not isinstance(url, str) or not SERVICE_RE.match(url.rstrip("/")):
+        return None
+    public = data.get("public", [])
+    if not isinstance(public, list) or not all(isinstance(p, str) and PUBLIC_RE.match(p) for p in public):
+        public = []
+    taille = data.get("taille_max_mo", 64)
+    if isinstance(taille, bool) or not isinstance(taille, (int, float)) or not 0 < taille <= MAX_RELAIS_MO:
+        taille = 64
+    return {"url": url.rstrip("/"), "public": public, "taille_max": int(taille * 1024 * 1024)}
+
+
+def relay_path_ok(rest: str) -> bool:
+    """Un chemin relayable : pas de remontée, pas de caractère de contrôle."""
+    if not rest or len(rest) > 1024 or ".." in rest.split("/") or any(ord(c) < 32 for c in rest):
+        return False
+    return re.fullmatch(r"[A-Za-z0-9_./%:@+-]*", rest.split("?", 1)[0]) is not None

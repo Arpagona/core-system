@@ -157,7 +157,7 @@ class ChainTests(unittest.TestCase):
 
     BRAS = "/api/modules/ductia/bras/"
 
-    def raw(self, path, tok=None, method="GET"):
+    def raw(self, path, tok=None, method="GET", full=False):
         """Requête avec chemin brut (urllib ne normalise pas, mais on évite toute réécriture côté client)."""
         with socket.create_connection(("127.0.0.1", self.ports["atlas"]), 5) as s:
             head = f"{method} {path} HTTP/1.1\r\nHost: atlas.arpagona.com\r\nConnection: close\r\nContent-Length: 0\r\n"
@@ -167,7 +167,11 @@ class ChainTests(unittest.TestCase):
             data = b""
             while chunk := s.recv(4096):
                 data += chunk
-        return int(data.split(b" ", 2)[1])
+        code = int(data.split(b" ", 2)[1])
+        if not full:
+            return code
+        head = data.split(b"\r\n\r\n", 1)[0].decode("latin-1").split("\r\n")[1:]
+        return code, {k.strip().lower(): v.strip() for k, _, v in (h.partition(":") for h in head)}
 
     def cle(self, **extra):
         return t.token(self.good, {**t.SERVICE, **extra})
@@ -187,8 +191,21 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(self.get("atlas", self.cle(), path=path)[0], 401, path)
         self.assertEqual(len(self.seen), before)
         # sans « / » final : nginx répond par une redirection vers le préfixe lui-même, sans atteindre le backend
-        self.assertEqual(self.raw("/api/modules/ductia/bras", self.cle()), 301)
+        code, entetes = self.raw("/api/modules/ductia/bras", self.cle(), full=True)
+        self.assertEqual(code, 301)
+        # redirection relative : jamais http://…:port_interne (refusée par la CSP de la page derrière Cloudflare)
+        self.assertEqual(entetes.get("location"), "/api/modules/ductia/bras/")
         self.assertEqual(len(self.seen), before)
+
+    def test_chemin_brut_hors_prefixe_refuse(self):
+        """Sens inverse : chemin brut HORS du préfixe que nginx normalise DANS le préfixe. nginx transmet le chemin
+        brut au noyau (proxy_pass sans URI) : il doit être refusé avant le vérificateur, backend jamais atteint."""
+        before = len(self.seen)
+        for path in ("/api/me/../modules/ductia/bras/etat", "/api/login/%2e%2e/modules/ductia/bras/etat",
+                     "/index.html/../api/modules/ductia/bras/etat", "/api/modules/autre/bras/../../ductia/bras/etat",
+                     "/x/%2E%2E/api/modules/ductia/bras/etat"):
+            self.assertEqual(self.raw(path, self.cle()), 400, path)
+        self.assertEqual(len(self.seen), before, "le backend a été atteint par un chemin brut hors du préfixe")
 
     def test_cle_inconnue_ou_personne_refusee_sur_bras(self):
         before = len(self.seen)

@@ -101,6 +101,7 @@ class App:
         self._watched: set[tuple[int, str]] = set()
         # Prise à modules (docs/MODULES.md) : None = aucun module, Agent Core identique.
         self.modules_dir = Path(modules_dir) if modules_dir else None
+        self.module_key = ""  # secret partagé avec les services des modules (ARPAGONA_MODULES_KEY_FILE)
         self._watch_lock = threading.Lock()
         # Pont vers un second Mission Control (GONA) : clé + comptes autorisés. Vide = pont désactivé.
         self.bridge_key: bytes = b""
@@ -656,6 +657,8 @@ def make_handler(app: App):
                 return self._internal_task_list()
             if path == "/api/modules":
                 return self._modules_list()
+            if path.startswith("/api/modules/"):
+                return self._module_relay("GET")
             if path.startswith("/modules/"):
                 return self._module_file(path)
             if path.startswith("/api/"):
@@ -664,6 +667,8 @@ def make_handler(app: App):
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
+            if path.startswith("/api/modules/"):
+                return self._module_relay("POST")
             if path == "/api/login":
                 return self._login()
             if path == "/api/logout":
@@ -847,6 +852,54 @@ def make_handler(app: App):
             if not self._user():
                 return self._json(401, {"error": "non connecté"})
             return self._json(200, {"modules": modules_lib.load(app.modules_dir)})
+
+        def _module_relay(self, method: str) -> None:
+            """Relais /api/modules/<id>/<chemin> -> service local du module (docs/MODULES.md, « Relais »)."""
+            import urllib.error
+            import urllib.request
+            rest = self.path.removeprefix("/api/modules/")
+            mid, _, sub = rest.partition("/")
+            svc = modules_lib.service_of(app.modules_dir, mid)
+            if svc is None or not modules_lib.relay_path_ok(sub):
+                return self._json(404, {"error": "inconnu"})
+            public = any(sub.startswith(p) for p in svc["public"])
+            user = None if public else self._user()
+            if not public and not user:
+                return self._json(401, {"error": "non connecté"})
+            if not public and method != "GET" and self.headers.get("X-Arpagona") != "1":
+                return self._json(403, {"error": "en-tête X-Arpagona manquant"})
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                return self._json(400, {"error": "requête invalide"})
+            if length < 0 or length > svc["taille_max"]:
+                return self._json(413, {"error": "trop gros"})
+            body = self.rfile.read(length) if length else None
+            headers = {"Content-Type": self.headers.get("Content-Type", "application/octet-stream")}
+            for h in ("Authorization", "X-Ductia-Bras", "X-Empreinte", "X-Nom-Fichier"):
+                if public and self.headers.get(h):
+                    headers[h] = self.headers.get(h)
+            if app.module_key:
+                headers["X-Arpagona-Module-Key"] = app.module_key
+            if user:
+                headers["X-Arpagona-Login"] = user["login"]
+                headers["X-Arpagona-Nom"] = urllib.request.quote(user["display_name"] or user["login"])
+                headers["X-Arpagona-Role"] = user["role"]
+            req = urllib.request.Request(svc["url"] + "/" + sub, data=body, method=method, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    status, data, ctype = resp.status, resp.read(), resp.headers.get("Content-Type", "application/json")
+                    rendus = {h: resp.headers.get(h) for h in ("X-Empreinte", "X-Nom-Fichier") if resp.headers.get(h)}
+            except urllib.error.HTTPError as exc:
+                status, data, ctype = exc.code, exc.read(), exc.headers.get("Content-Type", "application/json")
+                rendus = {}
+            except (urllib.error.URLError, OSError, TimeoutError):
+                return self._json(503, {"error": f"module {mid} indisponible"})
+            if user and method != "GET" and status < 400:
+                app.store.audit(user["id"], f"module:{mid}", sub.split("?", 1)[0][:200])
+            # l'empreinte et le nom d'un fichier rendu par le module passent tels quels (le bras les vérifie)
+            self._headers(status, ctype, len(data), rendus or None)
+            self.wfile.write(data)
 
         def _module_file(self, path: str) -> None:
             if not self._user():
@@ -1838,6 +1891,9 @@ def main() -> None:
     registry_file = os.environ.get("ARPAGONA_AGENTS_FILE", "")
     if registry_file:
         app.agents = AgentRegistry.load(registry_file)
+    module_key_file = os.environ.get("ARPAGONA_MODULES_KEY_FILE", "")
+    if module_key_file and Path(module_key_file).is_file():
+        app.module_key = Path(module_key_file).read_text(encoding="ascii").strip()
     start_trigger(app, float(os.environ.get("ARPAGONA_TRIGGER_INTERVAL", "30")))
     app.resume_watchers()
     server = ThreadingHTTPServer((host, port), make_handler(app))
