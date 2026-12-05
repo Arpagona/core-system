@@ -115,7 +115,7 @@ def _pdca_pilotage():
         return PILOTAGE.load() if PILOTAGE.enabled else None
     except pilotage.PilotageError:
         return None
-PDCA = pdca.Pdca(card=lambda ident: read_kanban(ident)['task'], cards=lambda: read_kanban()['tasks'], pilotage=_pdca_pilotage)   # deux PDCA (LAB3D, ARPAGONA) : lecture seule sur les cartes ; fichier absent = onglet caché
+PDCA = pdca.Pdca(card=lambda ident: read_kanban(ident)['task'], cards=lambda: read_kanban()['tasks'], pilotage=_pdca_pilotage)   # PDCA par projet, domaines lus dans le fichier : lecture seule sur les cartes ; fichier absent = onglet caché
 COMPTA = compta.Compta()   # onglet Compta : devis/factures LAB3D et ARPAGONA (bases séparées) ; GONA_MC_COMPTA=0 le coupe
 if API and COMPTA.enabled and os.environ.get('GONA_MC_COMPTA_VOCAL', '1') != '0':   # consigne « devis à la voix » donnée à l'agent (coupure : GONA_MC_COMPTA_VOCAL=0)
     API.compta_script = str(ROOT / 'mc_compta.py')
@@ -762,12 +762,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})

@@ -1,0 +1,35 @@
+/* PDCA par projet (05/12) : une ligne compacte par projet ; la tâche suivante en grand ; couleur + mot, jamais la couleur seule.
+   Palette existante. Chargé après alpha.css : les anciennes règles .pdca-* y restent, celles-ci les précisent. */
+#pdca-root .pdca-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+#pdca-root .pdca-tab{flex:0 1 auto;min-height:44px;padding:0 16px;font-size:1rem}
+#pdca-root .pdca-lignes{display:grid;gap:12px}
+#pdca-root .pdca-ligne{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px;align-items:center;border:1px solid var(--line);border-left:10px solid #3ecf8e;border-radius:14px;padding:14px 16px;background:#ffffff08}
+#pdca-root .pdca-ligne[data-urgence=rouge]{border-left-color:#ff6b6b;background:#ff6b6b14}
+#pdca-root .pdca-ligne[data-urgence=orange]{border-left-color:#f59e51;background:#f59e5114}
+#pdca-root .pdca-ligne[data-urgence=vert]{border-left-color:#3ecf8e;background:#3ecf8e12}
+#pdca-root .pdca-ligne[data-urgence=aucune]{border-left-color:#8a93a3}
+#pdca-root .pdca-tete{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 0 4px}
+#pdca-root .pdca-dom{font-size:.75rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:6px;background:#4cd7f622;color:var(--accent)}
+#pdca-root .pdca-nom{margin:0;font-size:1rem;font-weight:600}
+#pdca-root .pdca-projet-carte{font-size:.85rem}
+#pdca-root .pdca-corps{min-width:0}
+#pdca-root .pdca-ligne .pdca-action{margin:0 0 6px;font-size:clamp(1.3rem,2.3vw,1.8rem);line-height:1.2;font-weight:700;overflow-wrap:anywhere}
+#pdca-root .pdca-ligne .pdca-vide{color:var(--dim);font-weight:500}
+#pdca-root .pdca-ligne .pdca-meta{margin:0;font-size:1rem;color:var(--dim)}
+#pdca-root .pdca-ligne .pdca-badge{margin:0;font-size:1rem;font-weight:700}
+#pdca-root .pdca-ligne[data-urgence=rouge] .pdca-badge{color:#ff8f8f}
+#pdca-root .pdca-ligne[data-urgence=orange] .pdca-badge{color:#ffb77a}
+#pdca-root .pdca-ligne[data-urgence=vert] .pdca-badge{color:#7fe3b1}
+#pdca-root .pdca-acte{align-self:center}
+#pdca-root .pdca-ligne .pdca-open{min-height:48px;white-space:nowrap}
+#pdca-root .pdca-sans-carte{margin:0;font-size:.85rem}
+#pdca-root .pdca-ligne .pdca-detail{grid-column:1 / -1;margin-top:6px}
+#pdca-root .pdca-detail summary{min-height:40px}
+#pdca-root .pdca-grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 24px}
+#pdca-root .pdca-bloc h4{margin:0 0 6px;font-size:1rem}
+@media (max-width:760px){
+  #pdca-root .pdca-ligne{grid-template-columns:minmax(0,1fr);padding:12px 12px;border-left-width:8px}
+  #pdca-root .pdca-ligne .pdca-action{font-size:1.25rem}
+  #pdca-root .pdca-ligne .pdca-open{width:100%}
+  #pdca-root .pdca-tab{min-height:44px;padding:0 12px}
+}

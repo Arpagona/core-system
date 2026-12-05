@@ -1,4 +1,9 @@
-"""Deux PDCA (LAB3D, ARPAGONA) : une seule question, « quelle est la tâche suivante ? », avec une urgence rouge/orange/vert.
+"""PDCA : une ligne par projet, tous domaines. Une seule question par ligne, « quelle est la tâche suivante ? », avec une
+urgence rouge/orange/vert.
+
+Schéma v2 (05/12/2026) : `domaines` (clés libres, lues dans le fichier) → `projets` (liste) ; chaque projet porte son
+nom, sa carte Pilotage/ombrelle éventuelle, son Plan, son Do (`suite`), son Check et son Act. L'ancien format v1 (un
+bloc plan/suite/check/act directement sous le domaine) est lu et converti en mémoire en un projet par domaine.
 
 Principes (demande de Thibaud, 03/12/2026) :
 - Les cartes Kanban restent la source de vérité (titre, statut, tenant, lien). Le fichier de configuration ne garde que
@@ -20,12 +25,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo('Europe/Paris')
-DOMAINES = ('lab3d', 'arpagona')
+VERSION = 2
 URGENCES = {'rouge': 'À faire aujourd\'hui', 'orange': 'Cette semaine', 'vert': 'Sans pression'}
 TERMINEES = ('done', 'archived')
 ECARTEE = object()   # carte d'un autre tenant : l'action liée n'est jamais affichée
 SEUIL_ROUGE = 1     # échéance passée, aujourd'hui ou demain
 SEUIL_ORANGE = 7    # dans la semaine
+RANG = {'rouge': 0, 'orange': 1, 'vert': 2}
+BLOC_V1 = ('plan', 'suite', 'check', 'act', 'do_exclure')
 
 
 class PdcaError(Exception):
@@ -72,6 +79,31 @@ def _iso(texte):
     return None
 
 
+def migrer(conf):
+    """Format v1 → v2 sans perte (copie ; un fichier déjà en v2 est rendu tel quel).
+
+    Un domaine v1 devient un domaine v2 avec un seul projet (id = clé du domaine) qui reprend plan, suite, check, act et
+    do_exclure ; `do_focus` garde l'ancien Do (cartes en focus du tenant). Idempotent.
+    """
+    out = dict(conf)
+    doms = {}
+    for cle, dom in (conf.get('domaines') or {}).items():
+        if not isinstance(dom, dict):
+            raise PdcaError('Fichier PDCA invalide : domaine « %s » illisible' % cle, 500)
+        if isinstance(dom.get('projets'), list):
+            doms[cle] = dom
+            continue
+        if 'projets' in dom:
+            raise PdcaError('Fichier PDCA invalide : « projets » du domaine %s doit être une liste' % cle, 500)
+        nom = dom.get('nom') or cle.upper()
+        projet = {'id': cle, 'nom': nom, 'do_focus': True}
+        projet.update({k: dom[k] for k in BLOC_V1 if k in dom})
+        doms[cle] = {**{k: v for k, v in dom.items() if k not in BLOC_V1}, 'projets': [projet]}
+    out['domaines'] = doms
+    out['version'] = VERSION
+    return out
+
+
 class Pdca:
     def __init__(self, path=None, card=None, cards=None, pilotage=None):
         """card(id) -> dict|None ; cards() -> liste de cartes du board Pilotage ; pilotage() -> état de Pilotage ou None."""
@@ -91,9 +123,9 @@ class Pdca:
             raise PdcaError('PDCA non configuré sur cette installation', 404)
         except ValueError:
             raise PdcaError('Fichier PDCA illisible', 500)
-        if not isinstance(data.get('domaines'), dict):
+        if not isinstance(data, dict) or not isinstance(data.get('domaines'), dict):
             raise PdcaError('Fichier PDCA invalide : « domaines » manquant', 500)
-        return data
+        return migrer(data)
 
     # ---- cartes -------------------------------------------------------------------------------------------
     @staticmethod
@@ -119,6 +151,7 @@ class Pdca:
 
     # ---- calcul -------------------------------------------------------------------------------------------
     def _prochaines(self, dom, tenant, today, erreurs):
+        """`dom` = un projet : seule sa clé `suite` compte."""
         etat = self.pilotage() or {}
         actions = {a.get('id'): a for a in etat.get('actions', [])}
         out = []
@@ -145,35 +178,63 @@ class Pdca:
                         'pilotage': e.get('pilotage'), 'note': e.get('note') or ''})
         return out
 
-    def _en_cours(self, tenant, dom, suite):
-        """Do : cartes du board Pilotage pour CE tenant en focus (priorité 9), plus celles des prochaines actions."""
-        exclues = set(dom.get('do_exclure') or [])
+    def _en_cours(self, tenant, projet, suite):
+        """Do : cartes de la suite du projet ; plus les cartes en focus (priorité 9) du tenant si `do_focus` (projet unique du domaine)."""
+        exclues = set(projet.get('do_exclure') or [])
         res, vus = [], set()
-        for c in self.cards():
-            if (c.get('tenant') or '') == tenant and c.get('priority') == 9 and c.get('status') not in TERMINEES and c['id'] not in exclues:
-                res.append(self._resume_carte(c)); vus.add(c['id'])
+        if projet.get('do_focus'):
+            for c in self.cards():
+                if (c.get('tenant') or '') == tenant and c.get('priority') == 9 and c.get('status') not in TERMINEES and c['id'] not in exclues:
+                    res.append(self._resume_carte(c)); vus.add(c['id'])
         for e in suite:
             if e['carte'] and e['carte']['id'] not in vus and e['carte']['statut'] not in TERMINEES:
                 res.append(e['carte']); vus.add(e['carte']['id'])
         return res
+
+    def _projet(self, cle, dom, tenant, projet, today):
+        erreurs = []
+        suite = self._prochaines(projet, tenant, today, erreurs)
+        plan = dict(projet.get('plan') or {})
+        if plan.get('echeance'):
+            plan['echeance_passee'] = plan['echeance'] < today.isoformat()
+        carte = self._carte_du_domaine(projet.get('carte'), tenant, erreurs)
+        carte = None if carte is ECARTEE else carte
+        prochaine = suite[0] if suite else None
+        return {'id': projet['id'], 'nom': projet.get('nom') or projet['id'], 'domaine': cle, 'domaine_nom': dom.get('nom') or cle.upper(),
+                'tenant': tenant, 'carte': self._resume_carte(carte) if carte else None,
+                'urgence': prochaine['urgence'] if prochaine else None,
+                'prochaine': prochaine, 'ensuite': suite[1:3], 'plan': plan, 'do': self._en_cours(tenant, projet, suite),
+                'check': projet.get('check') or [], 'act': projet.get('act') or [], 'erreurs': erreurs}
 
     def snapshot(self, now=None):
         now = now or datetime.now(TZ)
         today = now.date()
         conf = self.load()
         out = {}
-        for cle in DOMAINES:
-            dom = conf['domaines'].get(cle)
-            if not dom:
-                continue
+        for cle, dom in conf['domaines'].items():
             tenant = dom.get('tenant') or cle
-            erreurs = []
-            suite = self._prochaines(dom, tenant, today, erreurs)
-            plan = dict(dom.get('plan') or {})
-            if plan.get('echeance'):
-                plan['echeance_passee'] = plan['echeance'] < today.isoformat()
-            out[cle] = {'nom': dom.get('nom') or cle.upper(), 'tenant': tenant,
-                        'prochaine': suite[0] if suite else None, 'ensuite': suite[1:3],
-                        'plan': plan, 'do': self._en_cours(tenant, dom, suite),
-                        'check': dom.get('check') or [], 'act': dom.get('act') or [], 'erreurs': erreurs}
-        return {'enabled': True, 'maj': conf.get('maj'), 'aujourdhui': today.isoformat(), 'domaines': out}
+            projets, vus = [], set()
+            for brut in dom['projets']:
+                if not isinstance(brut, dict) or not brut.get('id') or brut['id'] in vus:
+                    raise PdcaError('Fichier PDCA invalide : projet sans identifiant ou en double dans %s' % cle, 500)
+                vus.add(brut['id'])
+                projets.append(self._projet(cle, dom, tenant, brut, today))
+            projets.sort(key=lambda x: RANG.get(x['urgence'], 3))   # tri stable : à urgence égale, l'ordre du fichier
+            urgences = [x['urgence'] for x in projets if x['urgence']]
+            out[cle] = {'nom': dom.get('nom') or cle.upper(), 'tenant': tenant, 'projets': projets,
+                        'urgence': min(urgences, key=RANG.get) if urgences else None}
+        return {'enabled': True, 'version': VERSION, 'maj': conf.get('maj'), 'aujourdhui': today.isoformat(), 'domaines': out}
+
+
+if __name__ == '__main__':   # python3 pdca.py migrer <fichier> : réécrit un fichier v1 en v2 (sauvegarde <fichier>.v1)
+    import sys
+    if len(sys.argv) == 3 and sys.argv[1] == 'migrer':
+        f = Path(sys.argv[2])
+        brut = json.loads(f.read_text(encoding='utf-8'))
+        nouveau = migrer(brut)
+        if nouveau != brut:
+            f.with_suffix('.json.v1').write_text(json.dumps(brut, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+            f.write_text(json.dumps(nouveau, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+        print('migré' if nouveau != brut else 'déjà en v2')
+    else:
+        sys.exit('usage : pdca.py migrer <fichier>')
