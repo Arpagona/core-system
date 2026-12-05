@@ -19,7 +19,55 @@ const Cap = (() => {
     const r = await fetch("/api/pilotage/cocher", { method: "POST", headers: HEADERS, body: JSON.stringify({ id, fait }) }).catch(() => null);
     const data = r ? await r.json().catch(() => ({})) : {};
     message = r && r.status < 300 ? (fait ? (data.points ? "+" + data.points + " pts pour ce résultat." : "Noté (cette action ne rapporte pas de points).") : "Case décochée : " + data.points + " pt.") : (data.error || "Échec : la case n'a pas été enregistrée.");
+    if (r && r.status < 300 && fait && data.recompense) { message += " " + recompenseTexte(data.recompense); await load(); fete(); return; }
     await load();
+  }
+  // Récompense : confettis CSS 1,5 s, jamais de son. Désactivable (case) et coupée si le système demande moins d'animation.
+  const confettiOn = () => { try { return localStorage.getItem("cap.confetti") !== "off"; } catch { return true; } };
+  const reduit = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function recompenseTexte(r) {
+    const t = [];
+    if (r.niveau) t.push("Niveau " + r.niveau.niveau + " « " + r.niveau.nom + " » atteint.");
+    if (r.serie) t.push(r.serie + " jours de suite.");
+    return t.join(" ");
+  }
+  function fete() {
+    if (!confettiOn() || reduit()) return;
+    const zone = el("div", null, "cap-confetti"); zone.setAttribute("aria-hidden", "true");
+    const couleurs = ["#4cd7f6", "#3ecf8e", "#f5c451", "#ff8a65", "#b39ddb"];
+    for (let i = 0; i < 28; i++) {
+      const c = el("i"); c.style.left = (4 + (i * 92) / 27) + "%"; c.style.background = couleurs[i % couleurs.length];
+      c.style.animationDelay = ((i % 7) * 40) + "ms"; c.style.setProperty("--dx", ((i % 5) - 2) * 18 + "px");
+      zone.append(c);
+    }
+    document.body.append(zone);
+    setTimeout(() => zone.remove(), 1700);
+  }
+  function serieBloc(se) {
+    const p = el("p", null, "cap-serie"), jours = se ? se.jours : 0;
+    p.append(el("span", jours ? "🔥" : "·", "cap-flamme"), " ");
+    p.append(el("strong", jours ? "Série : " + jours + (jours > 1 ? " jours" : " jour") : "Série : à commencer"));
+    const note = !se ? "" : jours === 0 ? (se.meilleure ? "Nouvelle série : une seule coche aujourd'hui la lance. Meilleure : " + se.meilleure + " j." : "Une coche par jour, repos réel compris.")
+      : (se.aujourdhui_fait ? "Aujourd'hui est compté." : "Une coche aujourd'hui la prolonge.") + (se.grace_utilisee ? " Jour de grâce utilisé cette semaine." : " 1 jour de grâce par semaine.") + (se.meilleure > jours ? " Meilleure : " + se.meilleure + " j." : "");
+    if (note) p.append(el("span", " " + note, "hint"));
+    return p;
+  }
+  function projetsBloc(list) {
+    if (!list || !list.length) return null;
+    const ul = el("ul", null, "cap-projets");
+    for (const x of list) {
+      const li = el("li", null, "cap-projet" + (x.fait >= x.total ? " fini" : ""));
+      li.dataset.id = x.id;
+      li.append(el("strong", x.nom, "cap-projet-nom"), bar(x.fait, x.total), el("span", x.fait + "/" + x.total + (x.jalon ? " · " + x.jalon : ""), "cap-projet-etat"));
+      ul.append(li);
+    }
+    return section("Par projet", ul);
+  }
+  function reglageConfetti() {
+    const l = el("label", null, "cap-reglage"), c = el("input"); c.type = "checkbox"; c.id = "cap-confetti"; c.checked = confettiOn();
+    c.addEventListener("change", () => { try { localStorage.setItem("cap.confetti", c.checked ? "on" : "off"); } catch {} });
+    l.append(c, " Petite animation aux paliers (niveau, 7 jours de série). Jamais de son.");
+    return l;
   }
   function actionRow(a, today, bareme) {
     const li = el("li", null, "cap-action" + (a.fait ? " fait" : ""));
@@ -56,18 +104,22 @@ const Cap = (() => {
     const c = s.calcul, n = c.niveau, today = c.aujourdhui;
     const head = el("div", null, "cap-score");
     head.append(el("p", "Niveau " + n.niveau + " · " + n.nom, "cap-niveau"), el("p", c.total + " points · " + c.semaine + " cette semaine", "cap-points"));
-    if (n.suivant) head.append(bar(c.total - n.seuil, n.suivant.seuil - n.seuil), el("p", "Encore " + n.suivant.reste + " pts avant « " + n.suivant.nom + " ». Points = résultats, jamais le temps passé.", "hint"));
+    if (n.suivant) head.append(bar(c.total - n.seuil, n.suivant.seuil - n.seuil), el("p", (c.total - n.seuil) + "/" + (n.suivant.seuil - n.seuil) + " XP · encore " + n.suivant.reste + " pts avant « " + n.suivant.nom + " ». Points = résultats, jamais le temps passé.", "hint"));
     else head.append(el("p", "Niveau maximal.", "hint"));
-    root.append(head);
+    head.append(serieBloc(c.serie));
     if (message) { const m = el("p", message, "notice"); m.setAttribute("role", "status"); root.append(m); }
     if (c.erreurs_contrat.length) root.append(el("p", "Contrat non respecté : " + c.erreurs_contrat.join(" ; "), "error"));
     const ul = el("ul", null, "cap-actions");
     for (const a of c.actions_du_jour) ul.append(actionRow(a, today, s.bareme || {}));
-    const du = section("Aujourd'hui · " + jour(today) + " (3 actions max, au moins 1 contact)");
+    const du = section("Missions du jour · " + jour(today) + " (3 max, au moins 1 contact)");
     du.id = "pilotage-aujourdhui";
     du.append(c.actions_du_jour.length ? ul : el("p", "Aucune action prévue aujourd'hui.", "hint"));
     if (c.en_retard.length) { const r = el("ul", null, "cap-actions"); for (const a of c.en_retard) r.append(actionRow(a, today, s.bareme || {})); du.append(el("p", "En retard (à cocher si c'est fait, sinon la revue du lundi tranche) :", "hint"), r); }
-    root.append(du);
+    const bandeau = el("div", null, "cap-bandeau"); bandeau.id = "cap-bandeau";
+    bandeau.append(du, head);
+    const pj = projetsBloc(c.projets); if (pj) { pj.id = "cap-projets"; bandeau.append(pj); }
+    bandeau.append(reglageConfetti());
+    root.append(bandeau);
     if (c.prochaines.length) { const p = el("ul", null, "cap-actions"); for (const a of c.prochaines) p.append(actionRow(a, today, s.bareme || {})); root.append(section("Les 3 prochains jours", p)); }
     root.append(section("Vision · " + s.vision.horizon, el("p", s.vision.texte), ...s.vision.paliers.map(p => el("p", p.nom + " : " + p.jours_mois + " j/mois ≈ " + p.ca_ht + " € HT ≈ " + p.net_hyp + " € net (hypothèse) · " + p.regle, "meta"))));
     root.append(section("Objectifs par horizon", objectifs(s.objectifs)));

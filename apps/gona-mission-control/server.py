@@ -791,7 +791,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/pilotage':
                 if not PILOTAGE.enabled:
                     return self.send(200, {'enabled': False})
-                return self.send(200, dict(PILOTAGE.snapshot(), enabled=True))
+                snap = PILOTAGE.snapshot()
+                try:   # progression par projet (PDCA) : clé facultative, absente si PDCA absent ou illisible
+                    snap['calcul']['projets'] = pdca.progression_projets(PDCA.snapshot()) if PDCA.enabled else []
+                except Exception:
+                    snap['calcul']['projets'] = []
+                return self.send(200, dict(snap, enabled=True))
             if u.path == '/api/memoire':
                 return self.memoire_call('list', q)
             if u.path == '/api/memoire/source':

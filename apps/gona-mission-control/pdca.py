@@ -150,8 +150,9 @@ class Pdca:
         return c
 
     # ---- calcul -------------------------------------------------------------------------------------------
-    def _prochaines(self, dom, tenant, today, erreurs):
-        """`dom` = un projet : seule sa clé `suite` compte."""
+    def _etapes(self, dom, tenant, erreurs):
+        """Étapes de la `suite` d'un projet, dans l'ordre du fichier : (entrée, action Pilotage, carte, faite).
+        Carte d'un autre tenant écartée (cloisonnement) ; entrée sans rien à afficher ignorée."""
         etat = self.pilotage() or {}
         actions = {a.get('id'): a for a in etat.get('actions', [])}
         out = []
@@ -162,12 +163,18 @@ class Pdca:
             carte = self._carte_du_domaine(e.get('carte'), tenant, erreurs)
             if carte is ECARTEE:
                 continue   # cloisonnement : ni la carte, ni l'action qui s'y rattache
-            if pil is not None and pil.get('fait'):
-                continue
-            if pil is None and carte is not None and carte.get('status') in TERMINEES:
-                continue
             if pil is None and not e.get('action') and carte is None:
                 continue   # rien à afficher : ni action déclarée, ni carte lisible
+            faite = bool(pil.get('fait')) if pil is not None else bool(carte is not None and carte.get('status') in TERMINEES)
+            out.append((e, pil, carte, faite))
+        return out
+
+    def _prochaines(self, dom, tenant, today, erreurs):
+        """`dom` = un projet : seule sa clé `suite` compte."""
+        out = []
+        for e, pil, carte, faite in self._etapes(dom, tenant, erreurs):
+            if faite:
+                continue
             action = e.get('action') or (pil or {}).get('titre') or ligne_carte((carte or {}).get('body'), 'Prochaine action') \
                 or (carte or {}).get('title') or ''
             echeance = e.get('echeance') or (pil or {}).get('date') or _iso(ligne_carte((carte or {}).get('body'), 'Échéance'))
@@ -177,6 +184,11 @@ class Pdca:
                         'carte': self._resume_carte(carte) if carte else None,
                         'pilotage': e.get('pilotage'), 'note': e.get('note') or ''})
         return out
+
+    def _progression(self, dom, tenant):
+        """Étapes de la suite déjà faites / total (action Pilotage cochée, ou carte terminée)."""
+        etapes = self._etapes(dom, tenant, [])
+        return {'fait': sum(1 for x in etapes if x[3]), 'total': len(etapes)}
 
     def _en_cours(self, tenant, projet, suite):
         """Do : cartes de la suite du projet ; plus les cartes en focus (priorité 9) du tenant si `do_focus` (projet unique du domaine)."""
@@ -204,7 +216,9 @@ class Pdca:
                 'tenant': tenant, 'carte': self._resume_carte(carte) if carte else None,
                 'urgence': prochaine['urgence'] if prochaine else None,
                 'prochaine': prochaine, 'ensuite': suite[1:3], 'plan': plan, 'do': self._en_cours(tenant, projet, suite),
-                'check': projet.get('check') or [], 'act': projet.get('act') or [], 'erreurs': erreurs}
+                'check': projet.get('check') or [], 'act': projet.get('act') or [], 'erreurs': erreurs,
+                'court': projet.get('court') or (projet.get('nom') or projet['id']).split(' — ')[0].strip(),
+                'jalon': plan.get('jalon') or '', 'progression': self._progression(projet, tenant)}
 
     def snapshot(self, now=None):
         now = now or datetime.now(TZ)
@@ -224,6 +238,15 @@ class Pdca:
             out[cle] = {'nom': dom.get('nom') or cle.upper(), 'tenant': tenant, 'projets': projets,
                         'urgence': min(urgences, key=RANG.get) if urgences else None}
         return {'enabled': True, 'version': VERSION, 'maj': conf.get('maj'), 'aujourdhui': today.isoformat(), 'domaines': out}
+
+
+def progression_projets(snap):
+    """Vue à plat pour le bandeau de Cap : un projet par ligne, plus urgent d'abord ; les projets sans étape sont omis."""
+    lignes = [{'id': p['id'], 'nom': p['court'], 'jalon': p['jalon'], 'fait': p['progression']['fait'],
+               'total': p['progression']['total'], 'urgence': p['urgence']}
+              for d in (snap.get('domaines') or {}).values() for p in d['projets'] if p['progression']['total']]
+    lignes.sort(key=lambda x: RANG.get(x['urgence'], 3))
+    return lignes
 
 
 if __name__ == '__main__':   # python3 pdca.py migrer <fichier> : réécrit un fichier v1 en v2 (sauvegarde <fichier>.v1)

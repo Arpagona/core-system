@@ -33,3 +33,21 @@
   #pdca-root .pdca-ligne .pdca-open{width:100%}
   #pdca-root .pdca-tab{min-height:44px;padding:0 12px}
 }
+
+/* Cap : bandeau du jour (missions, niveau, série, projets) et récompense sobre — 05/12/2026 */
+.cap-bandeau{display:grid;gap:12px;width:100%}
+.cap-bandeau>.cap-block{margin:0}
+.cap-serie{margin:10px 0 0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px}
+.cap-flamme{font-size:1.2rem}
+.cap-serie .hint{flex:1 1 100%;margin:2px 0 0}
+.cap-projets{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.cap-projet{display:grid;grid-template-columns:minmax(0,9rem) minmax(60px,1fr) minmax(0,12rem);align-items:center;gap:4px 12px}
+.cap-projet .cap-bar{margin:0}
+.cap-projet-etat{font-size:13px;color:var(--dim);overflow-wrap:anywhere}
+.cap-projet.fini .cap-bar span{background:#3ecf8e}
+.cap-reglage{font-size:13px;color:var(--dim);display:flex;gap:8px;align-items:center}
+@media (max-width:640px){.cap-projet{grid-template-columns:1fr auto}.cap-projet .cap-bar{grid-column:1/-1;order:3}.cap-projet-etat{text-align:right}}
+.cap-confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:60}
+.cap-confetti i{position:absolute;top:-12px;width:8px;height:12px;border-radius:2px;opacity:0;animation:cap-chute 1.5s ease-out forwards}
+@keyframes cap-chute{0%{opacity:1;transform:translate(0,0) rotate(0)}100%{opacity:0;transform:translate(var(--dx,0),70vh) rotate(540deg)}}
+@media (prefers-reduced-motion:reduce){.cap-confetti{display:none}}

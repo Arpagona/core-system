@@ -6,6 +6,9 @@ Règles (contrat du 02/12/2026, essai jusqu'au 10/01/2027) :
 - Au plus 3 actions par jour, dont au moins 1 contact humain réel.
 - Cocher écrit dans le fichier (journal des points en ajout seul, total = somme du journal).
   Décocher retire exactement les points accordés. Une case du futur ne se coche pas.
+- Série de jours (Cap, 05/12/2026) : un jour compte s'il porte au moins une coche (repos réel compris, travail à 0 point
+  compris). Un jour manqué est pardonné une fois par semaine ISO (jour de grâce). Aucune pénalité, aucun point retiré :
+  une série interrompue repart simplement de zéro. Calcul 100 % dérivé du journal (aucune clé obligatoire en plus).
 - La coche est déclarative : la revue du lundi la compare aux faits (mails envoyés, factures) et corrige par une
   écriture « correction » si besoin. Rien d'ici n'envoie quoi que ce soit.
 
@@ -18,7 +21,7 @@ import json
 import os
 import sys
 import tempfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -31,6 +34,53 @@ DEFAULT_BAREME = {'message_envoye': 10, 'appel_tenu': 30, 'devis_envoye': 50, 'j
 DEFAULT_NIVEAUX = [{'niveau': 1, 'nom': 'Amorçage', 'seuil': 0}, {'niveau': 2, 'nom': 'Terrain', 'seuil': 150},
                    {'niveau': 3, 'nom': 'Traction', 'seuil': 400}, {'niveau': 4, 'nom': 'Revenu', 'seuil': 900},
                    {'niveau': 5, 'nom': 'Indépendant', 'seuil': 2000}]
+
+
+SERIE_RECOMPENSE = 7   # animation sobre à chaque multiple de 7 jours de série
+
+
+def jours_actifs(state, today=None):
+    """Dates (ISO) où au moins une case est cochée et non annulée ; les dates futures sont ignorées."""
+    out = set()
+    for h in state.get('historique', []):
+        if h.get('type') == 'coche' and not h.get('annulee') and h.get('date'):
+            try:
+                d = date.fromisoformat(h['date'])
+            except ValueError:
+                continue
+            if today is None or d <= today:
+                out.add(d)
+    return out
+
+
+def serie(state, today):
+    """Série en cours au jour `today` : {jours, meilleure, aujourdhui_fait, grace_utilisee, statut}.
+
+    On part d'aujourd'hui (ou d'hier si la journée n'est pas encore cochée), on remonte jour par jour. Un jour sans coche
+    est pardonné s'il est le premier de sa semaine ISO ; le deuxième jour manqué de la même semaine arrête la série."""
+    actifs = jours_actifs(state, today)
+    if not actifs:
+        return {'jours': 0, 'meilleure': 0, 'aujourdhui_fait': False, 'grace_utilisee': False, 'statut': 'a_commencer'}
+
+    def _jours(fin):
+        d = fin if fin in actifs else fin - timedelta(days=1)
+        premier, n, graces = min(actifs), 0, set()
+        while d >= premier:
+            if d in actifs:
+                n += 1
+            else:
+                wk = _semaine(d)
+                if wk in graces:
+                    break
+                graces.add(wk)
+            d -= timedelta(days=1)
+        return n, graces
+
+    n, graces = _jours(today)
+    meilleure = max([n] + [_jours(d)[0] for d in actifs])
+    fait = today in actifs
+    return {'jours': n, 'meilleure': meilleure, 'aujourdhui_fait': fait, 'grace_utilisee': _semaine(today) in graces,
+            'statut': 'fait' if fait else ('a_poursuivre' if n else 'a_commencer')}
 
 
 class PilotageError(Exception):
@@ -167,7 +217,7 @@ class Pilotage:
         prochaines = [a for a in s.get('actions', []) if today.isoformat() < a.get('date', '') <= date.fromordinal(today.toordinal() + 3).isoformat()]
         retard = [a for a in s.get('actions', []) if a.get('date', '') < today.isoformat() and not a.get('fait') and a.get('resultat')]
         s['calcul'] = {'aujourdhui': today.isoformat(), 'total': total, 'semaine': self.points_semaine(s, today),
-                       'niveau': self.niveau(s, total), 'actions_du_jour': du_jour, 'prochaines': prochaines,
+                       'niveau': self.niveau(s, total), 'serie': serie(s, today), 'actions_du_jour': du_jour, 'prochaines': prochaines,
                        'en_retard': retard, 'erreurs_contrat': valider(s)}
         return s
 
@@ -188,6 +238,7 @@ class Pilotage:
             if bool(a.get('fait')) == fait:
                 return self._result(s, a, 0, today)
             hist = s.setdefault('historique', [])
+            avant = (serie(s, today)['jours'], self.niveau(s, self.total(s))['niveau'])
             if fait:
                 pts = self._points_action(s, a, jour)
                 a.update(fait=True, fait_le=now.isoformat(timespec='seconds'), points_accordes=pts)
@@ -203,11 +254,26 @@ class Pilotage:
                 hist.append({'ts': now.isoformat(timespec='seconds'), 'date': today.isoformat(), 'type': 'decoche', 'action': a['id'],
                              'resultat': a.get('resultat'), 'label': a['titre'], 'points': pts})
             self._save(s, now)
-            return self._result(s, a, pts, today)
+            return self._result(s, a, pts, today, avant if fait else None)
 
-    def _result(self, s, a, pts, today):
+    def _result(self, s, a, pts, today, avant=None):
         total = self.total(s)
-        return {'ok': True, 'action': a, 'points': pts, 'total': total, 'semaine': self.points_semaine(s, today), 'niveau': self.niveau(s, total)}
+        r = {'ok': True, 'action': a, 'points': pts, 'total': total, 'semaine': self.points_semaine(s, today),
+             'niveau': self.niveau(s, total), 'serie': serie(s, today)}
+        r['recompense'] = self._recompense(avant, r) if avant else None
+        return r
+
+    @staticmethod
+    def _recompense(avant, r):
+        """Passage de niveau ou multiple de 7 jours de série atteint par CETTE coche ; None sinon (jamais de son, jamais de pénalité)."""
+        jours0, niveau0 = avant
+        out = {}
+        if r['niveau']['niveau'] > niveau0:
+            out['niveau'] = {'niveau': r['niveau']['niveau'], 'nom': r['niveau']['nom']}
+        j = r['serie']['jours']
+        if j > jours0 and j % SERIE_RECOMPENSE == 0:
+            out['serie'] = j
+        return out or None
 
     def resultat(self, kind, label, quantite=1, now=None):
         """Résultat constaté par GONA lors d'une revue (jour facturé, € encaissés…) ; quantite = jours ou euros."""
