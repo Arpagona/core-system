@@ -54,12 +54,15 @@ class MenuSaisie(unittest.TestCase):
         self.assertRegex(CSS, r"@media \(max-width:720px\)\{\s*\.composer-actions #morebtn\{height:56px")
         self.assertIn("#composer-menu>.btn{min-height:48px", CSS)
 
-    def test_mobile_trois_boutons_envoyer_rond(self):
-        bloc = CSS[CSS.rindex("Téléphone (05/12"):]
-        self.assertIn("#voicebtn{display:none!important}", bloc)
+    def test_trois_boutons_toutes_largeurs_envoyer_rond(self):
+        # 05/12 : la règle ne doit plus dépendre d'un @media étroit (Pixel Fold ouvert ≈ 841 px, bureau iMac).
+        bloc = CSS[CSS.rindex("Toutes largeurs et toutes interfaces (05/12"):]
+        corps = bloc[bloc.index("*/") + 2:].lstrip()
+        self.assertTrue(corps.startswith(".composer-actions{width:100%"), "règle hors @media")
+        self.assertIn("\n.composer-actions #voicebtn{display:none!important}", bloc)
         self.assertIn("border-radius:50%", bloc)
         self.assertIn("width:56px", bloc)
-        self.assertNotIn("#livebtn{", bloc)   # Live inchangé
+        self.assertRegex(bloc, r"@media \(min-width:721px\)\{\s*\.composer-actions\{[^}]*justify-content:flex-end")
 
 
 if __name__ == "__main__":
