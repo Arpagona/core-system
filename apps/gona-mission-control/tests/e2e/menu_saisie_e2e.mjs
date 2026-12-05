@@ -20,10 +20,16 @@ try {
     await p.eval(`document.getElementById("livebtn").hidden=false;1`);   // le banc n'active pas le Live : on l'affiche comme en production
     const minH = mobile ? 40 : 36;
     // 1. visibles au repos : Envoyer, micro, Live, ＋ ; cachés : joindre, modèle, haut-parleur
-    for (const id of ["send", "voicebtn", "livebtn", "morebtn"]) { const r = await p.eval(R(id)); check(`${name} : ${id} visible, cible ≥ ${minH} px, non masqué`, r && r.vis && r.h >= minH && r.w >= minH && r.hit, JSON.stringify(r)); }
+    for (const id of (mobile ? ["send", "livebtn", "morebtn"] : ["send", "voicebtn", "livebtn", "morebtn"])) { const r = await p.eval(R(id)); check(`${name} : ${id} visible, cible ≥ ${minH} px, non masqué`, r && r.vis && r.h >= minH && r.w >= minH && r.hit, JSON.stringify(r)); }
     for (const id of ["attachbtn", "modelbtn", "speakerbtn"]) { const r = await p.eval(R(id)); check(`${name} : ${id} rangé dans le menu (invisible au repos)`, r && !r.vis); }
     const nvis = await p.eval(`[...document.querySelectorAll(".composer-actions button")].filter(e=>e.offsetParent!==null&&!e.closest("#composer-menu")).length`);
-    check(`${name} : 4 boutons visibles au repos (＋, Live, micro, Envoyer)`, nvis === 4, String(nvis));
+    check(`${name} : ${mobile ? 3 : 4} boutons visibles au repos (${mobile ? "＋, Live, Envoyer" : "＋, Live, micro, Envoyer"})`, nvis === (mobile ? 3 : 4), String(nvis));
+    if (mobile) {
+      const m = await p.eval(R("voicebtn")); check("mobile : micro supprimé", m && !m.vis);
+      const sd = await p.eval(R("send")); check("mobile : Envoyer rond (56×56)", sd && Math.abs(sd.w - sd.h) < 1 && sd.w >= 40 && (await p.eval(`getComputedStyle(document.getElementById("send")).borderRadius`)) === "50%", JSON.stringify(sd));
+      const g = await p.eval(`(()=>{const a=["morebtn","livebtn","send"].map(i=>document.getElementById(i).getBoundingClientRect()); return [a[1].left-a[0].right, a[2].left-a[1].right]})()`);
+      check("mobile : boutons espacés (≥ 12 px)", g.every(x => x >= 12), JSON.stringify(g));
+    }
     await p.shot(`${OUT}/${PRE}-${name}-ferme.png`);
     // 2. ouverture / fermeture
     await p.eval(`document.getElementById("morebtn").click()`); await sleep(150);

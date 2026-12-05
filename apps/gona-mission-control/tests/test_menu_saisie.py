@@ -54,6 +54,13 @@ class MenuSaisie(unittest.TestCase):
         self.assertRegex(CSS, r"@media \(max-width:720px\)\{\s*\.composer-actions #morebtn\{height:56px")
         self.assertIn("#composer-menu>.btn{min-height:48px", CSS)
 
+    def test_mobile_trois_boutons_envoyer_rond(self):
+        bloc = CSS[CSS.rindex("Téléphone (05/12"):]
+        self.assertIn("#voicebtn{display:none!important}", bloc)
+        self.assertIn("border-radius:50%", bloc)
+        self.assertIn("width:56px", bloc)
+        self.assertNotIn("#livebtn{", bloc)   # Live inchangé
+
 
 if __name__ == "__main__":
     unittest.main()

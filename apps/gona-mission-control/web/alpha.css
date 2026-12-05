@@ -519,7 +519,7 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
 @media (max-width:1000px){
   /* Encoche : env(safe-area-inset-top) seul pour Chrome mobile. Dans l'appli Android (classe .in-app posée par app.js), la WebView est déjà
      décalée sous la barre d'état par l'appli : on ne la compte pas une seconde fois (bande vide de ~55 px, retour du 04/12). */
-  :root{--safe-top:env(safe-area-inset-top,0px);--bar-h:calc(30px + var(--safe-top))}
+  :root{--safe-top:env(safe-area-inset-top,0px);--bar-h:calc(50px + var(--safe-top))}
   html.in-app{--safe-top:0px}
   body{padding-top:var(--bar-h)}
   .bar{position:fixed;top:0;left:0;right:0;z-index:40;height:var(--bar-h);padding:var(--safe-top) 8px 0;gap:6px;align-items:center;border-bottom:0;box-sizing:border-box;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);background:#0b1226f2}
@@ -530,19 +530,19 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
   .layout .kanban{min-height:calc(100dvh - var(--bar-h) - 32px)}
   /* Agrandi le 04/12 : Menu 26 → 30 px, texte 13 → 15 px, logo 24 → 28 px, ARPAGONA 14 → 16 px ; le bandeau reste à 30 px.
      Texte centré (inline-flex) ; zone tactile 44 px (30 + 7 + 7, bordure de 1 px comprise : -8 depuis la boîte de remplissage) via ::before. */
-  .bar #nav-toggle,.bar #user-toggle{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:30px;height:30px;min-width:0;margin-top:0;margin-bottom:0;padding:0 11px;font-size:15px;line-height:1;border-radius:9px}
-  .bar #nav-toggle::before,.bar #user-toggle::before{content:"";position:absolute;left:-6px;right:-6px;top:-8px;bottom:-8px}
-  body.app-on .bar #user-toggle{min-width:40px;min-height:30px;height:30px;padding:0;font-size:17px}
-  .bar .brand{gap:6px;height:30px;align-items:center}
-  .bar .brand-logo{width:28px;height:28px;border-radius:7px}.bar .brand-logo img{width:21px;height:21px}
-  .bar h1{display:flex;align-items:baseline;gap:5px;font-size:16px;line-height:1;white-space:nowrap}
-  .bar small{margin:0;font-size:12px}
+  .bar #nav-toggle,.bar #user-toggle{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:45px;height:45px;min-width:0;margin-top:0;margin-bottom:0;padding:0 16px;font-size:22px;line-height:1;border-radius:13px}
+  .bar #nav-toggle::before,.bar #user-toggle::before{content:"";position:absolute;left:-6px;right:-6px;top:-2px;bottom:-2px}
+  body.app-on .bar #user-toggle{min-width:45px;min-height:45px;height:45px;padding:0;font-size:24px}
+  .bar .brand{gap:8px;height:45px;align-items:center}
+  .bar .brand-logo{width:42px;height:42px;border-radius:10px}.bar .brand-logo img{width:31px;height:31px}
+  .bar h1{display:flex;align-items:baseline;gap:5px;font-size:20px;line-height:1;white-space:nowrap}
+  .bar small{margin:0;font-size:14px}
 }
 @media (max-width:720px){
   .layout .chat,.layout .page{height:calc(100dvh - var(--bar-h) - 22px)}
   .layout .kanban{height:auto;min-height:calc(100dvh - var(--bar-h) - 22px)}
-  .bar .brand-logo{width:28px;height:28px;border-radius:7px}.bar .brand-logo img{width:21px;height:21px}
-  .bar h1{font-size:16px}
+  .bar .brand-logo{width:42px;height:42px;border-radius:10px}.bar .brand-logo img{width:31px;height:31px}
+  .bar h1{font-size:20px}
 }
 
 /* Menu ＋ du composeur (04/12) : seuls Stop, ＋, Live, micro et Envoyer restent visibles ; le reste est dans le panneau. */
@@ -572,4 +572,14 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
   .composer-actions #livebtn[hidden]{display:none!important}
   .composer-actions #composer-menu>.btn{min-height:48px;font-size:1rem}
   .composer-menu{min-width:min(280px,calc(100vw - 24px))}
+}
+
+/* Téléphone (05/12, retour Thibaud) : sous le champ de saisie, seulement 3 éléments — ＋, 📞 Live, Envoyer (rond, avion en papier).
+   Le micro disparaît (mobile uniquement ; bureau inchangé). Boutons espacés entre eux et de la zone de saisie. 📞 inchangé. */
+@media (max-width:720px){
+  .composer-actions{width:100%;flex:1 1 100%;flex-wrap:nowrap;justify-content:space-between;gap:16px;margin-top:14px;padding:0 6px 2px;box-sizing:border-box}
+  .composer-actions #voicebtn{display:none!important}
+  .composer-actions #send{flex:0 0 auto;order:6;width:56px;min-width:56px;height:56px;min-height:56px;padding:0;border-radius:50%;font-size:0;display:inline-flex;align-items:center;justify-content:center}
+  .composer-actions #send::before{content:"";width:26px;height:26px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.5 11.2 21 3.3c.8-.3 1.5.4 1.2 1.2l-7.9 18.5c-.4.9-1.7.8-2-.1l-2.2-6.9-6.9-2.2c-.9-.3-1-1.5-.2-1.6zm8.4 2.3 1.5 4.6 5.3-12.4L5.5 11.4l4.5 1.4 6.7-5.6z' fill='%23000'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.5 11.2 21 3.3c.8-.3 1.5.4 1.2 1.2l-7.9 18.5c-.4.9-1.7.8-2-.1l-2.2-6.9-6.9-2.2c-.9-.3-1-1.5-.2-1.6zm8.4 2.3 1.5 4.6 5.3-12.4L5.5 11.4l4.5 1.4 6.7-5.6z' fill='%23000'/%3E%3C/svg%3E") center/contain no-repeat}
+  .composer-actions #morebtn{width:56px;min-width:56px;border-radius:50%}
 }

@@ -16,7 +16,7 @@ const MESURE = `(()=>{const q=s=>{const e=document.querySelector(s); if(!e) retu
   const cs=getComputedStyle(document.querySelector(".bar h1"));
   return {bar:q("header.bar"),menu:q("#nav-toggle"),user:q("#user-toggle"),logo:q(".brand-logo"),h1:q(".bar h1"),small:q(".bar small"),
     h1Font:parseFloat(cs.fontSize),menuFont:parseFloat(getComputedStyle(menu).fontSize),
-    textCentreDelta:(tr.top+tr.bottom)/2-(mr.top+mr.bottom)/2, hit44:hit(mr.left+mr.width/2,mr.bottom+6)&&hit(mr.left+mr.width/2,mr.top+1),
+    textCentreDelta:(tr.top+tr.bottom)/2-(mr.top+mr.bottom)/2, hit44:hit(mr.left+mr.width/2,mr.bottom-1)&&hit(mr.left+mr.width/2,mr.top+1),
     scrollW:document.documentElement.scrollWidth,iw:innerWidth,ih:innerHeight,inApp:document.documentElement.classList.contains("in-app"),bodyPT:getComputedStyle(document.body).paddingTop}})()`;
 async function page(w, h, { inset = 0, app = false } = {}) {
   const p = await newPage(b.port, { width: w, height: h, mobile: true });
@@ -32,24 +32,24 @@ try {
     const p = await page(w, 844);
     const m = await p.eval(MESURE);
     const J = JSON.stringify;
-    check(`${w} px : bandeau à top 0, hauteur 30 px (pas plus haut qu'avant)`, Math.abs(m.bar.t) < 0.5 && Math.abs(m.bar.h - 30) < 0.5, J(m.bar));
-    check(`${w} px : aucune bande vide (Menu, logo, 👤 dans les 30 px du haut, collés au bord)`, m.menu.t < 1 && m.logo.t < 2 && m.user.t < 1 && m.menu.b <= 30.5, J({ menu: m.menu.t, logo: m.logo.t, user: m.user.t }));
-    check(`${w} px : Menu 30 px de haut (+15 % vs 26), police 15 px (+15 % vs 13)`, Math.abs(m.menu.h - 30) < 0.5 && m.menuFont >= 15, J({ h: m.menu.h, f: m.menuFont }));
+    check(`${w} px : bandeau à top 0, hauteur 50 px (05/12 : plus haut pour Menu et logo ×1,5)`, Math.abs(m.bar.t) < 0.5 && Math.abs(m.bar.h - 50) < 0.5, J(m.bar));
+    check(`${w} px : aucune bande vide (Menu, logo, 👤 dans les 50 px du haut, collés au bord)`, m.menu.t < 5 && m.logo.t < 6 && m.user.t < 5 && m.menu.b <= 50.5, J({ menu: m.menu.t, logo: m.logo.t, user: m.user.t }));
+    check(`${w} px : Menu 45 px de haut (×1,5 vs 30), police 22 px`, Math.abs(m.menu.h - 45) < 0.5 && m.menuFont >= 22, J({ h: m.menu.h, f: m.menuFont }));
     check(`${w} px : zone tactile Menu ≥ 44 px`, m.hit44 === true);
     check(`${w} px : texte du Menu centré verticalement (écart ≤ 1 px)`, Math.abs(m.textCentreDelta) <= 1, "écart " + m.textCentreDelta);
     check(`${w} px : 👤 même hauteur et même ligne que Menu`, Math.abs(m.user.h - m.menu.h) < 0.5 && Math.abs(m.user.t - m.menu.t) < 0.5, J(m.user));
-    check(`${w} px : logo 28 px, ARPAGONA 16 px (+14 à +17 %)`, Math.abs(m.logo.w - 28) < 0.5 && m.h1Font >= 16, J({ logo: m.logo.w, font: m.h1Font }));
+    check(`${w} px : logo 42 px (×1,5), ARPAGONA 20 px`, Math.abs(m.logo.w - 42) < 0.5 && m.h1Font >= 20, J({ logo: m.logo.w, font: m.h1Font }));
     check(`${w} px : GONA et 👤 ne débordent pas`, m.small.r <= m.user.l - 4 && m.user.r <= m.iw + 0.5 && m.scrollW <= m.iw + 0.5, J({ gonaR: m.small.r, userL: m.user.l, userR: m.user.r, iw: m.iw }));
-    check(`${w} px : corps décalé de 30 px`, m.bodyPT === "30px", m.bodyPT);
+    check(`${w} px : corps décalé de 50 px`, m.bodyPT === "50px", m.bodyPT);
     await p.shot(`${OUT}/${PRE}chrome${w}.png`); p.close();
   }
   // Encoche simulée 47 px, Chrome mobile seul (CSS servi seul) : espace sous l'encoche conservé.
   { const p = await page(390, 844, { inset: 47 }); const m = await p.eval(MESURE);
-    check("encoche 47 px, hors appli : bandeau = 30 + 47 px, boutons sous l'encoche", Math.abs(m.bar.h - 77) < 0.5 && m.menu.t >= 46.5 && !m.inApp, JSON.stringify({ bar: m.bar.h, menu: m.menu.t }));
+    check("encoche 47 px, hors appli : bandeau = 50 + 47 px, boutons sous l'encoche", Math.abs(m.bar.h - 97) < 0.5 && m.menu.t >= 46.5 && !m.inApp, JSON.stringify({ bar: m.bar.h, menu: m.menu.t }));
     await p.shot(`${OUT}/${PRE}chrome390-encoche.png`); p.close(); }
   // Même WebView décalée par l'appli (window.AndroidMic) : l'encoche n'est pas comptée deux fois, zéro bande vide.
   { const p = await page(390, 844, { inset: 53, app: true }); const m = await p.eval(MESURE);
-    check("appli (inset 53 px remonté par la WebView) : bandeau top 0, 30 px, aucune bande vide", m.inApp && Math.abs(m.bar.t) < 0.5 && Math.abs(m.bar.h - 30) < 0.5 && m.menu.t < 1 && m.bodyPT === "30px", JSON.stringify({ bar: m.bar, menu: m.menu.t, pt: m.bodyPT }));
+    check("appli (inset 53 px remonté par la WebView) : bandeau top 0, 50 px, aucune bande vide", m.inApp && Math.abs(m.bar.t) < 0.5 && Math.abs(m.bar.h - 50) < 0.5 && m.menu.t < 5 && m.bodyPT === "50px", JSON.stringify({ bar: m.bar, menu: m.menu.t, pt: m.bodyPT }));
     await p.shot(`${OUT}/${PRE}appli390-inset53.png`); p.close(); }
   // Bureau : inchangé.
   { const d = await newPage(b.port, { width: 1440, height: 900 }); await d.goto(BASE + "/?t=" + TOKEN, 2500);
