@@ -146,9 +146,13 @@ class AlphaTests(unittest.TestCase):
             self.assertTrue(self.request('/api/me')[2]['pdca'])
             snap = self.request('/api/pdca')[2]
             self.assertTrue(snap['enabled'])
-            p = snap['domaines']['lab3d']['prochaine']
+            p = snap['domaines']['lab3d']['projets'][0]['prochaine']   # ancien format v1 lu comme un projet
             self.assertEqual((p['action'], p['duree'], p['urgence']), ('Imprimer la coupelle', '15 min', 'rouge'))
             self.assertEqual(self.request('/api/pdca', {'x': 1}, extra={'X-Gona': '1'})[0] in (404, 405, 400), True)
+            f.write_text(json.dumps({'version': 2, 'domaines': {'prof': {'nom': 'Prof', 'tenant': 'prof', 'projets': [
+                {'id': 'a', 'nom': 'A', 'suite': [{'action': 'Faire A', 'echeance': '2000-01-01'}]}, {'id': 'b', 'nom': 'B', 'suite': []}]}}}))
+            s2 = self.request('/api/pdca')[2]['domaines']['prof']
+            self.assertEqual([x['nom'] for x in s2['projets']], ['A', 'B'])
             f.write_text('pas du json')
             self.assertEqual(self.request('/api/pdca')[0], 500)
         with patch.object(server, 'PDCA', pdca.Pdca(self.root / 'absent.json')):
