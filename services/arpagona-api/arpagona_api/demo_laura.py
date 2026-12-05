@@ -337,10 +337,15 @@ def rapprocher(lignes: list[dict], pieces: list[dict], regles: list[tuple[str, s
     Une ligne est rapprochée si une pièce libre a le même montant exact (signe compris),
     une date attendue à moins de `tolerance_jours` jours, et un score ≥ 70 :
     40 (montant exact) + 30 max (proximité de date) + 15 par mot commun (30 max).
-    Un mot commun au moins est obligatoire.
+    Un mot commun au moins est obligatoire. Si la pièce a une référence bancaire,
+    elle doit apparaître intégralement dans le libellé.
     Les lignes de règle (retrait, frais bancaires) sont classées sans pièce.
     Le reste est classé en exception d'après sa nature (jamais écrit à la main).
     """
+    def ref_compatible(lg, piece):
+        ref = piece.get("reference_libelle")
+        return not ref or re.search(r"(?<![A-Z0-9])" + re.escape(_nrm(ref)) + r"(?![A-Z0-9])", _nrm(lg["libelle"]))
+
     res: dict[str, dict] = {}
     libres = {p["ref"]: p for p in pieces}
     for lg in lignes:
@@ -356,7 +361,7 @@ def rapprocher(lignes: list[dict], pieces: list[dict], regles: list[tuple[str, s
         mots = _tokens(lg["libelle"])
         meilleur, score_max = None, 0
         for p in libres.values():
-            if p["montant_cts"] != lg["montant_cts"]:
+            if p["montant_cts"] != lg["montant_cts"] or not ref_compatible(lg, p):
                 continue
             ecart = abs((date.fromisoformat(p["date_attendue"]) - d).days)
             if ecart > tolerance_jours:
@@ -377,7 +382,7 @@ def rapprocher(lignes: list[dict], pieces: list[dict], regles: list[tuple[str, s
         if lg["id"] in res or lg["montant_cts"] <= 0 or "REMISE CB" not in _nrm(lg["libelle"]):
             continue
         d = date.fromisoformat(lg["date"])
-        cand = [p for p in libres.values() if p["type"] == "remise_cb"
+        cand = [p for p in libres.values() if p["type"] == "remise_cb" and ref_compatible(lg, p)
                 and abs((date.fromisoformat(p["date_attendue"]) - d).days) <= tolerance_jours
                 and abs(p["montant_cts"] - lg["montant_cts"]) <= 0.1 * p["montant_cts"]]
         if cand:
@@ -956,8 +961,7 @@ def generer(anchor: date | None = None, seed: int = SEED) -> dict:
             if f.get("doublon_de") or not f["payee"]:
                 continue
             lib = {"prlv": "PRLV SEPA ", "vir": "VIR SEPA ", "cb": ""}[f["mode_paiement"]] + f["libelle_banque"]
-            if f["mode_paiement"] == "prlv" or f["mode_paiement"] == "vir":
-                lib += f" REF {f['numero_fournisseur']}"
+            lib += f" REF {f['numero_fournisseur']}"
             ajoute(f["date_paiement"], lib, -f["ttc_cts"])
         for d, m in urssaf:
             ajoute(d, "PRLV SEPA URSSAF COTISATIONS", -m)
@@ -1020,7 +1024,7 @@ def generer(anchor: date | None = None, seed: int = SEED) -> dict:
     # ---- pièces et rapprochement -----------------------------------------------------
     pieces = []
     for ref, lot in lots_envoyes.items():
-        pieces.append({"ref": ref, "type": lot["type"], "date_attendue": lot["date_banque"], "montant_cts": lot["montant_cts"],
+        pieces.append({"ref": ref, "reference_libelle": ref, "type": lot["type"], "date_attendue": lot["date_banque"], "montant_cts": lot["montant_cts"],
                        "mots": {"remise_cb": ["REMISE", "CB", ref], "depot_especes": ["VERSEMENT", "ESPECES", ref],
                                 "remise_cheques": ["REMISE", "CHEQUES", ref]}[lot["type"]],
                        "categorie": {"remise_cb": "ventes_cb", "depot_especes": "ventes_especes",
@@ -1028,7 +1032,7 @@ def generer(anchor: date | None = None, seed: int = SEED) -> dict:
     for f in four:
         if f.get("doublon_de") or not f["payee"]:
             continue
-        pieces.append({"ref": f["id"], "type": "facture_fournisseur", "date_attendue": f["date_paiement"],
+        pieces.append({"ref": f["id"], "reference_libelle": f["numero_fournisseur"], "type": "facture_fournisseur", "date_attendue": f["date_paiement"],
                        "montant_cts": -f["ttc_cts"], "mots": f["mots"] + [f["numero_fournisseur"]], "categorie": f["categorie"]})
     for i, (d, m) in enumerate(urssaf, 1):
         pieces.append({"ref": f"DEMO-URSSAF-{i}", "type": "echeancier", "date_attendue": d, "montant_cts": -m,
@@ -1206,7 +1210,11 @@ def generer(anchor: date | None = None, seed: int = SEED) -> dict:
             echeance(im["echeance"], f"Promesse de paiement : {im['tiers']}", "relances", im["montant_cts"])
     echeance(_prochain_ouvert(anchor), "Remettre le chèque d'acompte mariage en banque", "relances", 30000)
     echeance(_prochain_ouvert(anchor + timedelta(days=2)), "Relancer le devis mariage (sans réponse)", "relances")
-    echeance(_prochain_ouvert(anchor + timedelta(days=3)), "Passer la commande Keune (4 références à réassortir)", "stocks")
+    for marque in ("Keune", "American Crew"):
+        nb_reassort = sum(s["alerte"] and s["marque"] == marque for s in stocks)
+        if nb_reassort:
+            echeance(_prochain_ouvert(anchor + timedelta(days=3)),
+                     f"Préparer le réassort {marque} ({nb_reassort} réf.)", "stocks")
     echeance(_prochain_ouvert(anchor + timedelta(days=1)), "Envoyer le dossier du mois au comptable", "brouillons")
     agenda.sort(key=lambda a: (a["date"], a["debut_min"] if a.get("debut_min") is not None else -1, a["titre"]))
     data["agenda"] = agenda

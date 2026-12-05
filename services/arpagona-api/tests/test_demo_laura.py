@@ -147,10 +147,10 @@ class DonneesDemoTests(unittest.TestCase):
 
     def test_rapprochement_sensible_au_montant_libelle_date(self):
         l = {"id": "L", "montant_cts": -12345, "date": "2026-01-08", "libelle": "VIR FOURNISSEUR ABC123"}
-        p = {"ref": "F", "montant_cts": -12345, "date_attendue": "2026-01-08", "mots": ["FOURNISSEUR", "ABC123"],
+        p = {"ref": "F", "montant_cts": -12345, "date_attendue": "2026-01-08", "mots": ["FOURNISSEUR", "ABC123"], "reference_libelle": "ABC123",
              "categorie": "stock", "type": "facture_fournisseur"}
         self.assertEqual(demo.rapprocher([l], [p], [])[0]["piece"], "F")
-        for k, v in [("montant_cts", -12344), ("libelle", "VIR TIERS DEF456"), ("date", "2026-02-01")]:
+        for k, v in [("montant_cts", -12344), ("libelle", "VIR FOURNISSEUR DEF456"), ("date", "2026-02-01")]:
             self.assertEqual(demo.rapprocher([dict(l, **{k: v})], [p], [])[0]["statut"], "exception")
 
     def test_stocks_cmup_et_inventaire(self):
@@ -158,6 +158,10 @@ class DonneesDemoTests(unittest.TestCase):
         self.assertEqual(len(x["stocks"]), 30)
         self.assertEqual(sum(s["alerte"] for s in x["stocks"]), 4)
         self.assertEqual(sum(s["ecart_inventaire"] != 0 for s in x["stocks"]), 1)
+        titres = [e["titre"] for e in x["agenda"] if e.get("ecran") == "stocks"]
+        for marque in ("Keune", "American Crew"):
+            nb = sum(s["alerte"] and s["marque"] == marque for s in x["stocks"])
+            self.assertIn(f"Préparer le réassort {marque} ({nb} réf.)", titres)
         factures = {f["id"] for f in x["fournisseurs"]}
         for s in x["stocks"]:
             qty, cost = 0, 0.0
