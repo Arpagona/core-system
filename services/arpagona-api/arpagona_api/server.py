@@ -22,6 +22,7 @@ from .mailer import MailError, Mailer, mailbox
 from .store import SESSION_TTL_S, Store
 from .receipt import build_receipt, tool_name
 from .kanban import KanbanClient
+from . import media
 from .agents import AgentRegistry
 from . import bridge_token
 from . import costguard
@@ -32,9 +33,6 @@ from .tasks import TaskError, TaskService
 COOKIE = "arpagona_session"
 MAX_BODY = 16 * 1024
 MAX_TEXT = 8000
-MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-               ".webp": "image/webp", ".bmp": "image/bmp"}
-MEDIA_MAX_BYTES = 10 * 1024 * 1024
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
                 ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
                 ".webmanifest": "application/manifest+json"}
@@ -46,7 +44,7 @@ LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_S = 60
 # Fichiers d'interface dont l'empreinte décide du rechargement des clients déjà ouverts.
 UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "memoire-view.js", "memoire-ui.js", "style.css",
-            "theme.css", "socle.css", "theme.js", "markdown.js", "bandeau.js", "composer-menu.js")
+            "theme.css", "socle.css", "theme.js", "markdown.js", "bandeau.js", "composer-menu.js", "send.svg")
 _UI_STAMP: dict[str, object] = {"key": None, "value": ""}
 
 
@@ -192,30 +190,6 @@ class App:
         if self.agents is None:
             return self.kanban
         return self.kanban if self.agents.for_login(login) else None
-
-    def media_file(self, login: str, raw: str) -> tuple[Path, str] | None:
-        """Image d'un compte : seulement sous le dossier de SON agent, jamais un chemin partagé.
-
-        Refus (None, sans détail) : pas d'agent, pas de racine configurée, chemin relatif ou « .. », sortie de la racine
-        après résolution (lien symbolique compris), extension non image, fichier absent ou trop gros.
-        """
-        profile = self.agents.for_login(login) if self.agents is not None else None
-        root = profile.media_root if profile else None
-        if root is None or not raw or len(raw) > 1024 or "\x00" in raw or not raw.startswith("/") or ".." in raw.split("/"):
-            return None
-        ctype = MEDIA_TYPES.get(Path(raw).suffix.lower())
-        if ctype is None:
-            return None
-        try:
-            real_root = root.resolve(strict=True)
-            target = Path(raw).resolve(strict=True)
-            if real_root != target and real_root not in target.parents:
-                return None
-            if not target.is_file() or target.stat().st_size > MEDIA_MAX_BYTES:
-                return None
-        except OSError:
-            return None
-        return target, ctype
 
     def team_logins(self) -> list[str]:
         return self.agents.logins() if self.agents is not None else []
@@ -950,15 +924,11 @@ def make_handler(app: App):
             if not user:
                 return self._json(401, {"error": "non connecté"})
             raw = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
-            found = app.media_file(user["login"], raw)
+            profile = app.agents.for_login(user["login"]) if app.agents is not None else None
+            found = media.read(profile.media_root, raw) if profile and profile.media_root else None
             if found is None:
-                app.store.audit(user["id"], "media_refuse", raw[:120])
                 return self._json(404, {"error": "inconnu"})
-            target, ctype = found
-            try:
-                body = target.read_bytes()
-            except OSError:
-                return self._json(404, {"error": "inconnu"})
+            body, ctype = found
             self._headers(200, ctype, len(body), {"Content-Disposition": "inline"})
             self.wfile.write(body)
 

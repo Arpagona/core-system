@@ -130,6 +130,8 @@ class Moteur:
     def _repondre(self, run: Execution, texte: str, session: str) -> str:
         if texte.startswith("Échéance atteinte"):
             return self._preparer_brouillon(run, texte, session)
+        if texte.startswith("ÉCHO-MD "):   # recette d'interface : renvoie le Markdown reçu tel quel
+            return texte[len("ÉCHO-MD "):]
         relance = analyser_relance(texte, datetime.now().astimezone())
         if relance and "manque" in relance:
             return ("Je peux consigner cette relance, mais il me manque l'échéance. "

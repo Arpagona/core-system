@@ -1,5 +1,13 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
+// Appli Android (WebView déjà décalée sous la barre d'état) : le bandeau ne compte pas l'encoche une seconde fois.
+if (window.AndroidMic || window.AndroidLiveCall || window.AndroidLiveMic) document.documentElement.classList.add("in-app");
+// Texte de l'agent : Markdown rendu par markdown.js (tout le texte est échappé avant les balises) ; repli : texte brut.
+const fmt = (text) => typeof renderMarkdown === "function" ? renderMarkdown(text) : null;
+function setBubbleText(el, text, role) {
+  const html = role === "assistant" ? fmt(text) : null;
+  if (html === null) el.textContent = text; else el.innerHTML = html;
+}
 const HEADERS = { "Content-Type": "application/json", "X-Arpagona": "1" };
 let busy = false;      // une réponse est en cours : le composeur reste actif (steer ou file côté serveur)
 let sending = false;   // un envoi est en vol
@@ -16,13 +24,19 @@ function show(view) {
   $("login-view").hidden = view !== "login";
   $("app-view").hidden = view !== "app";
   $("who").hidden = view !== "app";
+  for (const id of ["user-toggle", "nav-toggle"]) $(id).hidden = view !== "app";
+  document.body.classList.toggle("app-on", view === "app");   // bandeau en colonne à droite une fois connecté
+  if (view !== "app") {
+    document.body.classList.remove("user-open", "nav-open");
+    for (const id of ["user-toggle", "nav-toggle"]) $(id)?.setAttribute("aria-expanded", "false");
+  }
 }
 
 function addMessage(role, text, status, id) {
   const el = document.createElement("div");
   el.className = "msg " + role + (status === "failed" ? " failed" : "");
   if (id) el.dataset.mid = String(id);  // l'identifiant de message sert d'ancre aux pastilles de tâche
-  el.textContent = text;
+  setBubbleText(el, text, role);
   $("log").appendChild(el);
   $("log").scrollTop = $("log").scrollHeight;
   return el;
@@ -277,6 +291,8 @@ $("chat-form").addEventListener("submit", async (ev) => {
   const bubble = addMessage("assistant", "");
   const body = document.createElement("span");
   bubble.appendChild(body);
+  let raw = "";   // Pendant le flux : texte brut ; au dernier événement : Markdown.
+  body.className = "msg-stream";
   streaming = true;
   setBusy(true, "L’agent prépare… Vous pouvez continuer à écrire.");
   const reader = res.body.getReader();
@@ -292,11 +308,11 @@ $("chat-form").addEventListener("submit", async (ev) => {
         const line = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
         if (!line.startsWith("data: ")) continue;
         const ev = JSON.parse(line.slice(6));
-        if (ev.type === "delta") { body.textContent += ev.text; }
+        if (ev.type === "delta") { raw += ev.text; body.textContent = raw; }
         else if (ev.type === "tool" && ev.state === "started") { $("chat-status").textContent = "L’agent prépare… Vous pouvez continuer à écrire."; }
         else if (ev.type === "tool") { $("chat-status").textContent = "L’agent prépare… Vous pouvez continuer à écrire."; }
         else if (ev.type === "end") {
-          body.textContent = ev.text || body.textContent;
+          raw = ev.text || raw; body.classList.remove("msg-stream"); setBubbleText(body, raw, "assistant");
           if (ev.status === "failed") bubble.classList.add("failed");
         }
         $("log").scrollTop = $("log").scrollHeight;
@@ -689,6 +705,10 @@ window.MCBack = function () {
   if (window.MCLive && window.MCLive.active && window.MCLive.active()) return false;   // appel en cours : arrière-plan
   const dialogs = document.querySelectorAll("dialog[open]");
   if (dialogs.length) { try { dialogs[dialogs.length - 1].close(); } catch (e) {} return true; }
+  for (const id of ["morebtn", "user-toggle"]) {
+    const control = $(id);
+    if (control?.getAttribute("aria-expanded") === "true") { control.click(); control.focus(); return true; }
+  }
   if (document.body.classList.contains("nav-open")) { document.body.classList.remove("nav-open"); $("nav-toggle")?.setAttribute("aria-expanded", "false"); return true; }
   if ($("app-view").dataset.view !== "chat") { openView("chat", false); return true; }
   return false;
@@ -715,6 +735,13 @@ function applyDensity(value) {
   $("density").value = d;
 }
 applyDensity(Navigation.restoreDensity(localStorage));
+// Thème (variables CSS, attribut data-theme sur <html>) : choix local à l'appareil.
+(function () {
+  const sel = $("theme");
+  for (const t of ArpagonaTheme.THEMES) { const o = document.createElement("option"); o.value = t.id; o.textContent = t.label; sel.appendChild(o); }
+  sel.value = ArpagonaTheme.restore(localStorage);
+  sel.addEventListener("change", () => { ArpagonaTheme.remember(localStorage, sel.value); ArpagonaTheme.apply(document, sel.value); });
+})();
 $("density").addEventListener("change", () => { Navigation.rememberDensity(localStorage, $("density").value); applyDensity($("density").value); });
 function loadSettings() {
   $("settings-account").textContent = meUser ? meUser.name + " · identifiant " + meUser.login + (meUser.admin ? " · administrateur" : "") : "";

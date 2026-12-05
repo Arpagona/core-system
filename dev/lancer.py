@@ -67,6 +67,7 @@ def main() -> int:
     p.add_argument("--hermes-url", help="URL d'un vrai serveur API Hermès (sinon moteur simulé)")
     p.add_argument("--hermes-key-file", type=Path, help="clé API du vrai Hermès")
     p.add_argument("--kanban-cli", help="chemin de la CLI `hermes` pour un vrai Kanban (sinon simulé)")
+    p.add_argument("--media-root", type=Path, help="dossier d'agent du compte demo pour /api/media (registre d'agents de démonstration)")
     p.add_argument("--echeances", type=float, default=5.0, help="intervalle du déclencheur d'échéances (s)")
     a = p.parse_args()
 
@@ -87,6 +88,13 @@ def main() -> int:
 
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     procs: list[subprocess.Popen] = []
+    registre: dict[str, str] = {}
+    if a.media_root:
+        fichier = a.data / "agents.json"
+        fichier.write_text(json.dumps({"agents": {LOGIN: {
+            "hermes_url": url_moteur, "hermes_key_file": str(cle), "service_token_file": str(service),
+            "media_root": str(a.media_root.expanduser().resolve())}}}), encoding="utf-8")
+        registre = {"ARPAGONA_AGENTS_FILE": str(fichier)}
 
     def lancer(args: list[str], extra: dict, cwd: Path = RACINE) -> None:
         procs.append(subprocess.Popen([sys.executable, *args], cwd=cwd, env={**env, **extra}))
@@ -104,7 +112,7 @@ def main() -> int:
         "ARPAGONA_PORT": str(a.port), "ARPAGONA_BIND": "127.0.0.1",
         "ARPAGONA_SERVICE_TOKEN_FILE": str(service), "ARPAGONA_KANBAN_TOKEN_FILE": str(jeton_kanban),
         "ARPAGONA_KANBAN_URL": f"http://127.0.0.1:{a.kanban_port}",
-        "ARPAGONA_TRIGGER_INTERVAL": str(a.echeances)}, cwd=API)
+        "ARPAGONA_TRIGGER_INTERVAL": str(a.echeances), **registre}, cwd=API)
 
     def arreter(*_):
         for proc in procs:

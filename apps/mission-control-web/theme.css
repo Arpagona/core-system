@@ -1,0 +1,78 @@
+/* Thème par variables (socle Atlas).
+   Un thème = un jeu de custom properties, choisi par l'attribut data-theme posé sur <html> (theme.js).
+   Le thème par défaut (« atlas », sans attribut) reproduit exactement le rendu d'origine d'Atlas.
+   Pour ajouter un thème (ex. « Écrin de Nuances ») : un bloc :root[data-theme="nom"] qui redéfinit ces variables,
+   puis le nom dans THEMES de theme.js. Aucun style en ligne, aucune police externe : la CSP reste default-src 'self'. */
+:root {
+  /* typographie */
+  --font-body:Inter,system-ui,-apple-system,sans-serif;
+  --font-head:'Space Grotesk',Inter,system-ui,sans-serif;
+  /* couleurs de base */
+  --bg:#0f172a;
+  --panel:#131b2e;
+  --ink:#f3f5fc;
+  --dim:#b1bdd0;
+  --line:#ffffff24;
+  --accent:#4cd7f6;
+  --bad:#ffaaaa;
+  /* surfaces */
+  --body-bg:radial-gradient(ellipse at 85% 20%,#2a127055,transparent 55%),var(--bg);
+  --panel-bg:linear-gradient(140deg,#15243799,#131b2ee0);
+  --surface:#0f172a80;
+  --menu-bg:#101827;
+  --msg-bg:#ffffff05;
+  --user-bg:#4cd7f615;
+  --user-line:#4cd7f635;
+  --btn-bg:#ffffff0b;
+  /* actions */
+  --primary-bg:linear-gradient(110deg,#b5f2ff,#b5a4fa);
+  --primary-ink:#10172d;
+  --primary-glow:0 0 24px #4cd7f621;
+  --title-grad:linear-gradient(100deg,#4cd7f6,#bd9dff);
+  --act-bg:#4cd7f614;
+  --act-line:#4cd7f655;
+  --nav-daily:#9edff0;
+  --nav-validation:#e0bbf9;
+  --nav-account:#b1bdd0;
+  /* bandeau */
+  --bar-bg:#fff;
+  --bar-ink:#0f172a;
+  --bar-sub:#526079;
+  --bar-line:#d3d7e0;
+  --bar-clock:#334155;
+  --bar-blur:none;
+  --logo-bg:transparent;
+  --bandeau-w:176px;
+  /* filets décoratifs (aucun par défaut) */
+  --filet:none;
+  --filet-v:none;
+  /* rayons */
+  --r-s:9px;
+  --r-m:16px;
+  --r-l:18px;
+  --r-pill:999px;
+}
+
+/* Variante sobre (reprise de GONA) : bandeau sombre, filet pastel d'un pixel, rayons courts, halo diffus. */
+:root[data-theme="sobre"] {
+  --body-bg:radial-gradient(700px 700px at 0% 0%,#3b4a7a33,transparent 70%),radial-gradient(600px 600px at 0% 100%,#ffffff08,transparent 70%),var(--bg) fixed;
+  --panel-bg:#131b2eb3;
+  --menu-bg:#131b2ef5;
+  --act-bg:#ffffff12;
+  --act-line:#ffffff24;
+  --nav-daily:var(--dim);
+  --nav-validation:var(--dim);
+  --nav-account:var(--dim);
+  --bar-bg:#0b1226cc;
+  --bar-ink:#f3f5fc;
+  --bar-sub:#b1bdd0;
+  --bar-line:#ffffff24;
+  --bar-clock:#b1bdd0;
+  --bar-blur:blur(12px);
+  --logo-bg:#fff;
+  --filet:linear-gradient(90deg,#ff6b8a99,#ffb86b99,#f4e58599,#8be59a99,#6ee7d899,#6ea8ff99,#a58bff99,#e08bd699);
+  --filet-v:linear-gradient(180deg,#ff6b8a99,#ffb86b99,#f4e58599,#8be59a99,#6ee7d899,#6ea8ff99,#a58bff99,#e08bd699);
+  --r-s:4px;
+  --r-m:8px;
+  --r-l:6px;
+}

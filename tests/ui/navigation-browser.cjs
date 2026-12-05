@@ -1,13 +1,13 @@
 // Recette navigateur de la navigation latérale (une page par rubrique).
 // Banc local uniquement (dev/lancer.py sur 18800, compte fictif demo), Chrome CDP 9223, Node >= 22.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const BASE='http://127.0.0.1:18800',PAGE='http://nav-test.localhost:18800';
+const port=process.env.MC_PORT||18800, BASE=`http://127.0.0.1:${port}`, PAGE=`http://nav-test.localhost:${port}`;
 const out=path.resolve(process.argv[2]||'.local/navigation-proof');fs.mkdirSync(out,{recursive:true});
 let ws,session;const pending=new Map();let serial=0;const checks=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function rpc(method,params={},sid=session){return new Promise((resolve,reject)=>{const id=++serial;const t=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout '+method));},20000);pending.set(id,{resolve,reject,t});ws.send(JSON.stringify({id,method,params,...(sid?{sessionId:sid}:{})}));});}
 async function js(e){const r=await rpc('Runtime.evaluate',{expression:e,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.result?.description||r.exceptionDetails.text);return r.result?.value;}
-async function wait(e){for(let n=0;n<100;n++){if(await js(e))return;await sleep(100);}throw Error('UI timeout: '+e);}
+async function wait(e){for(let n=0;n<100;n++){try{if(await js(e))return;}catch(_){}await sleep(100);}throw Error('UI timeout: '+e);}
 async function check(name,fn){await fn();checks.push(name);console.log('PASS '+name);}
 async function shot(name){const r=await rpc('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(out,name),Buffer.from(r.data,'base64'));}
 const visible=`[...document.querySelectorAll('.workspace > section')].filter(s=>!s.hidden).map(s=>s.id)`;
@@ -32,7 +32,7 @@ const tab=v=>`document.querySelector('.tab[data-view="${v}"]').click()`;
   for(const v of ['kanban','missions','drafts','engagements','audit','settings'])
    await check('rubrique '+v+' seule à l’écran',async()=>{await js(tab(v));assert.deepEqual(await js(visible),['view-'+v]);assert.equal(await js(`document.querySelector('.tab.on').dataset.view`),v);assert.equal(await js(`document.querySelectorAll('[aria-current=page]').length`),1);});
   await js(tab('kanban'));await wait(`document.querySelectorAll('.task').length>0`);
-  await check('le Kanban prend toute la largeur utile',async()=>{assert.ok(await js(`document.getElementById('view-kanban').getBoundingClientRect().width>1500`));});
+  await check('le Kanban prend toute la largeur utile',async()=>{assert.ok(await js(`(()=>{const k=document.getElementById('view-kanban').getBoundingClientRect(), b=document.querySelector('.bar').getBoundingClientRect();return k.width>1300 && k.right<=b.left})()`));});
   await shot('2-kanban-imac.png');
   await check('dernière page retrouvée après rechargement',async()=>{await rpc('Page.reload');await wait(`!document.getElementById('app-view').hidden && !document.getElementById('view-kanban').hidden`);assert.deepEqual(await js(visible),['view-kanban']);});
   await check('dossier → chat ouvre la page Conversation, brouillon préservé',async()=>{

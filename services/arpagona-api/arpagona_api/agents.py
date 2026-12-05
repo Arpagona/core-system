@@ -43,6 +43,12 @@ class AgentRegistry:
         tokens = [p.service_token for p in profiles.values()]
         if len(set(tokens)) != len(tokens):
             raise ValueError("deux agents partagent le même jeton d'outils")
+        roots = [p.media_root for p in profiles.values() if p.media_root is not None]
+        for i, root in enumerate(roots):
+            if root.anchor != "/" or root == Path("/") or ".." in root.parts:
+                raise ValueError("racine média : dossier absolu de l'agent attendu")
+            if any(root.is_relative_to(other) or other.is_relative_to(root) for other in roots[:i]):
+                raise ValueError("racines média partagées ou imbriquées")
         self._profiles = dict(profiles)
 
     @classmethod
