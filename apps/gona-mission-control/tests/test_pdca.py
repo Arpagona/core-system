@@ -114,6 +114,26 @@ class PdcaTests(unittest.TestCase):
         with self.assertRaises(PdcaError):
             self.make().load()
 
+    def test_progression_par_projet_etapes_faites_sur_total(self):
+        from pdca import progression_projets
+        self.pil['actions'][0]['fait'] = True   # p1 cochée dans Cap
+        snap = self.make().snapshot(at('2026-12-03'))
+        p = {x['id']: x for x in progression_projets(snap)}
+        self.assertEqual(p['arpagona']['fait'], 1)   # p1 faite ; la 2e entrée (carte t_aaaaaaaa, ready) ne l'est pas
+        self.assertEqual(p['arpagona']['total'], 2)
+        self.assertEqual(p['arpagona']['nom'], 'ARPAGONA')
+        # lab3d : carte terminée = faite ; carte d'un autre tenant écartée (pas comptée) ; p2 et Nersac à faire
+        self.assertEqual((p['lab3d']['fait'], p['lab3d']['total']), (1, 3))
+        self.assertTrue(all(x['total'] > 0 for x in p.values()))
+
+    def test_progression_nom_court_et_jalon(self):
+        from pdca import progression_projets
+        self.conf['domaines']['lab3d']['nom'] = 'LAB3D'
+        self.conf['domaines']['arpagona']['plan']['jalon'] = 'dossier envoyé'
+        self.save()
+        p = {x['id']: x for x in progression_projets(self.make().snapshot(at('2026-12-03')))}
+        self.assertEqual(p['arpagona']['jalon'], 'dossier envoyé')
+
 
 class PdcaProjetsTests(unittest.TestCase):
     """Schéma v2 : domaines libres, plusieurs projets par domaine, une ligne par projet."""

@@ -126,5 +126,112 @@ class PilotageTests(unittest.TestCase):
         self.assertEqual(oct(self.path.stat().st_mode & 0o777), '0o600')
 
 
+def coches(*jours):
+    """État minimal : une coche non annulée par jour donné."""
+    return {'historique': [{'type': 'coche', 'date': j, 'action': 'x', 'points': 0} for j in jours]}
+
+
+class SerieTests(unittest.TestCase):
+    def jours(self, etat, auj):
+        return pilotage.serie(etat, datetime.fromisoformat(auj).date())
+
+    def test_aucune_coche_ou_ancien_fichier_sans_historique(self):
+        self.assertEqual(self.jours({}, '2026-12-07')['jours'], 0)
+        self.assertEqual(self.jours({}, '2026-12-07')['statut'], 'a_commencer')
+        self.assertEqual(self.jours({'actions': []}, '2026-12-07')['meilleure'], 0)
+
+    def test_jours_consecutifs_et_aujourdhui_pas_encore_coche(self):
+        e = coches('2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06')
+        r = self.jours(e, '2026-12-06')
+        self.assertEqual((r['jours'], r['aujourdhui_fait'], r['statut']), (4, True, 'fait'))
+        r = self.jours(e, '2026-12-07')   # lundi matin : la série tient, rien à cocher encore
+        self.assertEqual((r['jours'], r['aujourdhui_fait'], r['statut']), (4, False, 'a_poursuivre'))
+
+    def test_un_jour_de_grace_par_semaine(self):
+        e = coches('2026-12-01', '2026-12-02', '2026-12-04', '2026-12-05')   # mer 03/12 manqué, même semaine ISO
+        r = self.jours(e, '2026-12-05')
+        self.assertEqual((r['jours'], r['grace_utilisee']), (4, True))
+
+    def test_deux_jours_manques_dans_la_meme_semaine_cassent_la_serie(self):
+        e = coches('2026-12-01', '2026-12-05', '2026-12-06')   # mer 02, jeu 03, ven 04 manqués ; 05 et 06 : semaine 49
+        r = self.jours(e, '2026-12-06')
+        self.assertEqual(r['jours'], 2)   # grace sur le 04, le 03 casse
+        self.assertEqual(r['meilleure'], 2)
+
+    def test_la_grace_se_renouvelle_chaque_semaine(self):
+        # dim 29/11 (sem 48) ; trou lun 30/11 (sem 49) gracié ; mar 01 ; trou mer 02 : 2e manque sem 49 -> casse
+        e = coches('2026-11-28', '2026-11-29', '2026-12-01', '2026-12-03')
+        self.assertEqual(self.jours(e, '2026-12-03')['jours'], 2)   # 03 actif, 02 gracié, 01 actif, 30 : 2e manque de la semaine
+        e2 = coches('2026-11-28', '2026-11-29', '2026-12-01', '2026-12-02')   # trou lun 30/11 gracié seulement
+        self.assertEqual(self.jours(e2, '2026-12-02')['jours'], 4)
+
+    def test_repos_reel_compte_comme_un_jour(self):
+        s = etat()
+        pr = Pilotage(Path(tempfile.mkdtemp()) / 'state.json')
+        pr.path.write_text(json.dumps(s), encoding='utf-8')
+        r = pr.cocher('r1', True, at('2026-12-05'))   # action de repos
+        self.assertEqual(r['serie']['jours'], 1)
+        self.assertEqual(r['serie']['statut'], 'fait')
+
+    def test_decocher_retire_le_jour(self):
+        pr = Pilotage(Path(tempfile.mkdtemp()) / 'state.json')
+        pr.path.write_text(json.dumps(etat()), encoding='utf-8')
+        pr.cocher('a2', True, at('2026-12-03'))   # travail à 0 point : le jour compte quand même
+        self.assertEqual(pr.snapshot(at('2026-12-03'))['calcul']['serie']['jours'], 1)
+        pr.cocher('a2', False, at('2026-12-03'))
+        self.assertEqual(pr.snapshot(at('2026-12-03'))['calcul']['serie']['jours'], 0)
+
+    def test_le_futur_et_les_jours_d_avant_la_premiere_coche_ne_comptent_pas(self):
+        e = coches('2026-12-20')
+        self.assertEqual(self.jours(e, '2026-12-07')['jours'], 0)
+        e = coches('2026-12-05')
+        self.assertEqual(self.jours(e, '2026-12-05')['jours'], 1)   # pas de « grâce » fictive avant le premier jour
+
+    def test_serie_cassee_texte_neutre_sans_perte_de_points(self):
+        e = coches('2026-11-20', '2026-11-21')
+        r = self.jours(e, '2026-12-05')
+        self.assertEqual((r['jours'], r['statut'], r['meilleure']), (0, 'a_commencer', 2))
+
+
+class RecompenseTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / 'state.json'
+        self.p = Pilotage(self.path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ecrire(self, s):
+        self.path.write_text(json.dumps(s), encoding='utf-8')
+
+    def test_septieme_jour_de_serie_donne_une_recompense_une_seule_fois(self):
+        s = etat()
+        s['historique'] = coches(*['2026-12-%02d' % d for d in range(7, 13)])['historique']   # 6 jours déjà faits (07..12)
+        s['actions'] = [{'id': 'j13', 'date': '2026-12-13', 'titre': 'Repos', 'type': 'repos', 'resultat': 'repos_reel', 'fait': False}]
+        self.ecrire(s)
+        r = self.p.cocher('j13', True, at('2026-12-13'))
+        self.assertEqual(r['serie']['jours'], 7)
+        self.assertEqual(r['recompense'], {'serie': 7})
+        self.assertIsNone(self.p.cocher('j13', True, at('2026-12-13'))['recompense'])   # déjà coché : pas de rejeu
+
+    def test_passage_de_niveau_donne_une_recompense(self):
+        s = etat()
+        s['historique'] = [{'ts': 'x', 'date': '2026-12-01', 'type': 'resultat', 'points': 145, 'label': 'x'}]
+        self.ecrire(s)
+        r = self.p.cocher('a1', True, at('2026-12-03'))   # +10 : 155 >= 150
+        self.assertEqual(r['recompense']['niveau'], {'niveau': 2, 'nom': 'Terrain'})
+
+    def test_pas_de_recompense_a_la_decoche_ni_sans_evenement(self):
+        self.ecrire(etat())
+        self.assertIsNone(self.p.cocher('a1', True, at('2026-12-03'))['recompense'])
+        self.assertIsNone(self.p.cocher('a1', False, at('2026-12-03'))['recompense'])
+
+    def test_ancien_fichier_sans_cle_nouvelle_reste_lisible(self):
+        self.ecrire({'version': 1, 'actions': [], 'historique': []})
+        c = self.p.snapshot(at('2026-12-03'))['calcul']
+        self.assertEqual(c['serie']['jours'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()
