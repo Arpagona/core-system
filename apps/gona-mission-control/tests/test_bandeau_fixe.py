@@ -28,9 +28,9 @@ class BandeauFixe(unittest.TestCase):
     def test_bandeau_mince_et_cible_tactile(self):
         b = bloc_mobile()
         self.assertIn("--safe-top:env(safe-area-inset-top", b)
-        self.assertIn("--bar-h:calc(30px + var(--safe-top))", b)
-        # zone tactile étendue : le bouton fait 30 px, la zone cliquable 44 px (bord de 1 px compris : -8 + 30 - 2 + 8)
-        self.assertRegex(b, r"#nav-toggle::before,\.bar #user-toggle::before\{content:\"\";position:absolute;[^}]*top:-8px;bottom:-8px")
+        self.assertIn("--bar-h:calc(50px + var(--safe-top))", b)
+        # zone tactile étendue : le bouton fait 45 px (05/12, ×1,5), la zone cliquable déborde de 2 px
+        self.assertRegex(b, r"#nav-toggle::before,\.bar #user-toggle::before\{content:\"\";position:absolute;[^}]*top:-2px;bottom:-2px")
 
     def test_appli_android_ne_compte_pas_l_encoche_deux_fois(self):
         # la WebView est déjà décalée par MainActivity : en mode appli (.in-app), l'inset de la feuille de style vaut 0
@@ -40,9 +40,9 @@ class BandeauFixe(unittest.TestCase):
 
     def test_bouton_menu_plus_gros_et_centre(self):
         b = bloc_mobile()
-        self.assertRegex(b, r"#nav-toggle,\.bar #user-toggle\{[^}]*display:inline-flex;align-items:center;justify-content:center;[^}]*height:30px;[^}]*font-size:15px")
-        self.assertIn(".bar .brand-logo{width:28px;height:28px", b)
-        self.assertIn("font-size:16px;line-height:1", b)
+        self.assertRegex(b, r"#nav-toggle,\.bar #user-toggle\{[^}]*display:inline-flex;align-items:center;justify-content:center;[^}]*height:45px;[^}]*font-size:22px")
+        self.assertIn(".bar .brand-logo{width:42px;height:42px", b)
+        self.assertIn("font-size:20px;line-height:1", b)
 
     def test_bureau_non_touche(self):
         # la colonne de droite reste sticky, pleine hauteur, dans la requête ≥ 1001 px
