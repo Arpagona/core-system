@@ -27,6 +27,8 @@ class AgentProfile:
     login: str
     hermes: HermesClient
     service_token: str
+    # Dossier de l'agent que la route /api/media peut lire (images du fil). Absent : aucune image servie pour ce compte.
+    media_root: Path | None = None
 
 
 def _secret(path: str) -> str:
@@ -52,6 +54,7 @@ class AgentRegistry:
                 login=login,
                 hermes=HermesClient(entry["hermes_url"], _secret(entry["hermes_key_file"])),
                 service_token=_secret(entry["service_token_file"]),
+                media_root=Path(entry["media_root"]) if entry.get("media_root") else None,
             )
         return cls(profiles)
 
