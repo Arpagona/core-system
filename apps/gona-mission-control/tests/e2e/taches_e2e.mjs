@@ -19,17 +19,23 @@ try {
     const tag = name === "desktop" ? "D" : "M";
     // 1. deux tâches lancées depuis le chat (l'agent appelle l'outil)
     await send(p, `lance: Étude ${tag}1`);
-    check(name + " : pastille « en cours » sous le message d'origine (tâche 1)",
-      await p.waitFor(`!!document.querySelector('#log .msg.user .task-pill.running') && /Étude ${tag}1/.test(document.querySelector('#log .msg.user .task-pills').textContent)`, 20000));
+    check(name + " : pastille « en file » sous le message d'origine (tâche 1)",
+      await p.waitFor(`[...document.querySelectorAll('#log .msg.user .task-pill.queued')].some(e=>e.textContent.includes('Étude ${tag}1'))`, 20000));
     await p.waitFor(`!document.getElementById("stop").hidden === false`, 20000);
     await sleep(1500);
     await send(p, `lance: Étude ${tag}2`);
-    check(name + " : 2 tâches, ligne « 2 tâches en cours »", await p.waitFor(`/2 tâches en cours/.test(document.getElementById("tasks-line").textContent)`, 20000), await p.eval(`document.getElementById("tasks-line").textContent`));
-    const pillsOk = await p.eval(`[...document.querySelectorAll('#log .msg.user')].filter(m=>m.querySelector('.task-pill')).length`);
-    check(name + " : chaque pastille est sous SON message d'origine", pillsOk === 2, "messages avec pastille : " + pillsOk);
+    check(name + " : deux tâches en file, aucune en cours", await p.waitFor(`/2 en file/.test(document.getElementById("tasks-line").textContent) && !document.getElementById("tasks-line").textContent.includes('en cours')`, 20000));
+    const pillsOk = await p.eval(`[1,2].every(n=>{const title='Étude ${tag}'+n;const msg=[...document.querySelectorAll('#log .msg.user')].find(m=>m.textContent.includes('lance: '+title));return msg && msg.querySelector('.task-pill')?.textContent.includes(title)})`);
+    check(name + " : chaque pastille est sous SON message d'origine", pillsOk);
     // 2. la conversation reste libre pendant que les tâches tournent
     const tasks = (await api("/api/tasks")).tasks.filter(t => t.title.includes(tag));
+    const [queued1, queued2] = [tasks.find(t => t.title.endsWith("1")), tasks.find(t => t.title.endsWith("2"))];
+    await ctl({op:"card", task:queued1.task, status:"triage"});
+    await ctl({op:"card", task:queued2.task, status:"running", lost:true});
+    check(name + " : triage et signal perdu ne comptent pas comme actifs", await p.waitFor(`document.querySelector('.task-pill.paused[data-task="${queued1.task}"]') && document.querySelector('.task-pill.unconfirmed[data-task="${queued2.task}"]') && !document.getElementById('tasks-line').textContent.includes('en cours')`, 12000));
+    await p.shot(`${OUT}/${name}-19-activite-non-confirmee.png`);
     for (const t of tasks) await ctl({ op: "card", task: t.task, status: "running" });
+    check(name + " : 2 vrais signaux, ligne « 2 tâches en cours »", await p.waitFor(`/2 tâches en cours/.test(document.getElementById("tasks-line").textContent)`, 20000));
     await send(p, `bonjour pendant les tâches ${name}`);
     check(name + " : chat libre : réponse reçue pendant que 2 tâches tournent", await p.waitFor(`[...document.querySelectorAll("#log .msg.assistant")].some(e=>/Réponse finale unique : bonjour pendant les tâches ${name}/.test(e.textContent))`, 30000));
     check(name + " : les 2 tâches sont toujours en cours", (await api("/api/tasks")).tasks.filter(t => t.title.includes(tag) && t.state === "running").length === 2);
@@ -60,10 +66,10 @@ try {
     await p.eval(`[...document.querySelectorAll("#log .msg.notice")].find(e=>e.textContent.includes("Option A ou B pour ${name}")).querySelector(".notice-reply").click()`);
     check(name + " : puce « Réponse à la tâche » affichée", await p.eval(`!document.getElementById("reply-chip").hidden && /Étude ${tag}1/.test(document.getElementById("reply-chip-text").textContent)`));
     await send(p, `Option B pour ${name}`);
-    check(name + " : « transmis à la tâche » affiché sous le message", await p.waitFor(`[...document.querySelectorAll("#log .msg.user .msg-note")].some(e=>/↪/.test(e.textContent))`, 15000));
+    check(name + " : « transmis à la tâche » affiché sous le message", await p.waitFor(`[...document.querySelectorAll("#log .msg.user")].some(e=>e.textContent.includes('Option B pour ${name}') && e.querySelector('.msg-note')?.textContent.includes('↪'))`, 15000));
     const after = (await api("/api/tasks")).tasks;
     const s1 = after.find(t => t.task === t1.task), s2 = after.find(t => t.task === t2.task);
-    check(name + " : la bonne carte est débloquée (status ready), plus « t'attend »", s1.status === "ready" && s1.state === "running", JSON.stringify([s1.status, s1.state]));
+    check(name + " : la bonne carte est débloquée (status ready), plus « t'attend »", s1.status === "ready" && s1.state === "queued", JSON.stringify([s1.status, s1.state]));
     check(name + " : l'autre carte n'est pas touchée", s2.state === "running" && s2.status === "running");
     check(name + " : aucun tour d'agent lancé par le reply", (await (await fetch(CTL)).json()).length === nRuns);
     check(name + " : puce effacée après envoi", await p.eval(`document.getElementById("reply-chip").hidden`));
@@ -86,6 +92,7 @@ try {
     check(name + " : Stop → pastille « arrêtée », ligne mise à jour", await p.waitFor(`!!document.querySelector('.task-pill.stopped') && !/Étude ${tag}2/.test(document.getElementById("tasks-panel").textContent)`, 15000));
     await p.eval(`document.getElementById("task-dialog").close()`);
     // 6. point d'étape de coût
+    await ctl({ op: "card", task: t1.task, status: "running" });
     await ctl({ op: "cost", task: t1.task, usd: 5.4 });
     check(name + " : point d'étape à 5 $ avec Stop et Continuer", await p.waitFor(`[...document.querySelectorAll("#log .msg.notice")].some(e=>/Point d’étape/.test(e.textContent) && /5\\.40 \\$/.test(e.textContent) && e.querySelector(".btn.danger"))`, 30000));
     await p.shot(`${OUT}/${name}-23-point-etape.png`);

@@ -104,7 +104,11 @@ class Ctl(http.server.BaseHTTPRequestHandler):
         elif d['op'] == 'card':   # l'agent d'une carte du board gona change son état : running | blocked | done
             c = sqlite3.connect(GDB); t = d['task']
             if d['status'] == 'running':
-                c.execute("update tasks set status='running' where id=?", (t,)); c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (t, 'claimed', '{}', int(now)))
+                c.execute("update tasks set status='running', worker_pid=123, current_run_id=17, last_heartbeat_at=? where id=?",
+                          (int(now) - (600 if d.get('lost') else 0), t))
+                c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (t, 'claimed', '{}', int(now)))
+            elif d['status'] == 'triage':
+                c.execute("update tasks set status='triage' where id=?", (t,))
             elif d['status'] == 'blocked':
                 c.execute("update tasks set status='blocked', block_kind='needs_input' where id=?", (t,))
                 c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (t, 'blocked', json.dumps({'reason': d.get('reason', 'Quelle option ?'), 'kind': 'needs_input'}), int(now)))
