@@ -34,6 +34,8 @@
   --nav-daily:#9edff0;
   --nav-validation:#e0bbf9;
   --nav-account:#b1bdd0;
+  --nav-cap:#f5d98a;
+  --nav-compta:#9be3b8;
   /* bandeau */
   --bar-bg:#fff;
   --bar-ink:#0f172a;
@@ -63,6 +65,8 @@
   --nav-daily:var(--dim);
   --nav-validation:var(--dim);
   --nav-account:var(--dim);
+  --nav-cap:var(--dim);
+  --nav-compta:var(--dim);
   --bar-bg:#0b1226cc;
   --bar-ink:#f3f5fc;
   --bar-sub:#b1bdd0;

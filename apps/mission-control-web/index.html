@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0f172a"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png">
-<title>ARPAGONA · Agent Core</title><script src="theme.js"></script><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="socle.css"></head>
+<title>ARPAGONA · Agent Core</title><script src="theme.js"></script><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="socle.css"><link rel="stylesheet" href="perso.css"></head>
 <body>
 <header class="bar">
  <button hidden id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu</button>
@@ -33,6 +33,11 @@
   <button class="tab" data-view="drafts">Approbations</button>
   <button class="tab" data-view="engagements">Engagements</button>
   <button class="tab" data-view="audit">Journal</button>
+  <p class="rail-title" data-group="cap" hidden>Cap</p>
+  <button class="tab" data-view="pdca" hidden>PDCA</button>
+  <button class="tab" data-view="pilotage" hidden>Stratégie</button>
+  <p class="rail-title" data-group="compta" hidden>Comptabilité</p>
+  <button class="tab" data-view="compta" hidden>Compta</button>
   <p class="rail-title" data-group="account">Compte</p>
   <button class="tab" data-view="settings">Paramètres</button>
  </nav>
@@ -70,6 +75,13 @@
    <div class="filters" role="group" aria-label="Portée des souvenirs"><button id="memoire-zone-tout" class="btn on" type="button" aria-pressed="true">Tout</button><button id="memoire-zone-perso" class="btn ghost" type="button" aria-pressed="false">Privé</button><button id="memoire-zone-equipe" class="btn ghost" type="button" aria-pressed="false">Équipe</button></div></div>
   <p id="memoire-summary" class="hint"></p><p id="memoire-status" role="status" class="status"></p><div id="memoire-list" class="cards"></div></section>
 
+ <section id="view-pdca" class="page panel" hidden><p class="eyebrow">Une seule chose à la fois</p><h2>PDCA</h2>
+  <div id="pdca-root" aria-live="polite"></div></section>
+ <section id="view-pilotage" class="page panel" hidden><p class="eyebrow">Du cap à la prochaine action</p><h2>Stratégie</h2>
+  <p class="hint">Vous fixez le cap, l'agent prépare. Cocher une case écrit dans l'état de votre compte ; rien n'est envoyé d'ici.</p>
+  <div id="pilotage-root" class="cards" aria-live="polite"></div></section>
+ <section id="view-compta" class="page panel" hidden><p class="eyebrow">Devis, factures, encaissements</p><h2>Compta</h2>
+  <div id="compta-root" aria-live="polite"></div><dialog id="compta-dialog" class="cp-dialog"></dialog></section>
  <section id="view-engagements" class="page panel" hidden><p class="eyebrow">Ne rien laisser passer</p><h2>Engagements</h2><p class="hint">Les décisions datées. À l'échéance, l'agent prépare un brouillon, jamais un envoi.</p><div id="engagements-list" class="cards"></div></section>
  <section id="view-settings" class="page panel" hidden>
   <p class="eyebrow">Réglages</p><h2>Paramètres</h2>
@@ -116,4 +128,4 @@
   <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
   <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
   <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="app.js"></script><script src="bandeau.js"></script><script src="composer-menu.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="compta-ui.js"></script><script src="pdca-ui.js"></script><script src="pilotage-ui.js"></script><script src="app.js"></script><script src="bandeau.js"></script><script src="composer-menu.js"></script></body></html>
