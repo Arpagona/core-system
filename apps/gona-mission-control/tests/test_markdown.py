@@ -74,6 +74,17 @@ class MarkdownTests(unittest.TestCase):
         self.assertNotIn('href="javascript', out)
         self.assertEqual(out.count('<a '), 2)
 
+    def test_tableau_irregulier_ne_perd_aucune_cellule(self):
+        out = self.render('| A | B |\n|---|---|\n| 1 | 2 | CELLULE-EN-PLUS |\n| seul |')
+        self.assertIn('CELLULE-EN-PLUS', out)
+        self.assertEqual(out.count('<th>'), 3)
+        self.assertEqual(out.count('<td>') , 6)
+
+    def test_adresse_nue_adversariale_en_temps_borne(self):
+        import time
+        for texte in ('https://a.invalid/' + '.' * 60000, 'x https://a.invalid/' + '.,;' * 20000 + 'z', 'https://' * 10000):
+            t0 = time.time(); self.render(texte); self.assertLess(time.time() - t0, 3.0)
+
 
 if __name__ == '__main__':
     unittest.main()

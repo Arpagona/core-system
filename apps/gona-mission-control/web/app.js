@@ -1128,7 +1128,7 @@ function layoutCard(task, rp) {
   tech.replaceChildren(node("summary", "Suivi du dossier et informations techniques (secondaire)"));
   for(const x of [dossier, log]) if(x) tech.append(x);
   body.hidden = true; dlg.classList.add("has-report");
-  const parts = reportParts(rp), full = rp.state === "result";
+  const parts = reportParts(rp);
   const kick = node("p", task.status === "done" ? "Compte rendu" : "Compte rendu · " + task.status, "report-kicker");
   const nodes = [kick];
   if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
@@ -1137,8 +1137,8 @@ function layoutCard(task, rp) {
     const more = parts.body || parts.cut;
     if(parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
     else if(parts.lead && !more) nodes.push(conclusionBlock("Compte rendu", parts.lead));
-    if(full && more) {
-      const txt = node("div", "", "report-full"); txt.innerHTML = fmt(parts.lead ? rp.content : parts.body);
+    if(more) {   // texte INTÉGRAL, tel qu'enregistré (titre, conclusion et fin compris) : l'aperçu ci-dessus n'en est qu'un extrait
+      const txt = node("div", "", "report-full"); txt.innerHTML = fmt(rp.content);
       nodes.push(node("h3", "Compte rendu complet", "report-full-title"), txt);
     }
   }

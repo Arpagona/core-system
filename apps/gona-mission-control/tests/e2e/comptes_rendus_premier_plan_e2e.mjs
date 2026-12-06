@@ -15,6 +15,10 @@ try {
   await ctl({ op: "card", id: "t_a0000002", title: "Rapport court synthétique", body: "Brief court.", result: "Conclusion : tout est fait." });
   await ctl({ op: "card", id: "t_a0000003", title: "Carte avec résumé seulement", body: "Brief résumé.", result: "", summary: "Résumé de clôture seul." });
   await ctl({ op: "card", id: "t_a0000004", title: "Carte sans compte rendu", body: "Brief vide.", result: "", summary: "" });
+  const BIG = "Phrase de conclusion très longue pour dépasser l'aperçu. ".repeat(24) + "FIN-CONCLUSION-LONGUE.";
+  await ctl({ op: "card", id: "t_a0000005", title: "Conclusion trop longue", body: "Brief 5.", result: "**Conclusion.** " + BIG + "\n\n## Suite\n\nTexte de suite." });
+  await ctl({ op: "card", id: "t_a0000006", title: "Résumé trop long", body: "Brief 6.", result: "", summary: BIG.replace("CONCLUSION-LONGUE", "RESUME-LONG") });
+  await ctl({ op: "card", id: "t_a0000007", title: "Sans conclusion annoncée", body: "Brief 7.", result: "Premier paragraphe sans étiquette.\n\nSuite du texte FIN-SANS-ETIQUETTE." });
   await sleep(1500);
   const p = await newPage(b.port, vp);
   await p.goto(BASE + "/?t=sandbox-token", 2500);
@@ -37,19 +41,45 @@ try {
   check(name + " : résumé seul = annoncé comme tel", /Seul un résumé de clôture/.test(R.note) && !R.cta);
   const V = await p.eval(`(()=>{const e=${card("Carte sans compte rendu")}; return {note:e.querySelector(".report-note").textContent, concl:!!e.querySelector(".report-conclusion")}})()`);
   check(name + " : carte sans résultat = absence affichée, rien d'inventé", /Aucun compte rendu/.test(V.note) && !V.concl);
+  const lum = c => { const v = c.map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  const C = await p.eval(`(()=>{const e=${card("Rapport long")}; const rgba=s=>(s.match(/[\\d.]+/g)||[]).map(Number); const t=getComputedStyle(e.querySelector(".report-conclusion-text")).color; const bg=getComputedStyle(e.querySelector(".report-conclusion")).backgroundColor; const panel=getComputedStyle(document.getElementById("view-reports")).backgroundColor; const cta=getComputedStyle(e.querySelector(".report-cta")); return {t:rgba(t), bg:rgba(bg), panel:rgba(panel), ctaColor:rgba(cta.color), ctaBg:rgba(cta.backgroundColor)}})()`);
+  const over = (fg, bgc, base) => { const a = bgc[3] === undefined ? 1 : bgc[3]; return [0, 1, 2].map(i => Math.round(bgc[i] * a + base[i] * (1 - a))); };
+  const baseBg = C.panel.length >= 3 && (C.panel[3] === undefined || C.panel[3] > 0.9) ? C.panel.slice(0, 3) : [19, 27, 46];
+  check(name + " : contraste conclusion ≥ 4,5", ratio(C.t.slice(0, 3), over(C.t, C.bg, baseBg)) >= 4.5, ratio(C.t.slice(0, 3), over(C.t, C.bg, baseBg)).toFixed(1));
+  check(name + " : contraste du bouton principal ≥ 4,5", ratio(C.ctaColor.slice(0, 3), C.ctaBg.slice(0, 3)) >= 4.5, ratio(C.ctaColor.slice(0, 3), C.ctaBg.slice(0, 3)).toFixed(1));
+  const LC = await p.eval(`(()=>{const e=${card("Conclusion trop longue")}; return {cut:/…$/.test(e.querySelector(".report-conclusion-text").textContent.trim()), cta:!!e.querySelector(".report-cta")}})()`);
+  check(name + " : conclusion trop longue = coupée dans l'aperçu ET bouton vers le texte intégral", LC.cut && LC.cta);
+  const RL = await p.eval(`(()=>{const e=${card("Résumé trop long")}; return {cta:!!e.querySelector(".report-cta"), note:!!e.querySelector(".report-note")}})()`);
+  check(name + " : résumé trop long = bouton vers le texte intégral", RL.cta && RL.note);
+  const SE = await p.eval(`(()=>{const e=${card("Sans conclusion annoncée")}; return {label:e.querySelector(".report-label").textContent, cta:!!e.querySelector(".report-cta")}})()`);
+  check(name + " : sans conclusion annoncée = « Début du compte rendu » + bouton", SE.label === "Début du compte rendu" && SE.cta);
+  // les fiches des cas limites montrent le texte INTÉGRAL
+  const full = async t => { await p.eval(`${card(t)}.querySelector(".report-cta").click()`); await sleep(1300); const r = await p.eval(`document.querySelector("#report-main .report-full").textContent`); await p.eval(`document.getElementById("close-card").click()`); await sleep(250); return r; };
+  check(name + " : fiche conclusion longue = fin de la conclusion + début d'origine", /FIN-CONCLUSION-LONGUE/.test(await full("Conclusion trop longue")));
+  check(name + " : fiche résumé long = fin du résumé", /FIN-RESUME-LONG/.test(await full("Résumé trop long")));
+  check(name + " : fiche sans étiquette = premier paragraphe + fin", /^Premier paragraphe sans étiquette[\s\S]*FIN-SANS-ETIQUETTE/.test(await full("Sans conclusion annoncée")));
   // bouton -> fiche
   await p.eval(`${card("Rapport long")}.querySelector(".report-cta").click()`); await sleep(1800);
   const F = await p.eval(`(()=>{const d=document.getElementById("card-dialog"); const m=document.getElementById("report-main"); const full=m.querySelector(".report-full"); const dr=d.getBoundingClientRect(); const mr=m.getBoundingClientRect(); const br=document.querySelector("#card-detail .report-brief:not(.report-tech)"); const tech=document.getElementById("report-tech");
-    return {open:d.open, scrollTop:d.scrollTop, mainTop:mr.top-dr.top, h2:full.querySelectorAll("h2").length, tables:full.querySelectorAll("table").length, th:full.querySelector("th")&&full.querySelector("th").textContent, link:!!full.querySelector('a[href^="https://exemple.invalid"]'), fin:/FIN-DU-RAPPORT-SYNTHETIQUE/.test(full.textContent), size:full.textContent.length, concl:m.querySelector(".report-conclusion-text").textContent.slice(0,60), brief:!!br&&!br.open, tech:!!tech&&!tech.open, bodyHidden:document.getElementById("detail-body").hidden, h1:/Titre H1 du fichier/.test(m.textContent), kicker:m.querySelector(".report-kicker").textContent, tableOverflowOk:Array.from(full.querySelectorAll(".md-table")).every(x=>x.scrollWidth>=x.clientWidth) , pageOverflow:document.documentElement.scrollWidth>innerWidth, dlgOverflow:d.scrollWidth>d.clientWidth+1, dossierInTech:!!tech.querySelector("#pilotage-dossier"), dossierVisible:document.getElementById("pilotage-dossier").checkVisibility({contentVisibilityAuto:true,visibilityProperty:true})}})()`);
+    return {open:d.open, scrollTop:d.scrollTop, mainTop:mr.top-dr.top, h2:full.querySelectorAll("h2").length, tables:full.querySelectorAll("table").length, th:full.querySelector("th")&&full.querySelector("th").textContent, link:!!full.querySelector('a[href^="https://exemple.invalid"]'), fin:/FIN-DU-RAPPORT-SYNTHETIQUE/.test(full.textContent), size:full.textContent.length, concl:m.querySelector(".report-conclusion-text").textContent.slice(0,60), brief:!!br&&!br.open, tech:!!tech&&!tech.open, bodyHidden:document.getElementById("detail-body").hidden, h1:/Titre H1 du fichier/.test(full.textContent), debut:/Conclusion\\. On garde/.test(full.textContent), finPleine:/FIN-DU-RAPPORT-SYNTHETIQUE/.test(full.textContent), overflowX:getComputedStyle(full.querySelector(".md-table")).overflowX, kicker:m.querySelector(".report-kicker").textContent, tableOverflowOk:Array.from(full.querySelectorAll(".md-table")).every(x=>x.scrollWidth>=x.clientWidth) , pageOverflow:document.documentElement.scrollWidth>innerWidth, dlgOverflow:d.scrollWidth>d.clientWidth+1, dossierInTech:!!tech.querySelector("#pilotage-dossier"), dossierVisible:document.getElementById("pilotage-dossier").checkVisibility({contentVisibilityAuto:true,visibilityProperty:true})}})()`);
   console.log(JSON.stringify(F));
   check(name + " : fiche ouverte sur le compte rendu (haut de fiche)", F.open && F.scrollTop === 0 && F.mainTop < 140 && F.kicker === "Compte rendu" && /^On garde/.test(F.concl));
   check(name + " : texte complet rendu (titres, tableau, lien) jusqu'à la fin", F.h2 >= 2 && F.tables === 1 && F.th === "Pièce" && F.link && F.fin && F.size > 2500, String(F.size));
+  check(name + " : le texte intégral garde son titre H1 et sa conclusion d'origine ; tableau défilable", F.h1 && F.debut && F.finPleine && F.overflowX === "auto");
   check(name + " : brief et suivi technique repliés, secondaires", F.brief && F.tech && F.bodyHidden && F.dossierInTech && !F.dossierVisible);
   check(name + " : pas de débordement horizontal", !F.pageOverflow && !F.dlgOverflow);
   await p.shot(`${OUT}/${name}-2-fiche-haut.png`);
   await p.eval(`document.getElementById("report-main").querySelector(".md-table").scrollIntoView({block:"center"})`); await sleep(400);
   await p.shot(`${OUT}/${name}-3-fiche-tableau.png`);
-  // fiche d'une carte non terminée / réouverture : retour à la disposition normale
+  // disposition : carte terminée -> carte en cours (disposition d'origine) -> carte terminée
+  await p.eval(`document.getElementById("close-card").click()`); await sleep(300);
+  await p.eval(`openCard("t_0badc0de")`); await sleep(1300);
+  const N = await p.eval(`(()=>{const body=document.getElementById("detail-body"); const prev=[body.previousElementSibling&&body.previousElementSibling.id, body.previousElementSibling&&body.previousElementSibling.previousElementSibling&&body.previousElementSibling.previousElementSibling.id]; return {main:!!document.getElementById("report-main"), tech:!!document.getElementById("report-tech"), bodyShown:!body.hidden&&/Corps de la carte de test/.test(body.textContent), cls:document.getElementById("card-dialog").classList.contains("has-report"), prev, dossierVisible:document.getElementById("pilotage-dossier").checkVisibility()}})()`);
+  check(name + " : carte en cours = disposition d'origine (brief affiché, pas de bloc compte rendu)", !N.main && !N.tech && N.bodyShown && !N.cls && N.dossierVisible && N.prev.includes("pilotage-dossier") && N.prev.includes("project-log"), JSON.stringify(N));
+  await p.eval(`document.getElementById("close-card").click()`); await sleep(300);
+  await p.eval(`openCard("t_a0000001")`); await sleep(1300);
+  check(name + " : réouverture d'une carte terminée = compte rendu de nouveau au premier plan", await p.eval(`!!document.querySelector("#report-main .report-full") && !!document.getElementById("report-tech").querySelector("#project-log") && document.getElementById("detail-body").hidden`));
   await p.eval(`document.getElementById("close-card").click()`); await sleep(300);
   // fiche de la tâche (task-dialog) : bouton unique vers le compte rendu complet
   // le banc n'a pas de registre de tâches de fond : la réponse de /api/task est simulée au niveau navigateur (fiche seulement)
