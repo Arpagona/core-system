@@ -97,7 +97,7 @@ class Ctl(http.server.BaseHTTPRequestHandler):
         d = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))) or b'{}')
         now = time.time()
         if d['op'] == 'event':
-            c = sqlite3.connect(KDB)
+            c = sqlite3.connect(GDB if d.get('board') == 'gona' else KDB)
             c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (d['task'], d['kind'], json.dumps(d.get('payload') or {}), int(now)))
             if d['kind'] == 'completed': c.execute("update tasks set status='done', result=? where id=?", (d.get('result', 'Résultat du banc.'), d['task']))
             c.commit(); c.close()

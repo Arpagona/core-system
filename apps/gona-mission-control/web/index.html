@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="fr">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ARPAGONA · GONA</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="alpha.css"><link rel="stylesheet" href="pdca.css"></head>
+<title>ARPAGONA · GONA</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="alpha.css"><link rel="stylesheet" href="pdca.css"><link rel="stylesheet" href="task-tracking.css"></head>
 <body>
 <header class="bar">
  <button id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu</button>
@@ -26,6 +26,7 @@
   <button class="tab" data-view="chat" data-g="pilotage" aria-current="page">Conversation</button>
   <button class="tab" data-view="kanban" data-g="pilotage">Kanban</button>
   <button class="tab" data-view="drafts" data-g="pilotage">Décisions</button><button hidden class="tab" data-view="engagements" data-g="pilotage">Engagements</button>
+  <button class="tab" data-view="tasks" data-g="pilotage">Tâches</button>
   <button class="tab" data-view="reports" data-g="pilotage">Comptes rendus<span id="reports-badge" class="badge" hidden></span></button>
   <p class="rail-title" id="rail-cap" data-g="cap" hidden>Cap</p>
   <button class="tab" data-view="pdca" data-g="cap" hidden>PDCA</button>
@@ -41,7 +42,7 @@
  <section id="view-chat" class="chat panel">
   <div class="section-head"><div><p class="eyebrow">Votre copilote</p></div><span class="live">● En ligne</span></div>
   <div id="log" class="log" role="log" aria-live="polite" aria-label="Conversation"></div>
-  <div id="tasks-line" class="tasks-line" hidden><button id="tasks-toggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="tasks-panel"></button><div id="tasks-panel" class="tasks-panel" hidden></div></div>
+  <div id="tasks-line" class="tasks-line" hidden><button id="tasks-toggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="tasks-panel"></button><button id="tasks-view-shortcut" class="btn ghost" type="button">Toutes les tâches</button><div id="tasks-panel" class="tasks-panel" hidden></div></div>
   <div id="live-bar" class="live-bar" data-state="idle" hidden role="status" aria-live="polite"><span id="live-dot" class="live-dot" aria-hidden="true"></span><span id="live-meter" class="live-meter" aria-hidden="true"></span><strong id="live-state">Live</strong><span id="live-heard" class="live-line"></span><span id="live-said" class="live-line"></span><button id="live-mute" class="btn" type="button" aria-pressed="false" title="Couper le micro sans raccrocher">🎙 Couper le micro</button><button id="live-end" class="btn danger" type="button" title="Raccrocher (Échap)">📞 Raccrocher</button></div>
   <p id="chat-status" class="status" role="status"></p>
   <form id="chat-form" class="composer"><div id="reply-chip" class="reply-chip" hidden><span id="reply-chip-text"></span><button id="reply-chip-x" class="btn ghost" type="button" aria-label="Annuler la réponse ciblée">✕</button></div><label for="text" class="sr">Votre message</label>
@@ -51,6 +52,9 @@
    <div class="composer-bottom"><span id="attach-list" class="attach-list"></span><span class="composer-actions"><button id="stop" class="btn danger" type="button" hidden title="Interrompre le tour en cours">■ Stop</button><button id="voicecancel" class="btn" type="button" hidden title="Annuler">✕</button><input id="filepick" type="file" accept="image/*,.pdf,.txt,.md,.csv,.json,.log,.py,.yaml,.yml,.xml,.html" hidden><span class="more-wrap"><button id="morebtn" class="btn more" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="composer-menu" aria-label="Plus d’actions" title="Plus d’actions : joindre, modèle et voix, réponse vocale">＋</button><div id="composer-menu" class="composer-menu" role="group" aria-label="Autres actions" hidden><button id="attachbtn" class="btn" type="button" title="Joindre une image ou un document">📎</button><button id="modelbtn" class="btn" type="button" title="Modèle et voix" aria-haspopup="true" aria-label="Modèle et voix">⚙</button><button id="speakerbtn" class="btn speaker on" type="button" aria-pressed="true" title="Réponse à voix haute">🔊</button><button id="livefast" class="btn live-fast" type="button" hidden aria-pressed="false" aria-label="Live rapide" title="Live rapide : voix temps réel OpenAI (expérimental, désactivé par défaut ; repli automatique sur le mode standard)">⚡</button></div></span><button id="livebtn" class="btn live-call" type="button" hidden aria-pressed="false" aria-label="Conversation vocale en direct" title="Mode Live : parler en direct avec GONA (VAD + interruption)">📞</button><button id="voicebtn" class="btn mic" type="button" title="Maintenir pour parler (ou Espace)" aria-label="Maintenir pour parler">🎙</button><button id="send" class="btn primary" type="submit">Envoyer ↗</button></span></div>
   </form>
  </section>
+ <section id="view-tasks" class="page panel" hidden><p class="eyebrow">Travail lancé depuis le chat</p><h2>Tâches</h2>
+  <p class="hint">Suivre le plan et répondre aux confirmations. Les résultats complets restent dans Comptes rendus.</p>
+  <p id="tracking-status" role="status" class="hint"></p><div id="tracking-list"></div></section>
  <section id="view-reports" class="page panel" hidden><p class="eyebrow">Ce que GONA a fait seule</p><h2>Comptes rendus</h2>
   <p class="hint">Briefs, rapports et alertes automatiques, cartes terminées, délégations. Ton dialogue avec GONA reste dans Conversation ; les questions qui t'attendent aussi.</p>
   <div id="reports-filters" class="report-filters" role="group" aria-label="Filtrer par provenance"></div>
@@ -109,11 +113,15 @@
 </dialog>
 <dialog id="task-dialog" aria-labelledby="task-title"><button id="task-close" class="close btn ghost" aria-label="Fermer">×</button><h2 id="task-title">Tâche</h2>
  <p id="task-meta" class="hint"></p><p id="task-done" class="task-done"></p><p id="task-question" class="task-question" hidden></p><p id="task-result" class="hint" hidden></p><button id="task-read-report" class="btn primary report-cta" type="button" hidden><span class="report-cta-label">📖 Lire le compte rendu complet</span><span class="report-cta-size">le texte intégral s'ouvre dans la fiche de la carte</span></button>
- <h3>Étapes</h3><ol id="task-steps" class="task-steps"></ol>
- <h3>Commentaires</h3><div id="task-comments"></div>
- <form id="task-reply-form"><label for="task-reply-text">Répondre à cette tâche</label><textarea id="task-reply-text" rows="3" maxlength="8000" required></textarea>
-  <div class="actions"><button class="btn primary" type="submit">Répondre</button><button id="task-stop" class="btn danger" type="button">■ Stop</button><button id="task-open-card" class="btn ghost" type="button">Ouvrir la carte</button></div></form>
- <p id="task-error" role="alert" class="error"></p></dialog>
+ <p id="task-consequences" class="hint" hidden></p>
+ <form id="task-reply-form" hidden><label for="task-reply-text">Répondre à cette tâche</label><textarea id="task-reply-text" rows="3" maxlength="8000" required></textarea>
+  <div class="actions"><button class="btn primary" type="submit">Répondre</button></div></form>
+ <p id="task-error" role="status" class="status"></p>
+ <section id="task-plan-wrap"><h3>Plan</h3><div id="task-plan"></div></section>
+ <details class="tracking-tech"><summary>Activité et commentaires</summary>
+  <ol id="task-steps" class="task-steps"></ol><div id="task-comments"></div></details>
+ <div class="actions"><button id="task-stop" class="btn danger" type="button">■ Stop</button><button id="task-open-card" class="btn ghost" type="button">Ouvrir la carte</button></div>
+</dialog>
 <dialog id="memoire-dialog" aria-labelledby="memoire-dialog-title"><button id="memoire-close" class="close btn ghost" type="button" aria-label="Fermer">×</button><h2 id="memoire-dialog-title">Souvenir</h2>
  <form id="memoire-form"><p class="hint">Souvenir concerné :</p><blockquote id="memoire-current" class="memoire-extrait"></blockquote>
   <div id="memoire-correct-box"><label for="memoire-new">Nouveau texte</label><textarea id="memoire-new" rows="4" maxlength="2000"></textarea><p class="hint">Le moteur remplace le souvenir et recalcule les synthèses qui en dérivent. Le texte brut de l'échange d'origine n'est pas réécrit.</p></div>
@@ -121,4 +129,4 @@
   <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
   <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
   <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="live-rt.js"></script><script src="live.js"></script><script src="composer-menu.js"></script><script src="relances.js"></script><script src="pilotage-ui.js"></script><script src="pdca-ui.js"></script><script src="compta-ui.js"></script><script src="kiosk.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="task-tracking.js"></script><script src="app.js"></script><script src="voice.js"></script><script src="live-rt.js"></script><script src="live.js"></script><script src="composer-menu.js"></script><script src="relances.js"></script><script src="pilotage-ui.js"></script><script src="pdca-ui.js"></script><script src="compta-ui.js"></script><script src="kiosk.js"></script></body></html>

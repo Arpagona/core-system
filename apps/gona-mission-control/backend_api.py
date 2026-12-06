@@ -734,7 +734,7 @@ class ApiBackend:
         sid = self.active_id()
         return self.tasks.start(title, done_when, brief, sid, self.origin_of_turn(sid))
 
-    def reply_to_task(self, sid, text, submission, task, origin='mc'):
+    def reply_to_task(self, sid, text, submission, task, origin='mc', decision_id=None):
         """Réponse ciblée (reply) : le message va à la carte (commentaire + reprise), pas à l'agent du chat."""
         self._conv(sid)
         if not self.tasks:
@@ -742,7 +742,7 @@ class ApiBackend:
         with self._lock, self._db() as c:
             if c.execute('select 1 from submissions where submission=?', (submission,)).fetchone():
                 return {'ok': True, 'session': sid, 'state': 'duplicate'}
-        result = self.tasks.reply(task, text)   # d'abord l'effet : en cas d'échec, rien n'est enregistré
+        result = self.tasks.reply(task, text) if decision_id is None else self.tasks.reply(task, text, decision_id)   # d'abord l'effet : en cas d'échec, rien n'est enregistré
         now = time.time()
         with self._lock, self._db() as c:
             c.execute('insert into submissions(submission,conv,text,created,state,origin) values(?,?,?,?,?,?)', (submission, sid, text, now, 'done', origin))
