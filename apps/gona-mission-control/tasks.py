@@ -28,7 +28,8 @@ ASSIGNEE = 'gpt5'
 DEFAULT_THRESHOLD = 5.0       # dollars par tâche avant un point d'étape
 OPEN_CAP = 8                  # tâches ouvertes lancées depuis le chat, au plus
 ID_RE = re.compile(r't_[0-9a-f]{8,32}')
-OPEN_STATES = ('running', 'waiting')
+OPEN_STATES = ('running', 'waiting', 'queued', 'paused', 'unconfirmed')
+HEARTBEAT_MAX_AGE = 180  # trois battements nominaux du dispatcher
 PLAN_MARK = 'MC_PLAN_V1 '
 
 SCHEMA = """
@@ -37,7 +38,8 @@ create table if not exists bg_tasks(task text primary key, board text not null, 
 create index if not exists bg_origin on bg_tasks(origin);
 """
 
-LABELS = {'running': 'en cours', 'waiting': 't’attend', 'done': 'terminé', 'failed': 'échec', 'stopped': 'arrêtée'}
+LABELS = {'running': 'en cours', 'waiting': 't’attend', 'done': 'terminé', 'failed': 'échec', 'stopped': 'arrêtée',
+          'queued': 'en file', 'paused': 'en pause', 'unconfirmed': 'activité non confirmée'}
 EVENT_TEXT = {'created': 'Carte créée', 'promoted': 'Prête à démarrer', 'claimed': 'Prise en charge par l’agent',
               'spawned': 'Agent démarré', 'completed': 'Terminée', 'blocked': 'En attente', 'unblocked': 'Reprise',
               'gave_up': 'Abandonnée (trop d’échecs)', 'crashed': 'Essai échoué', 'timed_out': 'Essai hors délai',
@@ -76,9 +78,18 @@ def pill_state(row, last_kind, stopped):
         return 'stopped'
     if stopped:
         return 'stopped'
-    if status in ('blocked', 'scheduled'):
+    if status == 'blocked':
         return 'failed' if last_kind == 'gave_up' else 'waiting'
-    return 'running'
+    if status in ('ready', 'todo'):
+        return 'paused' if last_kind == 'respawn_guarded' else 'queued'
+    if status in ('triage', 'review', 'scheduled'):
+        return 'paused'
+    if status == 'running':
+        signal = row.get('last_heartbeat_at')
+        if (row.get('current_run_id') and row.get('worker_pid') and isinstance(signal, (int, float))
+                and -5 <= time.time() - signal <= HEARTBEAT_MAX_AGE):
+            return 'running'
+    return 'unconfirmed'
 
 
 class TaskBoard:
@@ -133,7 +144,7 @@ class TaskBoard:
                 if row is None:
                     return None, None, ''
                 last = c.execute("select kind from task_events where task_id=? and kind in "
-                                 "('completed','blocked','unblocked','gave_up','claimed','promoted','crashed','timed_out') "
+                                 "('completed','blocked','unblocked','gave_up','claimed','promoted','crashed','timed_out','respawn_guarded') "
                                  "order by id desc limit 1", (task,)).fetchone()
                 why = c.execute("select id,payload from task_events where task_id=? and kind='blocked' order by id desc limit 1",
                                 (task,)).fetchone()
@@ -288,7 +299,10 @@ class TaskBoard:
         items = [self.view(l) for l in links]
         shown = [i for i in items if i['state'] in OPEN_STATES] + [i for i in items if i['state'] not in OPEN_STATES][:20]
         return {'tasks': shown, 'running': sum(i['state'] == 'running' for i in items),
-                'waiting': sum(i['state'] == 'waiting' for i in items), 'threshold': self.threshold()}
+                'waiting': sum(i['state'] == 'waiting' for i in items),
+                'queued': sum(i['state'] == 'queued' for i in items),
+                'paused': sum(i['state'] == 'paused' for i in items),
+                'unconfirmed': sum(i['state'] == 'unconfirmed' for i in items), 'threshold': self.threshold()}
 
     def get(self, task):
         link = self._link(task)
@@ -338,7 +352,7 @@ class TaskBoard:
         with self.be._lock, self.be._db() as c:
             c.execute('insert or ignore into bg_tasks(task,board,conv,origin,title,done_when,created) values(?,?,?,?,?,?,?)',
                       (task, BOARD, conv, origin, title, done_when, time.time()))
-        return {'ok': True, 'task': task, 'board': BOARD, 'title': title, 'state': 'running'}
+        return {'ok': True, 'task': task, 'board': BOARD, 'title': title, 'state': 'queued'}
 
     def reply(self, task, text, decision_id=None):
         with self._reply_lock:
@@ -447,8 +461,8 @@ class TaskBoard:
         for link in links:
             if link['stopped']:
                 continue
-            card, last, _ = self._card(link['board'], link['task'])
-            if pill_state(card, last, 0) != 'running':
+            card, _, _ = self._card(link['board'], link['task'])
+            if not card or card.get('status') != 'running':
                 continue
             cost = self.cost(link['board'], link['task'])
             step = int(cost // thr)

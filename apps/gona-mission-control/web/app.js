@@ -1271,8 +1271,10 @@ if(typeof module!=='undefined')module.exports=Pilotage;
 
 // Tâches de fond (fil vivant T2) : pastille sous le message d'origine, ligne d'état, fiche, réponse ciblée.
 (function(){
-  const LABEL = {running:"en cours", waiting:"t’attend", done:"terminé", failed:"échec", stopped:"arrêtée"};
-  const ICON = {running:"⏳", waiting:"❓", done:"✅", failed:"❌", stopped:"⏹"};
+  const LABEL = {running:"en cours", waiting:"t’attend", done:"terminé", failed:"échec", stopped:"arrêtée",
+    queued:"en file", paused:"en pause", unconfirmed:"activité non confirmée"};
+  const ICON = {running:"⏳", waiting:"❓", done:"✅", failed:"❌", stopped:"⏹", queued:"⌛", paused:"⏸", unconfirmed:"⚠"};
+  const active = s => ["running", "waiting", "queued", "paused", "unconfirmed"].includes(s);
   let data = {tasks:[], running:0, waiting:0, threshold:0, enabled:false}, sig = "", targetTask = null, ficheId = null, ficheDecision = null;
   let requestNo = 0, refreshing = false, trackingSig = null, ficheSig = null, submitting = false;
   const get = id => data.tasks.find(t => t.task === id);
@@ -1280,6 +1282,9 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const parts = [];
     if(d.running) parts.push(d.running + (d.running > 1 ? " tâches en cours" : " tâche en cours"));
     if(d.waiting) parts.push(d.waiting + (d.waiting > 1 ? " t’attendent" : " t’attend"));
+    if(d.queued) parts.push(d.queued + " en file");
+    if(d.paused) parts.push(d.paused + " en pause");
+    if(d.unconfirmed) parts.push(d.unconfirmed + (d.unconfirmed > 1 ? " activités non confirmées" : " activité non confirmée"));
     return parts.join(" · ");
   }
   function pill(t) {
@@ -1293,7 +1298,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const txt = pluralLine(data);
     line.hidden = !data.enabled || !txt; $("tasks-toggle").textContent = "⏳ " + txt;
     const panel = $("tasks-panel"); panel.replaceChildren();
-    for(const t of data.tasks.filter(x => x.state === "running" || x.state === "waiting")) panel.append(pill(t));
+    for(const t of data.tasks.filter(x => active(x.state))) panel.append(pill(t));
     if(line.hidden) panel.hidden = true;
     document.querySelectorAll("#log .task-pills").forEach(x => x.remove());
     const by = {};
@@ -1305,7 +1310,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
   }
   function renderTracking() {
     const list = data.tasks.map(t => ({id:t.task, title:t.title, label:t.decision ? 'Réponse attendue' : LABEL[t.state],
-      closed: !['running','waiting'].includes(t.state), progress:t.progress, decision:t.decision}));
+      closed: !active(t.state), progress:t.progress, decision:t.decision}));
     const next = JSON.stringify(list);
     if(next !== trackingSig) { trackingSig = next; TaskTracking.list($("tracking-list"), list, openFiche); }
     $("tracking-status").textContent = data.enabled ? "" : "Le suivi des tâches est désactivé.";
@@ -1352,7 +1357,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-read-report").hidden = !finished; $("task-read-report").onclick = () => { $("task-dialog").close(); openCard(id); };
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));
     $("task-comments").replaceChildren(...(t.comments || []).map(c => node("p", c.author + " · " + c.text)));
-    const open = t.state === "running" || t.state === "waiting";
+    const open = active(t.state);
     $("task-stop").hidden = !open; $("task-reply-form").hidden = !decision;
   }
   async function openFiche(id) {

@@ -6,7 +6,7 @@ import backend_api, tasks
 
 K = """create table tasks(id text primary key, title text, body text, assignee text, status text, priority integer,
   created_by text, created_at integer, started_at integer, completed_at integer, tenant text, result text, block_kind text,
-  idempotency_key text, session_id text);
+  idempotency_key text, session_id text, current_run_id integer, worker_pid integer, last_heartbeat_at integer);
 create table task_events(id integer primary key autoincrement, task_id text, run_id integer, kind text, payload text, created_at integer);
 create table task_comments(id integer primary key, task_id text, author text, body text, created_at integer);"""
 
@@ -49,7 +49,7 @@ class TasksTests(unittest.TestCase):
         self.assertEqual(row[:4], ('Étude', 'gpt5', 'arpagona', 'gona-chat'))
         self.assertIn('Condition de fin', row[4]); self.assertIn('imac-mc-s1', row[4])
         snap = self.tb.snapshot()
-        self.assertEqual(snap['tasks'][0]['origin'], 'imac-mc-s1'); self.assertEqual(snap['running'], 1)
+        self.assertEqual(snap['tasks'][0]['origin'], 'imac-mc-s1'); self.assertEqual(snap['running'], 0); self.assertEqual(snap['queued'], 1)
 
     def test_done_pill_falls_back_to_completed_event_summary(self):
         a = self.start('A', 's-a2')
@@ -73,7 +73,7 @@ class TasksTests(unittest.TestCase):
 
     def test_pill_states_follow_the_card_and_survive_restart(self):
         a, b = self.start('A', 's-a1'), self.start('B', 's-b1')
-        self.sql("update tasks set status='running' where id=?", a)
+        self.sql("update tasks set status='running', current_run_id=17, worker_pid=123, last_heartbeat_at=? where id=?", int(time.time()), a)
         self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", b)
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", b, 'blocked', json.dumps({'reason': 'Quelle option ?'}), 1)
         self.boot()   # redémarrage : tout est relu dans le Kanban
@@ -85,6 +85,24 @@ class TasksTests(unittest.TestCase):
         self.assertEqual({t['task']: t['state'] for t in self.tb.snapshot()['tasks']}[a], 'done')
         self.sql("update tasks set status='blocked' where id=?", a); self.sql("update tasks set status='done' where id=?", a)
 
+    def test_never_counts_queue_triage_or_lost_signal_as_running(self):
+        task = self.start()
+        for status, expected in [('ready', 'queued'), ('todo', 'queued'), ('triage', 'paused'),
+                                 ('review', 'paused'), ('scheduled', 'paused'), ('running', 'unconfirmed')]:
+            with self.subTest(status=status):
+                self.sql('update tasks set status=? where id=?', status, task)
+                snap = self.tb.snapshot()
+                self.assertEqual(snap['running'], 0)
+                self.assertEqual(snap['tasks'][0]['state'], expected)
+                self.assertIsNone(self.tb.get(task)['decision'])
+        self.sql("update tasks set current_run_id=17, worker_pid=123, last_heartbeat_at=? where id=?", int(time.time()) - 600, task)
+        self.assertEqual(self.tb.get(task)['state'], 'unconfirmed')
+        self.sql("update tasks set last_heartbeat_at=? where id=?", int(time.time()), task)
+        self.assertEqual(self.tb.get(task)['state'], 'running')
+        self.sql("update tasks set status='ready' where id=?", task)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", task, 'respawn_guarded', '{}', 13)
+        self.assertEqual(self.tb.get(task)['state'], 'paused')
+
     def test_explicit_plan_and_single_confirmation(self):
         task = self.start()
         self.assertIsNone(self.tb.get(task)['progress'])
@@ -94,6 +112,7 @@ class TasksTests(unittest.TestCase):
                      task, 'heartbeat', json.dumps({'note': note}), ts)
         self.boot()
         self.assertEqual(self.tb.get(task)['progress'], dict(plan, updated_at=10))
+        self.assertFalse(any(tasks.PLAN_MARK in s['text'] for s in self.tb.get(task)['steps']))
         self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", task)
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", task, 'blocked',
                  json.dumps({'reason': 'Écrire ?\nConséquences : le brouillon est créé.'}), 13)
