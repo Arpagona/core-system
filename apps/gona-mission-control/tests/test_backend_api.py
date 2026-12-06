@@ -85,6 +85,40 @@ class ApiBackendTests(unittest.TestCase):
         self.assertEqual([m['role'] for m in msgs], ['user', 'assistant']); self.assertEqual(msgs[1]['text'], 'Bonjour salut')
         self.assertTrue(all(m['ts'] for m in msgs))
 
+    def test_targeted_memory_only_for_opted_in_live_and_survives_queue_recovery(self):
+        sid = self.be.active_id()
+        flag = self.db.parent / 'live-targeted-memory.enabled'
+        self.be.send(sid, 'avant', 'before', live=True)
+        self.wait(sid, 'before')
+        self.assertIn('[Mode vocal Live]', FakeHermes.runs[FakeHermes.keys['before']]['instructions'])
+        self.assertNotIn('rappel ciblé', FakeHermes.runs[FakeHermes.keys['before']]['instructions'])
+        flag.touch()
+        with patch.object(self.be, '_enqueue'):
+            self.be.send(sid, 'vocal', 'voice', live=True)
+        self.new_backend()
+        self.wait(sid, 'voice')
+        self.assertIn('[GONA Live — rappel ciblé v1]', FakeHermes.runs[FakeHermes.keys['voice']]['instructions'])
+        self.be.send(sid, 'texte', 'text', live=False)
+        self.wait(sid, 'text')
+        self.assertIsNone(FakeHermes.runs[FakeHermes.keys['text']]['instructions'])
+        flag.unlink()
+        self.be.send(sid, 'retour', 'rollback', live=True)
+        self.wait(sid, 'rollback')
+        self.assertNotIn('rappel ciblé', FakeHermes.runs[FakeHermes.keys['rollback']]['instructions'])
+
+    def test_text_does_not_inherit_active_voice_policy(self):
+        (self.db.parent / 'live-targeted-memory.enabled').touch()
+        sid = self.be.active_id()
+        self.be.send(sid, 'lent', 'voice', live=True)
+        end = time.time() + 5
+        while time.time() < end and not (self.be._live.get(sid) or {}).get('run_id'):
+            time.sleep(.025)
+        self.assertIn('voice', FakeHermes.keys)
+        self.assertEqual(self.be.send(sid, 'texte', 'text', live=False)['state'], 'queued')
+        self.assertTrue(self.be.command(sid, '/stop')['ok'])
+        self.wait(sid, 'text')
+        self.assertIsNone(FakeHermes.runs[FakeHermes.keys['text']]['instructions'])
+
     def test_session_kept_and_new_conversation(self):
         sid = self.be.active_id(); self.be.send(sid, 'un', 'imac-mc-00000001'); self.wait(sid, 'imac-mc-00000001')
         self.be.send(sid, 'deux', 'imac-mc-00000002'); self.wait(sid, 'imac-mc-00000002')

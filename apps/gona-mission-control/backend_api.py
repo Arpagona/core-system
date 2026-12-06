@@ -152,7 +152,7 @@ create table if not exists feed_cursors(k text primary key, v text not null);
 # kind/ref = nature et rattachement (carte, délégation, tâche planifiée), seen = déjà montré à l'agent.
 MESSAGE_COLUMNS = (('source', 'text'), ('kind', 'text'), ('ref', 'text'), ('seen', 'integer default 1'))
 # origin = interface d'où vient le message (mc = Mission Control, tg = DM Telegram synchronisé) ; le fil reste unique.
-SUBMISSION_COLUMNS = (('origin', "text default 'mc'"),)
+SUBMISSION_COLUMNS = (('origin', "text default 'mc'"), ('live', 'integer not null default 0'))
 MAX_NOTICES_TO_AGENT = 12
 MAX_REPORTS_TO_AGENT = 3
 REPORT_KINDS = ('kanban', 'delegation', 'cron')   # provenance des notices rangées dans l'onglet Comptes rendus
@@ -189,7 +189,6 @@ class ApiBackend:
         self._live = {}      # conv -> {'running': bool, 'text': str, 'run_id': str|None}
         self._workers = {}   # conv -> queue.Queue de submissions
         self._rt_pending = {}      # conv -> échanges vocaux directs (Live rapide) à rappeler à Hermes au prochain tour
-        self._voice_subs = set()   # submissions envoyées en mode vocal Live (consigne d'oral pour ce tour)
         self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
         self.card_reader = None   # callable (board, tâche) -> compte rendu lu en direct (feed.card_report), posé par le serveur
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
@@ -473,10 +472,6 @@ class ApiBackend:
     # -- envoi idempotent ----------------------------------------------------
     def send(self, sid, text, submission, origin='mc', live=False):
         self._conv(sid)
-        if live:
-            self._voice_subs.add(submission)
-            if len(self._voice_subs) > 200:
-                self._voice_subs.pop()
         with self._lock, self._db() as c:
             if c.execute('select 1 from submissions where submission=?', (submission,)).fetchone():
                 return {'ok': True, 'session': sid, 'state': 'duplicate'}
@@ -484,15 +479,21 @@ class ApiBackend:
             now = time.time()
             # Agent déjà au travail : le message rejoint le tour en cours (steer), comme dans Telegram.
             # Refus du moteur (tour en fin, pas encore lancé) : file d'attente, traité juste après.
-            run_id = (self._live.get(sid) or {}).get('run_id') if (self._live.get(sid) or {}).get('running') else None
+            current = self._live.get(sid) or {}
+            run_id = current.get('run_id') if current.get('running') else None
+            # A text message must not inherit the voice memory policy of an in-flight turn.
+            if run_id and self._targeted_live_memory():
+                active = c.execute('select live from submissions where submission=?', (current.get('sub'),)).fetchone()
+                if active is not None and bool(active['live']) != bool(live):
+                    run_id = None
             steered = False
             if run_id:
                 try:
                     steered = bool(self.client.steer(run_id, text).get('accepted'))
                 except HermesError:
                     steered = False
-            c.execute('insert into submissions(submission,conv,text,created,state,run_id,origin) values(?,?,?,?,?,?,?)',
-                      (submission, sid, text, now, 'steered' if steered else 'queued', run_id if steered else None, origin))
+            c.execute('insert into submissions(submission,conv,text,created,state,run_id,origin,live) values(?,?,?,?,?,?,?,?)',
+                      (submission, sid, text, now, 'steered' if steered else 'queued', run_id if steered else None, origin, int(bool(live))))
             c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)', (sid, 'user', text, now, submission))
             if origin != 'mc':   # message venu d'une autre interface (Telegram) : les écrans ouverts relisent le fil
                 self._publish(sid, {'type': 'refresh'})
@@ -577,9 +578,13 @@ class ApiBackend:
         if text:
             self._mirror('assistant', text, 'a:' + submission)
 
+    def _targeted_live_memory(self):
+        return self.profile in ('gpt5', 'live-bench') and (Path(self.db_path).parent / 'live-targeted-memory.enabled').is_file()
+
     def _run_turn(self, sid, submission):
         with self._db() as c:
-            text = c.execute('select text from submissions where submission=?', (submission,)).fetchone()['text']
+            row = c.execute('select text,live from submissions where submission=?', (submission,)).fetchone()
+            text, vocal = row['text'], bool(row['live'])
             session = c.execute('select hermes_session from conversations where id=?', (sid,)).fetchone()['hermes_session']
             link = c.execute('select handoff from rotations where conv=? and sent=0', (sid,)).fetchone()
             prefix, notice_ids = self._notices_for_agent(c)
@@ -590,8 +595,11 @@ class ApiBackend:
                       + ''.join('- Thibaud : %s\n- GONA : %s\n' % d for d in direct)
                       + (prefix or '[Message de l\'utilisateur]\n'))
         instructions = link['handoff'] if link else None
-        if submission in self._voice_subs:   # tour vocal Live : même agent, mêmes outils et mémoire ; seul le style change
-            instructions = (instructions + '\n\n' + live_voice.INSTRUCTIONS) if instructions else live_voice.INSTRUCTIONS
+        if vocal:
+            voice_guide = live_voice.INSTRUCTIONS
+            if self._targeted_live_memory():
+                voice_guide += '\n\n' + live_voice.TARGETED_MEMORY
+            instructions = (instructions + '\n\n' + voice_guide) if instructions else voice_guide
         if self.tasks:
             try:
                 ctx = self.tasks.agent_context()
@@ -610,7 +618,6 @@ class ApiBackend:
         self._publish(sid, {'type': 'writing'})
         try:
             cfg = self.settings()
-            vocal = submission in self._voice_subs
             run_id = self.client.start_run(prefix + text, session, submission, instructions=instructions,
                                            model=(cfg.get('model') or (live_voice.MODEL if vocal else None) or None), provider=cfg.get('provider'),
                                            reasoning=(cfg.get('reasoning') or live_voice.REASONING) if vocal else cfg.get('reasoning'))
