@@ -42,20 +42,35 @@ try {
     const [t1, t2] = [list.tasks.find(t => t.titre.endsWith(tag + "1")), list.tasks.find(t => t.titre.endsWith(tag + "2"))];
     check(name + " : les 2 tâches sont toujours en cours", t1.statut === "en_cours" && t2.statut === "en_cours");
     await p.shot(`${OUT}/${name}-1-deux-taches.png`);
+    await p.eval(`document.querySelector('[data-view="tasks"]').click()`);
+    check(name + " : menu Tâches + ancien plan non renseigné", await p.waitFor(`!document.getElementById('view-tasks').hidden && document.getElementById('tracking-list').textContent.includes('Progression non renseignée')`, 8000));
+    const plan = {steps:[{label:'Lire la source',done:false},{label:'Relire le livrable',done:false}],next:'Lire la source'};
+    await ctl({op:'progress',task:t1.id,plan});
+    await p.waitFor(`!!document.querySelector('[data-tracking-task="${t1.id}"] progress')`, 8000);
+    await p.eval(`document.querySelector('[data-tracking-task="${t1.id}"]').click()`);
+    check(name + " : fiche ouverte par la liste", await p.waitFor(`document.querySelector('#task-dialog[open] #task-plan progress')?.value===0`, 8000));
+    plan.steps[0].done = true; plan.next = 'Relire le livrable';
+    await ctl({op:'progress',task:t1.id,plan});
+    check(name + " : plan passe à 1 sur 2 sans recharger", await p.waitFor(`document.querySelector('#task-plan progress')?.value===1`, 9000));
+    await p.shot(`${OUT}/${name}-5-plan.png`);
+    await p.eval(`document.getElementById('task-dialog').close();document.querySelector('[data-view="chat"]').click()`);
     // 3. la tâche 1 pose une question
-    await ctl({ op: "ask", task: t1.id, question: `Option A ou B (${name}) ?` });
+    await ctl({ op: "ask", task: t1.id, question: `Option A ou B (${name}) ?`, consequences:"B déclenche la relecture." });
     check(name + " : pastille « t'attend » + ligne « 1 tâche en cours · 1 t'attend »",
       await p.waitFor(`/1 tâche en cours · 1 t'attend/.test(document.getElementById("tasks-line").textContent) && !!document.querySelector('#log .task-pill.waiting')`, 20000),
       await p.eval(`document.getElementById("tasks-line").textContent`));
     check(name + " : question postée dans le fil avec « ↪ Répondre »", await p.waitFor(`[...document.querySelectorAll('#log .msg.task-msg')].some(e=>/Option A ou B/.test(e.textContent) && e.querySelector('.task-reply-chip'))`, 20000));
     await p.shot(`${OUT}/${name}-2-question.png`);
     // 4. reply ciblé depuis la fiche
-    await p.eval(`document.querySelector('.task-reply-chip').click()`);
+    await p.eval(`document.querySelector('#log .task-pill.waiting').click()`);
     check(name + " : fiche ouverte (condition, coût, question, réponse, Stop)", await p.waitFor(`document.getElementById("task-dialog").open && !document.getElementById("task-reply-form").hidden && !document.getElementById("task-stop").hidden && /Option A ou B/.test(document.getElementById("task-question").textContent) && document.getElementById("task-done-when").textContent.length>3`, 8000));
+    check(name + " : conséquences visibles", await p.eval(`document.getElementById('task-consequences').textContent.includes('B déclenche la relecture')`));
     await p.shot(`${OUT}/${name}-3-fiche.png`);
     const before = (await ctl({ op: "state" })).log.length;
     await p.eval(`(()=>{document.getElementById("task-reply-text").value="option B";document.getElementById("task-reply-form").requestSubmit();return 1})()`);
-    check(name + " : la fiche se ferme et la tâche 1 repart", await p.waitFor(`!document.getElementById("task-dialog").open && !document.querySelector('#log .task-pill.waiting')`, 15000));
+    check(name + " : la fiche reste ouverte, accusé et reprise", await p.waitFor(`document.getElementById("task-dialog").open && document.getElementById('task-error').textContent.includes('Réponse transmise') && !document.querySelector('#log .task-pill.waiting')`, 15000));
+    check(name + " : réponse persistée côté source", (await api(p, '/api/conversation')).b.messages.filter(m=>m.task===t1.id && m.role==='user' && m.text==='option B').length===1);
+    await p.eval(`document.getElementById('task-dialog').close()`);
     const log = (await ctl({ op: "state" })).log;
     check(name + " : le reply a repris la MÊME session Hermès, sans tour de chat",
       log.length === before + 1 && log.at(-1)[0] === `arpagona-task-${t1.id}` && log.at(-1)[1] === "option B", JSON.stringify(log.at(-1)));
@@ -73,6 +88,10 @@ try {
     await p.waitFor(`/Rapport ${name} prêt/.test(document.getElementById("log").textContent)`, 20000);
     check(name + " : résultat posté dans le fil, attaché à la tâche + pastille « terminée »",
       await p.eval(`[...document.querySelectorAll('#log .msg.task-msg')].some(e=>/Rapport ${name} prêt/.test(e.textContent)) && !![...document.querySelectorAll('#log .task-pill.done')].find(e=>/Étude ${tag}1/.test(e.textContent))`));
+    await p.eval(`document.querySelector('[data-view="reports"]').click()`);
+    check(name + " : Comptes rendus reste séparé", await p.waitFor(`!document.getElementById('view-reports').hidden && document.getElementById('reports-list').textContent.includes('Rapport ${name} prêt')`, 9000));
+    await p.shot(`${OUT}/${name}-6-reports.png`);
+    await p.eval(`document.querySelector('[data-view="chat"]').click()`);
     // 7. Stop d'une tâche en attente (t2) depuis la fiche
     await p.eval(`document.querySelector('#log .task-pill.waiting').click()`);
     await p.waitFor(`document.getElementById("task-dialog").open`, 8000);

@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0f172a"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png">
-<title>ARPAGONA · Agent Core</title><script src="theme.js"></script><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="socle.css"><link rel="stylesheet" href="perso.css"><link rel="stylesheet" href="demo-laura.css"></head>
+<title>ARPAGONA · Agent Core</title><script src="theme.js"></script><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="socle.css"><link rel="stylesheet" href="perso.css"><link rel="stylesheet" href="demo-laura.css"><link rel="stylesheet" href="task-tracking.css"></head>
 <body>
 <header class="bar">
  <button hidden id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu</button>
@@ -27,6 +27,7 @@
   <button class="tab on" data-view="chat" aria-current="page">Conversation</button>
   <button class="tab" data-view="kanban">Kanban</button>
   <button class="tab" data-view="missions">Missions</button>
+  <button class="tab" data-view="tasks">Tâches</button>
   <button class="tab" data-view="reports">Comptes rendus</button>
   <p class="rail-title" data-group="validation">Validation</p>
   <button class="tab" data-view="relances">Relances</button>
@@ -45,7 +46,7 @@
  <div class="workspace">
  <section id="view-chat" class="chat panel">
   <div class="section-head"><div><p class="eyebrow">Votre copilote</p></div><span class="live">● En ligne</span></div>
-  <p id="tasks-line" class="tasks-line" role="status" hidden></p>
+  <button id="tasks-line" class="tasks-line btn ghost" type="button" title="Voir toutes les tâches" hidden></button>
   <div id="log" class="log" role="log" aria-live="polite" aria-label="Conversation"></div>
   <p id="chat-status" class="status" role="status"></p>
   <form id="chat-form" class="composer"><label for="text" class="sr">Votre message</label>
@@ -56,6 +57,9 @@
  <section id="view-missions" class="page panel" hidden><p class="eyebrow">Ce qui travaille</p><h2>Missions</h2>
   <p class="hint">Chaque demande longue devient une mission : ce qu'elle fait, ce qu'elle a coûté, et un bouton pour l'arrêter. <span id="budget"></span></p>
   <div id="missions-list" class="cards"></div></section>
+ <section id="view-tasks" class="page panel" hidden><p class="eyebrow">Travail lancé depuis le chat</p><h2>Tâches</h2>
+  <p class="hint">Suivre le plan et répondre aux confirmations. Les résultats complets restent dans Comptes rendus.</p>
+  <p id="tracking-status" role="status" class="hint"></p><div id="tracking-list"></div></section>
  <section id="view-reports" class="page panel" hidden><p class="eyebrow">Ce que l'agent a produit seul</p><h2>Comptes rendus</h2>
   <p class="hint">Les travaux de fond terminés, en échec ou arrêtés, propres à votre compte. Rien ici n'est partagé avec un autre compte.</p>
   <p id="reports-status" class="status" role="status"></p><div id="reports-list" class="cards"></div><button id="reports-more" class="btn ghost" type="button" hidden>Voir plus ancien</button></section>
@@ -115,12 +119,15 @@
 <dialog id="task-dialog" aria-labelledby="task-title"><button id="close-task" class="close btn ghost" aria-label="Fermer">×</button>
  <h2 id="task-title">Tâche</h2><p><span id="task-state" class="task-pill"></span></p>
  <h3>Condition de fin</h3><p id="task-done-when"></p>
- <h3>Coût</h3><p id="task-cost" class="hint"></p>
- <div id="task-steps-wrap" hidden><h3>Étapes</h3><ul id="task-steps"></ul></div>
- <div id="task-question-wrap" hidden><h3>Question de la tâche</h3><p id="task-question" class="block-context"></p></div>
- <div id="task-result-wrap" hidden><h3>Résultat</h3><p id="task-result" class="task-result"></p></div>
+ <div id="task-question-wrap" hidden><h3>À confirmer</h3><p id="task-question" class="block-context"></p></div>
+ <p id="task-consequences" class="hint" hidden></p>
  <form id="task-reply-form" hidden><label for="task-reply-text">Votre réponse (reprend cette tâche, pas la conversation)</label><textarea id="task-reply-text" required maxlength="4000" rows="3"></textarea><button class="btn primary" type="submit">↪ Répondre</button></form>
- <div class="actions"><button id="task-stop" class="btn" type="button" hidden>■ Stop</button></div><p id="task-error" role="alert" class="error"></p>
+ <p id="task-error" role="status" class="status"></p>
+ <section id="task-plan-wrap"><h3>Plan</h3><div id="task-plan"></div></section>
+ <div id="task-result-wrap" hidden><h3>Résultat</h3><p id="task-result" class="task-result"></p></div>
+ <details class="tracking-tech"><summary>Activité et coût</summary>
+  <p id="task-cost" class="hint"></p><div id="task-steps-wrap" hidden><h3>Outils utilisés</h3><ul id="task-steps"></ul></div></details>
+ <div class="actions"><button id="task-stop" class="btn" type="button" hidden>■ Stop</button></div>
 </dialog>
 <dialog id="card-dialog" aria-labelledby="card-title"><button id="close-card" class="close btn ghost" aria-label="Fermer">×</button><h2 id="card-title">Nouvelle carte</h2>
  <form id="create-card"><label for="card-name">Titre</label><input id="card-name" required maxlength="200"><label for="card-body">Résultat attendu et prochaine action</label><textarea id="card-body" rows="4" maxlength="8000" placeholder="Livrable attendu, critère de réussite, prochaine étape…"></textarea><label for="card-assignee">Responsable</label><select id="card-assignee"></select><p class="hint">Aucun agent n'est déclenché par la création d'une carte.</p><button class="btn primary">Créer la carte</button></form>
@@ -133,4 +140,4 @@
   <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
   <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
   <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="compta-ui.js"></script><script src="pdca-ui.js"></script><script src="pilotage-ui.js"></script><script src="comptes-rendus.js"></script><script src="demo-laura.js"></script><script src="app.js"></script><script src="bandeau.js"></script><script src="composer-menu.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="compta-ui.js"></script><script src="pdca-ui.js"></script><script src="pilotage-ui.js"></script><script src="comptes-rendus.js"></script><script src="demo-laura.js"></script><script src="task-tracking.js"></script><script src="app.js"></script><script src="bandeau.js"></script><script src="composer-menu.js"></script></body></html>
