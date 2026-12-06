@@ -35,3 +35,9 @@ test('les trois écrans sont chargés avant app.js et rattachés aux chargeurs',
   assert.ok(html.indexOf('compta-ui.js')<html.indexOf('src="app.js"'));
   assert.match(app,/pdca: \(\) => PdcaUI\.load\(\)/);assert.match(app,/pilotage: \(\) => Cap\.load\(\)/);assert.match(app,/compta: \(\) => Compta\.load\(\)/);
 });
+test('Compta : zone « Devis préparés par l\'agent », validation par bouton humain, relecture automatique',()=>{
+  const c=read('compta-ui.js');
+  assert.match(c,/function aValider\(/);assert.match(c,/Devis préparés par l'agent/);
+  assert.match(c,/post\("devis_valider"/);assert.match(c,/etat\.a_valider/);assert.match(c,/setInterval\(/);
+  assert.doesNotMatch(c,/devis_vocal/,'le navigateur ne crée pas le devis : c\'est l\'agent');
+});
