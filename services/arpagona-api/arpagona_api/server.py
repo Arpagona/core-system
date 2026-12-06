@@ -22,6 +22,7 @@ from .mailer import MailError, Mailer, mailbox
 from .store import SESSION_TTL_S, Store
 from .receipt import build_receipt, tool_name
 from .kanban import KanbanClient
+from . import media
 from .agents import AgentRegistry
 from . import bridge_token
 from . import costguard
@@ -42,7 +43,8 @@ COMMANDS_HELP = ("Commandes : /new ouvre une nouvelle conversation (l'agent repa
 LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_S = 60
 # Fichiers d'interface dont l'empreinte décide du rechargement des clients déjà ouverts.
-UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "memoire-view.js", "memoire-ui.js", "style.css")
+UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "memoire-view.js", "memoire-ui.js", "style.css",
+            "theme.css", "socle.css", "theme.js", "markdown.js", "bandeau.js", "composer-menu.js", "send.svg")
 _UI_STAMP: dict[str, object] = {"key": None, "value": ""}
 
 
@@ -655,6 +657,8 @@ def make_handler(app: App):
                 return self._internal_engagements()
             if path == "/internal/tasks":
                 return self._internal_task_list()
+            if path == "/api/media":
+                return self._media()
             if path == "/api/modules":
                 return self._modules_list()
             if path.startswith("/api/modules/"):
@@ -912,6 +916,20 @@ def make_handler(app: App):
                 return self._json(404, {"error": "inconnu"})
             body, suffix = found
             self._headers(200, modules_lib.FILE_TYPES[suffix], len(body), frame_self=True)
+            self.wfile.write(body)
+
+        # --- images du fil (MEDIA:/chemin.png), PAR COMPTE -------------------------
+        def _media(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            raw = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
+            profile = app.agents.for_login(user["login"]) if app.agents is not None else None
+            found = media.read(profile.media_root, raw) if profile and profile.media_root else None
+            if found is None:
+                return self._json(404, {"error": "inconnu"})
+            body, ctype = found
+            self._headers(200, ctype, len(body), {"Content-Disposition": "inline"})
             self.wfile.write(body)
 
         # --- fichiers statiques ---------------------------------------------

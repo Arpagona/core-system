@@ -27,6 +27,8 @@ class AgentProfile:
     login: str
     hermes: HermesClient
     service_token: str
+    # Dossier de l'agent que la route /api/media peut lire (images du fil). Absent : aucune image servie pour ce compte.
+    media_root: Path | None = None
 
 
 def _secret(path: str) -> str:
@@ -41,6 +43,12 @@ class AgentRegistry:
         tokens = [p.service_token for p in profiles.values()]
         if len(set(tokens)) != len(tokens):
             raise ValueError("deux agents partagent le même jeton d'outils")
+        roots = [p.media_root for p in profiles.values() if p.media_root is not None]
+        for i, root in enumerate(roots):
+            if root.anchor != "/" or root == Path("/") or ".." in root.parts:
+                raise ValueError("racine média : dossier absolu de l'agent attendu")
+            if any(root.is_relative_to(other) or other.is_relative_to(root) for other in roots[:i]):
+                raise ValueError("racines média partagées ou imbriquées")
         self._profiles = dict(profiles)
 
     @classmethod
@@ -52,6 +60,7 @@ class AgentRegistry:
                 login=login,
                 hermes=HermesClient(entry["hermes_url"], _secret(entry["hermes_key_file"])),
                 service_token=_secret(entry["service_token_file"]),
+                media_root=Path(entry["media_root"]) if entry.get("media_root") else None,
             )
         return cls(profiles)
 

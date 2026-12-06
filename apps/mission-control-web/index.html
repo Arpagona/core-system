@@ -3,12 +3,14 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0f172a"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png">
-<title>ARPAGONA · Agent Core</title><link rel="stylesheet" href="style.css"></head>
+<title>ARPAGONA · Agent Core</title><script src="theme.js"></script><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="socle.css"></head>
 <body>
 <header class="bar">
- <button id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu</button>
- <a class="brand" href="/"><img src="logo.png" alt="" width="52" height="52"><h1>ARPAGONA <small>Agent Core</small></h1></a>
- <div id="who" hidden><a id="switch-gona" class="btn ghost" href="#" hidden title="Basculer vers GONA (même session)">⇄ GONA</a> <span id="who-name"></span> <button id="logout" class="btn ghost">Quitter</button></div>
+ <button hidden id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu</button>
+ <a class="brand" href="/"><span class="brand-logo"><img src="logo.png" alt="" width="52" height="52"></span><h1>ARPAGONA <small>Agent Core</small></h1></a>
+ <button hidden id="user-toggle" class="btn ghost user-toggle" type="button" aria-controls="bar-right" aria-expanded="false" aria-label="Compte, date et heure">👤</button>
+ <div id="bar-right" class="bar-right"><time id="clock" aria-live="off"></time>
+  <div id="who" hidden><a id="switch-gona" class="btn ghost" href="#" hidden title="Basculer vers GONA (même session)">⇄ GONA</a> <span id="who-name"></span> <button id="logout" class="btn ghost">Quitter</button></div></div>
 </header>
 <main id="login-view" class="login" hidden>
  <form id="login-form" class="panel" autocomplete="on">
@@ -20,17 +22,18 @@
 </main>
 <main id="app-view" class="layout" hidden>
  <nav id="nav" class="rail" aria-label="Sections">
-  <p class="rail-title">Pilotage</p>
+  <p class="rail-brand">Pilotage</p>
+  <p class="rail-title" data-group="daily">Au quotidien</p>
   <button class="tab on" data-view="chat" aria-current="page">Conversation</button>
   <button class="tab" data-view="kanban">Kanban</button>
   <button class="tab" data-view="missions">Missions</button>
-  <p class="rail-title">Validation</p>
+  <p class="rail-title" data-group="validation">Validation</p>
   <button class="tab" data-view="relances">Relances</button>
   <button class="tab" data-view="memoire">Mémoire de l'agent</button>
   <button class="tab" data-view="drafts">Approbations</button>
   <button class="tab" data-view="engagements">Engagements</button>
   <button class="tab" data-view="audit">Journal</button>
-  <p class="rail-title">Compte</p>
+  <p class="rail-title" data-group="account">Compte</p>
   <button class="tab" data-view="settings">Paramètres</button>
  </nav>
  <div class="workspace">
@@ -41,7 +44,7 @@
   <p id="chat-status" class="status" role="status"></p>
   <form id="chat-form" class="composer"><label for="text" class="sr">Votre message</label>
    <textarea id="text" rows="3" maxlength="8000" placeholder="Une question, une mission, une idée…" required></textarea>
-   <div class="composer-bottom"><button id="mic" class="btn ghost" type="button" hidden aria-pressed="false" title="Dicter (navigateur)">🎤 Dicter</button><button id="speak" class="btn ghost" type="button" hidden title="Lire la dernière réponse">🔊 Lire</button><button id="send" class="btn primary" type="submit">Envoyer ↗</button></div>
+   <div class="composer-bottom"><span class="composer-actions"><span class="more-wrap"><button id="morebtn" class="btn more" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="composer-menu" aria-label="Plus d’actions" title="Plus d’actions : lire la dernière réponse">＋</button><div id="composer-menu" class="composer-menu" role="group" aria-label="Autres actions" hidden><button id="speak" class="btn ghost" type="button" hidden title="Lire la dernière réponse">🔊 Lire</button></div></span><button id="mic" class="btn ghost" type="button" hidden aria-pressed="false" aria-label="Dicter" title="Dicter (navigateur)">🎤</button><button id="send" class="btn primary" type="submit" aria-label="Envoyer" title="Envoyer">Envoyer ↗</button></span></div>
   </form>
  </section>
  <section id="view-missions" class="page panel" hidden><p class="eyebrow">Ce qui travaille</p><h2>Missions</h2>
@@ -74,6 +77,8 @@
   <h3>Affichage</h3><label for="density">Densité de l'interface</label>
   <select id="density"><option value="confort">Confortable</option><option value="compact">Compacte</option></select>
   <p class="hint">Ce choix reste sur cet appareil.</p>
+  <label for="theme">Thème</label><select id="theme"></select>
+  <p class="hint">Couleurs et formes de l'interface. Ce choix reste sur cet appareil.</p>
   <h3>Application</h3><p id="settings-version" class="hint"></p>
   <button id="settings-logout" class="btn ghost">Quitter la session</button>
  </section>
@@ -111,4 +116,4 @@
   <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
   <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
   <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
-<script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="app.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="app.js"></script><script src="bandeau.js"></script><script src="composer-menu.js"></script></body></html>
