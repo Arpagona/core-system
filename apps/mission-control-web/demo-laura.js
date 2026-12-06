@@ -532,7 +532,7 @@ const DemoLaura = (() => {
   let prevTheme = null, prevName = null;
   function activate(st) {
     const who = $d("who-name"); if (who && prevName === null) { prevName = who.textContent; }
-    if (who) who.textContent = "Laura Godet · démo";   // aucune identité réelle à l'écran pendant la démo
+    if (who) who.textContent = "Laura · démo";   // aucune identité réelle à l'écran pendant la démo
     state = st; on = true; cache = {}; clients = null;
     try { sessionStorage.setItem("dl-on", "1"); } catch (e) {}
     prevTheme = document.documentElement.getAttribute("data-theme");

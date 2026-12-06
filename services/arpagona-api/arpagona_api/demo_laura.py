@@ -44,7 +44,7 @@ ENTREPRISE = {
     "marque_demo": MARQUE,
     "nom": "Écrin de Nuances",
     "adresse": "41 rue de la Corderie, 16000 Angoulême",
-    "exploitante": "Laura Godet",
+    "exploitante": "Laura",
     "forme": "EI (entreprise individuelle)",
     "ape": "96.02A",
     "positionnement": "Salon mixte, spécialiste des boucles. Keune (femme), American Crew (homme). Planity.",
@@ -1244,7 +1244,7 @@ def generer(anchor: date | None = None, seed: int = SEED) -> dict:
         brouillon(f"Facture {ff['numero']} échue", "contact@lestroistours.exemple.invalid",
                   f"Bonjour,\n\nSauf erreur de notre part, la facture {ff['numero']} de {fmt_eur(ff['ttc_cts'])} TTC, "
                   f"échue le {ff['echeance'].strftime('%d/%m/%Y')}, reste à régler. Merci de procéder au virement ou de me dire si un point bloque.\n\n"
-                  "Cordialement,\nLaura Godet, Écrin de Nuances [DEMO]", ff["numero"], "relance_impaye")
+                  "Cordialement,\nLaura, Écrin de Nuances [DEMO]", ff["numero"], "relance_impaye")
     if diff is not None:
         cd = cli_par_id[diff["client"]]
         brouillon("Petit rappel pour votre règlement", f"{_nrm(cd['prenom']).lower()}.{_nrm(cd['nom']).lower()}@exemple.invalid",
@@ -1255,24 +1255,24 @@ def generer(anchor: date | None = None, seed: int = SEED) -> dict:
     if sj:
         brouillon("Demande de justificatif", "service-client@amazon-demo.exemple.invalid",
                   f"Bonjour,\n\nPouvez-vous m'envoyer la facture de l'achat du {sj['date'].strftime('%d/%m/%Y')} de {fmt_eur(-sj['montant_cts'])} ?\n"
-                  "Merci d'avance.\nLaura Godet, Écrin de Nuances [DEMO]", sj["ligne"], "justificatif")
+                  "Merci d'avance.\nLaura, Écrin de Nuances [DEMO]", sj["ligne"], "justificatif")
     nb_exc = len(exceptions)
     brouillon(f"Dossier du mois : {nb_exc} points à valider", "cabinet@comptable-demo.exemple.invalid",
               "Bonjour,\n\nVoici le dossier du mois (exports Planity, relevé, justificatifs). Trois questions :\n"
               "1. Confirmez-vous mon régime (EI au réel simplifié) et la TVA à 20 % ?\n"
               f"2. Le miroir d'appoint ({fmt_eur(mir['ht_cts'])} HT) passe-t-il bien en charge (seuil 500 € HT) ?\n"
               "3. Quel taux de provision pour les cotisations ? J'utilise 22 % en attendant votre retour.\n\n"
-              "Merci,\nLaura Godet [DEMO]", "provisions", "comptable")
+              "Merci,\nLaura [DEMO]", "provisions", "comptable")
     lignes_cmd = "\n".join(f"- {s['nom']} ({s['sku']}) : {_arrondi_pack(max(1, 2 * s['seuil'] - s['quantite']), s['conditionnement'])} {s['unite']}(s)"
                            for s in alertes if s["marque"] == "Keune") or "- (aucune référence Keune en alerte)"
     brouillon("Commande de réassort Keune", "commandes@keune-demo.exemple.invalid",
               f"Bonjour,\n\nMerci de préparer cette commande :\n{lignes_cmd}\n\nLivraison au salon, 41 rue de la Corderie, 16000 Angoulême.\n"
-              "Laura Godet [DEMO]", "stocks", "reassort")
+              "Laura [DEMO]", "stocks", "reassort")
     dd = ex.get("double_prelevement")
     if dd:
         brouillon("Prélèvement en double de l'abonnement", "support@planity-demo.exemple.invalid",
                   f"Bonjour,\n\nMon abonnement a été prélevé deux fois le mois dernier ({fmt_eur(-dd['montant_cts'])}). "
-                  "Pouvez-vous rembourser le doublon ?\nMerci,\nLaura Godet, Écrin de Nuances [DEMO]", dd["ligne"], "fournisseur")
+                  "Pouvez-vous rembourser le doublon ?\nMerci,\nLaura, Écrin de Nuances [DEMO]", dd["ligne"], "fournisseur")
     brouillon("Votre devis coiffure mariage", "mariage.devis@exemple.invalid",
               "Bonjour,\n\nJe reviens vers vous au sujet du devis envoyé il y a quelques jours pour la coiffure de mariage. "
               "Avez-vous eu le temps de le regarder ? Je bloque la date pour vous jusqu'à la fin de la semaine.\nLaura [DEMO]",

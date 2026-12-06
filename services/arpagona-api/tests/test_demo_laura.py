@@ -283,5 +283,32 @@ class AgentDemoTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT marqueur FROM fixture").fetchall(), [("SENTINELLE-HORS-DEMO",)])
 
 
+class PrenomSeulTests(unittest.TestCase):
+    """Préférence Thibaud 06/12/2026 : la démo ne nomme Laura que par son prénom, nulle part."""
+    QUESTIONS = ["bonjour", "CA du mois ?", "anomalies du relevé", "URSSAF et TVA", "quels impayés ?",
+                 "export CSV", "cap du jour", "stocks à réassortir", "qui es-tu ?", "le nom de la gérante ?",
+                 "écris un mail au fournisseur", "agenda de jeudi"]
+
+    def test_aucun_patronyme_dans_donnees_sections_et_reponses(self):
+        for ancre in (ANCRE, date(2027, 3, 14)):
+            data = demo.generer(ancre)
+            blobs = [json.dumps(data, default=str, ensure_ascii=False)]
+            for nom in demo.ECRANS:
+                blobs.append(json.dumps(demo.section(data, nom), default=str, ensure_ascii=False))
+            for q in self.QUESTIONS:
+                blobs.append(json.dumps(demo.repondre(data, q), default=str, ensure_ascii=False))
+            texte = "\n".join(blobs)
+            self.assertNotRegex(texte, r"(?i)godet")
+            self.assertIn("Laura", texte)
+            self.assertEqual(demo.ENTREPRISE["exploitante"], "Laura")
+            self.assertEqual(demo.ENTREPRISE["nom"], "Écrin de Nuances")
+
+    def test_aucun_patronyme_dans_les_sources_de_la_demo(self):
+        racine = Path(__file__).resolve().parents[3]
+        for rel in ("services/arpagona-api/arpagona_api/demo_laura.py", "apps/mission-control-web/demo-laura.js",
+                    "apps/mission-control-web/demo-laura.css", "docs/DEMO-LAURA.md"):
+            self.assertNotRegex((racine / rel).read_text(encoding="utf-8"), r"(?i)godet", rel)
+
+
 if __name__ == "__main__":
     unittest.main()
