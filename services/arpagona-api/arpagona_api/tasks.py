@@ -286,6 +286,32 @@ class TaskService:
                 "en_cours": sum(1 for r in rows if r["status"] == "en_cours"),
                 "attendent": sum(1 for r in rows if r["status"] == "attend")}
 
+    def comptes_rendus(self, user, before=None, limit: int = 30) -> dict:
+        """Comptes rendus du compte : ce que l'agent du compte a produit seul (tâches de fond finies).
+
+        Lecture seule, bornée à `user_id`. Aucun compte rendu = état vide, pas une erreur.
+        """
+        try:
+            before = float(before) if before not in (None, "") else None
+        except (TypeError, ValueError):
+            before = None
+        limit = max(1, min(int(limit), 50))
+        rows = self.app.store.ended_tasks(user["id"], before, limit + 1)
+        page = rows[:limit]
+        items = []
+        for r in page:
+            if r["status"] == "terminee":
+                texte = r["result"] or "Terminée sans compte rendu rédigé par l'agent."
+            elif r["status"] == "echouee":
+                texte = "La tâche a échoué avant de rendre un résultat."
+            else:
+                texte = "Tâche arrêtée avant la fin."
+            items.append({"cle": f"tache:{r['id']}", "type": "tache", "id": r["id"], "titre": r["title"],
+                          "statut": r["status"], "condition": r["done_when"], "ts": r["ended_at"] or r["created_at"],
+                          "texte": texte[:30000]})
+        nxt = items[-1]["ts"] if len(rows) > limit and items else None
+        return {"items": items, "vide": not items and before is None, "suite": nxt}
+
     def fiche(self, user, task_id: int) -> dict:
         store = self.app.store
         task = store.task(task_id, user["id"])

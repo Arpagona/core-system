@@ -766,6 +766,15 @@ class Store:
             sql += " AND status IN ('en_cours', 'attend')"
         return self._all(sql + " ORDER BY id DESC LIMIT ?", (user_id, int(limit)))
 
+    def ended_tasks(self, user_id: int, before: float | None = None, limit: int = 30) -> list[sqlite3.Row]:
+        """Tâches de fond terminées, en échec ou arrêtées de CE compte, la plus récente d'abord."""
+        sql = "SELECT * FROM chat_tasks WHERE user_id = ? AND status IN ('terminee', 'echouee', 'arretee')"
+        args: list = [user_id]
+        if before is not None:
+            sql += " AND COALESCE(ended_at, created_at) < ?"
+            args.append(float(before))
+        return self._all(sql + " ORDER BY COALESCE(ended_at, created_at) DESC, id DESC LIMIT ?", (*args, int(limit)))
+
     def open_task_count(self, user_id: int) -> int:
         return int(self._one("SELECT COUNT(*) AS n FROM chat_tasks WHERE user_id = ? AND status IN"
                              " ('en_cours', 'attend')", (user_id,))["n"])
@@ -948,6 +957,11 @@ class Store:
 
     def feed_fresh(self, user_id: int, since: float) -> bool:
         return self._one("SELECT 1 FROM reply_feeds WHERE user_id = ? AND synced_at >= ?", (user_id, since)) is not None
+
+    def feed_last(self, user_id: int) -> tuple[str, float] | None:
+        """Dernière synchronisation du flux de réponses de CE compte : (source, instant) ou None."""
+        row = self._one("SELECT source, synced_at FROM reply_feeds WHERE user_id = ? ORDER BY synced_at DESC LIMIT 1", (user_id,))
+        return (row["source"], row["synced_at"]) if row else None
 
     def attest_no_reply(self, quote_id: int, now: float) -> None:
         self._run("UPDATE quotes SET attested_at = ? WHERE id = ?", (now, quote_id))

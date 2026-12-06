@@ -1,9 +1,9 @@
 // Prise à modules côté écran (docs/MODULES.md) : sans module, la navigation est celle du noyau.
 const {test}=require('node:test'),assert=require('node:assert/strict'),N=require('../../apps/mission-control-web/navigation.js');
-const BASE=['chat','kanban','missions','relances','memoire','drafts','engagements','audit','settings'];
+const BASE=['chat','kanban','missions','reports','relances','memoire','drafts','engagements','audit','settings'];
 const bon=(id,extra={})=>Object.assign({id,statut:'actif',titre:id.toUpperCase(),groupe:'Modules',ordre:100,ecran:'/modules/'+id+'/index.html'},extra);
 
-test('sans module : les 9 écrans du noyau, dans le même ordre',()=>{
+test('sans module : les 10 écrans du noyau, dans le même ordre',()=>{
   N.setModules([]);
   assert.deepEqual(N.VIEWS,BASE);
   assert.deepEqual(N.all(),BASE);

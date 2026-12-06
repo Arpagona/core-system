@@ -27,6 +27,7 @@
   <button class="tab on" data-view="chat" aria-current="page">Conversation</button>
   <button class="tab" data-view="kanban">Kanban</button>
   <button class="tab" data-view="missions">Missions</button>
+  <button class="tab" data-view="reports">Comptes rendus</button>
   <p class="rail-title" data-group="validation">Validation</p>
   <button class="tab" data-view="relances">Relances</button>
   <button class="tab" data-view="memoire">Mémoire de l'agent</button>
@@ -55,6 +56,9 @@
  <section id="view-missions" class="page panel" hidden><p class="eyebrow">Ce qui travaille</p><h2>Missions</h2>
   <p class="hint">Chaque demande longue devient une mission : ce qu'elle fait, ce qu'elle a coûté, et un bouton pour l'arrêter. <span id="budget"></span></p>
   <div id="missions-list" class="cards"></div></section>
+ <section id="view-reports" class="page panel" hidden><p class="eyebrow">Ce que l'agent a produit seul</p><h2>Comptes rendus</h2>
+  <p class="hint">Les travaux de fond terminés, en échec ou arrêtés, propres à votre compte. Rien ici n'est partagé avec un autre compte.</p>
+  <p id="reports-status" class="status" role="status"></p><div id="reports-list" class="cards"></div><button id="reports-more" class="btn ghost" type="button" hidden>Voir plus ancien</button></section>
  <section id="view-relances" class="page panel" hidden><p class="eyebrow">Ne pas laisser un devis sans suite</p><h2>Relances de devis</h2><p class="hint">À l'échéance, Agent Core vérifie si le client a répondu. Il ne propose une relance que s'il en est sûr. L'adresse affichée vient du dossier du devis. Rien ne part sans votre approbation.</p><div id="relances-list" class="cards"></div>
   <details class="card" id="devis-new"><summary>Enregistrer un devis</summary>
    <form id="devis-form" class="stack">
@@ -91,6 +95,7 @@
   <p class="hint">Ce choix reste sur cet appareil.</p>
   <label for="theme">Thème</label><select id="theme"></select>
   <p class="hint">Couleurs et formes de l'interface. Ce choix reste sur cet appareil.</p>
+  <h3>Tâches de fond</h3><p class="hint">Jusqu'à 8 tâches ouvertes à la fois. Les plafonds de coût (mission, jour, mois) et le seuil d'alerte s'affichent dans Missions ; les comptes rendus dans Comptes rendus. Tout est propre à votre compte.</p>
   <h3>Application</h3><p id="settings-version" class="hint"></p>
   <button id="settings-logout" class="btn ghost">Quitter la session</button>
  </section>
@@ -128,4 +133,4 @@
   <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
   <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
   <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="compta-ui.js"></script><script src="pdca-ui.js"></script><script src="pilotage-ui.js"></script><script src="app.js"></script><script src="bandeau.js"></script><script src="composer-menu.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="compta-ui.js"></script><script src="pdca-ui.js"></script><script src="pilotage-ui.js"></script><script src="comptes-rendus.js"></script><script src="app.js"></script><script src="bandeau.js"></script><script src="composer-menu.js"></script></body></html>
