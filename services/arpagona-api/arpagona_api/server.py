@@ -46,7 +46,7 @@ LOGIN_LOCK_S = 60
 # Fichiers d'interface dont l'empreinte décide du rechargement des clients déjà ouverts.
 UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "memoire-view.js", "memoire-ui.js", "style.css",
             "theme.css", "socle.css", "theme.js", "markdown.js", "bandeau.js", "composer-menu.js", "send.svg",
-            "perso.css", "compta-ui.js", "pdca-ui.js", "pilotage-ui.js")
+            "perso.css", "compta-ui.js", "pdca-ui.js", "pilotage-ui.js", "comptes-rendus.js")
 _UI_STAMP: dict[str, object] = {"key": None, "value": ""}
 
 
@@ -644,6 +644,8 @@ def make_handler(app: App):
                 return self._tasks_list()
             if path == "/api/tasks/show":
                 return self._task_show()
+            if path == "/api/comptes-rendus":
+                return self._comptes_rendus()
             if path == "/api/couts":
                 return self._couts_get()
             if path == "/api/audit":
@@ -1479,6 +1481,15 @@ def make_handler(app: App):
             app.tasks.refresh(user)
             self._json(200, app.tasks.listing(user))
 
+        def _comptes_rendus(self) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            query = parse_qs(urlsplit(self.path).query)
+            app.tasks.refresh(user)
+            limit = (query.get("limite") or ["30"])[0]
+            self._json(200, app.tasks.comptes_rendus(user, (query.get("avant") or [None])[0], int(limit) if limit.isdigit() else 30))
+
         def _task_show(self) -> None:
             user = self._user()
             if not user:
@@ -1615,7 +1626,11 @@ def make_handler(app: App):
             user = self._user()
             if not user:
                 return self._json(401, {"error": "non connecté"})
-            self._json(200, {"devis": self._devis_view(user), "validite_source_s": app.reply_max_age_s})
+            last = app.store.feed_last(user["id"])
+            source = {"configuree": last is not None, "source": last[0] if last else None,
+                      "derniere_lecture": last[1] if last else None,
+                      "a_jour": bool(last and last[1] >= app.now() - app.reply_max_age_s)}
+            self._json(200, {"devis": self._devis_view(user), "validite_source_s": app.reply_max_age_s, "source": source})
 
         def _record_quote(self, user, data) -> None:
             try:

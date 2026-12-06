@@ -6,7 +6,7 @@ Un module ajoute **un écran** à Agent Core (un bouton dans le menu et sa page)
 C'est le point d'extension n° 5 (« Interface ») de [`INTEGRER-UNE-BRIQUE.md`](INTEGRER-UNE-BRIQUE.md), rendu branchable.
 Les capacités de l'agent restent des outils Hermès (point n° 1).
 
-- Sans module, Agent Core est **strictement identique** : même menu, mêmes 9 écrans du noyau.
+- Sans module, Agent Core est **strictement identique** : même menu, mêmes 10 écrans du noyau.
 - Le dossier des modules est **relu à chaque demande** : brancher ou débrancher ne demande pas de redémarrer.
 - Un module **cassé** (réglage illisible, écran absent, nom interdit) est mis de côté avec sa raison ; le noyau et les autres modules continuent. (Cela vaut pour une erreur de réglage ; un module de confiance reste du code qui s'exécute dans la page.)
 - L'écran d'un module s'affiche **dans un cadre**, mais ce cadre **n'isole pas** : même origine, mêmes droits que la personne connectée.

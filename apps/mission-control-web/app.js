@@ -348,6 +348,13 @@ function updateRelancesBadge(devis) {
   if (n) { const b = document.createElement("span"); b.className = "badge"; b.textContent = String(n);
     b.setAttribute("aria-label", n + " relance(s) à traiter"); tab.append(b); }
 }
+// Source des réponses (reprise de GONA) : dit si l'absence de réponse peut être prouvée.
+function sourceLine(src) {
+  if (!src.configuree) return "Aucune source de réponses branchée : sans elle, vous confirmez vous-même « aucune réponse reçue » (valable 24 h).";
+  const when = new Date(src.derniere_lecture * 1000).toLocaleString("fr-FR");
+  return src.a_jour ? "Réponses lues (" + src.source + ") le " + when + "."
+    : "Dernière lecture des réponses (" + src.source + ") le " + when + " : trop ancienne, l'absence de réponse n'est plus prouvée.";
+}
 async function loadRelances(message, onRef) {
   const res = await fetch("/api/devis").catch(() => null);
   if (!res || res.status !== 200) return;
@@ -355,6 +362,7 @@ async function loadRelances(message, onRef) {
   const box = $("relances-list");
   box.replaceChildren();
   updateRelancesBadge(data.devis);
+  box.append(node("p", sourceLine(data.source || {}), "hint"));
   if (message && !onRef) box.append(node("p", message, "hint"));
   if (!data.devis.length) { box.append(node("p", "Aucun devis enregistré.", "hint")); return; }
   const df = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
@@ -693,7 +701,7 @@ function applyPerso(list) {
   document.querySelector('.rail-title[data-group="compta"]').hidden = !some("compta");
 }
 const LOADERS = { pdca: () => PdcaUI.load(), pilotage: () => Cap.load(), compta: () => Compta.load(), relances: () => loadRelances(), memoire: () => loadMemoire(), engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
-  missions: () => loadMissions(), audit: () => loadAudit(), settings: () => loadSettings() };
+  missions: () => loadMissions(), reports: () => ComptesRendus.load(), audit: () => loadAudit(), settings: () => loadSettings() };
 function openView(name, focus) {
   const view = Navigation.pick(name);
   document.querySelectorAll(".tab").forEach(t => {
