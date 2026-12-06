@@ -34,6 +34,7 @@ class FeedTests(unittest.TestCase):
     def start(self):
         self.be = backend_api.ApiBackend(self.chat, self.stub, 'gpt5')
         self.feed = feed.Feed(self.be, lambda: [('default', self.kb)], self.st, self.cr, self.jobs)
+        self.be.kanban_failure_reader = self.feed.failure_notice_text
 
     def tearDown(self): self.tmp.cleanup()
 
@@ -43,11 +44,49 @@ class FeedTests(unittest.TestCase):
             rows = c.execute("select text,ts,kind,ref from messages where role='notice' order by id").fetchall()
         return [{'role': 'notice', 'text': r['text'], 'ts': r['ts'], 'kind': r['kind'], 'ref': json.loads(r['ref'] or '{}')} for r in rows]
 
-    def event(self, task, kind, payload):
+    def event(self, task, kind, payload, run_id=None):
         self.k.execute('insert or ignore into tasks(id,title,result,block_kind,status) values(?,?,?,?,?)',
-                       (task, 'Carte de test', 'Résultat vérifié.\nDétail.', None, 'done'))
-        self.k.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)',
-                       (task, kind, json.dumps(payload), int(time.time()))); self.k.commit()
+                       (task, 'Carte de test', 'Résultat vérifié.\nDétail.', None, 'ready'))
+        if kind == 'completed':
+            self.k.execute("update tasks set status='done' where id=?", (task,))
+        cur = self.k.execute('insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)',
+                             (task, run_id, kind, json.dumps(payload), int(time.time())))
+        self.k.commit()
+        return cur.lastrowid
+
+    def test_iterations_and_wall_clock_are_distinct(self):
+        self.feed.poll_once()
+        self.event('budget', 'timed_out', {'error': 'Iteration budget exhausted (90/90) — task could not complete within the allowed iterations'})
+        self.event('typed', 'timed_out', {'budget_used': 90, 'budget_max': 90})
+        self.event('deadline', 'timed_out', {'elapsed_seconds': 3610, 'limit_seconds': 3600})
+        self.event('unknown', 'timed_out', {})
+        self.assertEqual(self.feed.poll_once(), 4)
+        texts = [n['text'] for n in self.notices()]
+        for text in texts[:2]:
+            self.assertIn('90/90 tours', text)
+            self.assertNotIn('hors délai', text)
+        self.assertIn('3600 s', texts[2])
+        self.assertIn('hors délai', texts[2])
+        self.assertIn('cause non précisée', texts[3])
+        self.assertNotIn('hors délai', texts[3])
+
+    def test_post_completion_failure_not_published_or_replayed(self):
+        self.feed.poll_once()
+        self.event('t_done', 'timed_out', {'elapsed_seconds': 61, 'limit_seconds': 60}, run_id=1)
+        self.event('t_done', 'completed', {}, run_id=2)
+        late = self.event('t_done', 'timed_out', {'budget_used': 90, 'budget_max': 90})
+        self.assertEqual(self.feed.poll_once(), 2)
+        self.assertEqual(self.feed.poll_once(), 0)
+        self.assertEqual(self.k.execute('select kind from task_events where id=?', (late,)).fetchone()[0], 'timed_out')
+        # Simuler la notice déjà publiée par l'ancienne version, sans effacer l'audit.
+        self.be.commit_feed([{'source': f'kanban:default:{late}', 'text': 'ancienne alerte',
+                              'ref': {'type': 'kanban', 'task': 't_done', 'board': 'default', 'state': 'failed'}}], {})
+        self.assertEqual(len(self.notices()), 3)
+        self.assertEqual(len(self.be.reports_list()['items']), 2)
+        with self.be._db() as c:
+            digest, _ = self.be._notices_for_agent(c)
+        self.assertNotIn('ancienne alerte', digest)
+        self.assertIn('hors délai', digest)
 
     def test_first_pass_does_not_replay_history(self):
         self.event('t_00000001', 'completed', {})
@@ -83,7 +122,7 @@ class FeedTests(unittest.TestCase):
     def test_blocked_plain_and_failure_kinds(self):
         self.feed.poll_once()
         self.event('t_cccccccc', 'blocked', {'reason': 'Accès refusé', 'kind': 'capability'})
-        self.event('t_cccccccc', 'timed_out', {})
+        self.event('t_cccccccc', 'timed_out', {'elapsed_seconds': 91, 'limit_seconds': 90})
         self.event('t_cccccccc', 'heartbeat', {})         # bruit : ignoré
         self.feed.poll_once()
         texts = [n['text'] for n in self.notices()]

@@ -8,6 +8,7 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Callable
 
 
 COMPTA_VOCAL_INSTRUCTIONS = (
@@ -192,6 +193,7 @@ class ApiBackend:
         self._voice_subs = set()   # submissions envoyées en mode vocal Live (consigne d'oral pour ce tour)
         self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
         self.card_reader = None   # callable (board, tâche) -> compte rendu lu en direct (feed.card_report), posé par le serveur
+        self.kanban_failure_reader: Callable[[str | None, dict, str], str | None] | None = None
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
         self.script = ''     # chemin de mc_task.py donné à l'agent
         self.compta_script = ''   # chemin de mc_compta.py (devis à la voix) ; vide = pas de consigne
@@ -419,8 +421,11 @@ class ApiBackend:
                 except ValueError:
                     ref = {}
                 key = r['source'] or 'msg:%d' % r['id']
+                text = self._notice_text(r['kind'], r['source'], ref, r['text'])
+                if text is None:
+                    continue
                 items[key] = {'key': key, 'ts': r['ts'], 'type': 'cron_alert' if r['kind'] == 'cron' else r['kind'],
-                              'state': ref.get('state') or 'done', 'text': r['text'], 'ref': ref,
+                              'state': ref.get('state') or 'done', 'text': text, 'ref': ref,
                               'source': {'kanban': 'Carte Kanban', 'delegation': 'Délégation', 'cron': 'Tâche planifiée'}[r['kind']],
                               'task': ref.get('task'), 'board': ref.get('board'), 'title': ref.get('title')}
             for r in c.execute("select key,ts,kind,job,name,state,channel,text,ref from reports where kind!='ignored'"):
@@ -447,9 +452,14 @@ class ApiBackend:
         return {'items': page, 'counts': counts, 'total': len(allitems), 'empty': n_empty,
                 'more': len(shown) > limit, 'next_before': page[-1]['ts'] if len(shown) > limit and page else None}
 
+    def _notice_text(self, kind, source, ref, text):
+        if kind == 'kanban' and self.kanban_failure_reader and isinstance(ref, dict):
+            return self.kanban_failure_reader(source, ref, text)
+        return text
+
     def _notices_for_agent(self, c):
         """Comptes rendus de fond pas encore montrés à l'agent : en tête de son prochain tour."""
-        rows = c.execute("select id,text from messages where role='notice' and seen=0 order by id desc limit ?",
+        rows = c.execute("select id,text,kind,source,ref from messages where role='notice' and seen=0 order by id desc limit ?",
                          (MAX_NOTICES_TO_AGENT,)).fetchall()
         rows.reverse()
         reps = c.execute("select key,ts,name,text from reports where seen=0 and kind!='ignored' order by ts desc limit ?",
@@ -457,7 +467,15 @@ class ApiBackend:
         reps.reverse()
         if not rows and not reps:
             return '', []
-        lines = ['- ' + ' · '.join(x.strip() for x in r['text'].replace('**', '').splitlines() if x.strip()) for r in rows]
+        lines = []
+        for r in rows:
+            try:
+                ref = json.loads(r['ref'] or '{}')
+            except ValueError:
+                ref = {}
+            text = self._notice_text(r['kind'], r['source'], ref, r['text'])
+            if text is not None:
+                lines.append('- ' + ' · '.join(x.strip() for x in text.replace('**', '').splitlines() if x.strip()))
         head = ('[Comptes rendus de travaux de fond reçus depuis ton dernier échange (déjà affichés à l\'utilisateur ; '
                 'ne les répète pas, tiens-en compte)]\n')
         out = head + '\n'.join(lines) + '\n' if lines else ''
