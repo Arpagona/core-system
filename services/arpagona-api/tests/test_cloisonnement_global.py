@@ -10,6 +10,8 @@ import time
 import unittest
 
 from test_perso import Bench, PW
+from entites_test import installer as _installer_entites
+_installer_entites()
 
 LECTURES = ("/api/me", "/api/devis", "/api/comptes-rendus", "/api/tasks", "/api/missions", "/api/conversation",
             "/api/engagements", "/api/drafts", "/api/audit", "/api/memoire", "/api/compta", "/api/pdca", "/api/pilotage")

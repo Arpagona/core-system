@@ -17,7 +17,7 @@ const Compta = (() => {
   const STATUT = { brouillon: "Brouillon", envoye: "Envoyé", accepte: "Accepté", refuse: "Refusé", emise: "Émise" };
   const PAIE = { payee: "Payée", partielle: "Partiellement payée", impayee: "Impayée" };
   const MODES = { virement: "Virement", cheque: "Chèque", cb: "Carte bancaire", especes: "Espèces", prelevement: "Prélèvement", autre: "Autre" };
-  let resume = null, etat = null, entity = null, demo = false, sub = "devis", message = "";
+  let resume = null, etat = null, entity = null, demo = false, vide = false, sub = "devis", message = "";
 
   // Appel JSON de l'onglet : une erreur lisible, jamais une page HTML brute ; session expirée → écran de connexion.
   async function api(path, body) {
@@ -38,6 +38,8 @@ const Compta = (() => {
     try {
       resume = await api("/api/compta");
       if (!entity) { try { entity = localStorage.getItem(KEY); } catch (e) {} }
+      if (!resume.entites.length) { entity = null; etat = null; message = ""; vide = true; render(); return; }
+      vide = false;
       if (!entity || !resume.entites.some((x) => x.id === entity)) entity = resume.entites[0].id;
       etat = await api(base() + "?demo=" + (demo ? 1 : 0));
       if (!keep) message = "";
@@ -50,6 +52,10 @@ const Compta = (() => {
     if (!root) return;
     root.replaceChildren();
     if (message) root.append(el("p", message, "cp-msg", { role: "status" }));
+    if (vide) {
+      root.append(el("p", "Compta vide : aucun émetteur n'est configuré sur cette installation. Aucune donnée comptable n'est stockée ici.", "cp-banner empty", { role: "status" }));
+      return;
+    }
     if (!etat) return;
     // Entités : deux onglets, couleur = pire urgence de l'entité
     const ents = el("div", null, "cp-ents", { role: "tablist" });

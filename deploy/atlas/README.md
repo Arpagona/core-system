@@ -157,8 +157,9 @@ Les agents personnels (mael, thibaud) redémarrent eux-mêmes leur agent via `ar
 
 ## Modules personnels par compte (Compta, PDCA, Stratégie)
 
-- `ARPAGONA_PERSONAL_MODULES` : `login=module,module;login=…`. Défaut : `thibaud=compta,pdca,pilotage`. Valeur vide : aucun module.
+- `ARPAGONA_PERSONAL_MODULES` : `login=module,module;login=…`. Défaut : `thibaud=pdca,pilotage` (Compta n'est JAMAIS accordée par défaut). Valeur vide : aucun module.
 - `ARPAGONA_PERSONAL_DIR` : racine des données (défaut : `perso/` à côté de la base). Un dossier 0700 par compte : `<login>/compta/<entité>/compta.db`, `<login>/pdca/pdca.json`, `<login>/pilotage/state.json`.
 - Compte non autorisé : pas d'onglet (`/api/me` ne liste rien) et 404 sur `/api/compta`, `/api/pdca`, `/api/pilotage`.
 - Aucun import automatique. Les routes `…/importer` sont un geste volontaire du titulaire ; rien n'est lu depuis un autre poste.
+- **Compta : émetteurs propres à l'installation (décision Thibaud 06/12/2026).** `ARPAGONA_COMPTA_ENTITIES_FILE` pointe vers un JSON `{"<id>": {"nom": "…", "code": "ABC", "logo": "x.png"}}`. Absent, vide ou illisible : **Compta vide**, aucun émetteur, aucune base créée. Le code est commun ; les émetteurs, comptes et données ne le sont jamais. Interdit : copier une base `compta.db`, un export ou une configuration d'émetteur d'une installation à l'autre (GONA personnelle → Atlas notamment). Un émetteur d'Atlas se crée sur Atlas, avec des données propres ; la démo Laura reste un module séparé et fictif.
 - Retour arrière : remettre la release précédente (`rollback-arpagona.sh`) ; le dossier `perso/` n'est pas touché.

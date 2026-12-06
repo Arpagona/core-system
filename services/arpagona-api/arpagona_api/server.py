@@ -25,6 +25,7 @@ from .kanban import KanbanClient
 from . import media
 from .perso import Perso, parse_grants
 from .agents import AgentRegistry
+from . import compta as compta_lib
 from .demo_laura import DemoInactive, DemoLaura
 from . import bridge_token
 from . import costguard
@@ -2046,6 +2047,9 @@ def main() -> None:
             app.demo, app.demo_logins = DemoLaura(demo_dir / "demo-laura.db"), demo_logins   # fichier SQLite dédié, jamais celui d'Atlas
         except (OSError, ValueError) as exc:   # la démo est accessoire : jamais de panne d'Atlas à cause d'elle
             print(f"mode démo Laura indisponible : {exc}", flush=True)
+    # Émetteurs Compta de CETTE installation : fichier de configuration propre, jamais déduit du code ni copié d'ailleurs.
+    # Absent = Compta vide (aucun émetteur, aucune donnée).
+    compta_lib.charger_entites(os.environ.get("ARPAGONA_COMPTA_ENTITIES_FILE", ""))
     perso_root = Path(os.environ.get("ARPAGONA_PERSONAL_DIR", str(Path(db_path).parent / "perso")))
     app.perso = Perso(perso_root, parse_grants(os.environ.get("ARPAGONA_PERSONAL_MODULES")), kanban_for=app.kanban_for)
     start_trigger(app, float(os.environ.get("ARPAGONA_TRIGGER_INTERVAL", "30")))

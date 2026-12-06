@@ -26,7 +26,7 @@ from . import pilotage as pilotage_lib
 MODULES = ("compta", "pdca", "pilotage")
 # Ce que l'agent d'un compte peut faire sur Compta : préparer des brouillons, rien d'autre.
 AGENT_COMPTA_OPS = ("client_chercher", "devis_vocal", "devis_corriger", "doc_supprimer")
-DEFAULT_GRANTS = "thibaud=compta,pdca,pilotage"
+DEFAULT_GRANTS = "thibaud=pdca,pilotage"   # Compta : jamais par défaut (décision 06/12/2026), seulement par ARPAGONA_PERSONAL_MODULES + émetteurs configurés
 LOGIN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 
