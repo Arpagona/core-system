@@ -20,6 +20,7 @@ try {
   await ctl({ op: "card", id: "t_a0000006", title: "Résumé trop long", body: "Brief 6.", result: "", summary: BIG.replace("CONCLUSION-LONGUE", "RESUME-LONG") });
   await ctl({ op: "card", id: "t_a0000007", title: "Sans conclusion annoncée", body: "Brief 7.", result: "Premier paragraphe sans étiquette.\n\nSuite du texte FIN-SANS-ETIQUETTE." });
   await ctl({ op: "card", id: "t_a0000008", title: "Titre et conclusion courts", body: "Brief 8.", result: "# Titre original du fichier\n\nConclusion : terminé." });
+  await ctl({ op: "card", id: "t_a0000009", title: "Conclusion multiligne compacte", body: "Brief 9.", result: "Conclusion : début.\n" + "- X\n".repeat(48) + "Fin multiligne." });
   await sleep(1500);
   const p = await newPage(b.port, vp);
   await p.goto(BASE + "/?t=sandbox-token", 2500);
@@ -62,6 +63,12 @@ try {
   check(name + " : fiche conclusion longue = fin de la conclusion + début d'origine", /FIN-CONCLUSION-LONGUE/.test(await full("Conclusion trop longue")));
   check(name + " : fiche résumé long = fin du résumé", /FIN-RESUME-LONG/.test(await full("Résumé trop long")));
   check(name + " : fiche sans étiquette = premier paragraphe + fin", /^Premier paragraphe sans étiquette[\s\S]*FIN-SANS-ETIQUETTE/.test(await full("Sans conclusion annoncée")));
+  const multi = await p.eval(`(()=>{const e=${card("Conclusion multiligne compacte")}; e.scrollIntoView({block:"start"}); const c=e.querySelector(".report-cta"); return {single:!e.querySelector(".report-conclusion-text ul"), visible:!!c&&c.getBoundingClientRect().bottom<=innerHeight}})()`);
+  check(name + " : aperçu multiligne compact et bouton à l'écran", multi.single && multi.visible);
+  check(name + " : texte multiligne non amputé dans la fiche", /Fin multiligne/.test(await full("Conclusion multiligne compacte")));
+  await p.eval(`${card("Rapport court synthétique")}.querySelector(".notice-open").click()`); await sleep(900);
+  check(name + " : même un rapport court conserve sa formulation", await p.eval(`document.querySelector("#report-main .report-full").textContent === "Conclusion : tout est fait."`));
+  await p.eval(`document.getElementById("close-card").click()`); await sleep(250);
   await p.eval(`${card("Titre et conclusion courts")}.querySelector(".notice-open").click()`); await sleep(1300);
   check(name + " : rapport court avec H1 = la fiche garde le titre et la conclusion d'origine", await p.eval(`/Titre original du fichier[\\s\\S]*Conclusion : terminé\\./.test(document.querySelector("#report-main .report-full").textContent)`));
   await p.eval(`document.getElementById("close-card").click()`); await sleep(250);

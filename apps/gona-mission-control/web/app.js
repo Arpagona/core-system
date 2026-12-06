@@ -772,8 +772,9 @@ const CONCL_LABEL = /^[\s*_#>]*conclusion\s*[.:\-–—]*[\s*_]*/i;
 // La fiche rend toujours le texte intact sous cet aperçu.
 const PREVIEW_MAX = 285;
 function cutWords(text, max) {
-  text = String(text || "").trim();
-  if(text.length <= max) return {text, cut: false};
+  const original = String(text || "").trim();
+  text = original.replace(/\s+/g, " "); // compact même si la source contient des retours à la ligne
+  if(text.length <= max) return {text, cut: /\n/.test(original)};
   const k = text.lastIndexOf(" ", max);
   return {text: text.slice(0, k > max * 0.6 ? k : max).replace(/[\s,;:(\[]+$/, "") + " …", cut: true};
 }
@@ -1136,13 +1137,11 @@ function layoutCard(task, rp) {
   if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
   else {
     if(parts.state === "summary") nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
-    const more = parts.body || parts.cut || parts.h1;   // le titre d'origine fait partie du texte intégral
-    if(parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
-    else if(parts.lead && !more) nodes.push(conclusionBlock("Compte rendu", parts.lead));
-    if(more) {   // texte INTÉGRAL, tel qu'enregistré (titre, conclusion et fin compris) : l'aperçu ci-dessus n'en est qu'un extrait
-      const txt = node("div", "", "report-full"); txt.innerHTML = fmt(rp.content);
-      nodes.push(node("h3", "Compte rendu complet", "report-full-title"), txt);
-    }
+    const more = parts.body || parts.cut || parts.h1;   // aperçu seulement si le texte intégral a une suite
+    if(more && parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
+    const txt = node("div", "", "report-full"); txt.innerHTML = fmt(rp.content);
+    if(more) nodes.push(node("h3", "Compte rendu complet", "report-full-title"));
+    nodes.push(txt); // même un rapport court conserve son texte exact, sans dupliquer sa conclusion
   }
   main.replaceChildren(...nodes);
   const brief = rp.brief || task.body; if(brief) tech.after(briefDetails(brief));
