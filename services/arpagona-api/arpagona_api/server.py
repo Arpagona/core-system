@@ -666,6 +666,8 @@ def make_handler(app: App):
                 return self._internal_engagements()
             if path == "/internal/tasks":
                 return self._internal_task_list()
+            if path.startswith("/internal/compta/"):
+                return self._internal_compta("GET")
             if path == "/api/media":
                 return self._media()
             if path == "/api/modules":
@@ -726,6 +728,8 @@ def make_handler(app: App):
                 return self._internal_draft()
             if path == "/internal/tasks":
                 return self._internal_task_launch()
+            if path.startswith("/internal/compta/"):
+                return self._internal_compta("POST")
             if path == "/internal/tasks/question":
                 return self._internal_task_question()
             if path == "/internal/tasks/reply":
@@ -1535,6 +1539,24 @@ def make_handler(app: App):
             if not app.service_token or not hmac.compare_digest(token, app.service_token):
                 return None
             return app.store.user_for_hermes_session(session) if session else None
+
+        def _internal_compta(self, method: str) -> None:
+            """Outil agent Compta : brouillons de devis seulement, pour le compte lié à la session. Validation = 403."""
+            user = self._service_user()
+            if not user:
+                return self._json(401, {"error": "service non autorisé"})
+            if app.perso is None or not app.perso.allowed(user["login"], "compta"):
+                return self._json(404, {"error": "inconnu"})
+            parts = [s for s in urlsplit(self.path).path.split("/") if s][2:]
+            body = None
+            if method == "POST":
+                body = self._body(require_marker=False)
+                if body is None:
+                    return self._json(400, {"error": "requête invalide"})
+            reply = app.perso.handle_agent(user["login"], method, parts, body)
+            if method == "POST":
+                app.store.audit(user["id"], f"agent_compta_{'_'.join(parts)}"[:60], str(reply.status))
+            return self._json(reply.status, reply.payload)
 
         def _internal_engagements(self) -> None:
             user = self._service_user()

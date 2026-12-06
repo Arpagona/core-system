@@ -92,6 +92,55 @@ def tache_repondre(args: dict, session_id: str = "", **_kw) -> str:
                  {"id": args.get("id", 0), "reponse": args.get("reponse", "")}, session_id)
 
 
+# --- Compta : devis préparés à la voix (brouillons seulement ; validation et envoi restent humains) -----------
+ENTITES = ["lab3d", "arpagona"]
+
+
+def _compta(args: dict, op: str, session_id: str, extra: dict | None = None) -> str:
+    entity = str(args.get("entite", "")).strip().lower()
+    if entity not in ENTITES:
+        return json.dumps({"error": "entite : lab3d ou arpagona"})
+    payload = {k: v for k, v in args.items() if k != "entite" and v not in (None, "")}
+    payload.update(extra or {})
+    return _call("POST", f"/internal/compta/{entity}/{op}", payload, session_id)
+
+
+def compta_chercher(args: dict, session_id: str = "", **_kw) -> str:
+    return _compta({"entite": args.get("entite"), "q": args.get("nom", "")}, "client_chercher", session_id)
+
+
+def compta_devis_vocal(args: dict, session_id: str = "", **_kw) -> str:
+    a = dict(args)
+    if a.get("nouveau_client_nom"):
+        a["nouveau_client"] = {"name": a.pop("nouveau_client_nom"), "kind": a.pop("nouveau_client_type", None) or "particulier"}
+    a.pop("nouveau_client_type", None)
+    return _compta(a, "devis_vocal", session_id)
+
+
+def compta_devis_corriger(args: dict, session_id: str = "", **_kw) -> str:
+    a = dict(args)
+    if a.get("ajouter"):
+        parts = str(a["ajouter"]).rsplit(":", 2)
+        a["ajouter"] = ({"desc": parts[0], "qty": parts[1] if len(parts) == 3 else "1", "pu_ht": parts[-1]}
+                        if len(parts) >= 2 else {"desc": str(a["ajouter"])})
+    return _compta(a, "devis_corriger", session_id)
+
+
+def compta_devis_voir(args: dict, session_id: str = "", **_kw) -> str:
+    entity = str(args.get("entite", "")).strip().lower()
+    try:
+        did = int(args.get("id", 0))
+    except (TypeError, ValueError):
+        did = 0
+    if entity not in ENTITES or did < 1:
+        return json.dumps({"error": "entite (lab3d|arpagona) et id requis"})
+    return _call("GET", f"/internal/compta/{entity}/doc/{did}", None, session_id)
+
+
+def compta_devis_annuler(args: dict, session_id: str = "", **_kw) -> str:
+    return _compta({"entite": args.get("entite"), "id": args.get("id")}, "doc_supprimer", session_id)
+
+
 RECORD_SCHEMA = {
     "name": "arpagona_engagement_record",
     "description": (
@@ -182,6 +231,65 @@ TACHE_REPONDRE_SCHEMA = {
 }
 
 
+_ENTITE = {"type": "string", "enum": ["lab3d", "arpagona"], "description": "Entité émettrice : lab3d ou arpagona"}
+_GARDE = (" Tu prépares seulement un BROUILLON : la validation, l'émission et l'envoi sont réservées au titulaire "
+          "(bouton « Valider » dans l'onglet Compta) ; ne dis jamais qu'un devis est envoyé ou validé.")
+
+COMPTA_CHERCHER_SCHEMA = {
+    "name": "arpagona_compta_chercher",
+    "description": "Compta : cherche un client par nom (accents, casse, mots partiels). Liste vide = absent ; plusieurs = homonymes." + _GARDE,
+    "parameters": {"type": "object", "properties": {"entite": _ENTITE, "nom": {"type": "string", "description": "Nom du client"}},
+                   "required": ["entite", "nom"]},
+}
+
+COMPTA_DEVIS_VOCAL_SCHEMA = {
+    "name": "arpagona_compta_devis_vocal",
+    "description": (
+        "Compta : prépare un brouillon de devis à partir d'une demande dictée (« prépare un devis de 300 euros pour un scan 3D chez Atelier Martin »). "
+        "Structure la phrase toi-même. Réponse : statut « brouillon_pret » (le devis apparaît dans Compta › Devis préparés ; résume-le à voix haute avec "
+        "ses hypothèses) OU statut « question » (client absent, homonyme, nom approchant, montant ou prestation manquant : pose la question, rien n'est créé). "
+        "N'invente jamais un client ni un prix." + _GARDE),
+    "parameters": {"type": "object", "properties": {
+        "entite": _ENTITE,
+        "client": {"type": "string", "description": "Nom du client tel que dit"},
+        "client_id": {"type": "integer", "description": "Identifiant du client choisi après une question d'homonymes"},
+        "nouveau_client_nom": {"type": "string", "description": "Nom complet d'un client à créer, seulement si l'utilisateur le demande"},
+        "nouveau_client_type": {"type": "string", "enum": ["pro", "particulier"]},
+        "prestation": {"type": "string", "description": "Désignation de la prestation"},
+        "montant": {"type": "string", "description": "Montant unitaire en euros (HT sauf si ttc)"},
+        "quantite": {"type": "string"}, "ttc": {"type": "boolean", "description": "Le montant dicté est TTC"},
+        "delai": {"type": "string"}, "validite_jours": {"type": "integer"},
+        "phrase": {"type": "string", "description": "Phrase d'origine, fidèle"}, "demo": {"type": "boolean", "description": "Données [DEMO] seulement"}},
+        "required": ["entite"]},
+}
+
+COMPTA_DEVIS_CORRIGER_SCHEMA = {
+    "name": "arpagona_compta_devis_corriger",
+    "description": ("Compta : corrige un devis encore en brouillon (montant, prestation, quantité, remise, ligne ajoutée ou supprimée, client, délai, validité). "
+                    "Relis les modifications renvoyées. Une correction annule une validation éventuelle." + _GARDE),
+    "parameters": {"type": "object", "properties": {
+        "entite": _ENTITE, "id": {"type": "integer", "description": "Identifiant du devis"},
+        "montant": {"type": "string"}, "prestation": {"type": "string"}, "quantite": {"type": "string"}, "remise_pct": {"type": "string"},
+        "ligne": {"type": "integer", "description": "Numéro de ligne visée (1 par défaut)"}, "supprimer_ligne": {"type": "integer"},
+        "ajouter": {"type": "string", "description": "« désignation:quantité:prix »"},
+        "client": {"type": "string"}, "client_id": {"type": "integer"}, "delai": {"type": "string"},
+        "validite_jours": {"type": "integer"}, "notes": {"type": "string"}},
+        "required": ["entite", "id"]},
+}
+
+COMPTA_DEVIS_VOIR_SCHEMA = {
+    "name": "arpagona_compta_devis_voir",
+    "description": "Compta : relit l'état actuel d'un devis (lignes, total, manques)." + _GARDE,
+    "parameters": {"type": "object", "properties": {"entite": _ENTITE, "id": {"type": "integer"}}, "required": ["entite", "id"]},
+}
+
+COMPTA_DEVIS_ANNULER_SCHEMA = {
+    "name": "arpagona_compta_devis_annuler",
+    "description": "Compta : supprime un brouillon de devis non numéroté (jamais une pièce émise)." + _GARDE,
+    "parameters": {"type": "object", "properties": {"entite": _ENTITE, "id": {"type": "integer"}}, "required": ["entite", "id"]},
+}
+
+
 def register(ctx) -> None:
     ctx.register_tool(name="arpagona_engagement_record", toolset="arpagona", schema=RECORD_SCHEMA,
                       handler=record, description="Consigne un engagement client")
@@ -195,3 +303,10 @@ def register(ctx) -> None:
                       handler=tache_question, description="Pose une question depuis une tâche de fond")
     ctx.register_tool(name="arpagona_tache_repondre", toolset="arpagona", schema=TACHE_REPONDRE_SCHEMA,
                       handler=tache_repondre, description="Répond à une tâche de fond en attente")
+    for schema, handler, text in (
+            (COMPTA_CHERCHER_SCHEMA, compta_chercher, "Compta : cherche un client"),
+            (COMPTA_DEVIS_VOCAL_SCHEMA, compta_devis_vocal, "Compta : prépare un devis dicté (brouillon)"),
+            (COMPTA_DEVIS_CORRIGER_SCHEMA, compta_devis_corriger, "Compta : corrige un devis brouillon"),
+            (COMPTA_DEVIS_VOIR_SCHEMA, compta_devis_voir, "Compta : relit un devis"),
+            (COMPTA_DEVIS_ANNULER_SCHEMA, compta_devis_annuler, "Compta : supprime un brouillon")):
+        ctx.register_tool(name=schema["name"], toolset="arpagona", schema=schema, handler=handler, description=text)
