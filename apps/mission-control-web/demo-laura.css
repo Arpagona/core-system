@@ -246,3 +246,7 @@ details.dl-card[open] { gap: 12px; }
 }
 .dl-doc-head { padding-right: 44px; }
 .dl-csv td { white-space: nowrap; }
+
+.dl-neutral { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 24px; text-align: center; background: #faf6f1; color: #3b2f2a; }
+.dl-neutral-t { margin: 0; max-width: 40ch; font-size: 17px; }
+:root[data-theme="ecrin"] .dl-neutral .btn.primary { padding: 12px 24px; }

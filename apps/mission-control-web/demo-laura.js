@@ -97,7 +97,7 @@ const DemoLaura = (() => {
     try { res = await fetch(API + path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Arpagona": "1" }, body: JSON.stringify(body) }); }
     catch (e) { throw new Error(navigator.onLine ? "Serveur injoignable · nouvel essai possible" : "Hors ligne"); }
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401) { cleanup(); location.reload(); throw new Error("Session expirée"); }
+    if (res.status === 401) { cleanup(); neutral("Votre session a expiré."); throw new Error("Session expirée"); }
     if (res.status === 409) { expired(); throw new Error("La démo a expiré"); }
     if (!res.ok) throw new Error(data.error || "Source indisponible");
     return data;
@@ -195,7 +195,7 @@ const DemoLaura = (() => {
       catch (e) { chatLog.push({ role: "assistant", text: "Je n’ai pas pu répondre : " + e.message }); }
       send.disabled = false; draw(); ta.focus();
     };
-    for (const q of ["Catégorise le relevé de novembre", "CA du mois ?", "Combien provisionner pour l’URSSAF ?", "Quels produits réassortir ?", "Créneaux libres jeudi ?", "Quels impayés relancer ?"])
+    for (const q of ["Catégorise le relevé de novembre", "Chiffre d’affaires du mois ?", "Combien provisionner pour l’URSSAF ?", "Quels produits réassortir ?", "Créneaux libres jeudi ?", "Quels impayés relancer ?"])
       add(sugg, btn(q, () => ask(q), "ghost"));
     form.addEventListener("submit", e => { e.preventDefault(); ask(ta.value); });
     ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(ta.value); } });
@@ -210,7 +210,7 @@ const DemoLaura = (() => {
     const grid = el("div", null, "dl-agenda");
     for (const d of jours) {
       const evs = ag.evenements.filter(e => e.date === d);
-      const col = card(el("h3", cap(fjour(d)), "dl-day"), el("p", evs.filter(e => e.type === "rdv").length + " rendez-vous · " + evs.filter(e => e.type !== "rdv").length + " échéance(s)", "hint"));
+      const col = card(el("h3", cap(fjour(d)), "dl-day"), el("p", evs.filter(e => e.type === "rdv").length + " rendez-vous · " + evs.filter(e => e.type !== "rdv").length + (evs.filter(e => e.type !== "rdv").length > 1 ? " échéances" : " échéance"), "hint"));
       const ul = el("ul", null, "dl-list");
       for (const e of evs) {
         const li = add(el("li", null, e.type === "rdv" ? "" : "dl-due"), el("span", e.debut ? e.debut + " – " + e.fin : "Échéance", "dl-time"), el("span", e.titre));
@@ -273,7 +273,7 @@ const DemoLaura = (() => {
         { h: "Cliente", get: f => (clients[f.client] ? clients[f.client].prenom + " " + clients[f.client].nom : f.client) },
         { h: "Détail", get: f => f.lignes[0].libelle + (f.lignes.length > 1 ? " + " + (f.lignes.length - 1) : "") }, { h: "Règlement", get: f => mode(f.mode) },
         { h: "HT", num: true, get: f => eur(f.ht) }, { h: "TTC", num: true, get: f => eur(f.ttc) }], part, "dl-ventes"));
-      foot.replaceChildren(document.createTextNode(nb(rows.length + " facture(s) · total TTC " + eur(rows.reduce((s, f) => s + f.ttc, 0)) + (rows.length > shown ? " · " + shown + " affichées" : ""))));
+      foot.replaceChildren(document.createTextNode(nb(rows.length + (rows.length > 1 ? " factures" : " facture") + " · total TTC " + eur(rows.reduce((s, f) => s + f.ttc, 0)) + (rows.length > shown ? " · " + shown + " affichées" : ""))));
       if (rows.length > shown) foot.append(" ", btn("Voir plus", () => { shown += 60; draw(); }, "ghost"));
     };
     for (const c of [q, sm, sp, st]) c.addEventListener("input", () => { shown = 40; draw(); });
@@ -358,7 +358,7 @@ const DemoLaura = (() => {
   RENDER.anomalies = async (root) => {
     const r = await get("rapprochement");
     const rest = r.exceptions.filter(e => !e.traitee).length;
-    add(root, head("Anomalies", rest ? rest + " point(s) hors du cadre à regarder. Le reste est rapproché sans vous." : "Tout est traité. L’assistant continue de surveiller."));
+    add(root, head("Anomalies", rest ? (rest > 1 ? rest + " points sortent" : "Un point sort") + " du cadre. Le reste est rapproché sans vous." : "Tout est traité. L’assistant continue de surveiller."));
     const cards = el("div", null, "dl-cards");
     for (const e of r.exceptions) {
       const c = card(add(el("div", null, "dl-row"), chip(e.traitee ? "Traitée" : "À traiter", e.traitee ? "ok" : "warn"), el("span", fdate(e.date), "hint")),
@@ -477,6 +477,12 @@ const DemoLaura = (() => {
     add(root, el("p", "Garde-fous actifs : aucune donnée réelle lue (" + net.blocked + " appel(s) réel(s) refusé(s) par le navigateur), aucun envoi, expiration automatique après 2 h.", "dl-note"));
   };
 
+  function neutral(texte) {
+    let o = $d("dl-neutral");
+    if (!o) { o = el("div", null, "dl-neutral", { id: "dl-neutral", role: "alertdialog", "aria-label": "Démo terminée" }); document.body.append(o); }
+    o.replaceChildren(logotype(), el("p", texte, "dl-neutral-t"), btn("Retourner à mon espace", () => { try { sessionStorage.removeItem("dl-on"); } catch (e) {} location.reload(); }, "primary"));
+    o.querySelector("button").focus();
+  }
   // --- cadre de la démo ------------------------------------------------------------------------------------
   async function render(id) {
     id = ALIAS[id] || id; if (!RENDER[id]) id = "briefing";
@@ -489,7 +495,7 @@ const DemoLaura = (() => {
     root.replaceChildren(frag);
     document.body.classList.remove("nav-open"); $d("nav-toggle")?.setAttribute("aria-expanded", "false");
     window.scrollTo(0, 0); const w = document.querySelector(".workspace"); if (w) w.scrollTop = 0;
-    if (id !== "assistant") root.focus({ preventScroll: true });
+    if (id === "assistant") { const t = root.querySelector("textarea"); if (t && !matchMedia("(max-width: 1000px)").matches) t.focus({ preventScroll: true }); else root.focus({ preventScroll: true }); } else root.focus({ preventScroll: true });
   }
   function open(id) { render(id); try { history.replaceState(null, "", "#demo/" + (ALIAS[id] || id)); } catch (e) {} }
 
@@ -528,6 +534,7 @@ const DemoLaura = (() => {
     const who = $d("who-name"); if (who && prevName === null) { prevName = who.textContent; }
     if (who) who.textContent = "Laura Godet · démo";   // aucune identité réelle à l'écran pendant la démo
     state = st; on = true; cache = {}; clients = null;
+    try { sessionStorage.setItem("dl-on", "1"); } catch (e) {}
     prevTheme = document.documentElement.getAttribute("data-theme");
     document.documentElement.setAttribute("data-theme", "ecrin");
     document.body.classList.add("demo-on"); document.title = "Écrin de Nuances · Démo";
@@ -537,6 +544,7 @@ const DemoLaura = (() => {
   }
   function cleanup() {
     on = false; clearInterval(timer);
+    try { sessionStorage.removeItem("dl-on"); } catch (e) {}
     document.body.classList.remove("demo-on");
     const who = $d("who-name"); if (who && prevName !== null) { who.textContent = prevName; prevName = null; }
     if (prevTheme) document.documentElement.setAttribute("data-theme", prevTheme); else document.documentElement.removeAttribute("data-theme");
@@ -567,8 +575,7 @@ const DemoLaura = (() => {
   function expired() {
     if (!on) return;
     cleanup(); chatLog = []; cache = {}; clients = null;
-    alert("La démo a expiré (2 h) : les données fictives ont été effacées. Retour à votre espace.");
-    location.reload();
+    neutral("La démo a expiré après 2 h. Les données fictives sont effacées.");
   }
   // Appelée par app.js juste après /api/me : si une démo est ouverte, elle reprend avant tout appel réel.
   async function sync(me) {
@@ -587,11 +594,16 @@ const DemoLaura = (() => {
     }
     toggleBtn();
     if (!available) return false;
+    const marque = (() => { try { return sessionStorage.getItem("dl-on") === "1"; } catch (e) { return false; } })();
     try {
       const res = await realFetch(API + "etat", { headers: { "X-Arpagona": "1" } });
       const st = res.ok ? await res.json() : null;
       if (st && st.actif) { activate(st); const h = (location.hash.match(/^#demo\/(\w+)/) || [])[1]; await render(h || "briefing"); return true; }
-    } catch (e) {}
+      if (!res.ok && marque) throw new Error("etat " + res.status);
+    } catch (e) {
+      if (marque) { neutral("Impossible de vérifier l’état de la démo. Aucune donnée n’est affichée."); return true; }   // jamais d'ouverture de l'espace réel en cas de doute
+    }
+    try { sessionStorage.removeItem("dl-on"); } catch (e) {}
     return false;
   }
   return { sync, enter, leave, active: () => on, _forTest: (v) => { on = !!v; }, net: () => ({ allowed: net.allowed, blocked: net.blocked, urls: net.urls.slice() }), VIEWS };
