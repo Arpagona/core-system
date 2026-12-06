@@ -589,3 +589,4 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
 @media (min-width:721px){
   .composer-actions{width:auto;flex:0 1 auto;margin-left:auto;justify-content:flex-end;gap:20px}
 }
+.report-brief{margin-top:8px;font-size:13px;opacity:.85}.report-brief summary{cursor:pointer}.report-brief pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:16em;overflow:auto;margin:6px 0 0}

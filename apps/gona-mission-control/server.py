@@ -92,6 +92,7 @@ if config.BACKEND == 'api':
         API.tasks = tasks.TaskBoard(API, lambda board: dict(_boards()).get(board), PROFILE / 'state.db', config.HERMES_CLI,
                                     profile=config.PROFILE_NAME)
         API.script = str(ROOT / 'mc_task.py')
+    API.card_reader = lambda board, task: feed.card_report(dict(_boards()).get(board), task)   # compte rendu lu en direct
     if os.environ.get('GONA_MC_FEED', '1') != '0':
         _feed = feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json')
         _feed.reports = reports.Reports(API, PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json', PROFILE / 'cron/output')
@@ -220,6 +221,21 @@ def _other_board_card(ident):
     return None
 
 
+def _card_db(ident):
+    """Chemin du kanban.db qui contient la carte (default puis autres boards)."""
+    root = KANBAN_DB.parent / 'kanban' / 'boards'
+    cands = [KANBAN_DB] + [d / 'kanban.db' for d in (sorted(root.iterdir()) if root.is_dir() else [])
+                           if d.name != 'default' and not d.name.startswith('_')]
+    for db in cands:
+        try:
+            with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
+                if c.execute('select 1 from tasks where id=?', (ident,)).fetchone():
+                    return db
+        except sqlite3.Error:
+            continue
+    return None
+
+
 def read_kanban(ident=None):
     # Default board = kanban.db ; les autres boards ont un fichier distinct.
     with closing(sqlite3.connect(KANBAN_DB.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
@@ -232,7 +248,9 @@ def read_kanban(ident=None):
                 row = _other_board_card(ident)
             if row is None:
                 raise ValueError('Carte inconnue')
-            return {'task':add_activity(dict(row))}
+            task = add_activity(dict(row))
+            task['report'] = feed.card_report(_card_db(ident), ident)   # résultat d'abord ; le brief (body) reste secondaire
+            return {'task':task}
         tasks = [add_activity(dict(r)) for r in c.execute('select * from tasks order by created_at desc, id')]
     return {'tasks':tasks, 'mapping':json.loads(MAPPING.read_text()), 'total':len(tasks), 'board':'default'}
 

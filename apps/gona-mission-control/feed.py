@@ -55,6 +55,56 @@ def _json(raw):
     return obj if isinstance(obj, dict) else {}
 
 
+BRIEF_MAX = 6000
+CONTENT_MAX = 60000
+
+
+def card_report(path, task_id):
+    """Compte rendu d'une carte terminée, lu EN DIRECT dans le Kanban (jamais figé à l'événement).
+
+    Ordre : champ `result` (rapport complet) > résumé de l'événement `completed` > résumé du dernier essai.
+    Jamais le brief (`body`) : il est rendu à part, secondaire. `state` : `result` (rapport complet),
+    `summary` (seulement un résumé de clôture a été enregistré) ou `absent` (rien d'exploitable).
+    Rien n'est inventé : si aucun contenu n'existe, `content` reste vide."""
+    out = {'state': 'absent', 'content': '', 'conclusion': '', 'brief': '', 'from': ''}
+    if not path or not Path(path).is_file() or not task_id:
+        return out
+    try:
+        with _ro(path) as c:
+            c.row_factory = sqlite3.Row
+            row = c.execute('select * from tasks where id=?', (task_id,)).fetchone()
+            if row is None:
+                return out
+            card = dict(row)
+            summary = ''
+            for e in c.execute("select payload from task_events where task_id=? and kind='completed' order by id desc limit 5", (task_id,)):
+                s = str(_json(e[0]).get('summary') or '').strip()
+                if s:
+                    summary = s
+                    break
+            origin = 'événement terminé'
+            if not summary:
+                try:
+                    r = c.execute("select summary from task_runs where task_id=? and coalesce(summary,'')!='' order by id desc limit 1",
+                                  (task_id,)).fetchone()
+                except sqlite3.Error:
+                    r = None
+                if r:
+                    summary, origin = str(r[0]).strip(), 'dernier essai'
+    except sqlite3.Error:
+        return out
+    result = str(card.get('result') or '').strip()
+    out['brief'] = redact(str(card.get('body') or '').strip())[:BRIEF_MAX]
+    if result:
+        out.update(state='result', content=redact(result)[:CONTENT_MAX], **{'from': 'result'})
+        # conclusion d'abord : si le rapport ne s'ouvre pas sur elle, le résumé de clôture la précède
+        if summary and summary[:60].lower() not in result[:400].lower() and not result.lower().startswith('conclusion'):
+            out['conclusion'] = redact(summary)[:600]
+    elif summary:
+        out.update(state='summary', content=redact(summary)[:CONTENT_MAX], **{'from': origin})
+    return out
+
+
 def kanban_notice(board, task, kind, payload, event_id):
     """Message court d'un événement Kanban, ou None si l'événement n'est pas terminal."""
     payload = _json(payload)
