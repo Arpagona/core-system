@@ -906,7 +906,7 @@ $("reports-empty").addEventListener("change", ev => { reportsState.empty = ev.ta
 setTimeout(refreshReportsBadge, 1200); setInterval(refreshReportsBadge, 60000);
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
-const GONA_VIEWS = ["chat", "kanban", "reports", "relances", "memoire", "pdca", "pilotage", "compta", "drafts", "engagements", "settings"];
+const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "memoire", "pdca", "pilotage", "compta", "drafts", "engagements", "settings"];
 function openView(name, focus) {
   const view = GONA_VIEWS.includes(name) ? name : "chat";
   document.querySelectorAll(".tab").forEach(t => {
@@ -922,6 +922,7 @@ function openView(name, focus) {
   if (view === "drafts") loadDrafts();
   if (view === "relances") Relances.load();
   if (view === "reports") loadReports(true);
+  if (view === "tasks") Tasks.refresh();
   if (view === "memoire") loadMemoire();
   if (view === "pdca") PdcaUI.load();
   if (view === "pilotage") Cap.load();
@@ -1272,7 +1273,8 @@ if(typeof module!=='undefined')module.exports=Pilotage;
 (function(){
   const LABEL = {running:"en cours", waiting:"t’attend", done:"terminé", failed:"échec", stopped:"arrêtée"};
   const ICON = {running:"⏳", waiting:"❓", done:"✅", failed:"❌", stopped:"⏹"};
-  let data = {tasks:[], running:0, waiting:0, threshold:0, enabled:false}, sig = "", targetTask = null, ficheId = null, ficheTimer = null;
+  let data = {tasks:[], running:0, waiting:0, threshold:0, enabled:false}, sig = "", targetTask = null, ficheId = null, ficheDecision = null;
+  let requestNo = 0, refreshing = false, trackingSig = null, ficheSig = null, submitting = false;
   const get = id => data.tasks.find(t => t.task === id);
   function pluralLine(d) {
     const parts = [];
@@ -1301,9 +1303,20 @@ if(typeof module!=='undefined')module.exports=Pilotage;
       const box = node("div", "", "task-pills"); for(const t of list) box.append(pill(t)); msg.append(box);
     }
   }
+  function renderTracking() {
+    const list = data.tasks.map(t => ({id:t.task, title:t.title, label:t.decision ? 'Réponse attendue' : LABEL[t.state],
+      closed: !['running','waiting'].includes(t.state), progress:t.progress, decision:t.decision}));
+    const next = JSON.stringify(list);
+    if(next !== trackingSig) { trackingSig = next; TaskTracking.list($("tracking-list"), list, openFiche); }
+    $("tracking-status").textContent = data.enabled ? "" : "Le suivi des tâches est désactivé.";
+  }
   async function refresh() {
-    if(!session || $("app-view").hidden) return;
-    try { data = await api("/api/tasks"); } catch(e) { return; }
+    if(!session || $("app-view").hidden || refreshing) return;
+    refreshing = true;
+    try { data = await api("/api/tasks"); }
+    catch(e) { $("tracking-status").textContent = "Actualisation indisponible."; return; }
+    finally { refreshing = false; }
+    if($("app-view").dataset.view === 'tasks') renderTracking();
     const s = JSON.stringify(data.tasks.map(t => [t.task, t.state, t.title, t.origin]));
     if(s !== sig || !document.querySelector("#log .task-pills") && data.tasks.some(t => t.origin)) { sig = s; paint(); }
     else { const line = $("tasks-line"); if(line) { const txt = pluralLine(data); line.hidden = !data.enabled || !txt; $("tasks-toggle").textContent = "⏳ " + txt; } }
@@ -1316,24 +1329,39 @@ if(typeof module!=='undefined')module.exports=Pilotage;
   }
   function clearTarget() { targetTask = null; $("reply-chip").hidden = true; }
   async function fillFiche(id) {
+    const req = ++requestNo;
     const t = await api("/api/task?id=" + encodeURIComponent(id));
+    if(id !== ficheId || req !== requestNo) return;
+    const signature = JSON.stringify(t.progress);
+    if(signature !== ficheSig) { ficheSig = signature; TaskTracking.detail($("task-plan"), t.progress); }
+    const decision = t.decision?.id || null;
+    if(ficheDecision !== decision) {
+      if(ficheDecision && decision && $("task-reply-text").value) $("task-error").textContent = "La question a changé. Vérifie la nouvelle demande.";
+      $("task-reply-text").value = "";
+    }
+    ficheDecision = decision;
     $("task-title").textContent = t.title;
     $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
     $("task-done").textContent = t.done_when ? "Condition de fin : " + t.done_when : "";
-    $("task-question").hidden = !t.question; $("task-question").textContent = t.question ? "Elle attend : " + t.question : "";
+    const q = t.decision?.question || t.question;
+    $("task-question").hidden = !q; $("task-question").textContent = q ? (decision ? "À confirmer : " : "Attente : ") + q : "";
+    $("task-consequences").hidden = !decision;
+    $("task-consequences").textContent = decision ? "Conséquences : " + (t.decision.consequences || "non renseignées") : "";
     const finished = t.state === "done" || t.state === "failed";   // terminée : l'aperçu tronqué cède la place au rapport complet
     $("task-result").hidden = !t.result; $("task-result").textContent = t.result ? (finished ? "Aperçu : " : "Résultat : ") + t.result : "";
     $("task-read-report").hidden = !finished; $("task-read-report").onclick = () => { $("task-dialog").close(); openCard(id); };
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));
     $("task-comments").replaceChildren(...(t.comments || []).map(c => node("p", c.author + " · " + c.text)));
     const open = t.state === "running" || t.state === "waiting";
-    $("task-stop").hidden = !open; $("task-reply-form").hidden = false;
+    $("task-stop").hidden = !open; $("task-reply-form").hidden = !decision;
   }
   async function openFiche(id) {
-    ficheId = id; $("task-error").textContent = "";
-    try { await fillFiche(id); } catch(e) { $("task-error").textContent = e.message; }
-    if(!$("task-dialog").open) $("task-dialog").showModal();
-    clearInterval(ficheTimer); ficheTimer = setInterval(() => { if(!$("task-dialog").open) { clearInterval(ficheTimer); ficheId = null; } }, 2000);
+    if(submitting) return;
+    ficheId = id; ficheDecision = null; ficheSig = null;
+    $("task-error").textContent = ""; $("task-reply-text").value = "";
+    try { await fillFiche(id); }
+    catch(e) { if(ficheId === id) $("tracking-status").textContent = e.message; return; }
+    if(ficheId === id && !$("task-dialog").open) $("task-dialog").showModal();
   }
   async function stopTask(id, btn) {
     if(btn) btn.disabled = true;
@@ -1356,17 +1384,28 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     el.append(row);
   }
   $("tasks-toggle").onclick = () => { const p = $("tasks-panel"); p.hidden = !p.hidden; $("tasks-toggle").setAttribute("aria-expanded", String(!p.hidden)); };
+  $("tasks-view-shortcut").onclick = () => openView("tasks", false);
   $("reply-chip-x").onclick = clearTarget;
   $("task-close").onclick = () => $("task-dialog").close();
+  $("task-dialog").addEventListener('close', () => { if(!$("task-dialog").open) { ficheId = null; ++requestNo; } });
   $("task-stop").onclick = () => ficheId && stopTask(ficheId, $("task-stop"));
   $("task-open-card").onclick = () => { const id = ficheId; $("task-dialog").close(); if(id) openCard(id); };
   $("task-reply-form").addEventListener("submit", async ev => {
-    ev.preventDefault(); const btn = ev.submitter; if(btn) btn.disabled = true; $("task-error").textContent = "";
+    ev.preventDefault();
+    const id = ficheId, decision = ficheDecision, text = $("task-reply-text").value.trim();
+    if(submitting || !id || !decision || !text) return;
+    const btn = ev.currentTarget.querySelector('[type=submit]');
+    submitting = true; if(btn) btn.disabled = true; $("task-error").textContent = "";
     try {
-      const r = await api("/api/task/reply", {task: ficheId, text: $("task-reply-text").value});
-      $("task-reply-text").value = ""; $("task-error").textContent = "✓ " + (r.note || "transmis"); await refresh(); await fillFiche(ficheId);
+      const r = await api("/api/task/reply", {task:id, text, decision_id:decision});
+      if(ficheId === id) {
+        $("task-reply-text").value = ""; $("task-error").textContent = "✓ " + (r.note || "Réponse transmise.");
+        $("task-reply-form").hidden = true; ficheDecision = null;
+      }
       if(window.MC) MC.refresh();
-    } catch(e) { $("task-error").textContent = e.message; } finally { if(btn) btn.disabled = false; }
+      await refresh();
+    } catch(e) { if(ficheId === id) $("task-error").textContent = e.message; }
+    finally { submitting = false; if(btn) btn.disabled = false; }
   });
   $("task-threshold-save").onclick = async () => {
     try { const r = await api("/api/task/threshold", {value: $("task-threshold").value}); $("task-threshold-msg").textContent = "✓ Seuil : " + r.threshold + " $"; }

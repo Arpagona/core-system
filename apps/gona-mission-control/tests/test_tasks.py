@@ -85,6 +85,25 @@ class TasksTests(unittest.TestCase):
         self.assertEqual({t['task']: t['state'] for t in self.tb.snapshot()['tasks']}[a], 'done')
         self.sql("update tasks set status='blocked' where id=?", a); self.sql("update tasks set status='done' where id=?", a)
 
+    def test_explicit_plan_and_single_confirmation(self):
+        task = self.start()
+        self.assertIsNone(self.tb.get(task)['progress'])
+        plan = {'steps': [{'label': 'Lire', 'done': True}, {'label': 'Écrire', 'done': False}], 'next': 'Écrire'}
+        for note, ts in ((tasks.PLAN_MARK + json.dumps(plan), 10), (tasks.PLAN_MARK + '{faux}', 11), ('activité', 12)):
+            self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)",
+                     task, 'heartbeat', json.dumps({'note': note}), ts)
+        self.boot()
+        self.assertEqual(self.tb.get(task)['progress'], dict(plan, updated_at=10))
+        self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", task)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", task, 'blocked',
+                 json.dumps({'reason': 'Écrire ?\nConséquences : le brouillon est créé.'}), 13)
+        d = self.tb.get(task)['decision']
+        self.assertEqual(d['consequences'], 'le brouillon est créé.')
+        self.assertTrue(self.tb.reply(task, 'Oui', d['id'])['resumed'])
+        with self.assertRaises(tasks.TaskError):
+            self.tb.reply(task, 'Oui', d['id'])
+        self.assertEqual(self.sql('select count(*) from task_comments where task_id=?', task), [(1,)])
+
     def test_failed_when_gave_up(self):
         a = self.start()
         self.sql("update tasks set status='blocked' where id=?", a)
