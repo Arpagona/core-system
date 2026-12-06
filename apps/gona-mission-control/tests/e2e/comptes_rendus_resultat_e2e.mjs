@@ -8,7 +8,7 @@ const b = await launch(9351); let fails = 0;
 const check = (k, ok, x = "") => { console.log((ok ? "PASS " : "FAIL ") + k + (x ? " · " + x : "")); if (!ok) fails++; };
 try {
   const p = await newPage(b.port, vp);
-  await p.goto(BASE + "/?t=sandbox-token", 2500);
+  await p.goto(BASE + "/?t=" + (process.env.TOKEN || "sandbox-token"), 2500);
   const open = async view => { if (vp.mobile) await p.eval(`document.getElementById("nav-toggle").click()`); await p.eval(`document.querySelector('.tab[data-view="${view}"]').click()`); await sleep(800); };
   await open("reports");
   await p.eval(`document.querySelector('#reports-filters [data-kind="kanban"]').click()`); await sleep(1500);
@@ -27,6 +27,8 @@ try {
   const det = await p.eval(`({body:document.getElementById("detail-body").textContent.slice(0,200), len:document.getElementById("detail-body").textContent.length, brief:!!document.querySelector("#card-detail .report-brief")})`);
   console.log(JSON.stringify(det));
   check(name + " : fiche de la carte = résultat, pas brief", /^Conclusion : on garde/.test(det.body) && det.len > 5000 && det.brief);
+  const dos = await p.eval(`document.getElementById("pilotage-dossier").textContent`);
+  check(name + " : dossier « Dernier résultat » renseigné", /Dernier résultat : Conclusion : on garde/.test(dos) && !/Aucun résultat renseigné/.test(dos), dos.slice(0, 90));
   await p.shot(`${OUT}/${name}-qwen-fiche-carte.png`);
   // plusieurs autres cartes : jamais de brief présenté comme rapport
   const many = await p.eval(`Array.from(document.querySelectorAll("#reports-list .report.done")).slice(0,12).map(e=>({t:e.querySelector(".report-source").textContent.slice(0,40), n:e.querySelector(".report-body").textContent.length, sum:/Seul un résumé|Aucun compte rendu|Conclusion/.test(e.querySelector(".report-body").textContent)}))`);
