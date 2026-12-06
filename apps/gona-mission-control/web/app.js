@@ -789,7 +789,7 @@ function reportParts(rp) {
   else if(rp.conclusion) conclusion = rp.conclusion;
   else { lead = first; body = rest; }   // sans conclusion annoncée : le 1er paragraphe sert d'aperçu
   const c = cutWords(conclusion || lead, PREVIEW_MAX);
-  return {state: "result", conclusion: conclusion ? c.text : "", lead: lead ? c.text : "", body, size: content.length, cut: c.cut};
+  return {state: "result", conclusion: conclusion ? c.text : "", lead: lead ? c.text : "", body, size: content.length, cut: c.cut, h1: /^#\s/.test(content)};
 }
 function readMinutes(n) { return Math.max(1, Math.round(n / 1100)); }
 function reportTextAll(it) {   // texte intégral d'un item sans fiche (brief, cron, délégation)
@@ -1134,7 +1134,7 @@ function layoutCard(task, rp) {
   if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
   else {
     if(parts.state === "summary") nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
-    const more = parts.body || parts.cut;
+    const more = parts.body || parts.cut || parts.h1;   // le titre d'origine fait partie du texte intégral
     if(parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
     else if(parts.lead && !more) nodes.push(conclusionBlock("Compte rendu", parts.lead));
     if(more) {   // texte INTÉGRAL, tel qu'enregistré (titre, conclusion et fin compris) : l'aperçu ci-dessus n'en est qu'un extrait

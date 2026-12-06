@@ -19,6 +19,7 @@ try {
   await ctl({ op: "card", id: "t_a0000005", title: "Conclusion trop longue", body: "Brief 5.", result: "**Conclusion.** " + BIG + "\n\n## Suite\n\nTexte de suite." });
   await ctl({ op: "card", id: "t_a0000006", title: "Résumé trop long", body: "Brief 6.", result: "", summary: BIG.replace("CONCLUSION-LONGUE", "RESUME-LONG") });
   await ctl({ op: "card", id: "t_a0000007", title: "Sans conclusion annoncée", body: "Brief 7.", result: "Premier paragraphe sans étiquette.\n\nSuite du texte FIN-SANS-ETIQUETTE." });
+  await ctl({ op: "card", id: "t_a0000008", title: "Titre et conclusion courts", body: "Brief 8.", result: "# Titre original du fichier\n\nConclusion : terminé." });
   await sleep(1500);
   const p = await newPage(b.port, vp);
   await p.goto(BASE + "/?t=sandbox-token", 2500);
@@ -59,6 +60,9 @@ try {
   check(name + " : fiche conclusion longue = fin de la conclusion + début d'origine", /FIN-CONCLUSION-LONGUE/.test(await full("Conclusion trop longue")));
   check(name + " : fiche résumé long = fin du résumé", /FIN-RESUME-LONG/.test(await full("Résumé trop long")));
   check(name + " : fiche sans étiquette = premier paragraphe + fin", /^Premier paragraphe sans étiquette[\s\S]*FIN-SANS-ETIQUETTE/.test(await full("Sans conclusion annoncée")));
+  await p.eval(`${card("Titre et conclusion courts")}.querySelector(".notice-open").click()`); await sleep(1300);
+  check(name + " : rapport court avec H1 = la fiche garde le titre et la conclusion d'origine", await p.eval(`/Titre original du fichier[\\s\\S]*Conclusion : terminé\\./.test(document.querySelector("#report-main .report-full").textContent)`));
+  await p.eval(`document.getElementById("close-card").click()`); await sleep(250);
   // bouton -> fiche
   await p.eval(`${card("Rapport long")}.querySelector(".report-cta").click()`); await sleep(1800);
   const F = await p.eval(`(()=>{const d=document.getElementById("card-dialog"); const m=document.getElementById("report-main"); const full=m.querySelector(".report-full"); const dr=d.getBoundingClientRect(); const mr=m.getBoundingClientRect(); const br=document.querySelector("#card-detail .report-brief:not(.report-tech)"); const tech=document.getElementById("report-tech");

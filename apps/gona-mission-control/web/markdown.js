@@ -21,18 +21,22 @@
     });
     s = s.replace(/\u0000M(\d+)\u0000/g, (_, i) =>
       '<img class="msg-media" src="/api/media?path=' + encodeURIComponent(media[+i]) + '" alt="' + esc(media[+i].split("/").pop()) + '" title="Agrandir" tabindex="0" role="button" loading="lazy">');
+    // Liens : mis à l'abri (marqueurs) avant la mise en forme, pour que ** _ ~~ ne touchent jamais un href ni n'imbriquent un lien.
+    const links = [];
+    const keep = html => { links.push(html); return "\u0000L" + (links.length - 1) + "\u0000"; };
+    const emph = x => x.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/~~([^~]+)~~/g, "<del>$1</del>")
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:;])/g, "$1<em>$2</em>").replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?:;])/g, "$1<em>$2</em>");
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      (_, label, url) => keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + emph(label) + "</a>"));
     // adresse nue https:// : lien cliquable (jamais javascript: ni data:) ; passe unique, ponctuation finale retirée sans retour arrière
-    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()]+)/g, (_, pre, url) => {
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()\u0000]+)/g, (_, pre, url) => {
       let end = url.length;
-      while (end > 8 && ".,;:!?".includes(url[end - 1])) end--;
-      return pre + '<a href="' + url.slice(0, end) + '" target="_blank" rel="noopener noreferrer">' + url.slice(0, end) + "</a>" + url.slice(end);
+      while (end > 8 && ".,;:!?*_~".includes(url[end - 1])) end--;
+      const u = url.slice(0, end);
+      return pre + keep('<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + "</a>") + url.slice(end);
     });
-    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-    s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:;])/g, "$1<em>$2</em>");
-    s = s.replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?:;])/g, "$1<em>$2</em>");
+    s = emph(s);
+    s = s.replace(/\u0000L(\d+)\u0000/g, (_, i) => links[+i]);
     return s;
   }
 

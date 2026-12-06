@@ -85,6 +85,15 @@ class MarkdownTests(unittest.TestCase):
         for texte in ('https://a.invalid/' + '.' * 60000, 'x https://a.invalid/' + '.,;' * 20000 + 'z', 'https://' * 10000):
             t0 = time.time(); self.render(texte); self.assertLess(time.time() - t0, 3.0)
 
+    def test_mise_en_forme_ne_touche_jamais_un_href_ni_n_imbrique_un_lien(self):
+        out = self.render('https://example.com/a**bold**')
+        self.assertNotIn('<strong>', out)
+        self.assertIn('href="https://example.com/a**bold"', out)
+        out = self.render('[voir https://evil.test](https://safe.test)')
+        self.assertEqual(out.count('<a '), 1)
+        self.assertIn('href="https://safe.test"', out)
+        self.assertIn('<strong>gras</strong></a>', self.render('[**gras**](https://ok.invalid)'))
+
 
 if __name__ == '__main__':
     unittest.main()
