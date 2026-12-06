@@ -154,3 +154,11 @@ Les agents personnels (mael, thibaud) redémarrent eux-mêmes leur agent via `ar
 - `sudo arpagona-agent-restart rollback <login>` : restaure la dernière config saine.
 - Journal : `~/.hermes/restart-log` (lisible par l'agent). Sauvegardes : `/var/lib/arpagona-restart/<login>/`.
 - Réglages : `/etc/arpagona/libre-service.conf` (MAX_PER_HOUR, HEALTH_TIMEOUT, IDLE_TIMEOUT).
+
+## Modules personnels par compte (Compta, PDCA, Stratégie)
+
+- `ARPAGONA_PERSONAL_MODULES` : `login=module,module;login=…`. Défaut : `thibaud=compta,pdca,pilotage`. Valeur vide : aucun module.
+- `ARPAGONA_PERSONAL_DIR` : racine des données (défaut : `perso/` à côté de la base). Un dossier 0700 par compte : `<login>/compta/<entité>/compta.db`, `<login>/pdca/pdca.json`, `<login>/pilotage/state.json`.
+- Compte non autorisé : pas d'onglet (`/api/me` ne liste rien) et 404 sur `/api/compta`, `/api/pdca`, `/api/pilotage`.
+- Aucun import automatique. Les routes `…/importer` sont un geste volontaire du titulaire ; rien n'est lu depuis un autre poste.
+- Retour arrière : remettre la release précédente (`rollback-arpagona.sh`) ; le dossier `perso/` n'est pas touché.

@@ -181,6 +181,7 @@ async function start() {
   resetKanban();
   $("who-name").textContent = meUser.name;
   document.querySelector('.tab[data-view="memoire"]').hidden = !meUser.memoire;  // pas de mémoire branchée pour ce compte : pas d'onglet
+  applyPerso(meUser.perso);
   if (meUser.gona) {
     // Même hôte, port voisin : 8700 → 8710 (ou 18700 → 18710 sur l'iMac). La session de 90 jours est partagée.
     const sw = $("switch-gona");
@@ -248,6 +249,8 @@ $("login-form").addEventListener("submit", async (ev) => {
 $("logout").addEventListener("click", async () => {
   await fetch("/api/logout", { method: "POST", headers: HEADERS, body: "{}" });
   $("log").replaceChildren();
+  for (const id of ["compta-root", "pdca-root", "pilotage-root"]) $(id)?.replaceChildren();   // rien d'un compte ne reste à l'écran pour le suivant
+  Navigation.setPerso([]);
   resetKanban();
   show("login");
 });
@@ -680,7 +683,16 @@ if ("speechSynthesis" in window) {
 }
 
 // Une page par rubrique : la navigation latérale n'affiche qu'une section à la fois.
-const LOADERS = { relances: () => loadRelances(), memoire: () => loadMemoire(), engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
+// Modules personnels : un onglet n'existe que si le serveur l'accorde au compte (le serveur répond 404 aux autres).
+function applyPerso(list) {
+  Navigation.setPerso(list);
+  const granted = Navigation.all();
+  for (const view of Navigation.PERSO) { const tab = document.querySelector('.tab[data-view="' + view + '"]'); if (tab) tab.hidden = !granted.includes(view); }
+  const some = (...views) => views.some(v => granted.includes(v));
+  document.querySelector('.rail-title[data-group="cap"]').hidden = !some("pdca", "pilotage");
+  document.querySelector('.rail-title[data-group="compta"]').hidden = !some("compta");
+}
+const LOADERS = { pdca: () => PdcaUI.load(), pilotage: () => Cap.load(), compta: () => Compta.load(), relances: () => loadRelances(), memoire: () => loadMemoire(), engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
   missions: () => loadMissions(), audit: () => loadAudit(), settings: () => loadSettings() };
 function openView(name, focus) {
   const view = Navigation.pick(name);

@@ -23,6 +23,7 @@ from .store import SESSION_TTL_S, Store
 from .receipt import build_receipt, tool_name
 from .kanban import KanbanClient
 from . import media
+from .perso import Perso, parse_grants
 from .agents import AgentRegistry
 from . import bridge_token
 from . import costguard
@@ -44,7 +45,8 @@ LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_S = 60
 # Fichiers d'interface dont l'empreinte décide du rechargement des clients déjà ouverts.
 UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "memoire-view.js", "memoire-ui.js", "style.css",
-            "theme.css", "socle.css", "theme.js", "markdown.js", "bandeau.js", "composer-menu.js", "send.svg")
+            "theme.css", "socle.css", "theme.js", "markdown.js", "bandeau.js", "composer-menu.js", "send.svg",
+            "perso.css", "compta-ui.js", "pdca-ui.js", "pilotage-ui.js")
 _UI_STAMP: dict[str, object] = {"key": None, "value": ""}
 
 
@@ -117,6 +119,8 @@ class App:
         self.agents: AgentRegistry | None = None
         # « Ce que l'agent retient » : console de mémoire (Hindsight). Absente = la vue répond 503, rien d'autre ne change.
         self.memoire: Memoire | None = None
+        # Modules personnels par compte (Compta, PDCA, Stratégie) : None = aucun module, toutes les routes répondent 404.
+        self.perso: Perso | None = None
         self._fails: dict[str, tuple[int, float]] = {}
         self._fails_lock = threading.Lock()
 
@@ -621,12 +625,15 @@ def make_handler(app: App):
                       "role": user["role"], "admin": user["role"] == "admin",
                       "mail": app.mailer is not None,
                       "memoire": app.memoire is not None and app.memoire.member(user["login"]),
-                      "team": app.team_logins() if user["login"] in app.team_logins() else []}
+                      "team": app.team_logins() if user["login"] in app.team_logins() else [],
+                      "perso": app.perso.modules(user["login"]) if app.perso else []}
                 if app.bridge_key and user["login"] in app.bridge_logins:
                     me["gona"] = True  # bouton de bascule vers GONA : jamais pour les autres comptes
                 return self._json(200, me)
             if path.startswith("/api/kanban/"):
                 return self._kanban(path, False)
+            if self._is_perso(path):
+                return self._perso("GET")
             if path == "/api/conversation":
                 return self._conversation()
             if path == "/api/missions":
@@ -679,6 +686,8 @@ def make_handler(app: App):
                 return self._logout()
             if path.startswith("/api/kanban/"):
                 return self._kanban(path, True)
+            if self._is_perso(path):
+                return self._perso("POST")
             if path == "/api/chat":
                 return self._chat()
             if path == "/api/missions/stop":
@@ -917,6 +926,35 @@ def make_handler(app: App):
             body, suffix = found
             self._headers(200, modules_lib.FILE_TYPES[suffix], len(body), frame_self=True)
             self.wfile.write(body)
+
+        # --- modules personnels par compte (Compta, PDCA, Stratégie) ---------------------
+        @staticmethod
+        def _is_perso(path: str) -> bool:
+            return path.split("/")[1:3] in (["api", "compta"], ["api", "pdca"], ["api", "pilotage"])
+
+        def _perso(self, method: str) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            url = urlsplit(self.path)
+            segments = [s for s in url.path.split("/") if s]
+            module, parts = segments[1], segments[2:]
+            # Compte non autorisé : 404 avant toute lecture du corps, comme une route qui n'existe pas.
+            if app.perso is None or not app.perso.allowed(user["login"], module):
+                return self._json(404, {"error": "inconnu"})
+            body = None
+            if method == "POST":
+                body = self._body()
+                if body is None:
+                    return self._json(400, {"error": "requête invalide"})
+            reply = app.perso.handle(user["login"], module, method, parts, parse_qs(url.query), body)
+            if method == "POST":
+                app.store.audit(user["id"], f"perso_{module}_{'_'.join(parts)}"[:60], str(reply.status))
+            if isinstance(reply.payload, (bytes, bytearray)):
+                self._headers(reply.status, reply.ctype or "application/octet-stream", len(reply.payload), reply.headers)
+                self.wfile.write(reply.payload)
+                return
+            return self._json(reply.status, reply.payload)
 
         # --- images du fil (MEDIA:/chemin.png), PAR COMPTE -------------------------
         def _media(self) -> None:
@@ -1912,6 +1950,8 @@ def main() -> None:
     module_key_file = os.environ.get("ARPAGONA_MODULES_KEY_FILE", "")
     if module_key_file and Path(module_key_file).is_file():
         app.module_key = Path(module_key_file).read_text(encoding="ascii").strip()
+    perso_root = Path(os.environ.get("ARPAGONA_PERSONAL_DIR", str(Path(db_path).parent / "perso")))
+    app.perso = Perso(perso_root, parse_grants(os.environ.get("ARPAGONA_PERSONAL_MODULES")), kanban_for=app.kanban_for)
     start_trigger(app, float(os.environ.get("ARPAGONA_TRIGGER_INTERVAL", "30")))
     app.resume_watchers()
     server = ThreadingHTTPServer((host, port), make_handler(app))
