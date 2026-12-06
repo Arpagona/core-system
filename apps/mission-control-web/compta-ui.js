@@ -1,4 +1,4 @@
-/* Onglet « Compta » : devis, factures, avoirs, encaissements ; entités LAB3D et ARPAGONA séparées.
+/* Onglet « Compta » : devis, factures, avoirs, encaissements.
    Le navigateur ne fait aucun calcul légal : numérotation, verrouillage et contrôles sont dans le service.
    Rien n'est envoyé d'ici : « marquer envoyé » enregistre seulement que le titulaire a envoyé la pièce lui-même. */
 const Compta = (() => {
@@ -53,7 +53,10 @@ const Compta = (() => {
     root.replaceChildren();
     if (message) root.append(el("p", message, "cp-msg", { role: "status" }));
     if (vide) {
-      root.append(el("p", "Compta vide : aucun émetteur n'est configuré sur cette installation. Aucune donnée comptable n'est stockée ici.", "cp-banner empty", { role: "status" }));
+      const box = el("div", null, "cp-banner empty", { role: "status" });
+      box.append(el("strong", "Compta vide"), el("p", "Aucune entreprise n'est configurée pour ton compte. Aucune donnée comptable n'est stockée ici : ni client, ni devis, ni facture."),
+        el("p", "Pour commencer, l'administrateur de l'installation déclare ton entreprise (fichier d'émetteurs). Rien n'est créé automatiquement."));
+      root.append(box);
       return;
     }
     if (!etat) return;

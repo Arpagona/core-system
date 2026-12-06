@@ -209,7 +209,7 @@ async function loadModules() {
     if (res.status === 200) entries = Navigation.fromModules((await res.json()).modules);
   } catch (e) { entries = []; }
   Navigation.setModules(entries);
-  if (!entries.length) return;
+  if (!entries.length) { placeCompta(); return; }
   const before = [...document.querySelectorAll("#nav .rail-title")].pop();  // « Compte » reste en bas
   const workspace = document.querySelector("#app-view .workspace");
   let groupe = null;
@@ -232,6 +232,7 @@ async function loadModules() {
     section.appendChild(frame);
     workspace.appendChild(section);
   }
+  placeCompta();
 }
 function openModuleFrame(view) {
   const frame = document.querySelector("#view-" + view + " .module-frame");
@@ -700,7 +701,22 @@ function applyPerso(list) {
   for (const view of Navigation.PERSO) { const tab = document.querySelector('.tab[data-view="' + view + '"]'); if (tab) tab.hidden = !granted.includes(view); }
   const some = (...views) => views.some(v => granted.includes(v));
   document.querySelector('.rail-title[data-group="cap"]').hidden = !some("pdca", "pilotage");
-  document.querySelector('.rail-title[data-group="compta"]').hidden = !some("compta");
+  placeCompta();
+}
+// Compta est un module : elle se range sous « Modules », juste après les modules branchés (ex. Ductia).
+// Sans module branché, son propre titre « Modules » (caché par défaut) prend la place.
+function placeCompta() {
+  const tab = document.querySelector('.tab[data-view="compta"]'), fallback = document.querySelector('.rail-title[data-group="compta"]');
+  if (!tab || !fallback) return;
+  const granted = Navigation.all().includes("compta");
+  tab.hidden = !granted;
+  const group = [...document.querySelectorAll("#nav .rail-title[data-module]")].find(t => t.textContent === "Modules");
+  fallback.hidden = !granted || !!group;
+  if (!granted) return;
+  if (!group) { fallback.after(tab); return; }
+  let last = group;
+  while (last.nextElementSibling && !last.nextElementSibling.classList.contains("rail-title")) last = last.nextElementSibling;
+  if (last !== tab) last.after(tab);
 }
 const LOADERS = { pdca: () => PdcaUI.load(), pilotage: () => Cap.load(), compta: () => Compta.load(), relances: () => loadRelances(), memoire: () => loadMemoire(), engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
   missions: () => loadMissions(), reports: () => ComptesRendus.load(), audit: () => loadAudit(), settings: () => loadSettings() };

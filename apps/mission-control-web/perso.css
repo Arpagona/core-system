@@ -150,3 +150,4 @@
 #compta-root button,#pdca-root button,#pilotage-root button{font-family:inherit}
 .cap-import,.cap-nouvelle,.pdca-import{margin-top:12px}
 .cap-import textarea,.pdca-import textarea{width:100%;font:13px/1.4 ui-monospace,monospace}
+.cp-banner.empty{flex-direction:column;align-items:flex-start;gap:6px}.cp-banner.empty p{margin:0}
