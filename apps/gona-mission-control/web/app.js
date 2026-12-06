@@ -768,7 +768,9 @@ function reportsChanged() { if($("app-view").dataset.view === "reports") loadRep
 // Correction 06/12 (2e passe) : titre « Compte rendu », conclusion d'emblée, UN bouton « Lire le compte rendu complet »,
 // texte intégral au premier plan dans la fiche, brief et suivi technique repliés.
 const CONCL_LABEL = /^[\s*_#>]*conclusion\s*[.:\-–—]*[\s*_]*/i;
-const PREVIEW_MAX = 900;
+// Une conclusion longue ne doit jamais repousser le bouton sous le pli sur téléphone.
+// La fiche rend toujours le texte intact sous cet aperçu.
+const PREVIEW_MAX = 285;
 function cutWords(text, max) {
   text = String(text || "").trim();
   if(text.length <= max) return {text, cut: false};

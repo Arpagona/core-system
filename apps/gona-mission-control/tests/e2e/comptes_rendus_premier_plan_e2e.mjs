@@ -53,6 +53,8 @@ try {
   check(name + " : conclusion trop longue = coupée dans l'aperçu ET bouton vers le texte intégral", LC.cut && LC.cta);
   const RL = await p.eval(`(()=>{const e=${card("Résumé trop long")}; return {cta:!!e.querySelector(".report-cta"), note:!!e.querySelector(".report-note")}})()`);
   check(name + " : résumé trop long = bouton vers le texte intégral", RL.cta && RL.note);
+  const compact = await p.eval(`(()=>{const e=${card("Conclusion trop longue")}; e.scrollIntoView({block:"start"}); const c=e.querySelector(".report-cta").getBoundingClientRect(); return {length:e.querySelector(".report-conclusion-text").textContent.length,bottom:c.bottom,viewport:innerHeight}})()`);
+  check(name + " : conclusion longue compacte et bouton visible sans défilement dans la carte", compact.length <= 302 && compact.bottom <= compact.viewport, JSON.stringify(compact));
   const SE = await p.eval(`(()=>{const e=${card("Sans conclusion annoncée")}; return {label:e.querySelector(".report-label").textContent, cta:!!e.querySelector(".report-cta")}})()`);
   check(name + " : sans conclusion annoncée = « Début du compte rendu » + bouton", SE.label === "Début du compte rendu" && SE.cta);
   // les fiches des cas limites montrent le texte INTÉGRAL
