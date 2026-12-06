@@ -254,3 +254,4 @@ details.dl-card[open] { gap: 12px; }
 .dl-neutral .dl-logo { font-family: "Cormorant Garamond", "Palatino Linotype", Palatino, Georgia, serif; }
 .dl-neutral .btn.primary { background: linear-gradient(120deg, #9a6650, #86533f); color: #fffdfa; border: 0; border-radius: 999px; padding: 12px 24px; font: inherit; font-weight: 600; cursor: pointer; }
 .dl-neutral .btn.primary:focus-visible { outline: 3px solid #86533f; outline-offset: 3px; }
+body.demo-on footer { display: none !important; }   /* aucune mention de la marque réelle pendant la démo */
