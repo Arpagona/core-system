@@ -1,6 +1,6 @@
 # Mode démo Laura « Écrin de Nuances »
 
-Une couche par-dessus Agent Core (Atlas), pas une autre application. Elle montre à Laura Godet (salon de coiffure) un assistant de gestion sur **données entièrement fictives**.
+Une couche par-dessus Agent Core (Atlas), pas une autre application. Elle montre à Laura (salon de coiffure) un assistant de gestion sur **données entièrement fictives**.
 
 ## Ce que c'est
 - Bouton « Mode démo Laura » dans le bandeau, **visible pour les comptes de `ARPAGONA_DEMO_LOGINS`** (défaut : `thibaud`). Un clic ouvre la démo, « Quitter la démo » revient à l'espace réel (rechargé).
@@ -16,7 +16,7 @@ Une couche par-dessus Agent Core (Atlas), pas une autre application. Elle montre
 | Aucun import de messagerie ni de réseau dans le moteur ; « Approuver » ne fait que simuler | `demo_laura.py` | test de source |
 | Journal réel : entrée et sortie seulement, sans donnée de salon | `server.py` | test dédié |
 | Navigateur : tout appel hors `/api/demo/laura/*`, `/api/me`, `/api/logout`, `/api/login`, `/api/health` est refusé (403) avant le réseau ; interrogations périodiques coupées | `demo-laura.js`, `app.js` | `tests/ui/demo-laura.test.cjs` |
-| Identité réelle masquée (« Laura Godet · démo »), contenu réel effacé de l'écran à l'entrée | `demo-laura.js` | recette navigateur |
+| Identité réelle masquée (« Laura · démo »), contenu réel effacé de l'écran à l'entrée | `demo-laura.js` | recette navigateur |
 
 ## Configuration
 - `ARPAGONA_DEMO_LOGINS` : comptes autorisés, séparés par des virgules (défaut `thibaud`).
