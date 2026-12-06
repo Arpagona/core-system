@@ -171,7 +171,8 @@ class Perso:
     def _compta_get(self, login, parts, query) -> Reply:
         C = self._compta_for(login)
         if not parts:
-            return Reply(200, {"enabled": True, "entites": C.resume(), "logos": self._logos(), "agent": False})
+            entites = C.resume()   # vide tant qu'aucune entreprise n'est configurée : alors aucun logo du code commun n'est listé non plus
+            return Reply(200, {"enabled": True, "entites": entites, "logos": self._logos() if entites else [], "agent": False})
         entity = parts[0]
         demo = query.get("demo", ["0"])[0] == "1"
         if len(parts) == 1:

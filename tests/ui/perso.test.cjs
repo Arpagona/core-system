@@ -15,10 +15,10 @@ test('un accord partiel n\'ouvre que les écrans accordés',()=>{
   assert.equal(N.pick('inconnu'),'chat');
   N.setPerso(null);assert.equal(N.pick('compta'),'chat');
 });
-test('les onglets personnels sont cachés par défaut dans la page, groupes Cap et Comptabilité',()=>{
+test('les onglets personnels sont cachés par défaut dans la page, groupe Cap, et Compta rangée sous Modules',()=>{
   const html=read('index.html');
   for(const v of ['pdca','pilotage','compta'])assert.match(html,new RegExp('<button class="tab" data-view="'+v+'" hidden>'),v);
-  assert.match(html,/data-group="cap" hidden>Cap</);assert.match(html,/data-group="compta" hidden>Comptabilité</);
+  assert.match(html,/data-group="cap" hidden>Cap</);assert.match(html,/data-group="compta" hidden>Modules</);
   for(const id of ['view-pdca','view-pilotage','view-compta'])assert.match(html,new RegExp('id="'+id+'"[^>]*hidden'),id);
 });
 test('aucun style ni script en ligne, aucune ressource externe (CSP default-src self)',()=>{
@@ -40,4 +40,12 @@ test('Compta : zone « Devis préparés par l\'agent », validation par bouton h
   assert.match(c,/function aValider\(/);assert.match(c,/Devis préparés par l'agent/);
   assert.match(c,/post\("devis_valider"/);assert.match(c,/etat\.a_valider/);assert.match(c,/setInterval\(/);
   assert.doesNotMatch(c,/devis_vocal/,'le navigateur ne crée pas le devis : c\'est l\'agent');
+});
+
+test('Compta se range sous « Modules », après les modules branchés, et reste vide sans entreprise',()=>{
+  const app=read('app.js'),c=read('compta-ui.js'),html=read('index.html');
+  assert.doesNotMatch(html,/Comptabilité/);
+  assert.match(app,/function placeCompta\(/);assert.match(app,/textContent === "Modules"/);
+  assert.ok((app.match(/placeCompta\(\)/g)||[]).length>=4,'appelée après applyPerso et loadModules');
+  assert.match(c,/Aucune entreprise n'est configurée/);assert.doesNotMatch(c,/lab3d/i);
 });
