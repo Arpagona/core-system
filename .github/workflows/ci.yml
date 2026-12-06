@@ -35,7 +35,7 @@ jobs:
           node --check apps/mission-control-web/app.js
           node --check apps/mission-control-web/memoire-view.js
           node --check apps/mission-control-web/memoire-ui.js
-          for f in markdown theme bandeau composer-menu compta-ui pdca-ui pilotage-ui comptes-rendus; do node --check apps/mission-control-web/$f.js; done
-          node --test tests/ui/pilotage.test.cjs tests/ui/conversation-scroll.test.cjs tests/ui/memoire.test.cjs tests/ui/navigation.test.cjs tests/ui/modules.test.cjs tests/ui/socle.test.cjs tests/ui/perso.test.cjs tests/ui/comptes-rendus.test.cjs
+          for f in markdown theme bandeau composer-menu compta-ui pdca-ui pilotage-ui comptes-rendus demo-laura; do node --check apps/mission-control-web/$f.js; done
+          node --test tests/ui/pilotage.test.cjs tests/ui/conversation-scroll.test.cjs tests/ui/memoire.test.cjs tests/ui/navigation.test.cjs tests/ui/modules.test.cjs tests/ui/socle.test.cjs tests/ui/perso.test.cjs tests/ui/comptes-rendus.test.cjs tests/ui/demo-laura.test.cjs
       - name: Vérifier les espaces
         run: git diff --check

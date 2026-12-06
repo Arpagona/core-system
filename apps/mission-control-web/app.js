@@ -178,6 +178,8 @@ async function start() {
   const res = await fetch("/api/me");
   if (res.status !== 200) { show("login"); return; }
   meUser = await res.json();
+  // Mode démo Laura : bouton réservé aux comptes autorisés ; une démo déjà ouverte reprend avant tout appel aux données réelles.
+  if (typeof DemoLaura !== "undefined" && await DemoLaura.sync(meUser)) { show("app"); return; }
   resetKanban();
   $("who-name").textContent = meUser.name;
   document.querySelector('.tab[data-view="memoire"]').hidden = !meUser.memoire;  // pas de mémoire branchée pour ce compte : pas d'onglet
@@ -584,7 +586,7 @@ async function refreshBadge() {
   updateBadge(data.drafts);
   if (!$("view-drafts").hidden) loadDrafts();
 }
-setInterval(refreshBadge, 10000);
+setInterval(() => { if (!(typeof DemoLaura !== "undefined" && DemoLaura.active())) refreshBadge(); }, 10000);   // en démo : aucun appel réel
 
 function duree(a, b) {
   if (!b) return "";
@@ -1006,7 +1008,7 @@ $("comment-form").addEventListener("submit", async ev => {
   catch(err) { $("card-error").textContent = err.message; }
   finally { btn.disabled = false; }
 });
-setInterval(loadKanban,10000);
+setInterval(() => { if (!(typeof DemoLaura !== "undefined" && DemoLaura.active())) loadKanban(); }, 10000);
 start();
 checkUiVersion();
 
