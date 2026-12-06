@@ -15,10 +15,12 @@ import re
 import sqlite3
 import subprocess
 import time
+from threading import RLock
 from contextlib import closing
 from pathlib import Path
 
 from feed import _ro, one_line
+from task_progress import normalize_plan
 
 BOARD = 'gona'
 TENANT = 'arpagona'
@@ -27,6 +29,7 @@ DEFAULT_THRESHOLD = 5.0       # dollars par tâche avant un point d'étape
 OPEN_CAP = 8                  # tâches ouvertes lancées depuis le chat, au plus
 ID_RE = re.compile(r't_[0-9a-f]{8,32}')
 OPEN_STATES = ('running', 'waiting')
+PLAN_MARK = 'MC_PLAN_V1 '
 
 SCHEMA = """
 create table if not exists bg_tasks(task text primary key, board text not null, conv text, origin text,
@@ -87,6 +90,7 @@ class TaskBoard:
         self.cli = cli
         self.runner = runner
         self.profile = profile
+        self._reply_lock = RLock()
         with self.be._db() as c:
             c.executescript(SCHEMA)
 
@@ -131,7 +135,7 @@ class TaskBoard:
                 last = c.execute("select kind from task_events where task_id=? and kind in "
                                  "('completed','blocked','unblocked','gave_up','claimed','promoted','crashed','timed_out') "
                                  "order by id desc limit 1", (task,)).fetchone()
-                why = c.execute("select payload from task_events where task_id=? and kind='blocked' order by id desc limit 1",
+                why = c.execute("select id,payload from task_events where task_id=? and kind='blocked' order by id desc limit 1",
                                 (task,)).fetchone()
                 reason = ''
                 if why:
@@ -140,11 +144,38 @@ class TaskBoard:
                     except ValueError:
                         reason = ''
                 card = dict(row)
+                card['decision_id'] = str(why['id']) if why else None
+                card['progress'] = self._progress(c, task)
                 if not str(card.get('result') or '').strip():
                     card['result'] = self._fallback_result(c, task)
                 return card, (last['kind'] if last else None), reason
         except sqlite3.Error:
             return None, None, ''
+
+    @staticmethod
+    def _progress(c, task):
+        for row in c.execute("select payload,created_at from task_events where task_id=? and kind='heartbeat' "
+                             "and json_valid(payload) and json_extract(payload,'$.note') like ? order by id desc",
+                             (task, PLAN_MARK + '%')):
+            try:
+                note = json.loads(row['payload']).get('note')
+                if not isinstance(note, str) or not note.startswith(PLAN_MARK) or len(note) > 10000:
+                    continue
+                plan = normalize_plan(json.loads(note[len(PLAN_MARK):]))
+            except (TypeError, ValueError):
+                continue
+            return dict(plan, updated_at=row['created_at'])
+        return None
+
+    @staticmethod
+    def _decision(card, state, reason):
+        if not card or state != 'waiting' or card['status'] != 'blocked' or not reason.strip():
+            return None
+        if card.get('block_kind') not in (None, '', 'needs_input') or not card.get('decision_id'):
+            return None
+        parts = re.split(r'\n\s*Conséquences\s*:\s*', reason, maxsplit=1, flags=re.IGNORECASE)
+        return {'id': card['decision_id'], 'question': parts[0].strip(),
+                'consequences': parts[1].strip() if len(parts) == 2 else ''}
 
     @staticmethod
     def _fallback_result(c, task):
@@ -187,7 +218,10 @@ class TaskBoard:
                     except ValueError:
                         p = {}
                     if e['kind'] == 'heartbeat':
-                        note = one_line(p.get('note') if isinstance(p, dict) else '', 160)
+                        raw = p.get('note') if isinstance(p, dict) else ''
+                        if isinstance(raw, str) and raw.startswith(PLAN_MARK):
+                            continue
+                        note = one_line(raw, 160)
                         if not note:
                             continue
                         out.append({'ts': e['created_at'], 'text': 'Point : ' + note})
@@ -241,6 +275,7 @@ class TaskBoard:
                 'done_when': link['done_when'] or '', 'origin': link['origin'], 'conv': link['conv'], 'created': link['created'],
                 'state': state, 'label': LABELS[state], 'status': (card or {}).get('status'),
                 'question': one_line(reason, 300) if state == 'waiting' else '',
+                'progress': (card or {}).get('progress'), 'decision': self._decision(card, state, reason),
                 'result': one_line((card or {}).get('result'), 400) if state in ('done', 'failed') else ''}
         if detail:
             steps, comments = self._steps(link['board'], link['task'])
@@ -284,6 +319,11 @@ class TaskBoard:
         body = ('%s\n\n## Condition de fin\n%s\n\n## Contexte\nTâche lancée depuis le chat de Mission Control GONA '
                 '(message d’origine : %s). Si tu as besoin d’une décision ou d’une précision de Thibaud, pose UNE question claire '
                 'avec kanban_block(kind=needs_input, reason=…) : sa réponse arrivera en commentaire et la carte reprendra. '
+                'Dans reason, ajoute une ligne « Conséquences : … » pour expliquer les choix. '
+                'Publie le plan au départ puis à chaque étape validée avec kanban_heartbeat(note=…). '
+                'La note commence par MC_PLAN_V1 suivi d’un espace et d’un objet JSON, par exemple '
+                '{"steps":[{"label":"Lire la source","done":false}],"next":"Lire la source"}. '
+                'Envoie toujours tout le plan (y compris les étapes déjà validées), ne coche qu’après vérification. '
                 'Au terme : résumé court, livrables (chemins) et preuve de la condition de fin.' % (brief, done_when, origin or 'inconnu'))
         out = self._cli('create', '--body-file', '-', '--assignee', ASSIGNEE, '--tenant', TENANT,
                         '--created-by', 'gona-chat', '--idempotency-key', key, '--json', '--', title, stdin=body)
@@ -300,18 +340,39 @@ class TaskBoard:
                       (task, BOARD, conv, origin, title, done_when, time.time()))
         return {'ok': True, 'task': task, 'board': BOARD, 'title': title, 'state': 'running'}
 
-    def reply(self, task, text):
+    def reply(self, task, text, decision_id=None):
+        with self._reply_lock:
+            return self._reply(task, text, decision_id)
+
+    def _reply(self, task, text, decision_id):
         """Réponse ciblée : commentaire + reprise de la carte qui attend. Jamais d'effet sur une autre carte."""
         text = str(text or '').strip()
         if not text:
             raise TaskError('Réponse vide.')
         if len(text) > 8000:
             raise TaskError('Réponse trop longue (8 000 caractères max).')
-        board = self._board_of(task)
-        card, last, _ = self._card(board, task)
+        link = self._link(task) if decision_id is not None else None
+        board = link['board'] if link else self._board_of(task)
+        card, last, reason = self._card(board, task)
         if card is None:
             raise TaskError('Carte introuvable.')
-        self._cli('comment', '--author', 'thibaud', task, '--', text)
+        if decision_id is not None:
+            decision = self._decision(card, pill_state(card, last, link['stopped'] if link else 0), reason)
+            if decision is None or decision['id'] != decision_id:
+                raise TaskError('Cette décision n’est plus en attente. Relis la fiche.')
+            # Persist the decision identity with the response. A retry after a CLI failure
+            # may resume the same confirmation, but cannot append another response.
+            suffix = '\n\n[Confirmation #' + decision_id + ']'
+            with _ro(self.kanban_path(board)) as c:
+                previous = c.execute("select body from task_comments where task_id=? and author='thibaud' "
+                                     "and substr(body, -?)=? order by id desc limit 1",
+                                     (task, len(suffix), suffix)).fetchone()
+            if previous and previous[0] != text + suffix:
+                raise TaskError('Une autre réponse est déjà enregistrée pour cette décision.')
+            if not previous:
+                self._cli('comment', '--author', 'thibaud', task, '--', text + suffix)
+        else:
+            self._cli('comment', '--author', 'thibaud', task, '--', text)
         resumed = False
         if card['status'] in ('blocked', 'scheduled'):
             self._cli('unblock', task, '--reason', 'Réponse de Thibaud dans le chat')

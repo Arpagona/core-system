@@ -34,8 +34,21 @@ try {
     check(name + " : chat libre : réponse reçue pendant que 2 tâches tournent", await p.waitFor(`[...document.querySelectorAll("#log .msg.assistant")].some(e=>/Réponse finale unique : bonjour pendant les tâches ${name}/.test(e.textContent))`, 30000));
     check(name + " : les 2 tâches sont toujours en cours", (await api("/api/tasks")).tasks.filter(t => t.title.includes(tag) && t.state === "running").length === 2);
     await p.shot(`${OUT}/${name}-20-deux-taches.png`);
-    // 3. la tâche 1 pose une question : pastille « t'attend », ligne, compte rendu avec Répondre
     const [t1, t2] = [tasks.find(t => t.title.endsWith("1")), tasks.find(t => t.title.endsWith("2"))];
+    // Onglet, ancienne tâche et jauge alimentée sans recharger.
+    await p.eval(`document.querySelector('[data-view="tasks"]').click()`);
+    check(name + " : menu Tâches + ancienne tâche sans plan", await p.waitFor(`!document.getElementById('view-tasks').hidden && document.getElementById('tracking-list').textContent.includes('Progression non renseignée')`, 8000));
+    const plan = {steps:[{label:'Lire la source',done:false},{label:'Relire le livrable',done:false}],next:'Lire la source'};
+    await ctl({op:'event',board:'gona',task:t1.task,kind:'heartbeat',payload:{note:'MC_PLAN_V1 '+JSON.stringify(plan)}});
+    await p.waitFor(`!!document.querySelector('[data-tracking-task="${t1.task}"] progress')`, 8000);
+    await p.eval(`document.querySelector('[data-tracking-task="${t1.task}"]').click()`);
+    check(name + " : fiche ouverte par la liste", await p.waitFor(`document.querySelector('#task-dialog[open] #task-plan progress')?.value===0`, 8000));
+    plan.steps[0].done = true; plan.next = 'Relire le livrable';
+    await ctl({op:'event',board:'gona',task:t1.task,kind:'heartbeat',payload:{note:'MC_PLAN_V1 '+JSON.stringify(plan)}});
+    check(name + " : plan passe à 1 sur 2 sans recharger", await p.waitFor(`document.querySelector('#task-plan progress')?.value===1 && document.getElementById('task-plan').textContent.includes('Prochaine action')`, 9000));
+    await p.shot(`${OUT}/${name}-24-plan.png`);
+    await p.eval(`document.getElementById('task-dialog').close();document.querySelector('[data-view="chat"]').click()`);
+    // 3. la tâche 1 pose une question : pastille « t'attend », ligne, compte rendu avec Répondre
     await ctl({ op: "card", task: t1.task, status: "blocked", reason: `Option A ou B pour ${name} ?` });
     check(name + " : pastille « t'attend » + ligne « 1 tâche en cours · 1 t'attend »",
       await p.waitFor(`/1 tâche en cours · 1 t’attend/.test(document.getElementById("tasks-line").textContent) && !!document.querySelector('#log .task-pill.waiting')`, 20000), await p.eval(`document.getElementById("tasks-line").textContent`));
@@ -55,6 +68,16 @@ try {
     check(name + " : aucun tour d'agent lancé par le reply", (await (await fetch(CTL)).json()).length === nRuns);
     check(name + " : puce effacée après envoi", await p.eval(`document.getElementById("reply-chip").hidden`));
     check(name + " : le chat n'est pas resté bloqué (bouton Stop caché)", await p.eval(`document.getElementById("stop").hidden`));
+    await ctl({op:"card",task:t1.task,status:"blocked",reason:"Relancer ?\nConséquences : Oui relance la recette."});
+    await p.waitFor(`!!document.querySelector('#log .task-pill.waiting[data-task="${t1.task}"]')`, 9000);
+    await p.eval(`document.querySelector('#log .task-pill[data-task="${t1.task}"]').click()`);
+    check(name + " : confirmation et conséquences via la pastille", await p.waitFor(`document.querySelector('#task-dialog[open]') && document.getElementById('task-consequences').textContent.includes('relance la recette')`, 9000));
+    await p.shot(`${OUT}/${name}-25-confirmation.png`);
+    const decision = (await api('/api/task?id='+t1.task)).decision.id;
+    await p.eval(`document.getElementById('task-reply-text').value='Oui, relancer';document.getElementById('task-reply-form').requestSubmit()`);
+    check(name + " : réponse depuis la fiche, accusé visible", await p.waitFor(`document.querySelector('#task-dialog[open]') && document.getElementById('task-error').textContent.includes('Réponse transmise')`, 9000));
+    check(name + " : réponse canonique et doublon refusé", (await api('/api/task?id='+t1.task)).comments.some(c=>c.text.includes('Oui, relancer')) && !(await api('/api/task/reply',{task:t1.task,text:'Doublon',decision_id:decision})).ok);
+    await p.eval(`document.getElementById('task-dialog').close()`);
     // 5. fiche : étapes + Stop
     await p.eval(`document.querySelector('.task-pill[data-task="${t2.task}"]').click()`);
     check(name + " : fiche ouverte (titre, étapes, Stop, Répondre)", await p.waitFor(`document.getElementById("task-dialog").open && document.getElementById("task-title").textContent==="Étude ${tag}2" && document.querySelectorAll("#task-steps li").length>=1 && !document.getElementById("task-stop").hidden && !!document.getElementById("task-reply-form")`, 8000));
@@ -69,6 +92,10 @@ try {
     // 7. fin de tâche : pastille « terminé »
     await ctl({ op: "card", task: t1.task, status: "done", result: "Livrable prêt " + name });
     check(name + " : pastille « terminé » au passage de la carte à done", await p.waitFor(`[...document.querySelectorAll('.task-pill.done')].some(e=>/Étude ${tag}1/.test(e.textContent))`, 20000));
+    await p.eval(`document.querySelector('[data-view="reports"]').click()`);
+    check(name + " : Comptes rendus reste séparé", await p.waitFor(`!document.getElementById('view-reports').hidden && document.getElementById('reports-list').textContent.includes('Livrable prêt ${name}')`, 9000));
+    await p.shot(`${OUT}/${name}-26-reports.png`);
+    await p.eval(`document.querySelector('[data-view="chat"]').click()`);
     // 8. rechargement de page : pastilles identiques (état relu dans le Kanban)
     const before = await p.eval(`[...document.querySelectorAll('#log .task-pill')].map(e=>e.className+"|"+e.textContent).sort().join("§")`);
     await p.goto(BASE + "/", 3500);
