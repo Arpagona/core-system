@@ -19,6 +19,7 @@ from pathlib import Path
 from gateway_live import redact
 
 KANBAN_KINDS = ('completed', 'blocked', 'gave_up', 'crashed', 'timed_out')
+KANBAN_FAILURE_KINDS = ('gave_up', 'crashed', 'timed_out')
 SUMMARY_MAX = 180
 CRON_REPEAT_S = 6 * 3600     # même échec du même job : un seul message par fenêtre
 
@@ -105,6 +106,29 @@ def card_report(path, task_id):
     return out
 
 
+def failure_cause(payload):
+    used, cap = payload.get('budget_used'), payload.get('budget_max')
+    error = str(payload.get('error') or '')
+    if type(used) is int and type(cap) is int and used >= cap > 0:
+        return 'iterations', f'{used}/{cap} tours'
+    match = re.match(r'^Iteration budget exhausted \(([0-9]+)/([0-9]+)\)', error)
+    if match:
+        return 'iterations', f'{match[1]}/{match[2]} tours'
+    elapsed, limit = payload.get('elapsed_seconds'), payload.get('limit_seconds')
+    if type(elapsed) is int and type(limit) is int and elapsed >= limit > 0:
+        return 'deadline', f'{elapsed} s écoulées ; limite : {limit} s'
+    match = re.fullmatch(r'elapsed ([0-9]+)s > limit ([0-9]+)s', error)
+    if match:
+        return 'deadline', f'{match[1]} s écoulées ; limite : {match[2]} s'
+    return 'unknown', one_line(error)
+
+
+def _failure_after_completion(conn, task, event_id):
+    return bool(task and task['status'] == 'done' and conn.execute(
+        "select 1 from task_events where task_id=? and kind='completed' and id<? limit 1",
+        (task['id'], event_id)).fetchone())
+
+
 def kanban_notice(board, task, kind, payload, event_id):
     """Message court d'un événement Kanban, ou None si l'événement n'est pas terminal."""
     payload = _json(payload)
@@ -121,13 +145,19 @@ def kanban_notice(board, task, kind, payload, event_id):
         detail = one_line(payload.get('reason'))
     elif kind == 'gave_up':
         state, head = 'failed', '❌ Carte abandonnée'
-        detail = one_line(payload.get('error')) or 'trop d’échecs consécutifs'
+        cause, detail = failure_cause(payload)
+        if cause == 'iterations':
+            detail = 'Limite de tours atteinte : ' + detail
+        detail = detail or 'trop d’échecs consécutifs'
     elif kind == 'crashed':
         state, head = 'failed', '⚠️ Essai de carte échoué'
         detail = 'le worker s’est arrêté (code %s)' % payload.get('exit_code', '?')
     elif kind == 'timed_out':
-        state, head = 'failed', '⚠️ Essai de carte hors délai'
-        detail = 'durée maximale dépassée'
+        state = 'failed'
+        cause, detail = failure_cause(payload)
+        head = {'iterations': '⚠️ Limite de tours atteinte', 'deadline': '⚠️ Essai de carte hors délai',
+                'unknown': '⚠️ Essai de carte interrompu'}[cause]
+        detail = detail or 'cause non précisée'
     else:
         return None
     text = '**%s** · %s (`%s`, %s)' % (head, title, tid, board)
@@ -180,6 +210,32 @@ class Feed:
         self.reports = None   # reports.Reports : briefs et rapports cron livrés (onglet Comptes rendus)
 
     # -- sources -------------------------------------------------------------
+    def failure_notice_text(self, source, ref, fallback):
+        """Re-lire une ancienne notice d'échec sans modifier le journal (None = hors affichage)."""
+        board, tid = ref.get('board'), ref.get('task')
+        match = re.fullmatch(r'kanban:([^:]+):([0-9]{1,18})', source or '')
+        if ref.get('state') != 'failed' or not match or match[1] != board or not tid:
+            return fallback
+        path = dict(self.kanban_dbs()).get(board)
+        if not path:
+            return fallback
+        try:
+            with _ro(path) as c:
+                c.row_factory = sqlite3.Row
+                c.execute('begin')
+                event = c.execute('select id,kind,payload from task_events where id=? and task_id=?',
+                                  (int(match[2]), tid)).fetchone()
+                if event is None or event['kind'] not in KANBAN_FAILURE_KINDS:
+                    return fallback
+                task = c.execute('select id,title,status from tasks where id=?', (tid,)).fetchone()
+                if _failure_after_completion(c, task, event['id']):
+                    return None
+                notice = kanban_notice(board, dict(task) if task else {'id': tid}, event['kind'],
+                                       event['payload'], event['id'])
+                return notice['text'] if notice is not None else fallback
+        except (sqlite3.Error, OSError):
+            return fallback
+
     def _kanban(self, notices, cursors):
         for board, path in self.kanban_dbs():
             if not Path(path).is_file():
@@ -189,6 +245,7 @@ class Feed:
                 with _ro(path) as c:
                     c.row_factory = sqlite3.Row
                     last = self.be.cursor(key)
+                    c.execute('begin')   # même instantané pour le curseur, les événements et les clôtures
                     if last is None:   # première vue : pas de rejeu de l'historique
                         cursors[key] = str(c.execute('select coalesce(max(id),0) from task_events').fetchone()[0])
                         continue
@@ -197,7 +254,9 @@ class Feed:
                                      'order by id limit 200' % marks, (int(last), *KANBAN_KINDS)).fetchall()
                     top = c.execute('select coalesce(max(id),0) from task_events').fetchone()[0]
                     for r in rows:
-                        task = c.execute('select id,title,result,block_kind from tasks where id=?', (r['task_id'],)).fetchone()
+                        task = c.execute('select id,title,result,block_kind,status from tasks where id=?', (r['task_id'],)).fetchone()
+                        if r['kind'] in KANBAN_FAILURE_KINDS and _failure_after_completion(c, task, r['id']):
+                            continue
                         n = kanban_notice(board, dict(task) if task else {'id': r['task_id']}, r['kind'], r['payload'], r['id'])
                         if n:
                             notices.append(n)

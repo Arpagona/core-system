@@ -19,7 +19,7 @@ from threading import RLock
 from contextlib import closing
 from pathlib import Path
 
-from feed import _ro, one_line
+from feed import _ro, failure_cause, one_line
 from task_progress import normalize_plan
 
 BOARD = 'gona'
@@ -42,7 +42,7 @@ LABELS = {'running': 'en cours', 'waiting': 't’attend', 'done': 'terminé', 'f
           'queued': 'en file', 'paused': 'en pause', 'unconfirmed': 'activité non confirmée'}
 EVENT_TEXT = {'created': 'Carte créée', 'promoted': 'Prête à démarrer', 'claimed': 'Prise en charge par l’agent',
               'spawned': 'Agent démarré', 'completed': 'Terminée', 'blocked': 'En attente', 'unblocked': 'Reprise',
-              'gave_up': 'Abandonnée (trop d’échecs)', 'crashed': 'Essai échoué', 'timed_out': 'Essai hors délai',
+              'gave_up': 'Abandonnée (trop d’échecs)', 'crashed': 'Essai échoué', 'timed_out': 'Essai interrompu',
               'reclaimed': 'Libérée (arrêt demandé)', 'archived': 'Archivée'}
 STEP_KINDS = tuple(EVENT_TEXT) + ('heartbeat',)
 
@@ -238,7 +238,16 @@ class TaskBoard:
                         out.append({'ts': e['created_at'], 'text': 'Point : ' + note})
                     else:
                         detail = one_line((p.get('reason') or p.get('summary') or p.get('error')) if isinstance(p, dict) else '', 140)
-                        out.append({'ts': e['created_at'], 'text': EVENT_TEXT[e['kind']] + (' : ' + detail if detail else '')})
+                        label = EVENT_TEXT[e['kind']]
+                        if e['kind'] in ('timed_out', 'gave_up') and isinstance(p, dict):
+                            cause, cause_detail = failure_cause(p)
+                            if cause == 'iterations':
+                                label = 'Limite de tours atteinte' if e['kind'] == 'timed_out' else 'Abandonnée (limite de tours)'
+                                detail = cause_detail
+                            elif cause == 'deadline':
+                                label = 'Essai hors délai' if e['kind'] == 'timed_out' else 'Abandonnée (délai)'
+                                detail = cause_detail
+                        out.append({'ts': e['created_at'], 'text': label + (' : ' + detail if detail else '')})
                     if len(out) >= limit:
                         break
                 comments = [{'ts': r['created_at'], 'author': r['author'], 'text': one_line(r['body'], 400)}
