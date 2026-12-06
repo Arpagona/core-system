@@ -764,6 +764,19 @@ async function refreshReportsBadge() {
   } catch(e) {}
 }
 function reportsChanged() { if($("app-view").dataset.view === "reports") loadReports(true); else refreshReportsBadge(); }
+// Carte terminée : le compte rendu (résultat) d'abord, jamais le brief présenté comme rapport (06/12/2026).
+function reportText(it) {
+  const r = it.report;
+  if(!r) return it.text || "";
+  const head = "";
+  if(r.state === "result") return head + (r.conclusion ? "**Conclusion** : " + r.conclusion + "\n\n" : "") + r.content;
+  if(r.state === "summary") return head + "_Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte._\n\n" + r.content;
+  return head + "_Aucun compte rendu n'est enregistré dans cette carte terminée._";
+}
+function briefDetails(text) {
+  const d = node("details", "", "report-brief"), sm = node("summary", "Brief de la carte (consigne initiale, secondaire)");
+  const pre = node("pre", ""); pre.textContent = text; d.append(sm, pre); return d;
+}
 function renderReportCard(it) {
   const el = node("article", "", "card report " + (it.state || "") + " type-" + it.type);
   el.dataset.key = it.key; el.dataset.type = it.type;
@@ -773,10 +786,12 @@ function renderReportCard(it) {
   head.append(node("small", meta, "report-meta"));
   const t = node("time", stamp(it.ts), "report-time"); t.dateTime = new Date(it.ts * 1000).toISOString(); head.append(t);
   el.append(head);
-  const body = node("div", "", "report-body"); body.innerHTML = fmt(it.text || "");
-  const long = (it.text || "").length > 700 || (it.text || "").split("\n").length > 10;
+  const rep = it.report, shown = reportText(it);
+  const body = node("div", "", "report-body"); body.innerHTML = fmt(shown);
+  const long = shown.length > 700 || shown.split("\n").length > 10;
   if(long) body.classList.add("clamped");
   el.append(body);
+  if(rep && rep.brief) el.append(briefDetails(rep.brief));
   const row = node("div", "", "notice-actions");
   if(long) { const more = node("button", "Tout lire", "btn ghost"); more.type = "button";
     more.onclick = () => { const c = body.classList.toggle("clamped"); more.textContent = c ? "Tout lire" : "Réduire"; }; row.append(more); }
@@ -1050,7 +1065,10 @@ async function openCard(id) {
     selectedCard = id;
     $("create-card").hidden = true; $("card-detail").hidden = false;
     $("card-title").textContent = task.title;
-    $("detail-body").textContent = task.body || "Sans description.";
+    const rp = task.report, finished = task.status === "done" && rp;
+    $("detail-body").textContent = finished ? (rp.state === "absent" ? "Aucun compte rendu n'est enregistré dans cette carte terminée." : (rp.conclusion ? "Conclusion : " + rp.conclusion + "\n\n" : "") + (rp.state === "summary" ? "(Résumé de clôture seulement)\n" : "") + rp.content) : (task.body || "Sans description.");
+    document.querySelectorAll("#card-detail .report-brief").forEach(n => n.remove());
+    if(finished && (rp.brief || task.body)) $("detail-body").after(briefDetails(rp.brief || task.body));
     Pilotage.show(task); activityDetail(task);
     $("detail-meta").textContent = (COLUMNS.find(c => c[2](task)) || [null,task.status])[1] + " · " + (task.assignee || "Non affectée");
     $("comments").replaceChildren(...(result.comments || task.comments || []).map(c => node("p", (c.author || "Équipe") + " · " + (c.body || c.text || c.content || ""))));

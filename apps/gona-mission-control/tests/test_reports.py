@@ -37,6 +37,7 @@ class ReportsTests(unittest.TestCase):
         self.mirrored = []; self.be.mirror = lambda *a: self.mirrored.append(a)
         self.rep = reports.Reports(self.be, self.cr, t / 'jobs.json', t / 'out')
         self.feed = feed.Feed(self.be, lambda: [('default', self.kb)], self.st, self.cr, t / 'jobs.json'); self.feed.reports = self.rep
+        self.be.card_reader = lambda board, task: feed.card_report(self.kb, task)
 
     def tearDown(self): self.tmp.cleanup()
 
@@ -156,6 +157,61 @@ class ReportsTests(unittest.TestCase):
         r2 = self.be.reports_list(limit=2, before=r['next_before']); self.assertEqual(len(r2['items']), 2)
         self.assertEqual(self.be.reports_list(kind='brief')['counts']['brief'], 3)
         self.assertTrue(all(i['type'] == 'brief' for i in self.be.reports_list(kind='brief')['items']))
+
+    # -- carte terminée : résultat d'abord, brief à part (06/12/2026) -------------
+    def card(self, tid, result=None, body='BRIEF-SECRET-CONSIGNE', summary=None, run_summary=None):
+        k = sqlite3.connect(self.kb)
+        k.execute('drop table tasks'); k.execute('create table tasks(id text primary key, title text, result text, block_kind text, status text, body text)')
+        k.execute('create table if not exists task_runs(id integer primary key, task_id text, summary text)')
+        k.execute('insert into tasks values(?,?,?,?,?,?)', (tid, 'Carte ' + tid, result, None, 'done', body))
+        if run_summary: k.execute('insert into task_runs(task_id,summary) values(?,?)', (tid, run_summary))
+        k.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (tid, 'completed', json.dumps({'summary': summary} if summary else {}), int(time.time())))
+        k.commit(); k.close()
+
+    def report_of(self, tid):
+        self.feed.poll_once()
+        return next(i for i in self.be.reports_list()['items'] if i['task'] == tid)
+
+    def test_done_card_shows_full_result_read_live_not_frozen_notice(self):
+        self.feed.poll_once()
+        self.card('t_11111111', result='Conclusion : on garde.\n\n# Détail\nligne ' * 1 + 'x' * 3000, summary='Résumé court')
+        it = self.report_of('t_11111111')
+        self.assertEqual(it['report']['state'], 'result')
+        self.assertTrue(it['report']['content'].startswith('Conclusion : on garde.'))
+        self.assertGreater(len(it['report']['content']), 3000)
+        self.assertNotIn('BRIEF', it['report']['content'])
+        self.assertEqual(it['report']['brief'], 'BRIEF-SECRET-CONSIGNE')       # brief séparé
+        # réparation a posteriori : le résultat édité après l'événement apparaît sans nouvelle notice
+        k = sqlite3.connect(self.kb); k.execute("update tasks set result='Conclusion : version corrigée.'"); k.commit(); k.close()
+        self.assertEqual(next(i for i in self.be.reports_list()['items'] if i['task'] == 't_11111111')['report']['content'], 'Conclusion : version corrigée.')
+
+    def test_done_card_without_result_falls_back_to_summary_never_to_brief(self):
+        self.feed.poll_once()
+        self.card('t_22222222', result=None, summary='Livré : PR 12 fusionnée.')
+        r = self.report_of('t_22222222')['report']
+        self.assertEqual((r['state'], r['content']), ('summary', 'Livré : PR 12 fusionnée.'))
+        self.feed.poll_once()
+        self.card('t_33333333', result='', summary=None, run_summary='Résumé du dernier essai')
+        self.assertEqual(self.report_of('t_33333333')['report']['content'], 'Résumé du dernier essai')
+
+    def test_done_card_without_any_content_is_marked_absent_not_filled_with_brief(self):
+        self.feed.poll_once()
+        self.card('t_44444444', result=None, summary=None)
+        r = self.report_of('t_44444444')['report']
+        self.assertEqual((r['state'], r['content']), ('absent', ''))
+        self.assertEqual(r['brief'], 'BRIEF-SECRET-CONSIGNE')
+
+    def test_summary_precedes_result_that_does_not_open_with_a_conclusion(self):
+        self.feed.poll_once()
+        self.card('t_55555555', result='# Rapport\nDétails.', summary='On garde la config.')
+        r = self.report_of('t_55555555')['report']
+        self.assertEqual(r['conclusion'], 'On garde la config.')
+
+    def test_secrets_are_redacted_in_report_and_brief(self):
+        self.feed.poll_once()
+        self.card('t_66666666', result='Clé sk-abcdefghijklmnopqrstuvwxyz0123456789 ok', body='token sk-abcdefghijklmnopqrstuvwxyz0123456789')
+        r = self.report_of('t_66666666')['report']
+        self.assertNotIn('abcdefghijklmnopqrstuvwxyz0123456789', r['content'] + r['brief'])
 
 
 if __name__ == '__main__':

@@ -191,6 +191,7 @@ class ApiBackend:
         self._rt_pending = {}      # conv -> échanges vocaux directs (Live rapide) à rappeler à Hermes au prochain tour
         self._voice_subs = set()   # submissions envoyées en mode vocal Live (consigne d'oral pour ce tour)
         self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
+        self.card_reader = None   # callable (board, tâche) -> compte rendu lu en direct (feed.card_report), posé par le serveur
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
         self.script = ''     # chemin de mc_task.py donné à l'agent
         self.compta_script = ''   # chemin de mc_compta.py (devis à la voix) ; vide = pas de consigne
@@ -427,6 +428,12 @@ class ApiBackend:
                 items[r['key']] = {'key': r['key'], 'ts': it['ts'] if it else r['ts'], 'type': r['kind'], 'state': r['state'],
                                    'text': r['text'], 'ref': json.loads(r['ref'] or '{}'), 'source': r['name'] or r['job'],
                                    'channel': r['channel'], 'job': r['job']}
+        for it in items.values():   # carte terminée : contenu lu en direct, pas le texte figé à l'événement
+            if it.get('type') == 'kanban' and it.get('state') == 'done' and it.get('task') and self.card_reader:
+                try:
+                    it['report'] = self.card_reader(it.get('board'), it['task'])
+                except Exception:
+                    it['report'] = None
         allitems = sorted(items.values(), key=lambda i: -i['ts'])
         for i in allitems:
             i['empty'] = i['text'].startswith(reports.EMPTY_PREFIX)   # historique sans contenu conservé : identifié, masqué par défaut
