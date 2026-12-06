@@ -28,6 +28,9 @@ function show(view) {
   document.body.classList.toggle("app-on", view === "app");   // bandeau en colonne à droite une fois connecté
   if (view !== "app") {
     document.body.classList.remove("user-open", "nav-open");
+    ++trackingGeneration; trackingSig = null; openTaskId = null; taskDecision = null;
+    $("tracking-list").replaceChildren(); $("tracking-status").textContent = "";
+    if ($("task-dialog").open) $("task-dialog").close();
     for (const id of ["user-toggle", "nav-toggle"]) $(id)?.setAttribute("aria-expanded", "false");
   }
 }
@@ -87,7 +90,31 @@ async function loadConversation() {
 }
 
 // --- tâches de fond : pastille sous le message d'origine, ligne d'état, fiche ---------------------------------
-let convTimer = null, openTaskId = null;
+let convTimer = null, openTaskId = null, taskDecision = null, taskPlanSig = null;
+let trackingSig = null, trackingGeneration = 0, trackingBusy = false, taskRequest = 0, taskSending = false;
+async function loadTracking() {
+  if(trackingBusy || $("app-view").hidden || $("view-tasks").hidden) return;
+  trackingBusy = true; const generation = trackingGeneration;
+  try {
+    const res = await fetch('/api/tasks');
+    if(generation !== trackingGeneration) return;
+    if(res.status === 401) { show('login'); return; }
+    if(!res.ok) throw new Error('Actualisation indisponible.');
+    const data = await res.json();
+    if(generation !== trackingGeneration) return;
+    const tasks = data.tasks.map(t => ({id:t.id,title:t.titre,label:t.decision ? 'Réponse attendue' : (TASK_STATE[t.statut]?.[1] || t.statut),
+      closed: !['en_cours','attend'].includes(t.statut),progress:t.progress,decision:t.decision}));
+    const sig = JSON.stringify(tasks);
+    if(sig !== trackingSig) { trackingSig = sig; TaskTracking.list($("tracking-list"), tasks, openTask); }
+    $("tracking-status").textContent = "";
+  } catch(e) { if(generation === trackingGeneration) $("tracking-status").textContent = "Actualisation indisponible."; }
+  finally { trackingBusy = false; }
+}
+$("tasks-line").addEventListener('click', () => openView('tasks', false));
+setInterval(() => {
+  loadTracking();
+  if(openTaskId !== null && $("task-dialog").open && !taskSending) fillTask(openTaskId).catch(() => {});
+}, 4000);
 const TASK_STATE = { en_cours: ["running", "en cours"], attend: ["waiting", "t'attend"], terminee: ["done", "terminée"],
   echouee: ["failed", "en échec"], arretee: ["stopped", "arrêtée"] };
 
@@ -127,11 +154,34 @@ function attachToTask(el, taskId, tasks) {
 }
 
 async function openTask(id, focusReply) {
+  if(taskSending) return;
+  openTaskId = id; taskDecision = null; taskPlanSig = null;
+  $("task-reply-text").value = ""; $("task-error").textContent = "";
+  try {
+    if(!await fillTask(id)) return;
+    if(!$("task-dialog").open) $("task-dialog").showModal();
+    if(focusReply && taskDecision) $("task-reply-text").focus();
+  } catch(e) { if(openTaskId === id) $("tracking-status").textContent = "La fiche ne répond pas."; }
+}
+async function fillTask(id) {
+  const req = ++taskRequest;
   const res = await fetch("/api/tasks/show?id=" + encodeURIComponent(id));
+  if(openTaskId !== id || req !== taskRequest) return false;
   if (res.status === 401) { show("login"); return; }
   const t = await res.json().catch(() => ({}));
-  if (res.status !== 200) { $("chat-status").textContent = t.error || "Tâche introuvable."; return; }
-  openTaskId = t.id;
+  if(openTaskId !== id || req !== taskRequest) return false;
+  if(res.status !== 200) {
+    ($("task-dialog").open ? $("task-error") : $("view-tasks").hidden ? $("chat-status") : $("tracking-status")).textContent = t.error || "Tâche introuvable.";
+    return false;
+  }
+  const planSig = JSON.stringify(t.progress);
+  if(planSig !== taskPlanSig) { taskPlanSig = planSig; TaskTracking.detail($("task-plan"), t.progress); }
+  const decision = t.decision?.id || null;
+  if(taskDecision !== decision) {
+    if(taskDecision && decision && $("task-reply-text").value) $("task-error").textContent = "La question a changé. Vérifiez la nouvelle demande.";
+    $("task-reply-text").value = "";
+  }
+  taskDecision = decision;
   const [cls, label] = TASK_STATE[t.statut] || ["done", t.statut];
   $("task-title").textContent = t.titre;
   const state = $("task-state"); state.textContent = label; state.className = "task-pill " + cls;
@@ -142,11 +192,11 @@ async function openTask(id, focusReply) {
   $("task-steps-wrap").hidden = !(t.etapes || []).length;
   $("task-question").textContent = t.question || ""; $("task-question-wrap").hidden = !t.question;
   $("task-result").textContent = t.resultat || ""; $("task-result-wrap").hidden = !t.resultat;
-  $("task-reply-form").hidden = t.statut !== "attend";
+  $("task-consequences").hidden = !decision;
+  $("task-consequences").textContent = decision ? "Conséquences : " + (t.decision.consequences || "non renseignées") : "";
+  $("task-reply-form").hidden = !decision;
   $("task-stop").hidden = !(t.statut === "en_cours" || t.statut === "attend");
-  $("task-error").textContent = "";
-  if (!$("task-dialog").open) $("task-dialog").showModal();
-  if (focusReply && t.statut === "attend") $("task-reply-text").focus();
+  return true;
 }
 
 $("close-task").addEventListener("click", () => { openTaskId = null; $("task-dialog").close(); });
@@ -154,11 +204,23 @@ $("task-dialog").addEventListener("close", () => { openTaskId = null; });
 $("task-reply-form").addEventListener("submit", async ev => {
   ev.preventDefault();
   const text = $("task-reply-text").value.trim();
-  if (!text || openTaskId === null) return;
-  const res = await fetch("/api/tasks/reply", { method: "POST", headers: HEADERS, body: JSON.stringify({ id: openTaskId, text }) });
-  const data = await res.json().catch(() => ({}));
-  if (res.status !== 200) { $("task-error").textContent = data.error || "Réponse impossible."; return; }
-  $("task-reply-text").value = ""; $("task-dialog").close(); loadConversation();
+  const id = openTaskId, decision = taskDecision;
+  if (!text || id === null || !decision || taskSending) return;
+  const btn = ev.currentTarget.querySelector('[type=submit]');
+  ++taskRequest; taskSending = true; btn.disabled = true;
+  $("task-error").textContent = "";
+  try {
+    const res = await fetch("/api/tasks/reply", {method:"POST", headers:HEADERS, body:JSON.stringify({id, text, decision_id:decision})});
+    const data = await res.json().catch(() => ({}));
+    if(res.status !== 200) throw new Error(data.error || "Réponse impossible.");
+    if(openTaskId === id) {
+      $("task-reply-text").value = ""; $("task-reply-form").hidden = true; taskDecision = null;
+      $("task-error").textContent = "✓ Réponse transmise. La tâche reprend.";
+      await fillTask(id).catch(() => {});
+    }
+    loadTracking(); loadConversation();
+  } catch(e) { if(openTaskId === id) $("task-error").textContent = e.message; }
+  finally { taskSending = false; btn.disabled = false; }
 });
 $("task-stop").addEventListener("click", async () => {
   if (openTaskId === null) return;
@@ -719,7 +781,7 @@ function placeCompta() {
   if (last !== tab) last.after(tab);
 }
 const LOADERS = { pdca: () => PdcaUI.load(), pilotage: () => Cap.load(), compta: () => Compta.load(), relances: () => loadRelances(), memoire: () => loadMemoire(), engagements: () => loadEngagements(), drafts: () => loadDrafts(), kanban: () => loadKanban(),
-  missions: () => loadMissions(), reports: () => ComptesRendus.load(), audit: () => loadAudit(), settings: () => loadSettings() };
+  tasks: () => loadTracking(), missions: () => loadMissions(), reports: () => ComptesRendus.load(), audit: () => loadAudit(), settings: () => loadSettings() };
 function openView(name, focus) {
   const view = Navigation.pick(name);
   document.querySelectorAll(".tab").forEach(t => {

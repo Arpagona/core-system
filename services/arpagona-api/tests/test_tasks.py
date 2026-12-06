@@ -296,6 +296,20 @@ class TasksTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: self.store.task(a, self.uid("alice"))["status"] == "terminee"))
 
     # --- cloisonnement par compte ----------------------------------------------
+    def test_plan_published_by_own_task_session_only(self):
+        tid, _ = self.launch()
+        session = f"arpagona-task-{tid}"
+        plan = {"steps": [{"label": "Source", "done": True}, {"label": "Relire", "done": False}], "next": "Relire"}
+        self.assertEqual(self.internal("POST", "/internal/tasks/progress", plan, login="bruno", session=session)[0], 401)
+        self.assertEqual(self.internal("POST", "/internal/tasks/progress", plan)[0], 403)
+        self.assertEqual(self.internal("POST", "/internal/tasks/progress", {"steps": [{"label": "x", "done": "true"}]}, session=session)[0], 400)
+        code, result = self.internal("POST", "/internal/tasks/progress", plan, session=session)
+        self.assertEqual(code, 200)
+        row = self.store.task(tid, self.uid("alice"))
+        assert row is not None
+        self.assertEqual(json.loads(row["progress"]), result["progress"])
+        self.assertEqual(self.internal("GET", "/internal/tasks", login="bruno")[1]["tasks"], [])
+
     def test_cloisonnement_inter_comptes(self):
         task_id, alice = self.launch("alice", title="Secrète d'Alice")
         self.internal("POST", "/internal/tasks/question", {"question": "mot de passe ?"},
@@ -333,8 +347,8 @@ class TasksTest(unittest.TestCase):
         # 6. le magasin lui-même filtre : mauvais user_id = rien
         self.assertIsNone(self.store.task(task_id, self.uid("bruno")))
         self.assertFalse(self.store.finish_task(task_id, self.uid("bruno"), "arretee"))
-        self.assertFalse(self.store.ask_task(task_id, self.uid("bruno"), "x"))
-        self.assertIsNone(self.store.claim_task_reply(task_id, self.uid("bruno")))
+        self.assertFalse(self.store.ask_task(task_id, self.uid("bruno"), "x", "", "bench"))
+        self.assertIsNone(self.store.claim_task_reply(task_id, self.uid("bruno"), "legacy"))
         self.assertEqual(self.store.task_missions(task_id, self.uid("bruno")), [])
         self.assertEqual(self.store.tasks(self.uid("bruno"), open_only=True)[0]["title"], "Tâche de Bruno")
         # 7. la tâche d'Alice est intacte et lui répond bien

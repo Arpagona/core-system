@@ -10,12 +10,15 @@ Coupure : ``ARPAGONA_TASKS=0`` désactive les routes et les consignes.
 """
 from __future__ import annotations
 
+import json
 import os
+import secrets
 import threading
 import time
 
 from .hermes import TERMINAL, HermesClient, HermesError
 from .receipt import tool_name
+from .task_progress import normalize_plan
 
 MAX_OPEN = 8
 MAX_TITLE, MAX_DONE, MAX_BRIEF, MAX_QUESTION, MAX_REPLY = 120, 500, 4000, 1500, 4000
@@ -26,8 +29,10 @@ TASK_INSTRUCTIONS = (
     "Tu exécutes une TÂCHE DE FOND lancée depuis le chat de l'utilisateur. Condition de fin : {done}. "
     "Travaille de façon autonome et termine par un résumé court du résultat. Si une décision de "
     "l'utilisateur est indispensable pour continuer, appelle UNE fois l'outil arpagona_tache_question "
-    "(question courte, réponse simple), puis termine ton tour sans attendre : la réponse reprendra cette "
-    "session. Ne lance pas d'autre tâche."
+    "(question courte, réponse simple, conséquences), puis termine ton tour sans attendre : la réponse reprendra cette "
+    "session. Ne lance pas d'autre tâche. Publie un plan avec arpagona_tache_progression avant de commencer "
+    "et après chaque étape vérifiée : envoie à chaque fois le plan complet, garde les étapes déjà faites et "
+    "n'indique done=true qu'après vérification."
 )
 CHAT_INSTRUCTIONS = (
     "Tâches de fond ouvertes de cet utilisateur. Quand il répond à une tâche qui l'attend, appelle "
@@ -130,21 +135,36 @@ class TaskService:
             time.sleep(1)
 
     # --- question de l'agent de la tâche --------------------------------------
-    def ask(self, user, session: str, question: str) -> dict:
+    def progress(self, user, session: str, value) -> dict:
+        task = self.app.store.task_by_session(session, user['id'])
+        if task is None:
+            raise TaskError(403, 'seule la session de la tâche peut publier son plan')
+        try:
+            plan = normalize_plan(value)
+        except ValueError as exc:
+            raise TaskError(400, str(exc)) from None
+        plan['updated_at'] = self.app.now()
+        if not self.app.store.publish_task_progress(task['id'], user['id'], json.dumps(plan, ensure_ascii=False)):
+            raise TaskError(409, 'la tâche n’est pas en cours')
+        return {'progress': plan}
+
+    def ask(self, user, session: str, question: str, consequences: str = '') -> dict:
         question = question.strip()
         if not question or len(question) > MAX_QUESTION:
             raise TaskError(400, "question vide ou trop longue")
         task = self.app.store.task_by_session(session, user["id"])
         if task is None:
             raise TaskError(403, "seule une tâche de fond peut poser une question")
-        if not self.app.store.ask_task(task["id"], user["id"], question):
+        if not isinstance(consequences, str) or len(consequences.strip()) > MAX_QUESTION:
+            raise TaskError(400, 'conséquences invalides ou trop longues')
+        if not self.app.store.ask_task(task["id"], user["id"], question, consequences.strip(), secrets.token_hex(12)):
             raise TaskError(409, "la tâche n'est pas en cours")
         self._post(user, task, f"❓ La tâche « {task['title']} » t'attend : {question}")
         self.app.store.audit(user["id"], "tache_question", str(task["id"]))
         return {"statut": "attend"}
 
     # --- réponse (UI ou outil de l'agent du chat) -----------------------------
-    def reply(self, user, task_id: int, text: str) -> dict:
+    def reply(self, user, task_id: int, text: str, decision_id: str | None = None) -> dict:
         app, store = self.app, self.app.store
         if not self.enabled:
             raise TaskError(503, "tâches de fond désactivées")
@@ -156,6 +176,9 @@ class TaskService:
             raise TaskError(404, "tâche inconnue")
         if task["status"] != "attend":
             raise TaskError(409, "cette tâche n'attend pas de réponse")
+        decision_key = task['decision_key'] or 'legacy'
+        if decision_id is not None and decision_id != decision_key:
+            raise TaskError(409, 'cette décision n’est plus en attente')
         hermes = app.hermes_for(user["login"])
         if hermes is None:
             raise TaskError(503, "aucun agent personnel n'est configuré pour ce compte")
@@ -172,15 +195,15 @@ class TaskService:
         if refusal:
             raise TaskError(429, refusal)
         question = task["question"] or ""
-        claimed = store.claim_task_reply(task_id, user["id"])
+        claimed = store.claim_task_reply(task_id, user["id"], decision_key)
         if claimed is None:
             raise TaskError(409, "cette tâche n'attend pas de réponse")
-        store.add_message(self._conv(user)["id"], "user", text, task_id=task_id, created_at=app.now())
         try:
             self._start(user, claimed, text, hermes)
         except HermesError:
             store.release_task_reply(task_id, user["id"], question, old_run)
             raise TaskError(502, "moteur indisponible") from None
+        store.add_message(self._conv(user)["id"], "user", text, task_id=task_id, created_at=app.now())
         store.audit(user["id"], "tache_reponse", str(task_id))
         return {"id": task_id, "statut": "en_cours"}
 
@@ -276,12 +299,17 @@ class TaskService:
     def view(self, row, cost: float | None = None) -> dict:
         return {"id": row["id"], "titre": row["title"], "condition": row["done_when"], "statut": row["status"],
                 "question": row["question"], "origine": row["origin_message_id"],
+                "progress": json.loads(row['progress']) if row['progress'] else None,
+                "decision": ({'id': row['decision_key'] or 'legacy', 'question': row['question'],
+                              'consequences': row['question_context'] or ''}
+                             if row['status'] == 'attend' and row['question'] else None),
                 "conversation": row["conversation_id"], "debut": row["created_at"], "fin": row["ended_at"],
                 "resultat": ((row["result"] or "Terminée sans compte rendu rédigé par l'agent.")
                              if row["status"] == "terminee" else None), "cout": cost}
 
     def listing(self, user) -> dict:
-        rows = self.app.store.tasks(user["id"], limit=30)
+        store = self.app.store
+        rows = store.tasks(user["id"], open_only=True) + store.ended_tasks(user["id"], None, 20)
         return {"tasks": [self.view(r) for r in rows],
                 "en_cours": sum(1 for r in rows if r["status"] == "en_cours"),
                 "attendent": sum(1 for r in rows if r["status"] == "attend")}

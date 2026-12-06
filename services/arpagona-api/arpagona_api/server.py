@@ -48,7 +48,7 @@ LOGIN_LOCK_S = 60
 # Fichiers d'interface dont l'empreinte décide du rechargement des clients déjà ouverts.
 UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "memoire-view.js", "memoire-ui.js", "style.css",
             "theme.css", "socle.css", "theme.js", "markdown.js", "bandeau.js", "composer-menu.js", "send.svg",
-            "perso.css", "compta-ui.js", "pdca-ui.js", "pilotage-ui.js", "comptes-rendus.js", "demo-laura.js", "demo-laura.css")
+            "perso.css", "compta-ui.js", "pdca-ui.js", "pilotage-ui.js", "comptes-rendus.js", "demo-laura.js", "demo-laura.css", "task-tracking.js", "task-tracking.css")
 _UI_STAMP: dict[str, object] = {"key": None, "value": ""}
 
 
@@ -742,6 +742,8 @@ def make_handler(app: App):
                 return self._internal_compta("POST")
             if path == "/internal/tasks/question":
                 return self._internal_task_question()
+            if path == "/internal/tasks/progress":
+                return self._internal_task_progress()
             if path == "/internal/tasks/reply":
                 return self._internal_task_reply()
             return self._json(404, {"error": "inconnu"})
@@ -1561,9 +1563,12 @@ def make_handler(app: App):
                 return self._json(401, {"error": "non connecté"})
             data = self._body()
             task_id = self._task_id(data.get("id")) if data else None
-            if task_id is None or not isinstance(data.get("text"), str):
+            if data is None or task_id is None or not isinstance(data.get("text"), str):
                 return self._json(400, {"error": "requête invalide"})
-            self._task_call(app.tasks.reply, user, task_id, data["text"])
+            decision = data.get('decision_id')
+            if 'decision_id' in data and (not isinstance(decision, str) or len(decision) > 24 or not decision):
+                return self._json(400, {"error": "décision invalide"})
+            self._task_call(app.tasks.reply, user, task_id, data["text"], decision)
 
         def _task_stop(self) -> None:
             user = self._user()
@@ -1876,7 +1881,16 @@ def make_handler(app: App):
             if not data:
                 return self._json(400, {"error": "requête invalide"})
             self._task_call(app.tasks.ask, user, self.headers.get("X-Hermes-Session", ""),
-                            str(data.get("question", "")))
+                            str(data.get("question", "")), data.get('consequences', ''))
+
+        def _internal_task_progress(self) -> None:
+            user = self._service_user()
+            if not user:
+                return self._json(401, {"error": "service non autorisé"})
+            data = self._body(require_marker=False)
+            if not data:
+                return self._json(400, {"error": "requête invalide"})
+            self._task_call(app.tasks.progress, user, self.headers.get("X-Hermes-Session", ""), data)
 
         def _internal_task_reply(self) -> None:
             user = self._service_user()

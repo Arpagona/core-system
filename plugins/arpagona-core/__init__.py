@@ -85,7 +85,12 @@ def tache_lancer(args: dict, session_id: str = "", **_kw) -> str:
 
 
 def tache_question(args: dict, session_id: str = "", **_kw) -> str:
-    return _call("POST", "/internal/tasks/question", {"question": args.get("question", "")}, session_id)
+    return _call("POST", "/internal/tasks/question", {"question": args.get("question", ""),
+                                                     "consequences": args.get("consequences", "")}, session_id)
+
+
+def tache_progression(args: dict, session_id: str = "", **_kw) -> str:
+    return _call("POST", "/internal/tasks/progress", {"steps": args.get("steps"), "next": args.get("next", "")}, session_id)
 
 
 def tache_repondre(args: dict, session_id: str = "", **_kw) -> str:
@@ -214,8 +219,18 @@ TACHE_QUESTION_SCHEMA = {
         "reprendra cette session."
     ),
     "parameters": {"type": "object", "properties": {
-        "question": {"type": "string", "description": "Question courte, avec réponse simple possible"}},
+        "question": {"type": "string", "description": "Question courte, avec réponse simple possible"},
+        "consequences": {"type": "string", "description": "Ce qui se passe pour chaque réponse"}},
         "required": ["question"]},
+}
+
+TACHE_PROGRESSION_SCHEMA = {
+    "name": "arpagona_tache_progression",
+    "description": "Depuis la tâche uniquement : publie son plan complet, puis republie après chaque validation réelle.",
+    "parameters": {"type": "object", "properties": {
+        "steps": {"type": "array", "items": {"type": "object", "properties": {
+            "label": {"type": "string"}, "done": {"type": "boolean"}}, "required": ["label", "done"]}},
+        "next": {"type": "string", "description": "Prochaine action, si connue"}}, "required": ["steps"]},
 }
 
 TACHE_REPONDRE_SCHEMA = {
@@ -302,6 +317,8 @@ def register(ctx) -> None:
                       handler=tache_lancer, description="Lance une tâche de fond suivie")
     ctx.register_tool(name="arpagona_tache_question", toolset="arpagona", schema=TACHE_QUESTION_SCHEMA,
                       handler=tache_question, description="Pose une question depuis une tâche de fond")
+    ctx.register_tool(name="arpagona_tache_progression", toolset="arpagona", schema=TACHE_PROGRESSION_SCHEMA,
+                      handler=tache_progression, description="Publie le plan vérifié de la tâche")
     ctx.register_tool(name="arpagona_tache_repondre", toolset="arpagona", schema=TACHE_REPONDRE_SCHEMA,
                       handler=tache_repondre, description="Répond à une tâche de fond en attente")
     for schema, handler, text in (
