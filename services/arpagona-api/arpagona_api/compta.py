@@ -1,4 +1,4 @@
-"""Onglet Compta : devis, factures, avoirs, encaissements — deux entités cloisonnées (LAB3D, ARPAGONA).
+"""Onglet Compta : devis, factures, avoirs, encaissements — émetteurs cloisonnés (configurés par installation).
 
 Cadre légal : reports/2026-12-03-compta-cadre-legal.md (service-public.fr F31808, F23208, F23211, F10029,
 F36018, F21746 ; economie.gouv.fr « Devis obligatoire » ; impots.gouv.fr facturation électronique).
@@ -35,9 +35,39 @@ from zoneinfo import ZoneInfo
 from . import compta_pdf
 
 TZ = ZoneInfo('Europe/Paris')
-ENTITES = {'lab3d': 'LAB3D', 'arpagona': 'ARPAGONA'}
-CODES = {'lab3d': 'L3D', 'arpagona': 'ARP'}
-LOGOS = {'lab3d': 'logo-lab3d.png'}     # logo par défaut de l'émetteur (fichier dans assets/) ; ARPAGONA : son logo viendra plus tard
+# Émetteurs de CETTE installation. Vides par défaut : le code est commun, les émetteurs sont une configuration
+# propre à chaque installation (fichier ARPAGONA_COMPTA_ENTITIES_FILE). Aucun nom d'entreprise n'est écrit dans le code.
+ENTITES = {}        # id -> nom affiché
+CODES = {}          # id -> code de série (ex. FA-ABC-2026-0001)
+LOGOS = {}          # id -> logo par défaut de l'émetteur (fichier dans assets/)
+ENTITE_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,31}$')
+
+
+def configure_entites(spec):
+    """Remplace les émetteurs de l'installation. `spec` : {id: {"nom": ..., "code": ..., "logo": ...}}.
+    Entrée douteuse = ignorée. Modifie les dictionnaires en place (les importeurs gardent la même référence)."""
+    ent, cod, log = {}, {}, {}
+    for eid, v in (spec or {}).items():
+        if not isinstance(v, dict) or not ENTITE_RE.fullmatch(str(eid)):
+            continue
+        nom = str(v.get('nom') or '').strip()[:80]
+        if not nom:
+            continue
+        ent[eid] = nom
+        cod[eid] = re.sub(r'[^A-Z0-9]', '', str(v.get('code') or eid).upper())[:6] or eid.upper()[:3]
+        if v.get('logo') and re.fullmatch(r'[A-Za-z0-9_.-]{1,64}\.png', str(v['logo'])):
+            log[eid] = str(v['logo'])
+    for d, n in ((ENTITES, ent), (CODES, cod), (LOGOS, log)):
+        d.clear(); d.update(n)
+    return dict(ENTITES)
+
+
+def charger_entites(path):
+    """Lit le fichier d'émetteurs de l'installation. Absent, illisible ou vide : aucun émetteur (Compta vide)."""
+    try:
+        return configure_entites(json.loads(Path(path).read_text(encoding='utf-8'))) if path else configure_entites({})
+    except (OSError, ValueError):
+        return configure_entites({})
 SCHEMA_VERSION = 1
 MODES = ('virement', 'cheque', 'cb', 'especes', 'prelevement', 'autre')
 TVA_TAUX = ('0', '2.1', '5.5', '10', '20')

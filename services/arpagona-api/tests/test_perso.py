@@ -17,6 +17,8 @@ from arpagona_api.perso import Perso, parse_grants
 from arpagona_api.server import App, make_handler
 from arpagona_api.store import Store
 from test_api import Client
+from entites_test import installer as _installer_entites
+_installer_entites()
 
 PW = {"thibaud": "mot-de-passe-thibaud-1", "mael": "mot-de-passe-mael-1", "stephane": "mot-de-passe-stephane-1"}
 PROFIL = {"forme": "ei", "nom": "Titulaire Fictif", "siren": "123456782", "adresse": "1 rue Fictive", "cp": "16000",
@@ -94,7 +96,7 @@ class Bench:
 
 class GrantsTest(unittest.TestCase):
     def test_defaut_thibaud_seul(self):
-        self.assertEqual(parse_grants(None), {"thibaud": ("compta", "pdca", "pilotage")})
+        self.assertEqual(parse_grants(None), {"thibaud": ("pdca", "pilotage")})   # Compta : jamais accordée par défaut
 
     def test_lecture_et_rejets(self):
         g = parse_grants("laura=compta,inconnu;thibaud=pilotage,compta; ;../x=compta;MAEL=")

@@ -8,6 +8,7 @@ validation humaine.
 from __future__ import annotations
 
 import json
+import re
 import os
 import urllib.error
 import urllib.request
@@ -93,13 +94,13 @@ def tache_repondre(args: dict, session_id: str = "", **_kw) -> str:
 
 
 # --- Compta : devis préparés à la voix (brouillons seulement ; validation et envoi restent humains) -----------
-ENTITES = ["lab3d", "arpagona"]
+ENTITE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")   # les émetteurs existants sont ceux de l'installation : le serveur tranche (404)
 
 
 def _compta(args: dict, op: str, session_id: str, extra: dict | None = None) -> str:
     entity = str(args.get("entite", "")).strip().lower()
-    if entity not in ENTITES:
-        return json.dumps({"error": "entite : lab3d ou arpagona"})
+    if not ENTITE_RE.fullmatch(entity):
+        return json.dumps({"error": "entite : identifiant d'émetteur de l'installation requis"})
     payload = {k: v for k, v in args.items() if k != "entite" and v not in (None, "")}
     payload.update(extra or {})
     return _call("POST", f"/internal/compta/{entity}/{op}", payload, session_id)
@@ -132,8 +133,8 @@ def compta_devis_voir(args: dict, session_id: str = "", **_kw) -> str:
         did = int(args.get("id", 0))
     except (TypeError, ValueError):
         did = 0
-    if entity not in ENTITES or did < 1:
-        return json.dumps({"error": "entite (lab3d|arpagona) et id requis"})
+    if not ENTITE_RE.fullmatch(entity) or did < 1:
+        return json.dumps({"error": "entite (identifiant d'émetteur) et id requis"})
     return _call("GET", f"/internal/compta/{entity}/doc/{did}", None, session_id)
 
 
@@ -231,7 +232,7 @@ TACHE_REPONDRE_SCHEMA = {
 }
 
 
-_ENTITE = {"type": "string", "enum": ["lab3d", "arpagona"], "description": "Entité émettrice : lab3d ou arpagona"}
+_ENTITE = {"type": "string", "description": "Identifiant de l'entité émettrice configurée sur cette installation (aucune si Compta vide)"}
 _GARDE = (" Tu prépares seulement un BROUILLON : la validation, l'émission et l'envoi sont réservées au titulaire "
           "(bouton « Valider » dans l'onglet Compta) ; ne dis jamais qu'un devis est envoyé ou validé.")
 

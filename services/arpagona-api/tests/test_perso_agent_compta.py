@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 from test_perso import Bench, PROFIL
+from entites_test import installer as _installer_entites
+_installer_entites()
 
 TOKEN = "jeton-service-de-test"
 

@@ -2,6 +2,8 @@ import sys, tempfile, unittest
 from datetime import date
 from pathlib import Path
 from arpagona_api.compta import Compta, ComptaError
+from entites_test import installer as _installer_entites
+_installer_entites()
 
 PROFIL_OK = {'forme': 'ei', 'nom': 'Test Prénom', 'siren': '123456782', 'adresse': '1 rue Test', 'cp': '16000', 'ville': 'Test',
              'tva_regime': 'franchise', 'email': 'e@example.invalid'}

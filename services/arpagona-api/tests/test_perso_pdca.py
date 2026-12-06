@@ -4,6 +4,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from arpagona_api.pdca import Pdca, PdcaError, TZ, urgence, ligne_carte, migrer
+from entites_test import installer as _installer_entites
+_installer_entites()
 
 AUJ = date(2026, 12, 3)
 CARTES = {

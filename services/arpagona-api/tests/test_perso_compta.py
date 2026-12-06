@@ -4,6 +4,8 @@ from pathlib import Path
 from xml.dom import minidom
 from arpagona_api import compta
 from arpagona_api.compta import Compta, ComptaError
+from entites_test import installer as _installer_entites
+_installer_entites()
 
 DEMAIN = [date(2026, 12, 3)]
 
