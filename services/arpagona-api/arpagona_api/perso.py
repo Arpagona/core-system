@@ -5,7 +5,9 @@ Règles (décision du 05/12/2026) :
   aucune lecture du profil d'un poste voisin. Deux comptes n'ont jamais le même fichier ni la même base.
 - Un module n'existe que pour les comptes autorisés (ARPAGONA_PERSONAL_MODULES). Pour les autres : aucun onglet
   (``/api/me`` ne le liste pas) ET réponse 404 côté serveur, identique à une route inconnue.
-- Seul un humain connecté agit ici : l'agent n'a aucune route sur ces modules. Rien n'est envoyé à un tiers.
+- Un humain connecté agit ici. L'agent du compte n'a qu'une route étroite sur Compta (``handle_agent``) : chercher un client,
+  préparer ou corriger un brouillon de devis, le relire, le supprimer. Validation, émission, envoi, paiement : 403.
+  Rien n'est envoyé à un tiers.
 - Aucune donnée n'est importée d'ailleurs sans geste volontaire (routes « importer » du titulaire).
 Bibliothèque standard seulement.
 """
@@ -22,6 +24,8 @@ from . import pdca as pdca_lib
 from . import pilotage as pilotage_lib
 
 MODULES = ("compta", "pdca", "pilotage")
+# Ce que l'agent d'un compte peut faire sur Compta : préparer des brouillons, rien d'autre.
+AGENT_COMPTA_OPS = ("client_chercher", "devis_vocal", "devis_corriger", "doc_supprimer")
 DEFAULT_GRANTS = "thibaud=compta,pdca,pilotage"
 LOGIN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
@@ -130,6 +134,33 @@ class Perso:
         except (ValueError, TypeError, KeyError):
             return _err(400, "Requête invalide")
 
+    def handle_agent(self, login: str, method: str, parts: list[str], body: dict | None) -> Reply:
+        """Route de l'AGENT du compte (jeton de service + session rattachée à ``login``), module Compta seulement.
+
+        Même cloisonnement que l'humain (dossier du compte, compte autorisé sinon 404). Liste blanche d'opérations ;
+        toute autre opération connue de Compta répond 403 (validation et envoi restent humains), le reste 404.
+        """
+        if not self.allowed(login, "compta"):
+            return _err(404, "inconnu")
+        try:
+            C = self._compta_for(login)
+            if method == "GET":
+                if len(parts) == 3 and parts[1] == "doc":
+                    return Reply(200, C.document(parts[0], int(parts[2])))
+                return _err(404, "inconnu")
+            if len(parts) != 2:
+                return _err(404, "inconnu")
+            entity, op = parts
+            if op in AGENT_COMPTA_OPS:
+                return self._compta_post(login, parts, body or {}, actor="agent")
+            if op in self._COMPTA_OPS:
+                return _err(403, "Action réservée au titulaire du compte (validation humaine) : %s" % op)
+            return _err(404, "inconnu")
+        except compta_lib.ComptaError as exc:
+            return _err(exc.status, str(exc), exc.extra)
+        except (ValueError, TypeError, KeyError):
+            return _err(400, "Requête invalide")
+
     # --- Compta --------------------------------------------------------------------------------------
     def _logos(self) -> list[str]:
         try:
@@ -166,12 +197,15 @@ class Perso:
             return Reply(200, C.controle(entity))
         return _err(404, "inconnu")
 
-    def _compta_post(self, login, parts, b) -> Reply:
+    _COMPTA_OPS = ("client", "doc", "client_chercher", "devis_vocal", "devis_corriger", "devis_valider", "doc_supprimer",
+                   "devis_statut", "convertir", "emettre", "envoye", "paiement", "paiement_annuler", "avoir", "profil",
+                   "profil_confirmer", "demo_charger", "demo_retirer")
+
+    def _compta_post(self, login, parts, b, actor="human") -> Reply:
         if len(parts) != 2:
             return _err(404, "inconnu")
         entity, op = parts
         C = self._compta_for(login)
-        actor = "human"   # un humain connecté : l'agent n'a aucune route sur ce module
         demo = bool(b.get("demo"))
         if op == "client":
             return Reply(200, C.save_client(entity, b, actor, demo=demo))
@@ -180,6 +214,8 @@ class Perso:
         if op == "client_chercher":
             res = C.chercher_clients(entity, b.get("q") or b.get("client") or "", demo)
             return Reply(200, {"ok": True, "niveau": res["niveau"], "clients": [C._client_court(x) for x in res["clients"]]})
+        if op == "devis_vocal":
+            return Reply(200, C.devis_vocal(entity, b, actor, demo=demo))
         if op == "devis_corriger":
             return Reply(200, C.devis_corriger(entity, b.get("id"), b, actor))
         if op == "devis_valider":
