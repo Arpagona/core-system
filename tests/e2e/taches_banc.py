@@ -158,8 +158,10 @@ class Ctl(BaseHTTPRequestHandler):
         if op == "finish":
             run = eng.task_run(session)
             run["status"], run["output"] = "completed", body.get("output", "Résultat de la tâche.")
+        elif op == "progress":
+            out = {"tool": eng.call_tool(plugin.tache_progression, body["plan"], session)}
         elif op == "ask":
-            r = eng.call_tool(plugin.tache_question, {"question": body["question"]}, session)
+            r = eng.call_tool(plugin.tache_question, {"question": body["question"], "consequences": body.get("consequences", "")}, session)
             eng.task_run(session)["status"] = "completed"
             out = {"ok": True, "tool": r}
         elif op == "restart":

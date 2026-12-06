@@ -13,6 +13,13 @@ mission / jour / mois inchangés). L'agent répond tout de suite ; le résultat 
 | `arpagona_tache_repondre(id, reponse)` | Depuis le chat : nouveau run dans la MÊME session de la tâche. |
 | `POST /api/tasks/reply`, `/api/tasks/stop`, `GET /api/tasks`, `/api/tasks/show` | Interface : pastille, fiche, Répondre, Stop. |
 
+## Onglet Tâches
+
+La liste place les confirmations avant les tâches ouvertes et l’historique récent. Le rapport complet reste dans Comptes rendus.
+`arpagona_tache_progression(steps, next)` publie un plan complet : `steps` = 1 à 16 objets `{label, done}`, `done` est booléen et ne signifie qu’une étape vérifiée. Le plan est accepté depuis la session de la tâche en cours ; son horodatage est fixé par le serveur. Sans plan, l’API renvoie `progress: null`.
+
+La question accepte `consequences` ; `decision.id` est opaque et transmis lors de la réponse depuis la fiche. Une réponse ciblant une ancienne question ne reprend pas la nouvelle. La migration ajoute les colonnes à `chat_tasks` ; l’ancien serveur ignore ces colonnes. Les données restent bornées au compte.
+
 **Cloisonnement.** Toute requête SQL de tâche filtre `user_id`. Une tâche d'un autre compte renvoie 404 (jamais 403).
 Les routes `/internal/tasks*` utilisent le jeton de service du compte + la session Hermès (comme `_service_user`).
 Une session de tâche n'appartient qu'à son propriétaire.

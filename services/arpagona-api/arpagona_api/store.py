@@ -236,6 +236,7 @@ class Store:
                 ("missions", (("checkin", "TEXT"), ("tok_in0", "INTEGER"),
                               ("tok_out0", "INTEGER"), ("cost_source", "TEXT"), ("engagement_id", "INTEGER"), ("task_id", "INTEGER"))),
                 ("messages", (("task_id", "INTEGER"),)),
+                ("chat_tasks", (("progress", "TEXT"), ("question_context", "TEXT"), ("decision_key", "TEXT"))),
                 ("engagements", (("repeat_days", "INTEGER"), ("series_id", "INTEGER")))):
             have = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
             for name, kind in additions:
@@ -783,16 +784,22 @@ class Store:
         self._run("UPDATE chat_tasks SET run_id = ?, run_seq = ? WHERE id = ? AND user_id = ?",
                   (run_id, seq, task_id, user_id))
 
-    def ask_task(self, task_id: int, user_id: int, question: str) -> bool:
-        cur = self._run("UPDATE chat_tasks SET status = 'attend', question = ? WHERE id = ? AND user_id = ?"
-                        " AND status = 'en_cours'", (question[:2000], task_id, user_id))
+    def publish_task_progress(self, task_id: int, user_id: int, payload: str) -> bool:
+        return self._run("UPDATE chat_tasks SET progress = ? WHERE id = ? AND user_id = ? AND status = 'en_cours'",
+                         (payload, task_id, user_id)).rowcount == 1
+
+    def ask_task(self, task_id: int, user_id: int, question: str, consequences: str, key: str) -> bool:
+        cur = self._run("UPDATE chat_tasks SET status = 'attend', question = ?, question_context = ?, decision_key = ?"
+                        " WHERE id = ? AND user_id = ? AND status = 'en_cours'",
+                        (question, consequences, key, task_id, user_id))
         return cur.rowcount == 1
 
-    def claim_task_reply(self, task_id: int, user_id: int) -> sqlite3.Row | None:
+    def claim_task_reply(self, task_id: int, user_id: int, decision_key: str) -> sqlite3.Row | None:
         """attend -> en_cours, atomique : une seule réponse reprend la tâche."""
         with self._lock:
             cur = self._db.execute("UPDATE chat_tasks SET status = 'en_cours', question = NULL, run_id = NULL, run_seq = run_seq + 1"
-                                   " WHERE id = ? AND user_id = ? AND status = 'attend'", (task_id, user_id))
+                                   " WHERE id = ? AND user_id = ? AND status = 'attend' AND coalesce(decision_key, 'legacy') = ?",
+                                   (task_id, user_id, decision_key))
             if cur.rowcount != 1:
                 return None
             return self._db.execute("SELECT * FROM chat_tasks WHERE id = ?", (task_id,)).fetchone()

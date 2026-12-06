@@ -1,7 +1,7 @@
 /* Navigation : une page à la fois. Aucun effet réseau. */
 const Navigation = (() => {
   // Les écrans du noyau : toujours là, dans cet ordre. Les modules s'ajoutent après (docs/MODULES.md).
-  const VIEWS = ["chat", "kanban", "missions", "reports", "relances", "memoire", "drafts", "engagements", "audit", "settings"];
+  const VIEWS = ["chat", "kanban", "missions", "tasks", "reports", "relances", "memoire", "drafts", "engagements", "audit", "settings"];
   const KEY = "arpagona.vue", DENSITY = "arpagona.densite";
   const MODULE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
   // Écrans personnels (Compta, PDCA, Stratégie) : acceptés seulement si le serveur les accorde au compte (/api/me → perso).
