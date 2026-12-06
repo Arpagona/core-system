@@ -49,6 +49,20 @@ class BandeauFixe(unittest.TestCase):
         self.assertRegex(CSS, r"@media \(min-width:1001px\)\{[^@]*?body\.app-on>\.bar\{[^}]*position:sticky;top:0")
         self.assertNotIn("min-width:1001px){\n  /* Encoche", CSS)
 
+    def test_bandeau_blanc_comme_atlas_sans_changer_les_dimensions(self):
+        # 06/12 : fond blanc, encre #0f172a, filets #d3d7e0 (valeurs du thème Atlas) ; uniquement des couleurs
+        i = CSS.rindex("/* Bandeau blanc (06/12")
+        b = CSS[i:]
+        self.assertIn("header.bar{background:#fff;color:#0f172a;border-bottom-color:#d3d7e0", b)
+        self.assertIn("body.app-on>header.bar{background:#fff;border-left-color:#d3d7e0}", b)
+        self.assertIn("header.bar small{color:#526079}", b)
+        self.assertIn("body.user-open header.bar .bar-right{background:#fff", b)
+        for dimension in ("height:", "width:", "padding", "margin", "position:", "font-size", "top:", "z-index"):
+            self.assertNotIn(dimension, b.split("*/", 1)[1].replace("@media (max-width:1000px)", "").replace("box-shadow:0 18px 50px", ""), dimension)
+        # l'ancien fond sombre ne s'applique plus au bandeau : le dernier mot est blanc
+        self.assertGreater(i, CSS.rindex("background:#0b1226f2"))
+        self.assertGreater(i, CSS.rindex("background:#0b1226b3"))
+
 
 if __name__ == "__main__":
     unittest.main()
