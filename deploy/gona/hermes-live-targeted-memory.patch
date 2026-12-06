@@ -1,0 +1,86 @@
+diff --git a/agent/memory_manager.py b/agent/memory_manager.py
+index 3488857340..e0c28dabe5 100644
+--- a/agent/memory_manager.py
++++ b/agent/memory_manager.py
+@@ -384,7 +384,7 @@ class MemoryManager:
+     # providers get just the user's instruction (None for a bare invocation).
+     _strip_skill_scaffolding = staticmethod(extract_user_instruction_from_skill_message)
+
+-    def prefetch_all(self, query: str, *, session_id: str = "") -> str:
++    def prefetch_all(self, query: str, *, session_id: str = "", exclude: str | None = None) -> str:
+         """Merge non-empty prefetch context from all providers (failures are non-fatal)."""
+         if self._fork_turn_hooks_suppressed():
+             return ""
+@@ -394,6 +394,7 @@ class MemoryManager:
+         clean_query = _redact_for_provider(clean_query)
+         parts = self._each_provider(
+             "prefetch failed (non-fatal)", lambda p: self._prefetch_provider(p, clean_query, session_id=session_id),
++            providers=[p for p in self._providers if p.name != exclude] if exclude else None,
+         )
+         return "\n\n".join(p for p in parts if p and p.strip())
+
+@@ -462,11 +463,11 @@ class MemoryManager:
+             segments.append(f"{status.glyph} {status.provider_label} — {detail}")
+         return "  ".join(segments)
+
+-    def queue_prefetch_all(self, query: str, *, session_id: str = "") -> None:
++    def queue_prefetch_all(self, query: str, *, session_id: str = "", exclude: str | None = None) -> None:
+         """Queue background prefetch on all providers for the next turn (see ``sync_all``)."""
+         if self._fork_turn_hooks_suppressed():
+             return
+-        providers = list(self._providers)
++        providers = [p for p in self._providers if p.name != exclude]
+         clean_query = self._strip_skill_scaffolding(query) if providers else None
+         if not clean_query or not self._owner_allows("queue_prefetch"):
+             return
+diff --git a/agent/turn_context.py b/agent/turn_context.py
+index aadf4b0f74..6ac5dedc4e 100644
+--- a/agent/turn_context.py
++++ b/agent/turn_context.py
+@@ -1084,7 +1084,9 @@ def _memory_turn_start_and_prefetch(
+     ext_prefetch_cache = ""
+     with suppress(Exception):
+         if not is_trivial_prompt(_query):
+-            ext_prefetch_cache = agent._memory_manager.prefetch_all(_query, session_id=agent.session_id) or ""
++            from agent.gona_live_memory import suppress_hindsight
++            options = {"exclude": "hindsight"} if suppress_hindsight(agent) else {}
++            ext_prefetch_cache = agent._memory_manager.prefetch_all(_query, session_id=agent.session_id, **options) or ""
+     # Deterministic recall indicator via _emit_status so the model can't silently
+     # drop injected memory.
+     if ext_prefetch_cache:
+diff --git a/run_agent.py b/run_agent.py
+index 4a46e8ff57..57505914df 100644
+--- a/run_agent.py
++++ b/run_agent.py
+@@ -958,7 +958,9 @@ class AIAgent(
+             self._memory_manager.sync_all(user_text, response_text, **sync_kwargs)
+             # Sibling of the build_turn_context() prefetch gate: don't key recall on zero-signal prompts.
+             if not is_trivial_prompt(user_text):
+-                self._memory_manager.queue_prefetch_all(user_text, session_id=self.session_id or "")
++                from agent.gona_live_memory import suppress_hindsight
++                options = {"exclude": "hindsight"} if suppress_hindsight(self) else {}
++                self._memory_manager.queue_prefetch_all(user_text, session_id=self.session_id or "", **options)
+         except Exception:
+             pass
+
+diff --git a/agent/gona_live_memory.py b/agent/gona_live_memory.py
+new file mode 100644
+index 0000000000..d65e2075ae
+--- /dev/null
++++ b/agent/gona_live_memory.py
+@@ -0,0 +1,15 @@
++"""Local GONA overlay: suppress only automatic Hindsight on marked voice API turns."""
++from hermes_constants import get_hermes_home
++
++
++MARKER = "[GONA Live — rappel ciblé v1]"
++
++
++def suppress_hindsight(agent):
++    if getattr(agent, "platform", None) != "api_server":
++        return False
++    home = get_hermes_home()
++    if home.parent.name != "profiles" or home.name not in {"gpt5", "live-bench"}:
++        return False
++    instructions = getattr(agent, "ephemeral_system_prompt", None)
++    return isinstance(instructions, str) and MARKER in instructions.splitlines()

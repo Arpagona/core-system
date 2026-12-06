@@ -30,6 +30,17 @@ INSTRUCTIONS = ("[Mode vocal Live] Tu parles à Thibaud à voix haute, en direct
                 "Pour un contenu long ou technique, dis l'essentiel et écris le détail dans un fichier ou le fil texte, en le signalant.")
 
 
+TARGETED_MEMORY = (
+    "[GONA Live — rappel ciblé v1]\n"
+    "Pour un échange courant ou une question déjà résolue par le contexte, n'appelle pas Hindsight. "
+    "Si ta réponse dépend d'une décision ancienne, d'une correction, d'un engagement ou d'un fait "
+    "personnel absent du contexte, appelle hindsight_recall avec une requête ciblée et attends le résultat "
+    "avant d'avancer une réponse de fond. N'attends pas le prochain tour. Une correction explicite récente "
+    "dans le fil prime sur un souvenir ancien, et ne déclenche pas de recherche à elle seule. "
+    "Si le résultat manque, est ambigu ou contredit la source actuelle, indique ce que tu ne peux pas confirmer."
+)
+
+
 def enabled():
     return os.environ.get('GONA_MC_LIVE', '1') != '0' and WORKER.is_file()
 
