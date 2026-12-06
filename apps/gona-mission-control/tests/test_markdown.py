@@ -55,6 +55,45 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn('📎 rapport.log', out)
         self.assertNotIn('MEDIA:', out)
 
+    def test_tableau_markdown_rendu_et_echappe(self):
+        out = self.render('Avant\n| Pièce | Statut |\n|---|---|\n| CV | **prête** |\n| <b>x</b> | à voir |\n\nAprès')
+        self.assertIn('<div class="md-table"><table><thead><tr><th>Pièce</th><th>Statut</th></tr></thead>', out)
+        self.assertIn('<td><strong>prête</strong></td>', out)
+        self.assertIn('&lt;b&gt;x&lt;/b&gt;', out)
+        self.assertNotIn('<b>', out)
+        self.assertTrue(out.startswith('<p>Avant</p>') and out.endswith('<p>Après</p>'))
+
+    def test_ligne_avec_barre_sans_separateur_reste_un_paragraphe(self):
+        out = self.render('a | b\nc | d')
+        self.assertNotIn('<table', out)
+        self.assertIn('a | b', out)
+
+    def test_adresse_nue_devient_lien_sur_http_seulement(self):
+        out = self.render('Voir https://exemple.invalid/doc?a=1&b=2. Puis javascript:alert(1) et [x](https://ok.invalid/p).')
+        self.assertIn('<a href="https://exemple.invalid/doc?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">https://exemple.invalid/doc?a=1&amp;b=2</a>.', out)
+        self.assertNotIn('href="javascript', out)
+        self.assertEqual(out.count('<a '), 2)
+
+    def test_tableau_irregulier_ne_perd_aucune_cellule(self):
+        out = self.render('| A | B |\n|---|---|\n| 1 | 2 | CELLULE-EN-PLUS |\n| seul |')
+        self.assertIn('CELLULE-EN-PLUS', out)
+        self.assertEqual(out.count('<th>'), 3)
+        self.assertEqual(out.count('<td>') , 6)
+
+    def test_adresse_nue_adversariale_en_temps_borne(self):
+        import time
+        for texte in ('https://a.invalid/' + '.' * 60000, 'x https://a.invalid/' + '.,;' * 20000 + 'z', 'https://' * 10000):
+            t0 = time.time(); self.render(texte); self.assertLess(time.time() - t0, 3.0)
+
+    def test_mise_en_forme_ne_touche_jamais_un_href_ni_n_imbrique_un_lien(self):
+        out = self.render('https://example.com/a**bold**')
+        self.assertNotIn('<strong>', out)
+        self.assertIn('href="https://example.com/a**bold"', out)
+        out = self.render('[voir https://evil.test](https://safe.test)')
+        self.assertEqual(out.count('<a '), 1)
+        self.assertIn('href="https://safe.test"', out)
+        self.assertIn('<strong>gras</strong></a>', self.render('[**gras**](https://ok.invalid)'))
+
 
 if __name__ == '__main__':
     unittest.main()

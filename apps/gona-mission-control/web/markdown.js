@@ -21,12 +21,22 @@
     });
     s = s.replace(/\u0000M(\d+)\u0000/g, (_, i) =>
       '<img class="msg-media" src="/api/media?path=' + encodeURIComponent(media[+i]) + '" alt="' + esc(media[+i].split("/").pop()) + '" title="Agrandir" tabindex="0" role="button" loading="lazy">');
+    // Liens : mis à l'abri (marqueurs) avant la mise en forme, pour que ** _ ~~ ne touchent jamais un href ni n'imbriquent un lien.
+    const links = [];
+    const keep = html => { links.push(html); return "\u0000L" + (links.length - 1) + "\u0000"; };
+    const emph = x => x.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/~~([^~]+)~~/g, "<del>$1</del>")
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:;])/g, "$1<em>$2</em>").replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?:;])/g, "$1<em>$2</em>");
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-    s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:;])/g, "$1<em>$2</em>");
-    s = s.replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?:;])/g, "$1<em>$2</em>");
+      (_, label, url) => keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + emph(label) + "</a>"));
+    // adresse nue https:// : lien cliquable (jamais javascript: ni data:) ; passe unique, ponctuation finale retirée sans retour arrière
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()\u0000]+)/g, (_, pre, url) => {
+      let end = url.length;
+      while (end > 8 && ".,;:!?*_~".includes(url[end - 1])) end--;
+      const u = url.slice(0, end);
+      return pre + keep('<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + "</a>") + url.slice(end);
+    });
+    s = emph(s);
+    s = s.replace(/\u0000L(\d+)\u0000/g, (_, i) => links[+i]);
     return s;
   }
 
@@ -38,6 +48,9 @@
     return inlineText(masked).replace(/\u0000C(\d+)\u0000/g,
       (_, i) => "<code>" + esc(codes[+i]) + "</code>");
   }
+
+  const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+  const cells = line => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
 
   function renderMarkdown(source) {
     if (source == null) return "";
@@ -65,6 +78,17 @@
       if (!line.trim()) {
         flush();
         i++;
+        continue;
+      }
+      if (line.includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && TABLE_SEP.test(lines[i + 1])) {
+        flush();
+        const head = cells(line), rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].trim() && lines[i].includes("|")) rows.push(cells(lines[i++]));
+        const cols = Math.max(head.length, ...rows.map(r => r.length));   // aucune cellule perdue si une ligne est plus large que l'en-tête
+        const pad = r => Array.from({ length: cols }, (_, k) => r[k] || "");
+        out.push('<div class="md-table"><table><thead><tr>' + pad(head).map(c => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>"
+          + rows.map(r => "<tr>" + pad(r).map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>");
         continue;
       }
       const heading = /^(#{1,6})\s+(.*)$/.exec(line);
