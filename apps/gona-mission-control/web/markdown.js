@@ -23,6 +23,9 @@
       '<img class="msg-media" src="/api/media?path=' + encodeURIComponent(media[+i]) + '" alt="' + esc(media[+i].split("/").pop()) + '" title="Agrandir" tabindex="0" role="button" loading="lazy">');
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    // adresse nue https:// : lien cliquable (jamais javascript: ni data:) ; la ponctuation finale reste hors du lien
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()]+?)([.,;:!?]*)(?=$|[\s)<])/g,
+      '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>$3');
     s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
     s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:;])/g, "$1<em>$2</em>");
@@ -38,6 +41,9 @@
     return inlineText(masked).replace(/\u0000C(\d+)\u0000/g,
       (_, i) => "<code>" + esc(codes[+i]) + "</code>");
   }
+
+  const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+  const cells = line => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
 
   function renderMarkdown(source) {
     if (source == null) return "";
@@ -65,6 +71,15 @@
       if (!line.trim()) {
         flush();
         i++;
+        continue;
+      }
+      if (line.includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && TABLE_SEP.test(lines[i + 1])) {
+        flush();
+        const head = cells(line), rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].trim() && lines[i].includes("|")) rows.push(cells(lines[i++]));
+        out.push('<div class="md-table"><table><thead><tr>' + head.map(c => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>"
+          + rows.map(r => "<tr>" + head.map((_, k) => "<td>" + inline(r[k] || "") + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>");
         continue;
       }
       const heading = /^(#{1,6})\s+(.*)$/.exec(line);

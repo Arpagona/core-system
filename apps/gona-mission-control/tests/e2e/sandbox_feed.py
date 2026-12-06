@@ -84,6 +84,12 @@ class Ctl(http.server.BaseHTTPRequestHandler):
             c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (d['task'], d['kind'], json.dumps(d.get('payload') or {}), int(now)))
             if d['kind'] == 'completed': c.execute("update tasks set status='done', result=? where id=?", (d.get('result', 'Résultat du banc.'), d['task']))
             c.commit(); c.close()
+        elif d['op'] == 'card':   # carte terminée synthétique : titre, brief, résultat (peut être vide), résumé de clôture
+            c = sqlite3.connect(KDB)
+            c.execute("insert into tasks(id,title,body,assignee,status,priority,created_at,completed_at,tenant,result) values(?,?,?,?,'done',0,?,?,'arpagona',?)",
+                      (d['id'], d['title'], d.get('body', 'Brief de test.'), 'gpt5', int(now) - 60, int(now), d.get('result', '')))
+            c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (d['id'], 'completed', json.dumps({'summary': d.get('summary', '')}), int(now)))
+            c.commit(); c.close()
         elif d['op'] == 'deleg_fail':
             c = sqlite3.connect(prof / 'state.db')
             c.execute('insert into async_delegations values(?,?,?,?,?,?,?)', ('deleg_banc_%d' % now, 'o', 'error', now, now + 1,

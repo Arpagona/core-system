@@ -765,51 +765,105 @@ async function refreshReportsBadge() {
 }
 function reportsChanged() { if($("app-view").dataset.view === "reports") loadReports(true); else refreshReportsBadge(); }
 // Carte terminée : le compte rendu (résultat) d'abord, jamais le brief présenté comme rapport (06/12/2026).
-function reportText(it) {
-  const r = it.report;
-  if(!r) return it.text || "";
-  const head = "";
-  if(r.state === "result") return head + (r.conclusion ? "**Conclusion** : " + r.conclusion + "\n\n" : "") + r.content;
-  if(r.state === "summary") return head + "_Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte._\n\n" + r.content;
-  return head + "_Aucun compte rendu n'est enregistré dans cette carte terminée._";
+// Correction 06/12 (2e passe) : titre « Compte rendu », conclusion d'emblée, UN bouton « Lire le compte rendu complet »,
+// texte intégral au premier plan dans la fiche, brief et suivi technique repliés.
+const CONCL_LABEL = /^[\s*_#>]*conclusion\s*[.:\-–—]*[\s*_]*/i;
+const PREVIEW_MAX = 900;
+function cutWords(text, max) {
+  text = String(text || "").trim();
+  if(text.length <= max) return {text, cut: false};
+  const k = text.lastIndexOf(" ", max);
+  return {text: text.slice(0, k > max * 0.6 ? k : max).replace(/[\s,;:(\[]+$/, "") + " …", cut: true};
+}
+function reportParts(rp) {
+  const none = {state: "absent", conclusion: "", lead: "", body: "", size: 0, cut: false};
+  if(!rp || rp.state === "absent") return none;
+  const content = String(rp.content || "").replace(/\r\n?/g, "\n").trim();
+  if(rp.state === "summary") { const c = cutWords(content, PREVIEW_MAX); return {state: "summary", conclusion: c.text, lead: "", body: "", size: content.length, cut: c.cut}; }
+  const lines = content.split("\n");
+  while(lines.length && (!lines[0].trim() || /^#\s/.test(lines[0]))) lines.shift();   // le titre H1 est déjà affiché
+  let k = 0; while(k < lines.length && lines[k].trim()) k++;
+  const first = lines.slice(0, k).join("\n"), rest = lines.slice(k).join("\n").trim();
+  let conclusion = "", body = lines.join("\n").trim(), lead = "";
+  if(CONCL_LABEL.test(first)) { conclusion = first.replace(CONCL_LABEL, "").trim(); body = rest; }
+  else if(rp.conclusion) conclusion = rp.conclusion;
+  else { lead = first; body = rest; }   // sans conclusion annoncée : le 1er paragraphe sert d'aperçu
+  const c = cutWords(conclusion || lead, PREVIEW_MAX);
+  return {state: "result", conclusion: conclusion ? c.text : "", lead: lead ? c.text : "", body, size: content.length, cut: c.cut};
+}
+function readMinutes(n) { return Math.max(1, Math.round(n / 1100)); }
+function reportTextAll(it) {   // texte intégral d'un item sans fiche (brief, cron, délégation)
+  return it.text || "";
 }
 function briefDetails(text) {
   const d = node("details", "", "report-brief"), sm = node("summary", "Brief de la carte (consigne initiale, secondaire)");
   const pre = node("pre", ""); pre.textContent = text; d.append(sm, pre); return d;
 }
+function conclusionBlock(label, text) {
+  const box = node("section", "", "report-conclusion"); box.append(node("p", label, "report-label"));
+  const t = node("div", "", "report-conclusion-text"); t.innerHTML = fmt(text); box.append(t); return box;
+}
 function renderReportCard(it) {
   const el = node("article", "", "card report " + (it.state || "") + " type-" + it.type);
   el.dataset.key = it.key; el.dataset.type = it.type;
   const head = node("div", "", "report-head");
-  head.append(node("strong", (REPORT_ICONS[it.type] || "•") + " " + (it.title || it.source || REPORT_LABELS[it.type] || "Compte rendu"), "report-source"));
-  const meta = [REPORT_LABELS[it.type] || it.type, it.state === "failed" ? "échec" : "", it.channel === "telegram" ? "envoyé sur Telegram" : it.channel === "local" ? "interne" : ""].filter(Boolean).join(" · ");
+  head.append(node("span", it.state === "failed" ? "Compte rendu · échec" : "Compte rendu", "report-kicker"));
+  const meta = [REPORT_LABELS[it.type] || it.type, it.channel === "telegram" ? "envoyé sur Telegram" : it.channel === "local" ? "interne" : ""].filter(Boolean).join(" · ");
   head.append(node("small", meta, "report-meta"));
   const t = node("time", stamp(it.ts), "report-time"); t.dateTime = new Date(it.ts * 1000).toISOString(); head.append(t);
   el.append(head);
-  const rep = it.report, shown = reportText(it);
+  const title = (REPORT_ICONS[it.type] || "•") + " " + (it.title || it.source || REPORT_LABELS[it.type] || "Compte rendu");
+  el.append(node("h3", title, "report-title report-source"));
+  const row = node("div", "", "notice-actions report-actions");
+  const rep = it.report;
+  if(rep && it.task) {
+    const parts = reportParts(rep);
+    if(parts.state === "absent") el.append(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
+    else {
+      if(parts.state === "summary") el.append(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
+      el.append(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : parts.conclusion ? "Conclusion" : (parts.body || parts.cut) ? "Début du compte rendu" : "Compte rendu", parts.conclusion || parts.lead));
+      if(parts.body || parts.cut) {
+        const go = node("button", "", "btn primary report-cta"); go.type = "button";
+        go.append(node("span", "📖 Lire le compte rendu complet", "report-cta-label"), node("span", parts.size.toLocaleString("fr-FR") + " caractères · environ " + readMinutes(parts.size) + " min", "report-cta-size"));
+        go.onclick = () => openCard(it.task);
+        row.append(go);
+      }
+    }
+    const sec = node("div", "", "report-secondary");
+    if(!row.children.length) { const open = node("button", "Ouvrir la carte", "btn ghost notice-open"); open.type = "button"; open.onclick = () => openCard(it.task); sec.append(open); }
+    if(window.Tasks) { const f = node("button", "Fiche de la tâche", "btn ghost"); f.type = "button"; f.onclick = () => Tasks.openFiche(it.task); sec.append(f); }
+    const talk = node("button", "↪ En parler dans la conversation", "btn ghost report-talk"); talk.type = "button";
+    talk.onclick = () => talkAbout(it); sec.append(talk);
+    if(row.children.length) el.append(row);
+    el.append(sec);
+    if(rep.brief) el.append(briefDetails(rep.brief));
+    return el;
+  }
+  // brief, rapport planifié, délégation : texte du message, aperçu replié + UN bouton pour tout lire
+  const shown = reportTextAll(it);
   const body = node("div", "", "report-body"); body.innerHTML = fmt(shown);
   const long = shown.length > 700 || shown.split("\n").length > 10;
   if(long) body.classList.add("clamped");
   el.append(body);
-  if(rep && rep.brief) el.append(briefDetails(rep.brief));
-  const row = node("div", "", "notice-actions");
-  if(long) { const more = node("button", "Tout lire", "btn ghost"); more.type = "button";
-    more.onclick = () => { const c = body.classList.toggle("clamped"); more.textContent = c ? "Tout lire" : "Réduire"; }; row.append(more); }
+  if(long) { const more = node("button", "Lire le compte rendu complet", "btn primary report-cta"); more.type = "button";
+    more.onclick = () => { const c = body.classList.toggle("clamped"); more.textContent = c ? "Lire le compte rendu complet" : "Réduire"; }; row.append(more); }
+  const sec = node("div", "", "report-secondary");
   if(it.task) {
-    const open = node("button", "Ouvrir la carte", "btn ghost notice-open"); open.type = "button"; open.onclick = () => openCard(it.task); row.append(open);
-    if(window.Tasks) { const f = node("button", "Fiche de la tâche", "btn ghost"); f.type = "button"; f.onclick = () => Tasks.openFiche(it.task); row.append(f); }
+    const open = node("button", "Ouvrir la carte", "btn ghost notice-open"); open.type = "button"; open.onclick = () => openCard(it.task); sec.append(open);
+    if(window.Tasks) { const f = node("button", "Fiche de la tâche", "btn ghost"); f.type = "button"; f.onclick = () => Tasks.openFiche(it.task); sec.append(f); }
   }
   const talk = node("button", "↪ En parler dans la conversation", "btn ghost report-talk"); talk.type = "button";
-  talk.onclick = () => {
-    const input = $("text"); openView("chat", false);
-    const head1 = "[À propos du compte rendu « " + (it.title || it.source || it.type) + " » du " + stamp(it.ts) + (it.task ? " · carte " + it.task : "") + "] ";
-    if(!input.value.startsWith(head1)) { input.value = head1 + input.value; input.dispatchEvent(new Event("input", {bubbles: true})); }
-    input.focus();
-  };
-  row.append(talk);
-  if(/^\s*❓|\n\s*❓/.test(it.text || "")) { const dec = node("button", "Voir les décisions", "btn ghost"); dec.type = "button"; dec.onclick = () => openView("drafts"); row.append(dec); }
-  el.append(row);
+  talk.onclick = () => talkAbout(it); sec.append(talk);
+  if(/^\s*❓|\n\s*❓/.test(it.text || "")) { const dec = node("button", "Voir les décisions", "btn ghost"); dec.type = "button"; dec.onclick = () => openView("drafts"); sec.append(dec); }
+  if(row.children.length) el.append(row);
+  el.append(sec);
   return el;
+}
+function talkAbout(it) {
+  const input = $("text"); openView("chat", false);
+  const head1 = "[À propos du compte rendu « " + (it.title || it.source || it.type) + " » du " + stamp(it.ts) + (it.task ? " · carte " + it.task : "") + "] ";
+  if(!input.value.startsWith(head1)) { input.value = head1 + input.value; input.dispatchEvent(new Event("input", {bubbles: true})); }
+  input.focus();
 }
 function renderReportFilters() {
   const box = $("reports-filters"); box.replaceChildren();
@@ -1058,6 +1112,39 @@ async function loadKanban() {
 $("tenant-filter").onchange=()=>{missionFilter="";renderKanban();};
 $("mine-projects").onchange=renderKanban;
 $("history-filter").onchange=renderKanban;
+// Fiche d'une carte : si elle est terminée, le COMPTE RENDU (conclusion + texte complet) ouvre la fiche ;
+// brief, suivi du dossier et activité passent dans des blocs repliés, secondaires.
+function layoutCard(task, rp) {
+  const body = $("detail-body"), dlg = $("card-dialog");
+  const dossier = $("pilotage-dossier"), log = $("project-log");
+  let main = $("report-main"), tech = $("report-tech");
+  if(!rp) {
+    for(const x of [dossier, log]) if(x) body.before(x);
+    if(tech) tech.remove(); if(main) main.remove();
+    body.hidden = false; dlg.classList.remove("has-report"); return;
+  }
+  if(!main) { main = node("section", "", "report-main"); main.id = "report-main"; body.before(main); }
+  if(!tech) { tech = node("details", "", "report-brief report-tech"); tech.id = "report-tech"; main.after(tech); }
+  tech.replaceChildren(node("summary", "Suivi du dossier et informations techniques (secondaire)"));
+  for(const x of [dossier, log]) if(x) tech.append(x);
+  body.hidden = true; dlg.classList.add("has-report");
+  const parts = reportParts(rp), full = rp.state === "result";
+  const kick = node("p", task.status === "done" ? "Compte rendu" : "Compte rendu · " + task.status, "report-kicker");
+  const nodes = [kick];
+  if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
+  else {
+    if(parts.state === "summary") nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
+    const more = parts.body || parts.cut;
+    if(parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
+    else if(parts.lead && !more) nodes.push(conclusionBlock("Compte rendu", parts.lead));
+    if(full && more) {
+      const txt = node("div", "", "report-full"); txt.innerHTML = fmt(parts.lead ? rp.content : parts.body);
+      nodes.push(node("h3", "Compte rendu complet", "report-full-title"), txt);
+    }
+  }
+  main.replaceChildren(...nodes);
+  const brief = rp.brief || task.body; if(brief) tech.after(briefDetails(brief));
+}
 async function openCard(id) {
   try {
     const result = await kanban("show?id=" + encodeURIComponent(id));
@@ -1066,16 +1153,17 @@ async function openCard(id) {
     $("create-card").hidden = true; $("card-detail").hidden = false;
     $("card-title").textContent = task.title;
     const rp = task.report, finished = task.status === "done" && rp;
-    $("detail-body").textContent = finished ? (rp.state === "absent" ? "Aucun compte rendu n'est enregistré dans cette carte terminée." : (rp.conclusion ? "Conclusion : " + rp.conclusion + "\n\n" : "") + (rp.state === "summary" ? "(Résumé de clôture seulement)\n" : "") + rp.content) : (task.body || "Sans description.");
+    $("detail-body").textContent = finished ? "" : (task.body || "Sans description.");
     document.querySelectorAll("#card-detail .report-brief").forEach(n => n.remove());
-    if(finished && (rp.brief || task.body)) $("detail-body").after(briefDetails(rp.brief || task.body));
     Pilotage.show(task); activityDetail(task);
+    layoutCard(task, finished ? rp : null);
     $("detail-meta").textContent = (COLUMNS.find(c => c[2](task)) || [null,task.status])[1] + " · " + (task.assignee || "Non affectée");
     $("comments").replaceChildren(...(result.comments || task.comments || []).map(c => node("p", (c.author || "Équipe") + " · " + (c.body || c.text || c.content || ""))));
     $("card-actions").replaceChildren();
     // Cartes existantes strictement en lecture seule.
     $("card-error").textContent = "";
     if(!$("card-dialog").open) $("card-dialog").showModal();
+    $("card-dialog").scrollTop = 0;   // le compte rendu est la première chose lue
   } catch(err) { $("kanban-status").textContent = err.message; }
 }
 $("new-card").addEventListener("click", () => {
@@ -1232,7 +1320,9 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
     $("task-done").textContent = t.done_when ? "Condition de fin : " + t.done_when : "";
     $("task-question").hidden = !t.question; $("task-question").textContent = t.question ? "Elle attend : " + t.question : "";
-    $("task-result").hidden = !t.result; $("task-result").textContent = t.result ? "Résultat : " + t.result : "";
+    const finished = t.state === "done" || t.state === "failed";   // terminée : l'aperçu tronqué cède la place au rapport complet
+    $("task-result").hidden = !t.result; $("task-result").textContent = t.result ? (finished ? "Aperçu : " : "Résultat : ") + t.result : "";
+    $("task-read-report").hidden = !finished; $("task-read-report").onclick = () => { $("task-dialog").close(); openCard(id); };
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));
     $("task-comments").replaceChildren(...(t.comments || []).map(c => node("p", c.author + " · " + c.text)));
     const open = t.state === "running" || t.state === "waiting";

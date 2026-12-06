@@ -55,6 +55,25 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn('📎 rapport.log', out)
         self.assertNotIn('MEDIA:', out)
 
+    def test_tableau_markdown_rendu_et_echappe(self):
+        out = self.render('Avant\n| Pièce | Statut |\n|---|---|\n| CV | **prête** |\n| <b>x</b> | à voir |\n\nAprès')
+        self.assertIn('<div class="md-table"><table><thead><tr><th>Pièce</th><th>Statut</th></tr></thead>', out)
+        self.assertIn('<td><strong>prête</strong></td>', out)
+        self.assertIn('&lt;b&gt;x&lt;/b&gt;', out)
+        self.assertNotIn('<b>', out)
+        self.assertTrue(out.startswith('<p>Avant</p>') and out.endswith('<p>Après</p>'))
+
+    def test_ligne_avec_barre_sans_separateur_reste_un_paragraphe(self):
+        out = self.render('a | b\nc | d')
+        self.assertNotIn('<table', out)
+        self.assertIn('a | b', out)
+
+    def test_adresse_nue_devient_lien_sur_http_seulement(self):
+        out = self.render('Voir https://exemple.invalid/doc?a=1&b=2. Puis javascript:alert(1) et [x](https://ok.invalid/p).')
+        self.assertIn('<a href="https://exemple.invalid/doc?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">https://exemple.invalid/doc?a=1&amp;b=2</a>.', out)
+        self.assertNotIn('href="javascript', out)
+        self.assertEqual(out.count('<a '), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

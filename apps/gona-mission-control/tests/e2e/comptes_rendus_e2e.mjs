@@ -60,15 +60,13 @@ try {
   check(name + " : lien vers les décisions sur le brief qui pose une question", await p.eval(`[...document.querySelectorAll('#reports-list .card.report[data-type="brief"] .btn')].some(x=>/décisions/.test(x.textContent))`));
   check(name + " : pastille retirée après lecture", await p.eval(`document.getElementById("reports-badge").hidden`));
   await p.shot(`${OUT}/${name}-22-onglet-comptes-rendus.png`);
-  // brief long : « Tout lire »
-  check(name + " : brief long replié puis déplié", await p.eval(`(()=>{const c=document.querySelector('#reports-list .card.report[data-type="brief"]');const body=c.querySelector(".report-body");const was=body.classList.contains("clamped");[...c.querySelectorAll(".btn")].find(x=>/Tout lire/.test(x.textContent)).click();return was&&!body.classList.contains("clamped")})()`));
+  check(name + " : brief long replié puis déplié", await p.eval(`(()=>{const c=document.querySelector('#reports-list .card.report[data-type="brief"]');const body=c.querySelector(".report-body");const was=body.classList.contains("clamped");[...c.querySelectorAll(".btn")].find(x=>/Lire le compte rendu complet/.test(x.textContent)).click();return was&&!body.classList.contains("clamped")})()`));
   await p.shot(`${OUT}/${name}-23-brief-deplie.png`);
   // filtre par provenance
   await p.eval(`document.querySelector('#reports-filters .chip[data-kind="brief"]').click()`);
   check(name + " : filtre Briefs = 1 carte brief", await p.waitFor(`document.querySelectorAll("#reports-list .card.report").length===1 && document.querySelector("#reports-list .card.report").dataset.type==="brief"`, 6000));
   await p.eval(`document.querySelector('#reports-filters .chip[data-kind="all"]').click()`);
   await p.waitFor(`document.querySelectorAll("#reports-list .card.report").length===5`, 6000);
-  // actions : ouvrir la carte, en parler dans la conversation
   await p.eval(`[...document.querySelectorAll('#reports-list .card.report[data-type="kanban"] .btn')].find(x=>/Ouvrir la carte/.test(x.textContent)).click()`);
   check(name + " : « Ouvrir la carte » depuis l'onglet", await p.waitFor(`document.getElementById("card-dialog").open && /Carte de test du banc/.test(document.getElementById("card-title").textContent)`, 6000));
   await p.eval(`document.getElementById("card-dialog").close()`);
