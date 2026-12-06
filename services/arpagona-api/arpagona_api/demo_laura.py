@@ -132,6 +132,11 @@ def _lundi(d: date) -> date:
     return d - timedelta(days=d.weekday())
 
 
+def _mois_lisible(cle: str) -> str:
+    """« 2026-11 » -> « novembre 2026 » (texte lu par la cliente, jamais de clé technique)."""
+    return f"{MOIS[int(cle[-2:]) - 1]} {cle[:4]}"
+
+
 def _mois_cle(d: date) -> str:
     return f"{d.year}-{d.month:02d}"
 
@@ -1371,9 +1376,9 @@ def repondre(data: dict, question: str, *, actions=(), approbations=()) -> dict:
     if re.search(r"\b(URSSAF|TVA|PROVISIONS?|TRESORERIE|SOLDE)\b", q) and not re.search(r"RAPPROCH|CATEGORIS|EXCEPTIONS?", q):
         nom = "provisions"
         mois = p["mois"][-1]
-        texte = (f"CA facturé HT ({mois['mois']}) : {fmt_eur(mois['ca_ht_cts'])}. Solde bancaire : {fmt_eur(solde)}. "
+        texte = (f"CA facturé HT ({_mois_lisible(mois['mois'])}) : {fmt_eur(mois['ca_ht_cts'])}. Solde bancaire : {fmt_eur(solde)}. "
                  f"Réserve URSSAF : {fmt_eur(p['urssaf_a_provisionner_cts'])} (hypothèse {p['taux_urssaf']:.0%} du CA HT depuis {p['fenetre_debut']:%d/%m}, appels déjà payés déduits). "
-                 f"TVA estimée ({p['mois_tva']}) : {fmt_eur(p['tva_a_provisionner_cts'])}. "
+                 f"TVA estimée ({_mois_lisible(p['mois_tva'])}) : {fmt_eur(p['tva_a_provisionner_cts'])}. "
                  f"Trésorerie réellement disponible : {fmt_eur(p['tresorerie_disponible_cts'])}. Régime et taux à confirmer avec le comptable.")
     elif re.search(r"RAPPROCH|RELEVE|CATEGORIS|EXCEPTIONS?|BANQUE|REMISE CB|ANOMALIES?", q):
         nom = "rapprochement"
@@ -1392,7 +1397,7 @@ def repondre(data: dict, question: str, *, actions=(), approbations=()) -> dict:
         rows = [r for r in p["mois"] if not mois_demande or int(r["mois"][-2:]) == mois_demande]
         if "DU MOIS" in q and not mois_demande:
             rows = rows[-1:]
-        texte = "; ".join(f"{r['mois']} : {fmt_eur(r['ca_ttc_cts'])} TTC (facturé, avoir déduit)" for r in rows)
+        texte = "; ".join(f"{_mois_lisible(r['mois'])} : {fmt_eur(r['ca_ttc_cts'])} TTC (facturé, avoir déduit)" for r in rows)
         texte = texte or "Mois hors de la période de démo."
     elif re.search(r"STOCK|REASSORT|INVENTAIRE|KEUNE", q):
         nom = "stocks"

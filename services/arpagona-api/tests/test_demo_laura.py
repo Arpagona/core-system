@@ -218,7 +218,7 @@ class AgentDemoTests(unittest.TestCase):
         for q, nom, attendu in [
             ("Catégorise le relevé", "rapprochement", "6 exceptions"),
             ("Quelle provision URSSAF et TVA ?", "provisions", demo.fmt_eur(x["provisions"]["tresorerie_disponible_cts"])),
-            ("chiffre d'affaires de novembre", "ventes", "2026-11"),
+            ("chiffre d'affaires de novembre", "ventes", "novembre 2026"),
             ("réassort des stocks", "stocks", "4 à réassortir"),
             ("amortissement du vapozone", "immobilisations", "8 immobilisations"),
             ("créneaux libres dimanche", "agenda", "salon fermé"),

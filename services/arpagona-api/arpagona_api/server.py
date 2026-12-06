@@ -25,6 +25,7 @@ from .kanban import KanbanClient
 from . import media
 from .perso import Perso, parse_grants
 from .agents import AgentRegistry
+from .demo_laura import DemoInactive, DemoLaura
 from . import bridge_token
 from . import costguard
 from . import modules as modules_lib
@@ -46,7 +47,7 @@ LOGIN_LOCK_S = 60
 # Fichiers d'interface dont l'empreinte décide du rechargement des clients déjà ouverts.
 UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "memoire-view.js", "memoire-ui.js", "style.css",
             "theme.css", "socle.css", "theme.js", "markdown.js", "bandeau.js", "composer-menu.js", "send.svg",
-            "perso.css", "compta-ui.js", "pdca-ui.js", "pilotage-ui.js", "comptes-rendus.js")
+            "perso.css", "compta-ui.js", "pdca-ui.js", "pilotage-ui.js", "comptes-rendus.js", "demo-laura.js", "demo-laura.css")
 _UI_STAMP: dict[str, object] = {"key": None, "value": ""}
 
 
@@ -110,6 +111,8 @@ class App:
         # Pont vers un second Mission Control (GONA) : clé + comptes autorisés. Vide = pont désactivé.
         self.bridge_key: bytes = b""
         self.bridge_logins: set[str] = set()
+        self.demo: DemoLaura | None = None      # mode démo Laura (données fictives) ; None = route absente
+        self.demo_logins: set[str] = set()      # seuls comptes autorisés (ARPAGONA_DEMO_LOGINS)
         self.access_secret = ""                    # secret partagé nginx -> API (Cloudflare Access)
         self.access_logins: dict[str, str] = {}    # adresse Access -> compte du banc
         self.chat_lock = threading.RLock()
@@ -627,11 +630,15 @@ def make_handler(app: App):
                       "memoire": app.memoire is not None and app.memoire.member(user["login"]),
                       "team": app.team_logins() if user["login"] in app.team_logins() else [],
                       "perso": app.perso.modules(user["login"]) if app.perso else []}
+                if app.demo is not None and user["login"] in app.demo_logins:
+                    me["demo_laura"] = True  # bouton « Mode démo Laura » : jamais pour les autres comptes
                 if app.bridge_key and user["login"] in app.bridge_logins:
                     me["gona"] = True  # bouton de bascule vers GONA : jamais pour les autres comptes
                 return self._json(200, me)
             if path.startswith("/api/kanban/"):
                 return self._kanban(path, False)
+            if path.startswith("/api/demo/laura/"):
+                return self._demo("GET")
             if self._is_perso(path):
                 return self._perso("GET")
             if path == "/api/conversation":
@@ -690,6 +697,8 @@ def make_handler(app: App):
                 return self._logout()
             if path.startswith("/api/kanban/"):
                 return self._kanban(path, True)
+            if path.startswith("/api/demo/laura/"):
+                return self._demo("POST")
             if self._is_perso(path):
                 return self._perso("POST")
             if path == "/api/chat":
@@ -961,6 +970,48 @@ def make_handler(app: App):
                 self.wfile.write(reply.payload)
                 return
             return self._json(reply.status, reply.payload)
+
+        # --- mode démo Laura : données fictives, aucun envoi, aucune lecture des données réelles ---------
+        def _demo(self, method: str) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            # Compte non autorisé (ou démo non configurée) : 404 avant toute lecture du corps, comme une route absente.
+            if app.demo is None or user["login"] not in app.demo_logins:
+                return self._json(404, {"error": "inconnu"})
+            action = urlsplit(self.path).path[len("/api/demo/laura/"):].strip("/")
+            body = {}
+            if method == "POST":
+                body = self._body()
+                if body is None:
+                    return self._json(400, {"error": "requête invalide"})
+            try:
+                if method == "GET" and action == "etat":
+                    return self._json(200, app.demo.etat())
+                if method == "GET" and action.startswith("section/"):
+                    return self._json(200, app.demo.section(action.split("/", 1)[1]))
+                if method == "POST" and action == "entrer":
+                    etat = app.demo.activer()
+                    app.store.audit(user["id"], "demo_laura_entree", "mode démo (données fictives)")
+                    return self._json(200, etat)
+                if method == "POST" and action == "quitter":
+                    etat = app.demo.quitter()
+                    app.store.audit(user["id"], "demo_laura_sortie", "mode démo quitté, données purgées")
+                    return self._json(200, etat)
+                if method == "POST" and action == "chat":
+                    text = body.get("text")
+                    if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+                        return self._json(400, {"error": "question invalide"})
+                    return self._json(200, app.demo.repondre(text))
+                if method == "POST" and action == "exception":
+                    return self._json(200, app.demo.traiter_exception(str(body.get("ref", ""))[:60]))
+                if method == "POST" and action == "brouillon":
+                    return self._json(200, app.demo.approuver_brouillon(str(body.get("ref", ""))[:60]))
+            except DemoInactive:
+                return self._json(409, {"error": "La démo n'est pas active.", "actif": False})
+            except (KeyError, ValueError):
+                return self._json(404, {"error": "inconnu"})
+            return self._json(404, {"error": "inconnu"})
 
         # --- images du fil (MEDIA:/chemin.png), PAR COMPTE -------------------------
         def _media(self) -> None:
@@ -1987,6 +2038,14 @@ def main() -> None:
     module_key_file = os.environ.get("ARPAGONA_MODULES_KEY_FILE", "")
     if module_key_file and Path(module_key_file).is_file():
         app.module_key = Path(module_key_file).read_text(encoding="ascii").strip()
+    demo_logins = {x.strip() for x in os.environ.get("ARPAGONA_DEMO_LOGINS", "thibaud").split(",") if x.strip()}
+    if os.environ.get("ARPAGONA_DEMO_LAURA", "1") == "1" and demo_logins:
+        try:
+            demo_dir = Path(os.environ.get("ARPAGONA_DEMO_DIR", str(Path(db_path).parent / "demo")))
+            demo_dir.mkdir(parents=True, exist_ok=True)
+            app.demo, app.demo_logins = DemoLaura(demo_dir / "demo-laura.db"), demo_logins   # fichier SQLite dédié, jamais celui d'Atlas
+        except (OSError, ValueError) as exc:   # la démo est accessoire : jamais de panne d'Atlas à cause d'elle
+            print(f"mode démo Laura indisponible : {exc}", flush=True)
     perso_root = Path(os.environ.get("ARPAGONA_PERSONAL_DIR", str(Path(db_path).parent / "perso")))
     app.perso = Perso(perso_root, parse_grants(os.environ.get("ARPAGONA_PERSONAL_MODULES")), kanban_for=app.kanban_for)
     start_trigger(app, float(os.environ.get("ARPAGONA_TRIGGER_INTERVAL", "30")))

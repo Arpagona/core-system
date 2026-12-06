@@ -3,14 +3,14 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0f172a"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png">
-<title>ARPAGONA · Agent Core</title><script src="theme.js"></script><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="socle.css"><link rel="stylesheet" href="perso.css"></head>
+<title>ARPAGONA · Agent Core</title><script src="theme.js"></script><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="socle.css"><link rel="stylesheet" href="perso.css"><link rel="stylesheet" href="demo-laura.css"></head>
 <body>
 <header class="bar">
  <button hidden id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu</button>
  <a class="brand" href="/"><span class="brand-logo"><img src="logo.png" alt="" width="52" height="52"></span><h1>ARPAGONA <small>Agent Core</small></h1></a>
  <button hidden id="user-toggle" class="btn ghost user-toggle" type="button" aria-controls="bar-right" aria-expanded="false" aria-label="Compte, date et heure">👤</button>
  <div id="bar-right" class="bar-right"><time id="clock" aria-live="off"></time>
-  <div id="who" hidden><a id="switch-gona" class="btn ghost" href="#" hidden title="Basculer vers GONA (même session)">⇄ GONA</a> <span id="who-name"></span> <button id="logout" class="btn ghost">Quitter</button></div></div>
+  <div id="who" hidden><button id="demo-toggle" class="btn ghost demo-toggle" type="button" hidden aria-pressed="false" title="Ouvrir la démonstration du salon (données fictives)">Mode démo Laura</button> <a id="switch-gona" class="btn ghost" href="#" hidden title="Basculer vers GONA (même session)">⇄ GONA</a> <span id="who-name"></span> <button id="logout" class="btn ghost">Quitter</button></div></div>
 </header>
 <main id="login-view" class="login" hidden>
  <form id="login-form" class="panel" autocomplete="on">
@@ -133,4 +133,4 @@
   <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
   <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
   <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="compta-ui.js"></script><script src="pdca-ui.js"></script><script src="pilotage-ui.js"></script><script src="comptes-rendus.js"></script><script src="app.js"></script><script src="bandeau.js"></script><script src="composer-menu.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="pilotage.js"></script><script src="kanban-view.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="compta-ui.js"></script><script src="pdca-ui.js"></script><script src="pilotage-ui.js"></script><script src="comptes-rendus.js"></script><script src="demo-laura.js"></script><script src="app.js"></script><script src="bandeau.js"></script><script src="composer-menu.js"></script></body></html>
