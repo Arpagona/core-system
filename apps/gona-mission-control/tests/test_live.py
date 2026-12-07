@@ -58,6 +58,15 @@ class PureClientTests(unittest.TestCase):
         self.assertIn('id="live-mute"', html); self.assertIn('id="live-end"', html)
         self.assertIn('.app-call .live-bar', (ROOT / 'web/alpha.css').read_text(encoding='utf-8'))
 
+    def test_stream_follows_rotated_session(self):
+        # Cause de la voix absente (07/12) : au 1er envoi après une longue inactivité, MC tourne la session ; la réponse part sur la
+        # NOUVELLE session alors que le flux du Live écoutait l'ancienne. Le Live doit suivre `session` renvoyée par /api/chat.
+        js = (ROOT / 'web/live.js').read_text(encoding='utf-8')
+        for token in ('function openStream(sid, follow)', 'function followSession(s)', 'followSession(d.session)', 'openStream(MC.session(), false)'):
+            self.assertIn(token, js)
+        self.assertNotIn('es = new EventSource("/api/stream?id=" + encodeURIComponent(MC.session()))', js)   # un seul point d'ouverture du flux
+        self.assertIn('ROTATE', (ROOT / 'tests/e2e/live_e2e.mjs').read_text(encoding='utf-8'))   # banc navigateur du cas rotation
+
     def test_native_pcm_base64_to_float(self):
         # PCM16 little-endian : 0, 16384, -16384, 32767, -32768 → micro natif Android (AndroidLiveMic.onPcm)
         import base64, struct

@@ -168,7 +168,7 @@ if (typeof document !== "undefined") (() => {
     try {
       const r = await fetch("/api/chat", { method: "POST", headers: H, body: JSON.stringify({ id: MC.session(), text, submission_id: submission, live: true }) });
       const d = await r.json(); if (!r.ok || d.ok === false) throw new Error(d.error || "envoi refusé");
-      t.sent = clock();
+      t.sent = clock(); followSession(d.session);
     } catch (e) { setState("error", "Envoi impossible : " + String(e.message || e).slice(0, 60)); setTimeout(back, 2000); return; }
     try { MC.refresh().catch(() => {}); } catch (_) {}
   }
@@ -301,14 +301,24 @@ if (typeof document !== "undefined") (() => {
     muted = false; if (mute) { mute.setAttribute("aria-pressed", "false"); mute.textContent = "🎙 Couper le micro"; mute.classList.remove("on"); }
     if (call) { let r = ""; try { r = String(call.begin()); } catch (e) { r = "error:js"; } if (!r.startsWith("ok")) $("chat-status").textContent = "Appel en arrière-plan indisponible (" + r.replace(/^error:/, "") + ") · le Live s’arrête si tu quittes l’appli"; }
     vad = new Vad(); ring = []; utt = []; runActive = false; skip = 0; buf = ""; first = true; spoken = false; turn = null;
-    es = new EventSource("/api/stream?id=" + encodeURIComponent(MC.session()));
-    es.onmessage = ev => { try { onStream(JSON.parse(ev.data)); } catch (_) {} };
+    openStream(MC.session(), false);
     heard.textContent = ""; said.textContent = ""; setState("listening");
     $("chat-status").textContent = "Mode Live actif · parle naturellement, interromps-moi quand tu veux";
   }
+  // Flux de la session. Mission Control tourne la session au premier envoi après une longue inactivité (4 h, ou la frontière
+  // quotidienne) : la réponse arrive alors sur la NOUVELLE session. Le flux ouvert au début de l'appel écoutait l'ancienne,
+  // donc aucune voix de tout l'appel. On suit la session renvoyée par /api/chat (adopt : le tour en cours n'est pas un reste à ignorer).
+  let esSid = "", adopt = false;
+  function openStream(sid, follow) {
+    try { es && es.close(); } catch (_) {}
+    esSid = sid; adopt = !!follow;
+    es = new EventSource("/api/stream?id=" + encodeURIComponent(sid));
+    es.onmessage = ev => { try { const d = JSON.parse(ev.data); if (adopt && d.type === "snapshot") { adopt = false; runActive = !!d.running; return; } onStream(d); } catch (_) {} };
+  }
+  function followSession(s) { if (on && typeof s === "string" && s && s !== esSid) openStream(s, true); }
   function teardown() {
     on = false; gen++; stopSpeech();
-    try { es && es.close(); } catch (_) {} es = null;
+    try { es && es.close(); } catch (_) {} es = null; esSid = ""; adopt = false;
     try { proc && (proc.onaudioprocess = null, proc.disconnect()); src && src.disconnect(); } catch (_) {}
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch (_) {}
     if (native.on) { native.on = false; try { window.AndroidLiveMic.stop(); } catch (_) {} }
