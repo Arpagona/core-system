@@ -22,6 +22,8 @@ jobs:
         run: /usr/bin/python3 -m unittest discover -s tests
       - name: Tests plugin session-lifecycle (rotation + passation)
         run: /usr/bin/python3 -m unittest discover -s plugins/session-lifecycle/tests -v
+      - name: Garde de clôture des missions planifiées
+        run: /usr/bin/python3 -m unittest discover -s plugins/arpagona-closure-gate/tests -v
       - name: Compiler les plugins, la recette d'isolation et les outils de développement
         run: /usr/bin/python3 -m py_compile plugins/arpagona-core/__init__.py plugins/arpagona-mail/__init__.py plugins/arpagona-equipe/__init__.py deploy/atlas/migrate_kanban_equipe.py deploy/atlas/libre-service/guard.py services/cf-access/cf_access.py services/cf-access/verify_server.py tests/e2e/isolation_agents.py dev/*.py
       - name: Syntaxe des scripts de déploiement des agents personnels
