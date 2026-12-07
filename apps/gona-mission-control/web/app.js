@@ -1159,9 +1159,9 @@ async function openCard(id) {
     document.querySelectorAll("#card-detail .report-brief").forEach(n => n.remove());
     Pilotage.show(task); activityDetail(task);
     document.querySelectorAll("#card-detail .closure-warn").forEach(n => n.remove());
-    if(rp && rp.closure) $("detail-meta").after(node("p", "⚠ " + rp.closure.text, "closure-warn"));
+    if(rp && rp.closure) $("detail-meta").after(node("p", (rp.closure.regularised ? "ℹ " : "⚠ ") + rp.closure.text, rp.closure.regularised ? "closure-note" : "closure-warn"));
     layoutCard(task, finished ? rp : null);
-    $("detail-meta").textContent = (COLUMNS.find(c => c[2](task)) || [null,task.status])[1] + (rp && rp.closure && rp.closure.verdict === "partial" ? " (clôture incomplète)" : "") + " · " + (task.assignee || "Non affectée");
+    $("detail-meta").textContent = (COLUMNS.find(c => c[2](task)) || [null,task.status])[1] + (rp && rp.closure && rp.closure.verdict === "partial" ? (rp.closure.regularised ? " (clôture incomplète, régularisée)" : " (clôture incomplète)") : "") + " · " + (task.assignee || "Non affectée");
     $("comments").replaceChildren(...(result.comments || task.comments || []).map(c => node("p", (c.author || "Équipe") + " · " + (c.body || c.text || c.content || ""))));
     $("card-actions").replaceChildren();
     // Cartes existantes strictement en lecture seule.
@@ -1356,7 +1356,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-consequences").hidden = !decision;
     $("task-consequences").textContent = decision ? "Conséquences : " + (t.decision.consequences || "non renseignées") : "";
     const finished = t.state === "done" || t.state === "failed" || t.state === "partial";   // terminée : l'aperçu tronqué cède la place au rapport complet
-    $("task-closure").hidden = !t.closure; $("task-closure").textContent = t.closure ? (t.closure.verdict === "partial" ? "Attention : " : "") + t.closure.text : "";
+    $("task-closure").hidden = !t.closure; $("task-closure").textContent = t.closure ? (t.closure.verdict === "partial" && !t.closure.regularised ? "Attention : " : "") + t.closure.text : "";
     $("task-result").hidden = !t.result; $("task-result").textContent = t.result ? (finished ? "Aperçu : " : "Résultat : ") + t.result : "";
     $("task-read-report").hidden = !finished; $("task-read-report").onclick = () => { $("task-dialog").close(); openCard(id); };
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));

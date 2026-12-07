@@ -297,7 +297,7 @@ class TaskBoard:
         card, last, reason = self._card(link['board'], link['task'])
         state = pill_state(card, last, link['stopped'])
         closed = (card or {}).get('closure')
-        if state == 'done' and closed and closed['verdict'] == 'partial':
+        if state == 'done' and closed and closed['verdict'] == 'partial' and not closed.get('regularised'):
             state = 'partial'   # jamais « terminé » : le plan final n'est pas complet
         item = {'task': link['task'], 'board': link['board'], 'title': link['title'] or (card or {}).get('title') or link['task'],
                 'done_when': link['done_when'] or '', 'origin': link['origin'], 'conv': link['conv'], 'created': link['created'],

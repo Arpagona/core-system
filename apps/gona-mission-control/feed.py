@@ -136,7 +136,7 @@ def kanban_notice(board, task, kind, payload, event_id, closed=None):
     payload = _json(payload)
     title = one_line((task or {}).get('title') or 'Carte sans titre', 120)
     tid = (task or {}).get('id') or ''
-    if kind == 'completed' and closed and closed.get('verdict') == 'partial':
+    if kind == 'completed' and closed and closed.get('verdict') == 'partial' and not closed.get('regularised'):
         # Clôture venue d'un chemin sans la garde de plan (CLI, tableau de bord) : jamais annoncée comme un succès.
         state, head = 'waiting', '⚠️ Carte clôturée sans plan complet'
         detail = closed['text']
