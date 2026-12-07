@@ -208,5 +208,51 @@ class TasksTests(unittest.TestCase):
         self.assertEqual(self.be.origin_of_turn(sid), 'imac-mc-second')
 
 
+    # -- clôture : l'affichage dit la vérité même si une clôture a eu lieu par un chemin sans la garde ---------------
+    def plan_event(self, tid, done, total, run=1):
+        plan = {'steps': [{'label': 'étape %d' % i, 'done': i <= done} for i in range(1, total + 1)], 'next': ''}
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", tid, run, 'heartbeat',
+                 json.dumps({'note': 'MC_PLAN_V1 ' + json.dumps(plan)}), int(time.time()))
+
+    def test_done_at_4_of_6_is_never_shown_as_done(self):
+        a = self.start('A', 's-clo1')
+        self.plan_event(a, 4, 6)
+        self.sql("update tasks set status='done', result='Contrôle visuel NON FAIT' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'completed', '{}', int(time.time()))
+        snap = self.tb.snapshot(); item = snap['tasks'][0]
+        self.assertEqual(item['state'], 'partial')
+        self.assertEqual(item['label'], 'clôturée · plan incomplet')
+        self.assertEqual(item['closure']['remaining'], ['étape 5', 'étape 6'])
+        self.assertIn('4/6', item['closure']['text']); self.assertEqual(snap['partial'], 1)
+
+    def test_done_6_of_6_by_final_run_stays_done_and_planless_card_unchanged(self):
+        a = self.start('A', 's-clo2'); self.plan_event(a, 6, 6, run=2)
+        self.sql("update tasks set status='done', result='ok' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 2, 'completed', '{}', int(time.time()))
+        self.assertEqual(self.tb.snapshot()['tasks'][0]['state'], 'done')
+        self.assertIsNone(self.tb.snapshot()['tasks'][0]['closure'])
+        self.sql("update tasks set body='Carte ancienne', status='done' where id=?", a)
+        self.sql("delete from task_events where kind='heartbeat'")
+        self.assertEqual(self.tb.snapshot()['tasks'][0]['state'], 'done')
+
+    def test_done_6_of_6_published_by_a_previous_run_is_partial(self):
+        a = self.start('A', 's-clo3'); self.plan_event(a, 6, 6, run=1)
+        self.sql("update tasks set status='done', result='ok' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 2, 'completed', '{}', int(time.time()))
+        item = self.tb.snapshot()['tasks'][0]
+        self.assertEqual((item['state'], item['closure']['code']), ('partial', 'stale_plan'))
+
+    def test_refused_closure_keeps_card_open_and_names_the_remainder(self):
+        a = self.start('A', 's-clo4'); self.plan_event(a, 4, 6)
+        self.sql("update tasks set status='running', current_run_id=1, worker_pid=NULL, last_heartbeat_at=? where id=?", int(time.time()), a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'completion_blocked_plan',
+                 json.dumps({'code': 'plan_incomplete', 'done': 4, 'total': 6, 'remaining': ['étape 5', 'étape 6'], 'problems': []}), int(time.time()))
+        item = self.tb.snapshot()['tasks'][0]
+        self.assertNotIn(item['state'], ('done', 'partial', 'failed'))
+        self.assertEqual(item['closure']['verdict'], 'refused'); self.assertIn('étape 6', item['closure']['text'])
+        self.plan_event(a, 6, 6)   # plan republié après le refus : l'alerte disparaît
+        self.assertIsNone(self.tb.snapshot()['tasks'][0]['closure'])
+
+
 if __name__ == '__main__':
     unittest.main()

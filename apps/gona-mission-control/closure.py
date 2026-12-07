@@ -1,0 +1,91 @@
+"""État de clôture d'une carte planifiée, relu dans le Kanban (lecture seule, jamais stocké).
+
+Contrepartie d'affichage de la garde `plugins/arpagona-closure-gate` : la garde REFUSE la clôture d'un worker tant que
+le plan du run final n'est pas complet et prouvé ; ce module dit ce qui est vrai à l'écran, y compris pour une carte
+clôturée par un autre chemin (CLI ou tableau de bord, humain), pour une carte plus ancienne que la garde, ou quand un
+refus vient d'être posé. Même règle de plan que Mission Control (`task_progress.normalize_plan`, dernier plan valide).
+
+- `partial` : carte `done` dont le dernier plan n'est pas complet, ou n'a pas été publié par le run qui l'a clôturée.
+  Jamais affichée comme « terminée » ni notifiée comme un succès.
+- `refused` : carte ouverte dont la dernière tentative de clôture a été refusée (`completion_blocked_plan`) et qui n'a
+  pas publié de plan depuis ; l'action restante est dite à l'écran.
+- `None` : carte sans plan et sans contrat MC_PLAN_V1 (compatibilité), ou clôture cohérente.
+"""
+import json
+
+from task_progress import normalize_plan
+
+PLAN_MARK = 'MC_PLAN_V1 '
+REFUSAL = 'completion_blocked_plan'
+SHOWN_REMAINING = 4
+
+
+def latest_plan(c, task):
+    """Dernier plan valide : {'plan': {...}, 'event': id, 'run': run_id, 'at': ts} ou None (même choix que l'affichage)."""
+    for row in c.execute("select id,run_id,payload,created_at from task_events where task_id=? and kind='heartbeat' order by id desc", (task,)):
+        try:
+            note = json.loads(row[2] or '{}').get('note')
+            if not isinstance(note, str) or not note.startswith(PLAN_MARK) or len(note) > 10000:
+                continue
+            plan = normalize_plan(json.loads(note[len(PLAN_MARK):]))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        return {'plan': plan, 'event': row[0], 'run': row[1], 'at': row[3]}
+    return None
+
+
+def _remaining(plan):
+    return [s['label'] for s in plan['steps'] if not s['done']]
+
+
+def _list_text(items):
+    shown = ', '.join(items[:SHOWN_REMAINING])
+    return shown + (' …(+%d)' % (len(items) - SHOWN_REMAINING) if len(items) > SHOWN_REMAINING else '')
+
+
+def closure(c, card):
+    """card : ligne `tasks` (dict avec id, status, body). Renvoie None ou {'verdict', 'code', 'done', 'total', 'remaining', 'text'}."""
+    task, status = card['id'], card.get('status')
+    info = latest_plan(c, task)
+    planned = info is not None or PLAN_MARK.strip() in str(card.get('body') or '')
+    if status == 'done':
+        if not planned:
+            return None
+        completed = c.execute("select run_id from task_events where task_id=? and kind='completed' order by id desc limit 1", (task,)).fetchone()
+        crun = completed[0] if completed else None
+        if info is None:
+            return None   # aucun plan publié : rien à comparer (cartes antérieures à la garde, tâches courtes) ; la garde seule refuse
+        remaining = _remaining(info['plan'])
+        done, total = total_done(info['plan'])
+        if remaining:
+            return _out('partial', 'plan_incomplete', done, total, remaining,
+                        'Clôturée avec un plan à %d/%d. Reste : %s.' % (done, total, _list_text(remaining)))
+        if crun is not None and info['run'] != crun:
+            return _out('partial', 'stale_plan', done, total, [], 'Clôturée sans plan publié par le run final (le plan %d/%d date d’un autre essai).' % (done, total))
+        return None
+    if status in ('running', 'blocked', 'review', 'ready', 'scheduled', 'todo', 'triage'):
+        row = c.execute("select id,payload from task_events where task_id=? and kind=? order by id desc limit 1", (task, REFUSAL)).fetchone()
+        if row is None or (info is not None and info['event'] > row[0]):
+            return None
+        try:
+            p = json.loads(row[1] or '{}')
+        except ValueError:
+            p = {}
+        p = p if isinstance(p, dict) else {}
+        remaining = [str(x) for x in (p.get('remaining') or [])][:16]
+        done, total = int(p.get('done') or 0), int(p.get('total') or 0)
+        what = 'plan à %d/%d' % (done, total) if total else 'plan ou preuves manquants'
+        text = 'Clôture refusée (%s).' % what
+        if remaining:
+            text += ' Reste : %s.' % _list_text(remaining)
+        text += ' Action : faire le reste, puis republier le plan et joindre les preuves ; sinon poser la question ou demander une revue.'
+        return _out('refused', str(p.get('code') or 'refused'), done, total, remaining, text)
+    return None
+
+
+def total_done(plan):
+    return sum(1 for s in plan['steps'] if s['done']), len(plan['steps'])
+
+
+def _out(verdict, code, done, total, remaining, text):
+    return {'verdict': verdict, 'code': code, 'done': done, 'total': total, 'remaining': remaining, 'text': text}
