@@ -242,6 +242,42 @@ class TasksTests(unittest.TestCase):
         item = self.tb.snapshot()['tasks'][0]
         self.assertEqual((item['state'], item['closure']['code']), ('partial', 'stale_plan'))
 
+    # -- clôture partielle : acquittement traçable (commentaire marqueur), jamais d'effacement ni de verdict réécrit ----
+    def partial_card(self, key, at=1000):
+        a = self.start('A', key); self.plan_event(a, 4, 6)
+        self.sql("update tasks set status='done', result='reste 2 étapes' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'completed', '{}', at)
+        return a
+
+    def regularise(self, a, at, by='t_5c0569d1', reason='reste soldé par la reprise'):
+        self.sql("insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)", a, 'gpt5',
+                 'MC_CLOTURE_REGULARISEE ' + json.dumps({'by': by, 'reason': reason}), at)
+
+    def test_unregularised_partial_is_always_counted_and_shown(self):
+        a = self.partial_card('s-reg1')
+        self.sql("insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)", a, 'gpt5', 'Régularisée (texte libre sans marqueur)', 2000)
+        snap = self.tb.snapshot()
+        self.assertEqual((snap['tasks'][0]['state'], snap['partial']), ('partial', 1))
+        self.assertIsNone(snap['tasks'][0]['closure']['regularised'])
+
+    def test_regularised_partial_is_not_counted_but_stays_readable(self):
+        a = self.partial_card('s-reg2'); self.regularise(a, 2000)
+        snap = self.tb.snapshot(); item = snap['tasks'][0]
+        self.assertEqual((item['state'], snap['partial']), ('done', 0))
+        self.assertEqual(item['closure']['verdict'], 'partial')           # verdict jamais réécrit
+        self.assertEqual(item['closure']['remaining'], ['étape 5', 'étape 6'])
+        self.assertEqual(item['closure']['regularised']['by'], 't_5c0569d1')
+        self.assertIn('Clôture incomplète, régularisée par t_5c0569d1', item['closure']['text'])
+        self.assertIn('4/6', item['closure']['text'])                      # historique conservé
+        self.assertEqual(self.tb.get(a)['closure']['regularised']['comment'], 1)
+
+    def test_regularisation_older_than_the_closure_does_not_apply(self):
+        a = self.partial_card('s-reg3', at=3000); self.regularise(a, 2000)   # nouvelle clôture partielle après l'acquittement
+        snap = self.tb.snapshot()
+        self.assertEqual((snap['tasks'][0]['state'], snap['partial']), ('partial', 1))
+        self.sql("insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)", a, 'gpt5', 'MC_CLOTURE_REGULARISEE {pas du json', 4000)
+        self.assertEqual(self.tb.snapshot()['partial'], 1)                    # marqueur illisible ou sans « by » : ignoré
+
     def test_refused_closure_keeps_card_open_and_names_the_remainder(self):
         a = self.start('A', 's-clo4'); self.plan_event(a, 4, 6)
         self.sql("update tasks set status='running', current_run_id=1, worker_pid=NULL, last_heartbeat_at=? where id=?", int(time.time()), a)

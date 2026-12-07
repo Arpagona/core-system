@@ -7,15 +7,21 @@ refus vient d'être posé. Même règle de plan que Mission Control (`task_progr
 
 - `partial` : carte `done` dont le dernier plan n'est pas complet, ou n'a pas été publié par le run qui l'a clôturée.
   Jamais affichée comme « terminée » ni notifiée comme un succès.
+  Si un commentaire marqueur `MC_CLOTURE_REGULARISEE {json}` posé APRÈS la clôture l'acquitte, le verdict reste `partial`
+  (jamais réécrit, historique intact) mais `regularised` porte {by, reason, at, comment} : la carte n'est plus comptée
+  ni mise en avant, sa fiche dit « clôture incomplète, régularisée par … ». Un marqueur antérieur à la dernière clôture
+  ne vaut rien (nouvelle clôture partielle = non acquittée).
 - `refused` : carte ouverte dont la dernière tentative de clôture a été refusée (`completion_blocked_plan`) et qui n'a
   pas publié de plan depuis ; l'action restante est dite à l'écran.
 - `None` : carte sans plan et sans contrat MC_PLAN_V1 (compatibilité), ou clôture cohérente.
 """
 import json
+import sqlite3
 
 from task_progress import normalize_plan
 
 PLAN_MARK = 'MC_PLAN_V1 '
+REGULARISED_MARK = 'MC_CLOTURE_REGULARISEE '
 REFUSAL = 'completion_blocked_plan'
 SHOWN_REMAINING = 4
 
@@ -43,6 +49,29 @@ def _list_text(items):
     return shown + (' …(+%d)' % (len(items) - SHOWN_REMAINING) if len(items) > SHOWN_REMAINING else '')
 
 
+def regularisation(c, task):
+    """Dernier marqueur d'acquittement valide posé après la dernière clôture : {by, reason, at, comment} ou None."""
+    row = c.execute("select created_at from task_events where task_id=? and kind='completed' order by id desc limit 1", (task,)).fetchone()
+    since = row[0] if row else 0
+    try:
+        comments = c.execute('select id,body,created_at from task_comments where task_id=? order by id desc', (task,)).fetchall()
+    except sqlite3.Error:
+        return None   # pas de table de commentaires : rien n'est acquitté
+    for com in comments:
+        body = str(com[1] or '').lstrip()
+        if not body.startswith(REGULARISED_MARK) or com[2] < since:
+            continue
+        try:
+            data = json.loads(body[len(REGULARISED_MARK):].split('\n', 1)[0])
+        except ValueError:
+            continue
+        by = str(data.get('by') or '').strip() if isinstance(data, dict) else ''
+        if not by:
+            continue
+        return {'by': by[:80], 'reason': str(data.get('reason') or '').strip()[:400], 'at': com[2], 'comment': com[0]}
+    return None
+
+
 def closure(c, card):
     """card : ligne `tasks` (dict avec id, status, body). Renvoie None ou {'verdict', 'code', 'done', 'total', 'remaining', 'text'}."""
     task, status = card['id'], card.get('status')
@@ -57,11 +86,14 @@ def closure(c, card):
             return None   # aucun plan publié : rien à comparer (cartes antérieures à la garde, tâches courtes) ; la garde seule refuse
         remaining = _remaining(info['plan'])
         done, total = total_done(info['plan'])
+        reg = None
+        if remaining or (crun is not None and info['run'] != crun):
+            reg = regularisation(c, task)
         if remaining:
             return _out('partial', 'plan_incomplete', done, total, remaining,
-                        'Clôturée avec un plan à %d/%d. Reste : %s.' % (done, total, _list_text(remaining)))
+                        'Clôturée avec un plan à %d/%d. Reste : %s.' % (done, total, _list_text(remaining)), reg)
         if crun is not None and info['run'] != crun:
-            return _out('partial', 'stale_plan', done, total, [], 'Clôturée sans plan publié par le run final (le plan %d/%d date d’un autre essai).' % (done, total))
+            return _out('partial', 'stale_plan', done, total, [], 'Clôturée sans plan publié par le run final (le plan %d/%d date d’un autre essai).' % (done, total), reg)
         return None
     if status in ('running', 'blocked', 'review', 'ready', 'scheduled', 'todo', 'triage'):
         row = c.execute("select id,payload from task_events where task_id=? and kind=? order by id desc limit 1", (task, REFUSAL)).fetchone()
@@ -87,5 +119,8 @@ def total_done(plan):
     return sum(1 for s in plan['steps'] if s['done']), len(plan['steps'])
 
 
-def _out(verdict, code, done, total, remaining, text):
-    return {'verdict': verdict, 'code': code, 'done': done, 'total': total, 'remaining': remaining, 'text': text}
+def _out(verdict, code, done, total, remaining, text, regularised=None):
+    if regularised:
+        text = 'Clôture incomplète, régularisée par %s%s. Historique : %s' % (
+            regularised['by'], (' (' + regularised['reason'] + ')') if regularised['reason'] else '', text)
+    return {'regularised': regularised, 'verdict': verdict, 'code': code, 'done': done, 'total': total, 'remaining': remaining, 'text': text}

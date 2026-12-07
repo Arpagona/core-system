@@ -29,7 +29,7 @@ const TaskTracking = (() => {
         button.dataset.trackingTask = t.id;
         button.append(el('strong', t.title), el('span', t.label, t.decision ? 'tracking-ask' : 'hint'));
         if (t.decision) button.append(el('span', t.decision.question, 'tracking-preview'));
-        if (t.closure) button.append(el('span', t.closure.text, 'closure-warn'));
+        if (t.closure) button.append(el('span', t.closure.text, t.closure.regularised ? 'closure-note' : 'closure-warn'));
         const summary = meter(t.progress);
         // The text already conveys the same count to assistive technology.
         summary.querySelector('progress')?.setAttribute('aria-hidden', 'true'); button.append(summary);
