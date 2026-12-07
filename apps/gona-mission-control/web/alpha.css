@@ -241,6 +241,8 @@ details.column summary span{color:#9eabc4}
 .task-pill.done{border-color:#3ecf8e;background:#3ecf8e22}
 .task-pill.failed{border-color:var(--bad,#e5484d);background:#e5484d26}
 .task-pill.stopped{border-color:#8896ab;background:#8896ab22}
+.task-pill.partial{border-color:#f5c451;background:#f5c45126}
+.closure-warn{border-left:3px solid #f5c451;padding:.35rem .6rem;background:#f5c45118;overflow-wrap:anywhere;white-space:pre-line}
 .reply-chip{display:flex;align-items:center;justify-content:space-between;gap:8px;border-left:4px solid #f5c451;background:#f5c4511a;padding:4px 8px;margin-bottom:6px;border-radius:6px;font-size:.85rem}
 .notice-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .notice-actions .btn{min-height:40px}

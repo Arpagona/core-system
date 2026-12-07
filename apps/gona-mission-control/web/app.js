@@ -750,7 +750,7 @@ const REPORT_ICONS = {brief: "🌅", cron: "🗓️", cron_alert: "⚠️", kanb
 const reportsState = {kind: "all", before: null, items: [], counts: {}, empty: false, seenKey: "mc.reports.seen"};
 function isReportRef(ref) {
   ref = ref || {};
-  if(ref.type === "kanban") return ref.state === "done" || ref.state === "failed";
+  if(ref.type === "kanban") return ref.state === "done" || ref.state === "failed";   // « partial » : jamais listée comme terminée
   return ref.type === "delegation" || ref.type === "cron";
 }
 function reportSeenTs() { try { return parseFloat(localStorage.getItem(reportsState.seenKey) || "0") || 0; } catch(e) { return 0; } }
@@ -1158,8 +1158,10 @@ async function openCard(id) {
     $("detail-body").textContent = finished ? "" : (task.body || "Sans description.");
     document.querySelectorAll("#card-detail .report-brief").forEach(n => n.remove());
     Pilotage.show(task); activityDetail(task);
+    document.querySelectorAll("#card-detail .closure-warn").forEach(n => n.remove());
+    if(rp && rp.closure) $("detail-meta").after(node("p", "⚠ " + rp.closure.text, "closure-warn"));
     layoutCard(task, finished ? rp : null);
-    $("detail-meta").textContent = (COLUMNS.find(c => c[2](task)) || [null,task.status])[1] + " · " + (task.assignee || "Non affectée");
+    $("detail-meta").textContent = (COLUMNS.find(c => c[2](task)) || [null,task.status])[1] + (rp && rp.closure && rp.closure.verdict === "partial" ? " (clôture incomplète)" : "") + " · " + (task.assignee || "Non affectée");
     $("comments").replaceChildren(...(result.comments || task.comments || []).map(c => node("p", (c.author || "Équipe") + " · " + (c.body || c.text || c.content || ""))));
     $("card-actions").replaceChildren();
     // Cartes existantes strictement en lecture seule.
@@ -1272,8 +1274,8 @@ if(typeof module!=='undefined')module.exports=Pilotage;
 // Tâches de fond (fil vivant T2) : pastille sous le message d'origine, ligne d'état, fiche, réponse ciblée.
 (function(){
   const LABEL = {running:"en cours", waiting:"t’attend", done:"terminé", failed:"échec", stopped:"arrêtée",
-    queued:"en file", paused:"en pause", unconfirmed:"activité non confirmée"};
-  const ICON = {running:"⏳", waiting:"❓", done:"✅", failed:"❌", stopped:"⏹", queued:"⌛", paused:"⏸", unconfirmed:"⚠"};
+    queued:"en file", paused:"en pause", unconfirmed:"activité non confirmée", partial:"clôturée · plan incomplet"};
+  const ICON = {running:"⏳", waiting:"❓", done:"✅", failed:"❌", stopped:"⏹", queued:"⌛", paused:"⏸", unconfirmed:"⚠", partial:"⚠"};
   const active = s => ["running", "waiting", "queued", "paused", "unconfirmed"].includes(s);
   let data = {tasks:[], running:0, waiting:0, threshold:0, enabled:false}, sig = "", targetTask = null, ficheId = null, ficheDecision = null;
   let requestNo = 0, refreshing = false, trackingSig = null, ficheSig = null, submitting = false;
@@ -1284,6 +1286,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(d.waiting) parts.push(d.waiting + (d.waiting > 1 ? " t’attendent" : " t’attend"));
     if(d.queued) parts.push(d.queued + " en file");
     if(d.paused) parts.push(d.paused + " en pause");
+    if(d.partial) parts.push(d.partial + (d.partial > 1 ? " clôtures incomplètes" : " clôture incomplète"));
     if(d.unconfirmed) parts.push(d.unconfirmed + (d.unconfirmed > 1 ? " activités non confirmées" : " activité non confirmée"));
     return parts.join(" · ");
   }
@@ -1310,7 +1313,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
   }
   function renderTracking() {
     const list = data.tasks.map(t => ({id:t.task, title:t.title, label:t.decision ? 'Réponse attendue' : LABEL[t.state],
-      closed: !active(t.state), progress:t.progress, decision:t.decision}));
+      closed: !active(t.state), progress:t.progress, decision:t.decision, closure:t.closure}));
     const next = JSON.stringify(list);
     if(next !== trackingSig) { trackingSig = next; TaskTracking.list($("tracking-list"), list, openFiche); }
     $("tracking-status").textContent = data.enabled ? "" : "Le suivi des tâches est désactivé.";
@@ -1352,7 +1355,8 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-question").hidden = !q; $("task-question").textContent = q ? (decision ? "À confirmer : " : "Attente : ") + q : "";
     $("task-consequences").hidden = !decision;
     $("task-consequences").textContent = decision ? "Conséquences : " + (t.decision.consequences || "non renseignées") : "";
-    const finished = t.state === "done" || t.state === "failed";   // terminée : l'aperçu tronqué cède la place au rapport complet
+    const finished = t.state === "done" || t.state === "failed" || t.state === "partial";   // terminée : l'aperçu tronqué cède la place au rapport complet
+    $("task-closure").hidden = !t.closure; $("task-closure").textContent = t.closure ? (t.closure.verdict === "partial" ? "Attention : " : "") + t.closure.text : "";
     $("task-result").hidden = !t.result; $("task-result").textContent = t.result ? (finished ? "Aperçu : " : "Résultat : ") + t.result : "";
     $("task-read-report").hidden = !finished; $("task-read-report").onclick = () => { $("task-dialog").close(); openCard(id); };
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));

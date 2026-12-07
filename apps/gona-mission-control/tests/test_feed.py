@@ -215,5 +215,25 @@ class OtherBoardCardTests(unittest.TestCase):
                 with self.assertRaises(ValueError): server.read_kanban('t_87654321')
 
 
+
+class ClosureNoticeTests(FeedTests):
+    def setUp(self):
+        FeedTests.setUp(self)
+
+    def test_completed_at_4_of_6_is_not_announced_as_success(self):
+        plan = {'steps': [{'label': 'a%d' % i, 'done': i <= 4} for i in range(1, 7)], 'next': ''}
+        self.k.execute("insert into tasks(id,title,result,block_kind,status) values('t_p1','Audit','x',NULL,'done')")
+        self.k.execute("insert into task_events(task_id,run_id,kind,payload,created_at) values('t_p1',1,'heartbeat',?,1)", (json.dumps({'note': 'MC_PLAN_V1 ' + json.dumps(plan)}),))
+        row = {'id': 't_p1', 'title': 'Audit', 'result': 'x', 'status': 'done', 'body': ''}
+        closed = feed.closure_of(self.k, row)
+        self.assertEqual(closed['verdict'], 'partial')
+        n = feed.kanban_notice('default', row, 'completed', '{}', 9, closed)
+        self.assertNotIn('terminée', json.dumps(n, ensure_ascii=False))
+        self.assertIn('4/6', json.dumps(n, ensure_ascii=False))
+        ok = feed.kanban_notice('default', row, 'completed', '{}', 9, None)
+        self.assertIn('terminée', json.dumps(ok, ensure_ascii=False))
+
+
+
 if __name__ == '__main__':
     unittest.main()

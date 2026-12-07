@@ -16,6 +16,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from closure import closure as closure_of
 from gateway_live import redact
 
 KANBAN_KINDS = ('completed', 'blocked', 'gave_up', 'crashed', 'timed_out')
@@ -67,7 +68,7 @@ def card_report(path, task_id):
     Jamais le brief (`body`) : il est rendu à part, secondaire. `state` : `result` (rapport complet),
     `summary` (seulement un résumé de clôture a été enregistré) ou `absent` (rien d'exploitable).
     Rien n'est inventé : si aucun contenu n'existe, `content` reste vide."""
-    out = {'state': 'absent', 'content': '', 'conclusion': '', 'brief': '', 'from': ''}
+    out = {'state': 'absent', 'content': '', 'conclusion': '', 'brief': '', 'from': '', 'closure': None}
     if not path or not Path(path).is_file() or not task_id:
         return out
     try:
@@ -77,6 +78,7 @@ def card_report(path, task_id):
             if row is None:
                 return out
             card = dict(row)
+            out['closure'] = closure_of(c, card)
             summary = ''
             for e in c.execute("select payload from task_events where task_id=? and kind='completed' order by id desc limit 5", (task_id,)):
                 s = str(_json(e[0]).get('summary') or '').strip()
@@ -129,12 +131,16 @@ def _failure_after_completion(conn, task, event_id):
         (task['id'], event_id)).fetchone())
 
 
-def kanban_notice(board, task, kind, payload, event_id):
+def kanban_notice(board, task, kind, payload, event_id, closed=None):
     """Message court d'un événement Kanban, ou None si l'événement n'est pas terminal."""
     payload = _json(payload)
     title = one_line((task or {}).get('title') or 'Carte sans titre', 120)
     tid = (task or {}).get('id') or ''
-    if kind == 'completed':
+    if kind == 'completed' and closed and closed.get('verdict') == 'partial':
+        # Clôture venue d'un chemin sans la garde de plan (CLI, tableau de bord) : jamais annoncée comme un succès.
+        state, head = 'waiting', '⚠️ Carte clôturée sans plan complet'
+        detail = closed['text']
+    elif kind == 'completed':
         state, head = 'done', '✅ Carte terminée'
         detail = one_line((task or {}).get('result')) or one_line(payload.get('summary'))
     elif kind == 'blocked':
@@ -254,10 +260,11 @@ class Feed:
                                      'order by id limit 200' % marks, (int(last), *KANBAN_KINDS)).fetchall()
                     top = c.execute('select coalesce(max(id),0) from task_events').fetchone()[0]
                     for r in rows:
-                        task = c.execute('select id,title,result,block_kind,status from tasks where id=?', (r['task_id'],)).fetchone()
+                        task = c.execute('select * from tasks where id=?', (r['task_id'],)).fetchone()
                         if r['kind'] in KANBAN_FAILURE_KINDS and _failure_after_completion(c, task, r['id']):
                             continue
-                        n = kanban_notice(board, dict(task) if task else {'id': r['task_id']}, r['kind'], r['payload'], r['id'])
+                        closed = closure_of(c, dict(task)) if task and r['kind'] == 'completed' else None
+                        n = kanban_notice(board, dict(task) if task else {'id': r['task_id']}, r['kind'], r['payload'], r['id'], closed)
                         if n:
                             notices.append(n)
                     cursors[key] = str((rows[-1]['id'] if len(rows) == 200 else top))

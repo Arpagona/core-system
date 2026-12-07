@@ -21,6 +21,7 @@ from pathlib import Path
 
 from feed import _ro, failure_cause, one_line
 from task_progress import normalize_plan
+from closure import closure as closure_of
 
 BOARD = 'gona'
 TENANT = 'arpagona'
@@ -39,11 +40,12 @@ create index if not exists bg_origin on bg_tasks(origin);
 """
 
 LABELS = {'running': 'en cours', 'waiting': 't’attend', 'done': 'terminé', 'failed': 'échec', 'stopped': 'arrêtée',
-          'queued': 'en file', 'paused': 'en pause', 'unconfirmed': 'activité non confirmée'}
+          'queued': 'en file', 'paused': 'en pause', 'unconfirmed': 'activité non confirmée', 'partial': 'clôturée · plan incomplet'}
 EVENT_TEXT = {'created': 'Carte créée', 'promoted': 'Prête à démarrer', 'claimed': 'Prise en charge par l’agent',
               'spawned': 'Agent démarré', 'completed': 'Terminée', 'blocked': 'En attente', 'unblocked': 'Reprise',
               'gave_up': 'Abandonnée (trop d’échecs)', 'crashed': 'Essai échoué', 'timed_out': 'Essai interrompu',
-              'reclaimed': 'Libérée (arrêt demandé)', 'archived': 'Archivée'}
+              'reclaimed': 'Libérée (arrêt demandé)', 'archived': 'Archivée',
+              'completion_blocked_plan': 'Clôture refusée (plan ou preuves)'}
 STEP_KINDS = tuple(EVENT_TEXT) + ('heartbeat',)
 
 AGENT_INSTRUCTIONS = (
@@ -157,6 +159,7 @@ class TaskBoard:
                 card = dict(row)
                 card['decision_id'] = str(why['id']) if why else None
                 card['progress'] = self._progress(c, task)
+                card['closure'] = closure_of(c, card)
                 if not str(card.get('result') or '').strip():
                     card['result'] = self._fallback_result(c, task)
                 return card, (last['kind'] if last else None), reason
@@ -239,6 +242,8 @@ class TaskBoard:
                     else:
                         detail = one_line((p.get('reason') or p.get('summary') or p.get('error')) if isinstance(p, dict) else '', 140)
                         label = EVENT_TEXT[e['kind']]
+                        if e['kind'] == 'completion_blocked_plan' and isinstance(p, dict):
+                            detail = one_line('; '.join(str(x) for x in (p.get('problems') or [])) or p.get('code'), 200)
                         if e['kind'] in ('timed_out', 'gave_up') and isinstance(p, dict):
                             cause, cause_detail = failure_cause(p)
                             if cause == 'iterations':
@@ -291,12 +296,15 @@ class TaskBoard:
     def view(self, link, detail=False):
         card, last, reason = self._card(link['board'], link['task'])
         state = pill_state(card, last, link['stopped'])
+        closed = (card or {}).get('closure')
+        if state == 'done' and closed and closed['verdict'] == 'partial':
+            state = 'partial'   # jamais « terminé » : le plan final n'est pas complet
         item = {'task': link['task'], 'board': link['board'], 'title': link['title'] or (card or {}).get('title') or link['task'],
                 'done_when': link['done_when'] or '', 'origin': link['origin'], 'conv': link['conv'], 'created': link['created'],
                 'state': state, 'label': LABELS[state], 'status': (card or {}).get('status'),
                 'question': one_line(reason, 300) if state == 'waiting' else '',
-                'progress': (card or {}).get('progress'), 'decision': self._decision(card, state, reason),
-                'result': one_line((card or {}).get('result'), 400) if state in ('done', 'failed') else ''}
+                'progress': (card or {}).get('progress'), 'decision': self._decision(card, state, reason), 'closure': closed,
+                'result': one_line((card or {}).get('result'), 400) if state in ('done', 'failed', 'partial') else ''}
         if detail:
             steps, comments = self._steps(link['board'], link['task'])
             item.update(steps=steps, comments=comments, cost=self.cost(link['board'], link['task']), threshold=self.threshold())
@@ -306,12 +314,14 @@ class TaskBoard:
         with self.be._db() as c:
             links = self._links(c)
         items = [self.view(l) for l in links]
-        shown = [i for i in items if i['state'] in OPEN_STATES] + [i for i in items if i['state'] not in OPEN_STATES][:20]
+        shown = ([i for i in items if i['state'] in OPEN_STATES] + [i for i in items if i['state'] == 'partial']
+                 + [i for i in items if i['state'] not in OPEN_STATES and i['state'] != 'partial'][:20])
         return {'tasks': shown, 'running': sum(i['state'] == 'running' for i in items),
                 'waiting': sum(i['state'] == 'waiting' for i in items),
                 'queued': sum(i['state'] == 'queued' for i in items),
                 'paused': sum(i['state'] == 'paused' for i in items),
-                'unconfirmed': sum(i['state'] == 'unconfirmed' for i in items), 'threshold': self.threshold()}
+                'unconfirmed': sum(i['state'] == 'unconfirmed' for i in items),
+                'partial': sum(i['state'] == 'partial' for i in items), 'threshold': self.threshold()}
 
     def get(self, task):
         link = self._link(task)
