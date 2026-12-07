@@ -151,6 +151,42 @@ class TasksTest(unittest.TestCase):
         self.assertAlmostEqual(fiche["cout"], 0.0025)
         self.assertEqual(self.store.mission_for_run(run)["status"], "terminee")
 
+    # --- clôture : un plan incomplet n'est jamais « terminée » ---------------------------------------------------
+    def publish_plan(self, task_id, done, total=6, login="alice"):
+        plan = {"steps": [{"label": f"étape {i}", "done": i <= done} for i in range(1, total + 1)], "next": ""}
+        status, _ = self.internal("POST", "/internal/tasks/progress", plan, login=login, session=f"arpagona-task-{task_id}")
+        self.assertEqual(status, 200)
+
+    def finish_run(self, task_id, text="Résumé", login="alice"):
+        run = self.run_of(task_id, login)
+        self.engines[login].runs[run] = text
+        self.engines[login].status[run] = "completed"
+
+    def test_sortie_propre_a_4_sur_6_reste_ouverte_et_nomme_le_reste(self):
+        task_id, c = self.launch()
+        self.publish_plan(task_id, 4)
+        self.finish_run(task_id, "Contrôle visuel NON FAIT")
+        wait_for(lambda: self.store.task(task_id, self.uid("alice"))["status"] == "attend")
+        task = self.store.task(task_id, self.uid("alice"))
+        self.assertEqual(task["status"], "attend", dict(task))
+        self.assertIn("4/6", task["question"]); self.assertIn("étape 6", task["question"])
+        time.sleep(0.6)
+        self.assertEqual(self.store.task(task_id, self.uid("alice"))["status"], "attend")   # pas de reprise automatique
+        conv = json.loads(c.call("GET", "/api/conversation")[1])
+        texts = [m["text"] for m in conv["messages"] if m["task"] == task_id and m["role"] == "assistant"]
+        self.assertEqual(len(texts), 1); self.assertNotIn("est terminée", texts[0]); self.assertNotIn("✅", texts[0])
+        fiche = json.loads(c.call("GET", f"/api/tasks/show?id={task_id}")[1])
+        self.assertEqual(fiche["statut"], "attend")
+
+    def test_plan_complet_ou_absent_se_termine_comme_avant(self):
+        a, c = self.launch(title="A")
+        self.publish_plan(a, 6)
+        self.finish_run(a, "Tout est fait")
+        self.assertTrue(wait_for(lambda: self.store.task(a, self.uid("alice"))["status"] == "terminee"))
+        b, _ = self.launch(title="B")
+        self.finish_run(b, "Sans plan")
+        self.assertTrue(wait_for(lambda: self.store.task(b, self.uid("alice"))["status"] == "terminee"))
+
     def test_fin_sans_resume_de_l_agent_repli_lisible(self):
         task_id, c = self.launch()
         run = self.run_of(task_id)

@@ -248,6 +248,8 @@ class TaskService:
         notice = app.close_run(mission, state, output, cost, source, hermes)
         if task is None or task["user_id"] != user_id or task["status"] != "en_cours":
             return True  # tâche en attente d'une réponse (question posée) ou exécution ancienne
+        if state == "completed" and self._reopen_if_plan_incomplete(user_id, task, run_id):
+            return True
         if state == "completed" and not output.strip():
             output = self._fallback_summary(mission)
         final = "terminee" if state == "completed" else ("arretee" if state == "cancelled" else "echouee")
@@ -266,6 +268,32 @@ class TaskService:
                              run_id=run_id):
             self._post({"id": user_id}, task, text)
             store.audit(user_id, "tache_fin", f"{task['id']} {final}")
+        return True
+
+    def _reopen_if_plan_incomplete(self, user_id: int, task, run_id: str) -> bool:
+        """Sortie propre du moteur ≠ mission faite : si le plan publié par la tâche n'est pas complet, elle n'est
+        jamais « terminée ». Elle passe en attente (mécanisme existant : question + reprise sur réponse) avec le reste
+        exact, et aucun message de succès n'est posté. Sans plan publié : comportement inchangé (tâches courtes)."""
+        raw = task["progress"]
+        if not raw:
+            return False
+        try:
+            stored = json.loads(raw)
+            plan = normalize_plan({k: v for k, v in stored.items() if k != 'updated_at'})
+        except (TypeError, ValueError, AttributeError):
+            return False
+        left = [step["label"] for step in plan["steps"] if not step["done"]]
+        if not left:
+            return False
+        done, total = len(plan["steps"]) - len(left), len(plan["steps"])
+        shown = ", ".join(left[:4]) + (f" …(+{len(left) - 4})" if len(left) > 4 else "")
+        question = f"Plan à {done}/{total}, la tâche n'est pas terminée. Reste : {shown}. Reprendre pour finir ?"
+        store = self.app.store
+        # L'exécution est finie : on libère le run courant pour que la réponse relance un run neuf (pas de boucle automatique).
+        if not store.ask_task(task["id"], user_id, question, "Oui : la tâche reprend sur le reste. Sans réponse : elle reste ouverte, rien n'est perdu.", secrets.token_hex(12)):
+            return False
+        self._post({"id": user_id}, task, f"⚠️ La tâche « {task['title']} » s'est arrêtée à {done}/{total} : {question}")
+        store.audit(user_id, "tache_cloture_refusee", f"{task['id']} {done}/{total} run={run_id}")
         return True
 
     def _fallback_summary(self, mission) -> str:
