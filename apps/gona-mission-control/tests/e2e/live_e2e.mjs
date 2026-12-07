@@ -1,6 +1,7 @@
 // Mode vocal Live dans un VRAI navigateur (Chrome) avec un micro simulé par un fichier audio :
 //   LIVE_WAV=<wav 48 kHz mono> GONA=http://127.0.0.1:8741 node live_e2e.mjs <dossier-captures> [barge]
 // Mesure : fin de parole → début de réponse audio (et les étapes), interruption (barge-in), historique dans la session.
+// ROTATE=1 : le banc doit avoir été amorcé avec un ancien message (> MC_SESSION_IDLE_MINUTES) ; le Live doit alors parler malgré la rotation de session au 1er envoi.
 // Banc : MC_VOICE_PYTHON=<python Hermes> python3 sandbox_feed.py 8741 8742  (faux moteur, vraie voix locale Whisper+Piper).
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import { newPage, sleep } from "./cdp.mjs";
 
 const BASE = process.env.GONA || "http://127.0.0.1:8741", TOKEN = process.env.MC_TOKEN || "sandbox-token";
 const WAV = process.env.LIVE_WAV, OUT = process.argv[2] || ".", BARGE = process.argv[3] === "barge", PORT = 9341;
-const MOBILE = process.env.VP === "mobile";
+const MOBILE = process.env.VP === "mobile", ROTATE = process.env.ROTATE === "1";
 mkdirSync(OUT, { recursive: true });
 const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "mc-live-"));
 const chrome = spawn("google-chrome", ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${dir}`, "--no-first-run",
@@ -23,6 +24,7 @@ try {
   const p = await newPage(PORT, MOBILE ? { width: 390, height: 844, mobile: true } : { width: 1280, height: 900 });
   await p.goto(BASE + "/?t=" + TOKEN, 3500);
   await p.waitFor(`document.querySelectorAll("#log .msg").length>=0 && window.MC && MC.session()`, 15000);
+  const sess0 = await p.eval(`MC.session()`);
   check("icône 📞 visible", await p.waitFor(`!document.getElementById("livebtn").hidden`, 8000));
   check("dictée 🎙 et lecture 🔊 toujours présentes (mode standard)", await p.eval(`!!document.getElementById("voicebtn") && !!document.getElementById("speakerbtn")`));
   await p.shot(join(OUT, "01-avant.png"));
@@ -63,8 +65,10 @@ try {
     check("la réponse à la 2ᵉ phrase est lue", !!after?.firstAudio, JSON.stringify(after && { ttfa: Math.round((after.firstAudio || 0) - after.speechEnd) }));
   }
   // la conversation est dans le fil de la session (donc dans la mémoire de Hermes)
-  const msgs = await p.eval(`fetch("/api/channel/messages?id="+encodeURIComponent(MC.session()),{headers:{"X-Gona":"1"}}).then(r=>r.json()).then(d=>JSON.stringify(d.messages.map(m=>[m.role,m.text.slice(0,80)])))`);
+  // session active lue côté serveur (après une rotation, MC.session() peut encore montrer l'ancienne une fraction de seconde)
+  const msgs = await p.eval(`fetch("/api/channels",{headers:{"X-Gona":"1"}}).then(r=>r.json()).then(c=>fetch("/api/channel/messages?id="+encodeURIComponent(c.channels[0].session),{headers:{"X-Gona":"1"}})).then(r=>r.json()).then(d=>JSON.stringify(d.messages.map(m=>[m.role,m.text.slice(0,80)])))`);
   const m = JSON.parse(msgs); log.messages = m;
+  if (ROTATE) { const s1 = await p.eval(`fetch("/api/channels",{headers:{"X-Gona":"1"}}).then(r=>r.json()).then(c=>c.channels[0].session)`); check("la session a tourné au 1er envoi (cas du matin)", s1 !== sess0, sess0 + " → " + s1); }
   check("transcription écrite dans la session (rôle user)", m.some(x => x[0] === "user" && /heure/i.test(x[1])), JSON.stringify(m.filter(x => x[0] === "user")));
   check("réponse de l'agent écrite dans la session", m.some(x => x[0] === "assistant"));
   await p.shot(join(OUT, "03-fin.png"));
