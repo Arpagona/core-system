@@ -132,6 +132,31 @@ class Hermes(unittest.TestCase):
         self.assertEqual((how, res.get("ok")), ("tool", True), res)
         self.assertEqual(self.kinds(tid).count("completed"), 1)
 
+    def test_exigences_obligatoires_survivent_a_un_plan_ulterieur_et_au_brief_reecrit(self):
+        body = BODY + "\nEXIGENCE E1 : preuve d'affichage bureau et mobile\nEXIGENCE E2 : preuve de livraison distincte de la lecture\n"
+        tid, run = self.card(body)
+
+        def publie(labels, done=True):
+            p = {"steps": [{"label": l, "done": done} for l in labels], "next": ""}
+            self.assertTrue(self.kbd.heartbeat_worker(self.conn, tid, note="MC_PLAN_V1 " + json.dumps(p), expected_run_id=run))
+        publie(["Écrire le rapport", "Planifier le brief"])            # 2/2 mais E1/E2 absentes
+        kind, res = self.complete(tid, metadata=self.proofs(2))
+        self.assertEqual(kind, "blocked")
+        self.assertIn("requirement_dropped", str(res))
+        self.assertEqual(self.kinds(tid).count("requirement_declared"), 2)
+        self.conn.execute("update tasks set body=? where id=?", ("Brief réécrit, plus aucune exigence.", tid))
+        self.conn.commit()
+        self.complete(tid, metadata=self.proofs(2))         # rejeu : pas de doublon de registre
+        self.assertEqual(self.kinds(tid).count("requirement_declared"), 2)
+        self.assertEqual(self.complete(tid, metadata=self.proofs(2))[0], "blocked")
+        publie(["[E1] Afficher le rapport bureau+mobile", "[E2] Prouver la livraison"])
+        kind, res = self.complete(tid, metadata=dict(self.proofs(2), deferred=["livraison à 08:45"]))
+        self.assertEqual(kind, "blocked")
+        self.assertIn("deferred_proof", str(res))
+        kind, res = self.complete(tid, metadata=self.proofs(2))
+        self.assertEqual(kind, "tool", res)
+        self.assertEqual(self.kinds(tid).count("completed"), 1)
+
     def test_carte_sans_plan_inchangee(self):
         tid, run = self.card(body="Carte ancienne, aucun contrat de plan.")
         how, res = self.complete(tid)

@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 logger = logging.getLogger(__name__)
 
 PLAN_MARK = "MC_PLAN_V1 "
@@ -43,6 +43,9 @@ NOT_EVIDENCE_EVENTS = ("worker_result", "worker_bound", "claimed", "spawned", "c
 HEX_RE = re.compile(r"[0-9a-f]{7,40}")
 URL_RE = re.compile(r"https?://[^\s/]+\.[^\s/]+\S*")
 TASK_RE = re.compile(r"t_[0-9a-f]{8,32}")
+REQ_EVENT = "requirement_declared"      # registre ajouté seulement : un plan ultérieur ne peut pas retirer une exigence
+REQ_BODY_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?EXIGENCE\s+(E\d{1,3})\s*[:：]\s*(\S.*)$")
+REQ_TAG_RE = re.compile(r"\[(E\d{1,3})\]")
 
 
 # -- plan (même contrat que task_progress.normalize_plan de Mission Control) -----------------------------------------
@@ -95,7 +98,7 @@ def latest_plan(conn: sqlite3.Connection, task_id: str) -> Optional[dict]:
 
 def is_planned(conn: sqlite3.Connection, task_id: str, plan: Optional[dict]) -> bool:
     """Mission planifiée : un plan existe, ou le brief impose le contrat MC_PLAN_V1 (carte lancée depuis le chat)."""
-    if plan is not None:
+    if plan is not None or requirement_ledger(conn, task_id):
         return True
     row = conn.execute("SELECT body FROM tasks WHERE id=?", (task_id,)).fetchone()
     return bool(row and PLAN_MARK.strip() in str(row[0] or ""))
@@ -204,6 +207,71 @@ def check_proofs(conn: sqlite3.Connection, plan: dict, metadata: Any, *, task_id
     return problems
 
 
+# -- exigences obligatoires d'origine ----------------------------------------------------------------------------------
+def body_requirements(conn: sqlite3.Connection, task_id: str) -> dict[str, str]:
+    row = conn.execute("SELECT body FROM tasks WHERE id=?", (task_id,)).fetchone()
+    return {m.group(1).upper(): m.group(2).strip()[:300] for m in REQ_BODY_RE.finditer(str(row[0] or "") if row else "")}
+
+
+def requirement_ledger(conn: sqlite3.Connection, task_id: str) -> dict[str, str]:
+    """Exigences obligatoires = lignes « EXIGENCE E1 : … » du brief ET événements `requirement_declared`. Union : modifier le brief
+    ou republier un plan ne retire rien, car le registre d'événements est ajouté seulement (voir sync_ledger)."""
+    out = dict(body_requirements(conn, task_id))
+    for (raw,) in conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind=? ORDER BY id", (task_id, REQ_EVENT)):
+        p = _json(raw)
+        if isinstance(p, dict) and re.fullmatch(r"E\d{1,3}", str(p.get("id", ""))) and str(p.get("text", "")).strip():
+            out.setdefault(p["id"], str(p["text"]).strip()[:300])
+    return out
+
+
+def sync_ledger(conn: sqlite3.Connection, task_id: str, run_id: Optional[int]) -> None:
+    """Fige dans le registre (événements) les exigences encore seulement présentes dans le brief. Idempotent : rejeu = aucun doublon."""
+    known = {}
+    for (raw,) in conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind=?", (task_id, REQ_EVENT)):
+        p = _json(raw)
+        if isinstance(p, dict):
+            known[p.get("id")] = p
+    missing = {k: v for k, v in body_requirements(conn, task_id).items() if k not in known}
+    if not missing:
+        return
+    from hermes_cli import kanban_db as kb
+    with kb.write_txn(conn):
+        for k, v in missing.items():
+            kb._append_event(conn, task_id, REQ_EVENT, {"id": k, "text": v}, run_id=run_id)
+
+
+def check_requirements(plan: dict, ledger: dict[str, str], metadata: Any) -> Optional[dict]:
+    """Refuse si une exigence d'origine n'a pas d'étape faite qui la porte (étiquette [E1] dans le libellé) ou si une épreuve est différée."""
+    if not ledger:
+        return None
+    tagged: dict[str, list] = {}
+    for st in plan["steps"]:
+        for tag in set(REQ_TAG_RE.findall(st["label"].upper())):
+            tagged.setdefault(tag, []).append(st)
+    dropped = [k for k in sorted(ledger, key=lambda x: int(x[1:])) if k not in tagged]
+    not_done = [k for k in sorted(ledger, key=lambda x: int(x[1:])) if k in tagged and not any(s["done"] for s in tagged[k])]
+    deferred = []
+    for key in ("deferred", "differe", "deferred_proofs"):
+        v = metadata.get(key) if isinstance(metadata, dict) else None
+        if isinstance(v, list):
+            deferred += [str(x).strip() for x in v if str(x).strip()]
+        elif isinstance(v, str) and v.strip():
+            deferred.append(v.strip())
+    if dropped:
+        return {"code": "requirement_dropped", "remaining": ["%s : %s" % (k, ledger[k]) for k in dropped],
+                "lines": ["Exigences obligatoires d'origine absentes du plan (aucune étape ne porte leur étiquette) :"] + ["- %s : %s" % (k, ledger[k][:160]) for k in dropped],
+                "action": "Republie un plan qui porte CHAQUE exigence : une étape dont le libellé contient son étiquette, ex. « [E1] … », cochée seulement après l'épreuve, avec sa preuve. Une exigence ne se retire pas en réécrivant le plan."}
+    if not_done:
+        return {"code": "requirement_unproven", "remaining": ["%s : %s" % (k, ledger[k]) for k in not_done],
+                "lines": ["Exigences obligatoires non faites :"] + ["- %s : %s" % (k, ledger[k][:160]) for k in not_done],
+                "action": "Fais l'épreuve demandée, coche l'étape qui porte l'exigence et joins sa preuve ; sinon kanban_block / kanban_request_review avec l'état exact."}
+    if deferred:
+        return {"code": "deferred_proof", "remaining": deferred[:16],
+                "lines": ["Une épreuve obligatoire est différée ou manquante, la clôture est refusée :"] + ["- %s" % x[:160] for x in deferred[:16]],
+                "action": "Une épreuve différée n'est pas une épreuve faite : exécute-la, ou ne clos pas (kanban_block avec l'événement attendu, ou reprise planifiée)."}
+    return None
+
+
 # -- verdict -----------------------------------------------------------------------------------------------------------
 def evaluate(conn: sqlite3.Connection, task_id: str, *, run_id: Optional[int], owns_run: bool, metadata: Any) -> dict:
     """{'ok': bool, 'code': str, 'lines': [...], 'done': int, 'total': int, 'remaining': [...]}.
@@ -230,6 +298,9 @@ def evaluate(conn: sqlite3.Connection, task_id: str, *, run_id: Optional[int], o
                     lines=["Le dernier plan publié (%d/%d) date d'un autre run (%s), pas de celui-ci (%s)."
                            % (done, total, plan["run_id"], run_id)],
                     action="Republie le plan COMPLET de ce run avec kanban_heartbeat(note='MC_PLAN_V1 {...}'), en ne cochant que ce que tu as vérifié dans ce run.")
+    req = check_requirements(plan, requirement_ledger(conn, task_id), metadata)
+    if req:
+        return dict(verdict, ok=False, **{**req, "remaining": req["remaining"] + remaining})
     if remaining:
         return dict(verdict, ok=False, code="plan_incomplete",
                     lines=["Plan à %d/%d. Étapes non faites :" % (done, total)] + ["- %s" % r for r in remaining],
@@ -306,6 +377,10 @@ def pre_tool_call(tool_name: str = "", args: Optional[dict] = None, **_: Any) ->
             run_id = int(raw) if raw and raw.isdigit() else None
         conn = _connect(args.get("board"))
         try:
+            try:
+                sync_ledger(conn, tid, run_id)
+            except Exception:
+                logger.warning("closure-gate: registre d'exigences non figé", exc_info=True)
             verdict = evaluate(conn, tid, run_id=run_id, owns_run=owns, metadata=_merged_metadata(args))
             if verdict["ok"]:
                 return None
@@ -329,4 +404,4 @@ def register(ctx: Any) -> None:
     logger.info("arpagona-closure-gate v%s chargé", __version__)
 
 
-__all__ = ["register", "pre_tool_call", "evaluate", "latest_plan", "check_proofs", "normalize_plan", "refusal_message", "__version__"]
+__all__ = ["requirement_ledger", "check_requirements", "sync_ledger", "register", "pre_tool_call", "evaluate", "latest_plan", "check_proofs", "normalize_plan", "refusal_message", "__version__"]
