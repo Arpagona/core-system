@@ -17,7 +17,7 @@ try {
   const p = await newPage(b.port, vp);
   await p.goto(BASE + "/?t=" + TOKEN, 2500);
   check(name + " : appli chargée", await p.waitFor(`!document.getElementById("app-view").hidden`, 8000));
-  check(name + " : onglet PDCA visible", await p.eval(`!document.querySelector('.tab[data-view="pdca"]').hidden`));
+  check(name + " : onglet « À toi » visible", await p.eval(`!document.querySelector('.tab[data-view="pdca"]').hidden`));
   if (vp.mobile) await p.eval(`document.getElementById("nav-toggle") && document.getElementById("nav-toggle").click()`);
   await p.eval(`document.querySelector('.tab[data-view="pdca"]').click()`);
   check(name + " : lignes rendues", await p.waitFor(`document.querySelectorAll("#pdca-root .pdca-ligne").length >= 1`, 8000));
@@ -32,6 +32,24 @@ try {
   check(name + " : chaque ligne a nom, domaine, tâche en grand, urgence en mot", await p.eval(`[...document.querySelectorAll("#pdca-root .pdca-ligne")].every(r => r.querySelector(".pdca-nom").textContent && r.querySelector(".pdca-dom").textContent && r.querySelector(".pdca-action").textContent.length > 3 && (r.dataset.urgence === "aucune" || /●/.test(r.querySelector(".pdca-badge").textContent)))`));
   check(name + " : urgence rouge, orange, vert ou aucune", await p.eval(`[...document.querySelectorAll("#pdca-root .pdca-ligne")].every(r => ["rouge","orange","vert","aucune"].includes(r.dataset.urgence))`));
   check(name + " : tâche suivante = plus grand texte de la ligne", await p.eval(`[...document.querySelectorAll("#pdca-root .pdca-ligne")].every(r => { const f = (s) => parseFloat(getComputedStyle(r.querySelector(s)).fontSize); return f(".pdca-action") > f(".pdca-nom") && f(".pdca-action") >= 20; })`));
+  // « À toi » : gestes en tête, groupés par contexte, durée + lien vers la carte (08/12/2026)
+  const ges = api.gestes || { total: 0, groupes: [] };
+  check(name + " : bloc « À toi » rendu au-dessus des projets", await p.eval(`(() => { const a = document.getElementById("atoi"), l = document.querySelector("#pdca-root .pdca-lignes"); return !!a && !!l && !!(a.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING); })()`));
+  check(name + " : " + ges.total + " geste(s) affiché(s), un lien carte + une durée chacun", await p.eval(`(() => { const g = [...document.querySelectorAll("#atoi .atoi-geste")]; return g.length === ${ges.total} && g.every(x => x.querySelector(".atoi-lien").textContent.length > 2 && /⏱/.test(x.querySelector(".atoi-duree").textContent)); })()`));
+  check(name + " : trois blocs en haut, dans l'ordre À toi / À décider / Projets cette semaine", await p.eval(`JSON.stringify([...document.querySelectorAll("#pdca-root .atoi-haut > section")].map(x => x.id)) === '["atoi","atoi-decider","atoi-avance"]'`));
+  const dec = (ges.decisions || []).length;
+  check(name + " : " + dec + " décision(s) en attente, cliquables", await p.eval(`document.querySelectorAll("#atoi-decider .atoi-decision .atoi-lien").length === ${dec}`));
+  check(name + " : un état (bougé/bloqué/calme) par projet", await p.eval(`(() => { const l = [...document.querySelectorAll("#atoi-avance .atoi-projet")]; return l.length === ${nbProjets} && l.every(x => ["bloque","bouge","calme"].includes(x.dataset.etat) && /Bloqué|Bougé|Calme/.test(x.querySelector(".atoi-etat").textContent)); })()`));
+  check(name + " : test des 10 secondes — les 3 blocs tiennent dans le premier écran" + (vp.mobile ? " (390×844 : titres visibles)" : ""), await p.eval(`(() => { const r = [...document.querySelectorAll("#pdca-root .atoi-haut > section")].map(x => x.getBoundingClientRect()); return r.every(x => x.height > 0) && r.every(x => x.top + 60 < window.innerHeight); })()`));
+  const ctxAff = await p.eval(`[...document.querySelectorAll("#atoi .atoi-groupe")].map(x => x.dataset.contexte)`);
+  const ctxAtt = ges.groupes.filter((g) => g.gestes.length).map((g) => g.contexte);
+  check(name + " : groupes par contexte dans l'ordre @maison/@ordi/@téléphone/@atelier", JSON.stringify(ctxAff) === JSON.stringify(ctxAtt), ctxAff.join("|"));
+  if (ges.total) {
+    await p.eval(`document.querySelector("#atoi .atoi-lien").click()`);
+    check(name + " : clic sur un geste → ouvre sa carte", await p.waitFor(`document.getElementById("card-dialog").open && document.getElementById("card-title").textContent.length > 3`, 8000));
+    await p.shot(`${OUT}/${name}-atoi-carte.png`);
+    await p.eval(`document.getElementById("card-dialog").close()`);
+  }
   check(name + " : détails P/D/C/A repliés", await p.eval(`[...document.querySelectorAll("#pdca-root .pdca-detail")].every(d => !d.open)`));
   check(name + " : lignes triées par urgence", await p.eval(`(() => { const r = {rouge:0,orange:1,vert:2,aucune:3}; const u = [...document.querySelectorAll("#pdca-root .pdca-ligne")].map(x => r[x.dataset.urgence]); return u.every((v,i) => i === 0 || u[i-1] <= v); })()`));
   check(name + " : pas de débordement horizontal", await p.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`), await p.eval(`document.documentElement.scrollWidth + "/" + window.innerWidth`));

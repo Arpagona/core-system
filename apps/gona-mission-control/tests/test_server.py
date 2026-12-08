@@ -146,6 +146,8 @@ class AlphaTests(unittest.TestCase):
             self.assertTrue(self.request('/api/me')[2]['pdca'])
             snap = self.request('/api/pdca')[2]
             self.assertTrue(snap['enabled'])
+            self.assertEqual(snap['gestes']['total'], 0)   # « À toi » : même endpoint, clé gestes (la carte fixture n'a pas de Contexte)
+            self.assertEqual([g['contexte'] for g in snap['gestes']['groupes']], ['@maison', '@ordi', '@téléphone', '@atelier'])
             p = snap['domaines']['lab3d']['projets'][0]['prochaine']   # ancien format v1 lu comme un projet
             self.assertEqual((p['action'], p['duree'], p['urgence']), ('Imprimer la coupelle', '15 min', 'rouge'))
             self.assertEqual(self.request('/api/pdca', {'x': 1}, extra={'X-Gona': '1'})[0] in (404, 405, 400), True)

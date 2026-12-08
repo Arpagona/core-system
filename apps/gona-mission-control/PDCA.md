@@ -1,3 +1,19 @@
+# À toi + PDCA — une seule vue (Cap)
+
+Depuis le 08/12/2026 l'onglet s'appelle **« À toi »**. En haut, trois blocs seulement (test des 10 secondes, mobile compris) :
+1. **À toi** : les gestes de Thibaud groupés par contexte (@maison, @ordi, @téléphone, @atelier), durée, lien vers la carte.
+2. **À décider** : cartes en attente de Thibaud (`needs_input`, `blocked`, `review`) qui ne sont pas des gestes ; lien vers la carte.
+3. **Projets cette semaine** : un état par projet. `Bloqué` = une carte du projet attend Thibaud ou l'échéance de la prochaine action est dépassée ; `Bougé` = fait ou trace datée (`suivi.dernier_fait`, `suivi.journal`) dans les 7 derniers jours ; `Calme` sinon (« aucune trace » si rien n'est relevé, jamais inventé).
+Dessous : le PDCA ci-après, inchangé. Le filtre de domaine ne joue que sur les lignes du PDCA ; les trois blocs forment la vue personnelle de Thibaud, tous domaines.
+
+## Geste = une carte Pilotage + deux lignes dans son corps (`gestes.py`)
+```
+Contexte : @maison       (@maison, @ordi, @téléphone, @atelier ; @telephone accepté)
+Durée : 2 min            (« 2 min », « 1 h », « 1h30 »)
+Geste : lancer … (facultatif ; sinon le titre)
+```
+Est un geste : carte non terminée, en attente de Thibaud (`blocked` ou `needs_input`) avec une ligne `Contexte :`. Une carte projet en attente sans cette ligne reste un projet (bloc « À décider »). Contexte inconnu (faute de frappe) : groupe « Contexte à corriger », jamais perdu. Tri : priorité décroissante, puis durée croissante. Surcharge sans toucher la carte : clé `gestes` de `pdca.json` (`{"t_xxx": {"contexte", "duree", "geste"}}`), le corps l'emporte champ par champ. L'API `/api/pdca` porte la clé `gestes` (groupes, décisions) ; `python3 gestes.py brief|liste|maison` sert le brief 07:30 et la notification Home Assistant.
+
 # PDCA — une ligne par projet, tous domaines
 
 Onglet « PDCA » (GONA personnelle, rubrique « Cap »). **Une ligne compacte par projet.** En grand : la **tâche suivante**, son **urgence** rouge / orange / vert (couleur + mot), la durée et le bouton « Ouvrir la carte ». Plan / Do / Check / Act est replié dans chaque ligne. Des puces filtrent par domaine (« Tous » par défaut). Les lignes sont triées : le plus urgent d'abord. Bureau iMac et mobile (Pixel Fold plié et ouvert).
@@ -51,4 +67,4 @@ Aucun redémarrage : le fichier est relu à chaque ouverture de l'onglet.
 Un bloc `plan` / `suite` / `check` / `act` directement sous le domaine (un domaine = un projet). Il est lu et converti à la volée en un projet unique (`id` = clé du domaine, `do_focus: true`). Pour réécrire le fichier en v2 : `python3 pdca.py migrer <fichier>` (copie `.json.v1` conservée). Idempotent.
 
 ## Tests
-`tests/test_pdca.py` (calcul, cloisonnement, migration), `tests/test_server.py` (`/api/pdca`), `tests/e2e/pdca_e2e.mjs` (navigateur : `VP=desktop|mobile|fold`).
+`tests/test_pdca.py` (calcul, cloisonnement, migration), `tests/test_gestes.py` (gestes, décisions, mouvement des projets), `tests/test_server.py` (`/api/pdca`), `tests/e2e/pdca_e2e.mjs` (navigateur : `VP=desktop|mobile|fold`).
