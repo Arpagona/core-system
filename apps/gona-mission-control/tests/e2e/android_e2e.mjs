@@ -49,8 +49,8 @@ check("Kanban : colonnes en défilement horizontal", await p.ev(`getComputedStyl
 const ov = await p.ev(`(()=>{const c=[...document.querySelectorAll("#board>.column")].map(c=>c.getBoundingClientRect());for(let i=1;i<c.length;i++) if(c[i].left<c[i-1].right-1 && c[i].top<c[i-1].bottom-1) return true; return false})()`);
 check("Kanban : aucune colonne superposée", !ov);
 shot("05-gona-kanban");
-await p.ev(`document.querySelector('.tab[data-view=drafts]').click()`); await sleep(2500);
-shot("06-gona-decisions");
+await p.ev(`document.querySelector('.tab[data-view=pdca]').click()`); await sleep(2500);
+shot("06-gona-a-toi");
 await p.ev(`document.querySelector('.tab[data-view=chat]').click()`); await sleep(1000);
 // Clavier Android ouvert : le composeur doit rester visible et l'envoi possible (rien n'est envoyé).
 await p.ev(`(()=>{const t=document.getElementById("text");t.focus();t.click();return 1})()`);

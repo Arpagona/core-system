@@ -3,7 +3,7 @@
 const Cap = (() => {
   const $c = (id) => document.getElementById(id);
   const df = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short" });
-  const jour = (iso) => df.format(new Date(iso + "T12:00:00"));
+  const jour = (iso) => { const d = new Date(iso + "T12:00:00"); return isNaN(d) ? String(iso) : df.format(d); };   // bilan daté en clair (« 30/11 – 06/12 ») : affiché tel quel, la page ne plante plus
   const KIND = { message_envoye: "message envoyé", appel_tenu: "appel tenu", devis_envoye: "devis envoyé", jour_facture: "jour facturé", euro_encaisse: "€ encaissés", repos_reel: "repos réel" };
   const TYPE = { contact: "contact humain", travail: "travail (0 pt)", repos: "repos" };
   let message = "";

@@ -10,7 +10,7 @@ const b = await launch(Number(process.env.CDP_PORT || 9393));
 let fails = 0;
 const check = (k, ok, x = "") => { console.log((ok ? "PASS " : "FAIL ") + k + (x ? " · " + x : "")); if (!ok) fails++; };
 const J = JSON.stringify;
-const VIEWS = ["chat", "kanban", "reports", "memoire", "pdca", "pilotage", "compta", "relances", "drafts", "settings"];
+const VIEWS = ["chat", "kanban", "reports", "memoire", "pdca", "pilotage", "compta", "relances", "settings"];
 
 // contraste WCAG entre la couleur d'un élément et le fond blanc du bandeau (composé sur le fond réel)
 const CONTRASTE = `(()=>{

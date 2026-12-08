@@ -1,6 +1,6 @@
 /* Onglet « À toi » (rubrique Cap). Test des 10 secondes : en haut, trois blocs seulement — 1) À toi : les gestes groupés par contexte
    (@maison, @ordi, @téléphone, @atelier) avec durée et lien vers la carte ; 2) À décider : ce qui attend sa décision ; 3) Projets cette
-   semaine : bougé / bloqué / calme. Dessous, le PDCA : une ligne par projet, tous domaines, tâche suivante en grand, détail Plan / Do /
+   semaine : bougé / bloqué / calme. « À décider » réunit les questions GONA (ask.py) et les cartes qui attendent une décision. Dessous, le PDCA : une ligne par projet, tous domaines, tâche suivante en grand, détail Plan / Do /
    Check / Act replié. Le filtre de domaine ne joue que sur ces lignes. Lecture seule. */
 const PdcaUI = (() => {
   const $p = (id) => document.getElementById(id);
@@ -109,21 +109,80 @@ const PdcaUI = (() => {
     return sec;
   }
 
-  // 2. Ce qui attend ma décision
-  function aDecider(g) {
-    const liste_ = (g && g.decisions) || [];
-    const sec = el("section", null, "atoi atoi-decider"); sec.id = "atoi-decider"; sec.setAttribute("aria-labelledby", "atoi-d");
-    sec.append(titreBloc("atoi-d", "À décider", liste_.length ? liste_.length + (liste_.length > 1 ? " décisions" : " décision") : "rien en attente"));
-    if (!liste_.length) { sec.append(el("p", "Aucune décision ne t'attend.", "hint")); return sec; }
-    const ul = el("ul", null, "atoi-liste");
-    for (const d of liste_) {
-      const li = el("li", null, "atoi-geste atoi-decision"); li.dataset.carte = d.id;
-      const b = el("button", d.titre, "atoi-lien"); b.type = "button"; b.title = "Ouvrir la carte";
-      b.addEventListener("click", () => ouvrir({ id: d.id }));
-      li.append(b); if (d.quoi) li.append(el("span", d.quoi, "atoi-quoi"));
-      ul.append(li);
+  // 2. Ce qui attend ma décision : questions GONA (ask.py, mêmes actions qu'avant l'onglet Décisions) puis cartes Kanban en attente.
+  // Jamais d'envoi : une réponse enregistre seulement la décision (ask.py decide). Au-delà de 4 lignes (2 sur téléphone) : « Voir tout ».
+  const limite = () => (window.matchMedia && window.matchMedia("(max-width: 760px)").matches ? 2 : 4);   // téléphone : 2 lignes, pour que les 3 blocs restent dans le premier écran
+  const ACTIONS = [["accept", "Accepter"], ["refuse", "Refuser"], ["defer", "Plus tard"], ["seen", "Vu"]];
+  let questions = null, toutVoir = false;   // questions : null = pas encore lues, { items, brut, erreur }
+
+  // Sortie de « ask.py list » : « N. [genre] question (date ; fichier) », puis « N question(s) ouverte(s) ... ».
+  function parseQuestions(texte) {
+    const out = { items: [], brut: "" };
+    const t = String(texte || "");
+    for (const ligne of t.split("\n")) {
+      const m = /^(\d+)\.\s+(?:\[([^\]]*)\]\s+)?(.*?)(?:\s+\((\d{4}-\d{2}-\d{2})(?:\s*;\s*([^)]*))?\))?\s*$/.exec(ligne);
+      if (m) out.items.push({ num: m[1], genre: m[2] || "", texte: m[3], date: m[4] || "", fichier: (m[5] || "").trim() });
     }
+    if (!out.items.length && t.trim() && !/^\s*0 question/.test(t)) out.brut = t.trim();   // format inconnu : rien ne se perd, le texte brut s'affiche
+    return out;
+  }
+
+  async function lireQuestions() {
+    try {
+      const r = await fetch("/api/decisions");
+      if (r.status !== 200) throw new Error("HTTP " + r.status);
+      questions = parseQuestions((await r.json()).text);
+    } catch (e) { questions = { items: [], brut: "", erreur: "Questions GONA indisponibles pour le moment." }; }
+  }
+
+  function question(q) {
+    const li = el("li", null, "atoi-geste atoi-question"); li.dataset.question = q.num;
+    li.append(el("span", q.texte, "atoi-qtexte"));
+    const meta = ["Question GONA"]; if (q.genre) meta.push(q.genre); if (q.date) meta.push(date(q.date)); if (q.fichier) meta.push(q.fichier);
+    li.append(el("span", meta.join(" · "), "atoi-quoi"));
+    const act = el("div", null, "atoi-actions"); act.setAttribute("role", "group"); act.setAttribute("aria-label", "Répondre à la question " + q.num);
+    const msg = el("span", null, "atoi-erreur error"); msg.setAttribute("role", "alert");
+    for (const [action, libelle] of ACTIONS) {
+      const b = el("button", libelle, "btn atoi-act"); b.type = "button"; b.dataset.action = action;
+      b.addEventListener("click", async () => {
+        if (!confirm(libelle + " la question " + q.num + " ?")) return;
+        for (const x of act.querySelectorAll("button")) x.disabled = true;
+        msg.textContent = "";
+        try { await api("/api/decisions/decide", { target: q.num, action }); await lireQuestions(); if (data) render(); }
+        catch (e) { msg.textContent = e.message; for (const x of act.querySelectorAll("button")) x.disabled = false; }
+      });
+      act.append(b);
+    }
+    li.append(act, msg);
+    return li;
+  }
+
+  function decisionCarte(d) {
+    const li = el("li", null, "atoi-geste atoi-decision"); li.dataset.carte = d.id;
+    const b = el("button", d.titre, "atoi-lien"); b.type = "button"; b.title = "Ouvrir la carte";
+    b.addEventListener("click", () => ouvrir({ id: d.id }));
+    li.append(b); if (d.quoi) li.append(el("span", d.quoi, "atoi-quoi"));
+    return li;
+  }
+
+  function aDecider(g) {
+    const cartes = (g && g.decisions) || [];
+    const qs = (questions && questions.items) || [];
+    const lignes = [...qs.map(question), ...cartes.map(decisionCarte)], LIMITE = limite();
+    const n = lignes.length;
+    const sec = el("section", null, "atoi atoi-decider"); sec.id = "atoi-decider"; sec.setAttribute("aria-labelledby", "atoi-d");
+    sec.append(titreBloc("atoi-d", "À décider", n ? n + (n > 1 ? " décisions" : " décision") : (questions && questions.brut ? "à lire" : "rien en attente")));
+    if (questions && questions.erreur) sec.append(el("p", questions.erreur, "hint atoi-qerreur"));
+    if (questions && questions.brut) { const pre = el("pre", questions.brut, "decision-text"); sec.append(pre); }
+    if (!n) { if (!(questions && questions.brut)) sec.append(el("p", "Aucune décision ne t'attend.", "hint")); return sec; }
+    const ul = el("ul", null, "atoi-liste");
+    lignes.forEach((li, i) => { if (!toutVoir && i >= LIMITE) li.hidden = true; ul.append(li); });
     sec.append(ul);
+    if (n > LIMITE) {
+      const plus = el("button", toutVoir ? "Voir moins" : "Voir tout (" + n + ")", "btn ghost atoi-voirtout"); plus.type = "button"; plus.setAttribute("aria-expanded", String(toutVoir));
+      plus.addEventListener("click", () => { toutVoir = !toutVoir; render(); });
+      sec.append(plus);
+    }
     return sec;
   }
 
@@ -188,9 +247,10 @@ const PdcaUI = (() => {
     const s = await res.json();
     if (!s.enabled) { root.replaceChildren(el("p", "PDCA non configuré sur cette installation.", "hint")); return; }
     data = s;
+    await lireQuestions();
     try { filtre = filtre !== TOUS ? filtre : (localStorage.getItem(KEY) || TOUS); } catch (e) {}
     render();
   }
-  return { load, render, _set(d, f) { data = d; filtre = f || TOUS; } };
+  return { load, render, parseQuestions, _set(d, f, q) { data = d; filtre = f || TOUS; questions = q === undefined ? questions : q; } };
 })();
 if (typeof module !== "undefined") module.exports = PdcaUI;

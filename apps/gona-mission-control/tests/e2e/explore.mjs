@@ -39,7 +39,7 @@ try {
     if (toAtlas) { await p.goto(toAtlas.href, 2500); log(name + " back atlas app", await p.eval(`!document.getElementById("app-view")?.hidden`)); await p.shot(`${OUT}/${name}-04-atlas-back.png`); }
     // 4. GONA : onglets
     await p.goto(GONA + "/", 3000);
-    for (const tab of ["kanban", "drafts", "chat"]) {
+    for (const tab of ["kanban", "pdca", "chat"]) {
       const ok = await p.click(`.tab[data-view=${tab}]`); await sleep(2500);
       log(name + " tab " + tab, ok); await p.shot(`${OUT}/${name}-05-gona-${tab}.png`);
     }
