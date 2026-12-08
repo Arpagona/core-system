@@ -17,7 +17,7 @@ try {
   check(name + " : appli chargée", await p.waitFor(`!document.getElementById("app-view").hidden`, 8000));
   await sleep(800);
   const ouvrirMenu = async () => { if (vp.mobile) { await p.eval(`document.body.classList.contains("nav-open") || document.getElementById("nav-toggle").click()`); await sleep(150); } };
-  const visibles = (sel) => `[...document.querySelectorAll('${sel}')].filter(t => !t.hidden).map(t => t.textContent.replace(/\\d+$/, "").trim())`;
+  const visibles = (sel) => `[...document.querySelectorAll('${sel}')].filter(t => !t.hidden).map(t => t.childNodes[0].textContent.trim())`;
   await ouvrirMenu();
   const main = await p.eval(visibles(".rail .tab.tab-main"));
   check(name + " : premier plan = Conversation, À toi, Compta", JSON.stringify(main) === JSON.stringify(["Conversation", "À toi", "Compta"]), main.join("|"));
