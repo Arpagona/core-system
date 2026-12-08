@@ -455,8 +455,8 @@ async function start() {
     sw.hidden = false;
   }
   $("who-name").textContent = me.name; document.querySelector('.tab[data-view="memoire"]').hidden = !me.memoire;
-  document.querySelector('.tab[data-view="pilotage"]').hidden = !me.pilotage; document.querySelector('.tab[data-view="pdca"]').hidden = !me.pdca; $("rail-cap").hidden = !(me.pilotage || me.pdca); window.MC_BACKEND = me.backend || "telegram";
-  document.querySelector('.tab[data-view="compta"]').hidden = !me.compta; $("rail-compta").hidden = !me.compta;
+  document.querySelector('.tab[data-view="pilotage"]').hidden = !me.pilotage; document.querySelector('.tab[data-view="pdca"]').hidden = !me.pdca; window.MC_BACKEND = me.backend || "telegram";
+  document.querySelector('.tab[data-view="compta"]').hidden = !me.compta;
   if (me.atlas) {
     // Même hôte, port voisin : 8710 → 8700. La session de 90 jours émise par Atlas reste valable des deux côtés.
     const sw = $("switch-atlas");
@@ -723,27 +723,6 @@ $("text").addEventListener("keydown", (ev) => {
 
 
 
-async function loadDrafts() {
-  const box=$("drafts-list");
-  try {
-    const data=await api("/api/decisions"); box.replaceChildren();
-    if(/^\s*0 question/.test(data.text||"")) { box.append(node("p","Aucune question ouverte. Rien n’attend ta décision ✔","empty-ok")); return; }
-    box.append(node("pre",data.text,"decision-text"));
-    for(const m of data.text.matchAll(/^(\d+)\. /gm)) {
-      const row=node("article","Question "+m[1],"card");
-      for(const [action,label] of [["accept","Accepter"],["refuse","Refuser"],["defer","Plus tard"],["seen","Vu"]]) {
-        const b=node("button",label,"btn"); b.onclick=async()=>{
-          if(!confirm(label+" la question "+m[1]+" ?")) return;
-          b.disabled=true;
-          try { await api("/api/decisions/decide",{target:m[1],action}); await loadDrafts(); }
-          catch(e) { row.append(node("p",e.message,"error")); b.disabled=false; }
-        }; row.append(b);
-      } box.append(row);
-    }
-  } catch(e) { box.textContent=e.message; }
-}
-
-
 // ---- Onglet Comptes rendus (01/12) : rapports automatiques rangés par provenance, séparés du dialogue ----
 const REPORT_LABELS = {all: "Tous", brief: "Briefs", cron: "Rapports planifiés", cron_alert: "Alertes", kanban: "Cartes", delegation: "Délégations"};
 const REPORT_ICONS = {brief: "🌅", cron: "🗓️", cron_alert: "⚠️", kanban: "🗂️", delegation: "🧩"};
@@ -857,7 +836,7 @@ function renderReportCard(it) {
   }
   const talk = node("button", "↪ En parler dans la conversation", "btn ghost report-talk"); talk.type = "button";
   talk.onclick = () => talkAbout(it); sec.append(talk);
-  if(/^\s*❓|\n\s*❓/.test(it.text || "")) { const dec = node("button", "Voir les décisions", "btn ghost"); dec.type = "button"; dec.onclick = () => openView("drafts"); sec.append(dec); }
+  if(/^\s*❓|\n\s*❓/.test(it.text || "")) { const dec = node("button", "Voir ce qui t'attend", "btn ghost"); dec.type = "button"; dec.onclick = () => openView("pdca"); sec.append(dec); }
   if(row.children.length) el.append(row);
   el.append(sec);
   return el;
@@ -894,10 +873,10 @@ async function loadReports(reset) {
     st.textContent = reportsState.items.length ? "" : "Aucun compte rendu pour ce filtre.";
     if(reset && reportsState.kind === "all" && d.items && d.items[0]) markReportsSeen(d.items[0].ts);
     $("reports-badge").hidden = true;
-    // questions en attente : elles restent dans la conversation et dans Décisions, jamais copiées ici
+    // questions en attente : elles restent dans la conversation et dans « À toi » (À décider), jamais copiées ici
     api("/api/tasks").then(t => {
       const n = t.waiting || 0, p = $("reports-decisions");
-      p.hidden = !n; p.textContent = n ? n + (n > 1 ? " tâches t'attendent" : " tâche t'attend") + " — réponds dans la Conversation (bouton ↪ Répondre) ou ouvre Décisions." : "";
+      p.hidden = !n; p.textContent = n ? n + (n > 1 ? " tâches t'attendent" : " tâche t'attend") + " — réponds dans la Conversation (bouton ↪ Répondre) ou ouvre « À toi »." : "";
     }).catch(() => {});
   } catch(e) { st.textContent = "⚠ " + e.message; }
 }
@@ -906,7 +885,7 @@ $("reports-empty").addEventListener("change", ev => { reportsState.empty = ev.ta
 setTimeout(refreshReportsBadge, 1200); setInterval(refreshReportsBadge, 60000);
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
-const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "memoire", "pdca", "pilotage", "compta", "drafts", "engagements", "settings"];
+const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "memoire", "pdca", "pilotage", "compta", "engagements", "settings"];
 function openView(name, focus) {
   const view = GONA_VIEWS.includes(name) ? name : "chat";
   document.querySelectorAll(".tab").forEach(t => {
@@ -919,7 +898,6 @@ function openView(name, focus) {
   document.body.classList.remove("nav-open");
   $("nav-toggle")?.setAttribute("aria-expanded", "false");
   Navigation.remember(localStorage, view);
-  if (view === "drafts") loadDrafts();
   if (view === "relances") Relances.load();
   if (view === "reports") loadReports(true);
   if (view === "tasks") Tasks.refresh();
@@ -932,6 +910,16 @@ function openView(name, focus) {
   if (view === "chat" && focus !== false) $("text").focus();
 }
 for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => openView(tab.dataset.view));
+// Badges (comptes rendus, compta, relances) : visibles sur leur entrée ; sur téléphone le menu est replié, le total remonte sur « ☰ Menu ».
+function syncNavBadge() {
+  const nb = $("nav-badge"); if (!nb) return;
+  let n = 0;
+  for (const id of ["reports-badge", "compta-badge", "relances-badge"]) { const b = $(id); if (b && !b.hidden) n += parseInt(b.textContent, 10) || 0; }
+  nb.hidden = !n; nb.textContent = n ? String(n) : ""; nb.setAttribute("aria-label", n + " à voir");
+}
+{ const mo = new MutationObserver(syncNavBadge);
+  for (const id of ["reports-badge", "compta-badge", "relances-badge"]) { const b = $(id); if (b) mo.observe(b, {attributes: true, childList: true, characterData: true, subtree: true}); }
+  syncNavBadge(); }
 // Retour Android (05/12) : le bouton ou le geste retour de l'appli appelle window.MCBack().
 // true = la page a géré (fenêtre fermée, menu fermé, ou retour à la conversation par défaut) ; false = déjà sur la conversation → l'appli passe en arrière-plan.
 window.MCBack = function () {

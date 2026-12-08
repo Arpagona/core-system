@@ -9,7 +9,7 @@ const b = await launch(Number(process.env.CDP_PORT || 9381));
 let fails = 0;
 const check = (k, ok, x = "") => { console.log((ok ? "PASS " : "FAIL ") + k + (x ? " · " + x : "")); if (!ok) fails++; };
 const rect = (p, sel) => p.eval(`(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return null; const r=e.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height,r:r.right,b:r.bottom,shown:e.offsetParent!==null||getComputedStyle(e).position==="fixed"};})()`);
-const VIEWS = ["chat", "kanban", "reports", "memoire", "pdca", "pilotage", "compta", "relances", "drafts", "settings"];
+const VIEWS = ["chat", "kanban", "reports", "memoire", "pdca", "pilotage", "compta", "relances", "settings"];
 try {
   // ---- Bureau 1440 et iMac 1920
   for (const [name, vp] of [["bureau1440", { width: 1440, height: 900 }], ["imac1920", { width: 1920, height: 1000 }]]) {
@@ -23,7 +23,7 @@ try {
     check(name + " : le menu Pilotage reste à gauche", rail.x < main.x && rail.r <= main.x + 1);
     check(name + " : le contenu commence tout en haut (pas de bandeau au-dessus)", rail.y < 40 && main.y < 40, `rail.y=${rail.y} chat.y=${main.y}`);
     const items = await p.eval(`({titles:[...document.querySelectorAll(".rail-title")].filter(e=>!e.hidden).length, tabs:[...document.querySelectorAll(".rail .tab")].filter(e=>!e.hidden).length, brand:document.querySelector(".rail-brand").textContent.trim()})`);
-    check(name + " : titre PILOTAGE conservé, 4 rubriques", items.brand === "Pilotage" && items.titles === 4, JSON.stringify(items));
+    check(name + " : titre PILOTAGE conservé, 2 groupes secondaires (Atelier, Plus)", items.brand === "Pilotage" && items.titles === 2, JSON.stringify(items));
     const grad = await p.eval(`({t:getComputedStyle(document.querySelector(".rail-brand")).backgroundImage, dots:getComputedStyle(document.querySelector(".rail-title"),"::before").content, on:getComputedStyle(document.querySelector(".rail .tab.on")).backgroundColor, ui:document.documentElement.dataset.ui, bandeauTop:getComputedStyle(document.body,"::before").content})`);
     check(name + " : sobre — pas de dégradé vif sur le titre, pas de pastille de groupe, état actif en teinte unie", grad.t === "none" && (grad.dots === "none" || grad.dots === "normal") && /rgba?\(/.test(grad.on), JSON.stringify(grad));
     const bandeau = await p.eval(`({time:document.querySelector("#clock .clock-time").textContent, date:document.querySelector("#clock .clock-date").textContent, who:document.getElementById("who-name").textContent.trim(), logout:!!document.getElementById("logout").offsetParent, logo:!!document.querySelector(".brand-logo img").offsetParent})`);

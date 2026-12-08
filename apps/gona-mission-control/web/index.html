@@ -4,7 +4,7 @@
 <title>ARPAGONA · GONA</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="alpha.css"><link rel="stylesheet" href="pdca.css"><link rel="stylesheet" href="task-tracking.css"></head>
 <body>
 <header class="bar">
- <button id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu</button>
+ <button id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu<span id="nav-badge" class="badge" hidden></span></button>
  <a class="brand" href="/"><span class="brand-logo"><img src="logo.png" alt="" width="52" height="52"></span><h1>ARPAGONA <small>GONA</small></h1></a>
  <button id="user-toggle" class="btn ghost user-toggle" type="button" aria-controls="bar-right" aria-expanded="false" aria-label="Compte, date et heure">👤</button>
  <div id="bar-right" class="bar-right"><time id="clock" aria-live="off"></time>
@@ -22,21 +22,19 @@
 <main id="app-view" class="layout" hidden>
  <nav id="nav" class="rail" aria-label="Sections">
   <p class="rail-brand">Pilotage</p>
-  <p class="rail-title" data-g="pilotage">Au quotidien</p>
-  <button class="tab" data-view="chat" data-g="pilotage" aria-current="page">Conversation</button>
-  <button class="tab" data-view="kanban" data-g="pilotage">Kanban</button>
-  <button class="tab" data-view="drafts" data-g="pilotage">Décisions</button><button hidden class="tab" data-view="engagements" data-g="pilotage">Engagements</button>
-  <button class="tab" data-view="tasks" data-g="pilotage">Tâches</button>
-  <button class="tab" data-view="reports" data-g="pilotage">Comptes rendus<span id="reports-badge" class="badge" hidden></span></button>
-  <p class="rail-title" id="rail-cap" data-g="cap" hidden>Cap</p>
-  <button class="tab" data-view="pdca" data-g="cap" hidden>À toi</button>
-  <button class="tab" data-view="pilotage" data-g="cap" hidden>Stratégie</button>
-  <p class="rail-title" id="rail-compta" data-g="compta" hidden>Comptabilité</p>
-  <button class="tab" data-view="compta" data-g="compta" hidden>Compta<span id="compta-badge" class="badge" hidden></span></button>
-  <button class="tab" data-view="relances" data-g="compta">Relances<span id="relances-badge" class="badge" hidden></span></button>
-  <p class="rail-title" data-g="reglages">Réglages</p>
-  <button class="tab" data-view="memoire" data-g="reglages" hidden>Mémoire de l'agent</button>
-  <button class="tab" data-view="settings" data-g="reglages">Paramètres</button>
+  <button class="tab tab-main" data-view="chat" data-g="pilotage" aria-current="page">Conversation</button>
+  <button class="tab tab-main" data-view="pdca" data-g="cap" hidden>À toi</button>
+  <button class="tab tab-main" data-view="compta" data-g="compta" hidden>Compta<span id="compta-badge" class="badge" hidden></span></button>
+  <p class="rail-title" data-g="atelier">Atelier</p>
+  <button class="tab tab-sec" data-view="kanban" data-g="atelier">Kanban</button>
+  <button class="tab tab-sec" data-view="tasks" data-g="atelier">Tâches</button>
+  <button class="tab tab-sec" data-view="reports" data-g="atelier">Comptes rendus<span id="reports-badge" class="badge" hidden></span></button>
+  <button hidden class="tab" data-view="engagements" data-g="atelier">Engagements</button>
+  <p class="rail-title" data-g="reglages">Plus</p>
+  <button class="tab tab-sec" data-view="pilotage" data-g="cap" hidden>Stratégie</button>
+  <button class="tab tab-sec" data-view="relances" data-g="compta">Relances<span id="relances-badge" class="badge" hidden></span></button>
+  <button class="tab tab-sec" data-view="memoire" data-g="reglages" hidden>Mémoire de l'agent</button>
+  <button class="tab tab-sec" data-view="settings" data-g="reglages">Paramètres</button>
  </nav>
  <div class="workspace">
  <section id="view-chat" class="chat panel">
@@ -88,7 +86,6 @@
   <div class="kanban-tools"><label class="sr" for="memoire-search">Rechercher un souvenir</label><input id="memoire-search" type="search" placeholder="Rechercher un souvenir…" autocomplete="off">
    <div class="filters" role="group" aria-label="Portée des souvenirs"><button id="memoire-zone-tout" class="btn on" type="button" aria-pressed="true">Tout</button><button id="memoire-zone-perso" class="btn ghost" type="button" aria-pressed="false">Privé</button><button id="memoire-zone-equipe" class="btn ghost" type="button" aria-pressed="false">Équipe</button></div></div>
   <p id="memoire-summary" class="hint"></p><p id="memoire-status" role="status" class="status"></p><div id="memoire-list" class="cards"></div></section>
- <section id="view-drafts" class="page panel" hidden><p class="eyebrow">Validation humaine</p><h2>Décisions</h2><p class="hint">Questions GONA · même source que ask.py · aucun envoi automatique.</p><div id="drafts-list" class="cards"></div></section>
  <section id="view-engagements" class="page panel" hidden><p class="eyebrow">Ne rien laisser passer</p><h2>Engagements</h2><p class="hint">Les décisions datées. À l'échéance, l'agent prépare un brouillon, jamais un envoi.</p><div id="engagements-list" class="cards"></div></section>
  <section id="view-settings" class="page panel" hidden>
   <p class="eyebrow">Réglages</p><h2>Paramètres</h2>

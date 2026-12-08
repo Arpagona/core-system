@@ -90,3 +90,25 @@
 #pdca-root .atoi-projet{grid-template-columns:5.6em minmax(0,1fr);gap:0 8px}
 #pdca-root .atoi-projet .atoi-lien{min-height:40px;padding:4px 0}
 #pdca-root .atoi-projet .atoi-quoi{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-bottom:4px;margin-top:-6px}
+
+/* Menu à 3 entrées (08/12/2026) : Conversation, À toi, Compta en premier plan ; Atelier (Kanban, Tâches, Comptes rendus) et Plus
+   (Stratégie, Relances, Mémoire, Paramètres) en second plan, toujours à 1 clic. Aucune couleur nouvelle : mêmes gris et même accent. */
+.rail .tab.tab-main{color:#f3f5fc;font-weight:600;font-size:1.05rem}
+.rail .tab.tab-sec{font-size:.9rem;padding-top:7px;padding-bottom:7px;min-height:40px}
+.rail .tab.tab-sec.on{color:#fff}
+.rail .rail-title[data-g=atelier],.rail .rail-title[data-g=reglages]{margin-top:14px}
+.nav-toggle .badge{display:none;margin-left:6px;vertical-align:middle;background:#ffffff1f;color:#f3f5fc;border:1px solid #ffffff26;border-radius:999px;font-size:11px;font-weight:700;min-width:20px;padding:1px 6px;text-align:center;line-height:1.4}
+@media (max-width:1000px){.nav-toggle .badge:not([hidden]){display:inline-block}}
+
+/* À décider : questions GONA (ask.py) avec leurs actions, aux côtés des cartes en attente */
+#pdca-root .atoi-question{grid-template-columns:minmax(0,1fr);padding-bottom:8px;border-top:1px solid var(--line)}
+#pdca-root .atoi-question:first-child{border-top:0}
+#pdca-root .atoi-qtexte{padding:8px 0 2px;font-size:1rem;font-weight:600;color:var(--act);overflow-wrap:anywhere}
+#pdca-root .atoi-actions{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 4px}
+#pdca-root .atoi-act{flex:1 1 auto;min-height:44px;padding:0 10px;font-size:.9rem}
+@media (max-width:760px){#pdca-root .atoi-qtexte{font-size:.95rem;padding-top:4px}#pdca-root .atoi-actions{flex-wrap:nowrap;gap:4px}#pdca-root .atoi-act{padding:0 4px;font-size:.85rem}}
+#pdca-root .atoi-erreur{font-size:.85rem}
+#pdca-root .atoi-voirtout{min-height:44px;margin:6px 0 4px}
+#pdca-root .atoi-decider pre.decision-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px;font-size:.85rem}
+#pdca-root .atoi-question .atoi-quoi{padding-bottom:2px}
+@media (max-width:760px){#pdca-root .atoi-question{padding-bottom:0}#pdca-root .atoi-actions{padding:0}#pdca-root .atoi-voirtout{margin:2px 0 2px;min-height:40px}}

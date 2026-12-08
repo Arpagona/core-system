@@ -4,7 +4,7 @@ import { launch, newPage, sleep } from "./cdp.mjs";
 import { mkdirSync } from "node:fs";
 const OUT = process.argv[2] || "."; mkdirSync(OUT, { recursive: true });
 const BASE = process.env.BASE, TOKEN = process.env.TOKEN;
-const VIEWS = ["chat", "kanban", "reports", "memoire", "pdca", "pilotage", "compta", "relances", "drafts", "settings"];
+const VIEWS = ["chat", "kanban", "reports", "memoire", "pdca", "pilotage", "compta", "relances", "settings"];
 const VPS = { bureau1440: { width: 1440, height: 900 }, imac1920: { width: 1920, height: 1000 }, mobile390: { width: 390, height: 844, mobile: true } };
 const b = await launch(Number(process.env.CDP_PORT || 9371));
 let fails = 0; const rows = [];

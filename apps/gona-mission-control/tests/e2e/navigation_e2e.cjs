@@ -23,7 +23,7 @@ const tab=v=>`document.querySelector('.tab[data-view="${v}"]').click()`;
   await check('accueil : une seule page, la conversation',async()=>{assert.deepEqual(await js(visible),['view-chat']);});
   await check('rail à gauche, sans bouton Menu',async()=>{const r=await js(`(()=>{const b=document.getElementById('nav').getBoundingClientRect();const c=document.getElementById('view-chat').getBoundingClientRect();return [b.width>150,b.right<=c.left,getComputedStyle(document.getElementById('nav-toggle')).display]})()`);assert.deepEqual(r,[true,true,'none']);});
   await shot('1-chat-imac.png');
-  for(const v of ['kanban','drafts','settings']) await check('rubrique '+v+' seule',async()=>{await js(tab(v));await sleep(300);assert.deepEqual(await js(visible),['view-'+v]);});
+  for(const v of ['kanban','tasks','settings']) await check('rubrique '+v+' seule',async()=>{await js(tab(v));await sleep(300);assert.deepEqual(await js(visible),['view-'+v]);});
   await js(tab('kanban'));await sleep(1200);
   await check('Kanban pleine largeur',async()=>{assert.ok(await js(`document.getElementById('view-kanban').getBoundingClientRect().width>1350`));});
   await shot('2-kanban-imac.png');
