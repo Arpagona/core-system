@@ -203,6 +203,23 @@ class Pdca:
                 res.append(e['carte']); vus.add(e['carte']['id'])
         return res
 
+    @staticmethod
+    def _mouvement(projet, carte, suite, prochaine, today):
+        """Le projet a-t-il bougé cette semaine ? `bloque` (attend Thibaud ou échéance dépassée) > `bouge` (fait ou trace datée dans les
+        7 derniers jours, `suivi.dernier_fait` ou `suivi.journal`) > `calme`. Rien n'est inventé : sans trace, `calme` + « aucune trace »."""
+        suivi = projet.get('suivi') or {}
+        dates = [d for d in [_iso((suivi.get('dernier_fait') or {}).get('date'))] +
+                 [_iso((e or {}).get('ts')) for e in suivi.get('journal') or []] if d]
+        dernier = max(dates) if dates else None
+        attend = [c for c in ([carte] if carte else []) + [e['carte'] for e in suite if e.get('carte')] if c and c.get('attend_thibaud')]
+        if attend:
+            return {'etat': 'bloque', 'libelle': 'Bloqué', 'raison': 'attend ta décision (%s)' % attend[0]['titre'][:60], 'depuis': dernier}
+        if prochaine and prochaine.get('echeance') and prochaine['echeance'] < today.isoformat():
+            return {'etat': 'bloque', 'libelle': 'Bloqué', 'raison': 'échéance dépassée le %s' % prochaine['echeance'], 'depuis': dernier}
+        if dernier and (today - date.fromisoformat(dernier)).days <= 6:
+            return {'etat': 'bouge', 'libelle': 'Bougé', 'raison': ((suivi.get('dernier_fait') or {}).get('texte') or 'trace datée dans le journal')[:140], 'depuis': dernier}
+        return {'etat': 'calme', 'libelle': 'Calme', 'raison': ('rien depuis le %s' % dernier) if dernier else 'aucune trace', 'depuis': dernier}
+
     def _projet(self, cle, dom, tenant, projet, today):
         erreurs = []
         suite = self._prochaines(projet, tenant, today, erreurs)
@@ -218,7 +235,8 @@ class Pdca:
                 'prochaine': prochaine, 'ensuite': suite[1:3], 'plan': plan, 'do': self._en_cours(tenant, projet, suite),
                 'check': projet.get('check') or [], 'act': projet.get('act') or [], 'erreurs': erreurs,
                 'court': projet.get('court') or (projet.get('nom') or projet['id']).split(' — ')[0].strip(),
-                'jalon': plan.get('jalon') or '', 'progression': self._progression(projet, tenant)}
+                'jalon': plan.get('jalon') or '', 'progression': self._progression(projet, tenant),
+                'mouvement': self._mouvement(projet, self._resume_carte(carte) if carte else None, suite, prochaine, today)}
 
     def snapshot(self, now=None):
         now = now or datetime.now(TZ)
@@ -237,7 +255,16 @@ class Pdca:
             urgences = [x['urgence'] for x in projets if x['urgence']]
             out[cle] = {'nom': dom.get('nom') or cle.upper(), 'tenant': tenant, 'projets': projets,
                         'urgence': min(urgences, key=RANG.get) if urgences else None}
-        return {'enabled': True, 'version': VERSION, 'maj': conf.get('maj'), 'aujourdhui': today.isoformat(), 'domaines': out}
+        return {'enabled': True, 'version': VERSION, 'maj': conf.get('maj'), 'aujourdhui': today.isoformat(), 'domaines': out,
+                'gestes': self._gestes(conf.get('gestes'))}
+
+    def _gestes(self, surcharges=None):
+        """« À toi » : gestes de Thibaud (cartes en attente avec Contexte/Durée), lus sur le même Kanban. Une panne ici ne casse pas le PDCA."""
+        import gestes   # import tardif : gestes lit ligne_carte de ce module
+        try:
+            return gestes.snapshot(self.cards(), surcharges)
+        except Exception as e:
+            return {'total': 0, 'groupes': [], 'contextes': list(gestes.CONTEXTES), 'erreur': 'gestes illisibles : %s' % e}
 
 
 def progression_projets(snap):

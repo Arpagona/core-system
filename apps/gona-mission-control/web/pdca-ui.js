@@ -1,5 +1,7 @@
-/* Onglet « PDCA » : une ligne par projet, tous domaines. En grand : la tâche suivante, son urgence et le bouton vers la carte.
-   Le détail Plan / Do / Check / Act est replié dans chaque ligne. Filtre par domaine. Lecture seule : rien n'est envoyé d'ici. */
+/* Onglet « À toi » (rubrique Cap). Test des 10 secondes : en haut, trois blocs seulement — 1) À toi : les gestes groupés par contexte
+   (@maison, @ordi, @téléphone, @atelier) avec durée et lien vers la carte ; 2) À décider : ce qui attend sa décision ; 3) Projets cette
+   semaine : bougé / bloqué / calme. Dessous, le PDCA : une ligne par projet, tous domaines, tâche suivante en grand, détail Plan / Do /
+   Check / Act replié. Le filtre de domaine ne joue que sur ces lignes. Lecture seule. */
 const PdcaUI = (() => {
   const $p = (id) => document.getElementById(id);
   const KEY = "arpagona.pdca.domaine";
@@ -77,12 +79,89 @@ const PdcaUI = (() => {
     return row;
   }
 
+  const ICONES = { "@maison": "🏠", "@ordi": "💻", "@téléphone": "📱", "@atelier": "🛠" };
+
+  function geste(g) {
+    const li = el("li", null, "atoi-geste"); li.dataset.carte = g.id;
+    const b = el("button", g.geste, "atoi-lien"); b.type = "button"; b.title = g.titre + " — ouvrir la carte";
+    b.addEventListener("click", () => ouvrir({ id: g.id }));
+    li.append(b, el("span", "⏱ " + g.duree, "atoi-duree"));
+    return li;
+  }
+
+  const minTxt = (mn) => mn < 60 ? mn + " min" : Math.floor(mn / 60) + " h" + (mn % 60 ? String(mn % 60).padStart(2, "0") : "");
+  const titreBloc = (id, titre, compte) => { const h = el("h3", null, "atoi-titre"); h.id = id; h.append(titre + " ", el("span", compte, "atoi-compte")); return h; };
+
+  // 1. Quoi faire maintenant, là où je suis : gestes par contexte + durée
+  function aToi(g) {
+    const sec = el("section", null, "atoi"); sec.id = "atoi"; sec.setAttribute("aria-labelledby", "atoi-h");
+    const groupes = ((g && g.groupes) || []).filter((gr) => gr.gestes.length);
+    const total = groupes.reduce((n, gr) => n + gr.gestes.length, 0), mn = groupes.reduce((n, gr) => n + gr.minutes, 0);
+    sec.append(titreBloc("atoi-h", "À toi", total ? total + (total > 1 ? " gestes" : " geste") + (mn ? " · ~" + minTxt(mn) : "") : "rien en attente"));
+    if (g && g.erreur) sec.append(el("p", g.erreur, "hint"));
+    if (!total) { sec.append(el("p", "Aucun geste en attente. Pour en ajouter : carte Pilotage bloquée avec « Contexte : @maison » et « Durée : 5 min ».", "hint")); return sec; }
+    for (const gr of groupes) {
+      const bloc_ = el("div", null, "atoi-groupe"); bloc_.dataset.contexte = gr.contexte;
+      const t = el("h4", null, "atoi-contexte"); t.append(el("span", (ICONES[gr.contexte] || "•") + " " + gr.contexte, "atoi-ctx"), " " + gr.libelle);
+      const ul = el("ul", null, "atoi-liste"); for (const x of gr.gestes) ul.append(geste(x));
+      bloc_.append(t, ul); sec.append(bloc_);
+    }
+    return sec;
+  }
+
+  // 2. Ce qui attend ma décision
+  function aDecider(g) {
+    const liste_ = (g && g.decisions) || [];
+    const sec = el("section", null, "atoi atoi-decider"); sec.id = "atoi-decider"; sec.setAttribute("aria-labelledby", "atoi-d");
+    sec.append(titreBloc("atoi-d", "À décider", liste_.length ? liste_.length + (liste_.length > 1 ? " décisions" : " décision") : "rien en attente"));
+    if (!liste_.length) { sec.append(el("p", "Aucune décision ne t'attend.", "hint")); return sec; }
+    const ul = el("ul", null, "atoi-liste");
+    for (const d of liste_) {
+      const li = el("li", null, "atoi-geste atoi-decision"); li.dataset.carte = d.id;
+      const b = el("button", d.titre, "atoi-lien"); b.type = "button"; b.title = "Ouvrir la carte";
+      b.addEventListener("click", () => ouvrir({ id: d.id }));
+      li.append(b); if (d.quoi) li.append(el("span", d.quoi, "atoi-quoi"));
+      ul.append(li);
+    }
+    sec.append(ul);
+    return sec;
+  }
+
+  // 3. Mes projets avancent-ils ? bougé / bloqué cette semaine (PDCA, toutes les lignes)
+  const ORDRE_MV = { bloque: 0, bouge: 1, calme: 2 };
+  const SIGNE_MV = { bloque: "■ ", bouge: "▲ ", calme: "● " };
+  function versLigne(p) {
+    if (filtre !== TOUS && p.domaine !== filtre) { filtre = TOUS; render(); }
+    const r = document.querySelector('#pdca-root .pdca-ligne[data-projet="' + p.id + '"]');
+    if (r) r.scrollIntoView({ block: "center" });
+  }
+  function avance(projets) {
+    const sec = el("section", null, "atoi atoi-avance"); sec.id = "atoi-avance"; sec.setAttribute("aria-labelledby", "atoi-a");
+    const n = (e) => projets.filter((p) => p.mouvement && p.mouvement.etat === e).length;
+    sec.append(titreBloc("atoi-a", "Projets cette semaine", n("bouge") + " bougé · " + n("bloque") + " bloqué" + (n("bloque") > 1 ? "s" : "") + (n("calme") ? " · " + n("calme") + " calme" + (n("calme") > 1 ? "s" : "") : "")));
+    const ul = el("ul", null, "atoi-liste");
+    const tri = projets.filter((p) => p.mouvement).sort((a, b) => ORDRE_MV[a.mouvement.etat] - ORDRE_MV[b.mouvement.etat]);
+    for (const p of tri) {
+      const m = p.mouvement, li = el("li", null, "atoi-projet"); li.dataset.etat = m.etat; li.dataset.projet = p.id;
+      const b = el("button", p.court || p.nom, "atoi-lien"); b.type = "button"; b.title = "Voir la ligne PDCA du projet";
+      b.addEventListener("click", () => versLigne(p));
+      li.append(el("span", SIGNE_MV[m.etat] + m.libelle, "atoi-etat"), b, el("span", m.raison, "atoi-quoi"));
+      ul.append(li);
+    }
+    sec.append(ul);
+    return sec;
+  }
+
   function render() {
     const root = $p("pdca-root"); root.replaceChildren();
     const cles = Object.keys(data.domaines);
+    const tous = cles.flatMap((k) => data.domaines[k].projets);
+    // Haut de l'écran : trois blocs, rien d'autre. Vue personnelle, tous domaines ; le filtre de domaine ne joue que sur les lignes PDCA en dessous.
+    const haut = el("div", null, "atoi-haut");
+    haut.append(aToi(data.gestes), aDecider(data.gestes), avance(tous));
+    root.append(haut);
     if (!cles.length) { root.append(el("p", "Aucun PDCA configuré.", "hint")); return; }
     if (filtre !== TOUS && !cles.includes(filtre)) filtre = TOUS;
-    const tous = cles.flatMap((k) => data.domaines[k].projets);
     const puces = el("div", null, "pdca-tabs"); puces.setAttribute("role", "tablist"); puces.setAttribute("aria-label", "Domaine");
     const puce = (k, nom, nb, urg) => {
       const b = el("button", nom + " · " + nb, "pdca-tab" + (k === filtre ? " on" : ""));
@@ -94,7 +173,7 @@ const PdcaUI = (() => {
     const urgTous = tous.map((p) => p.urgence).filter(Boolean).sort((a, b) => RANG[a] - RANG[b])[0];
     puce(TOUS, "Tous", tous.length, urgTous);
     for (const k of cles) puce(k, data.domaines[k].nom, data.domaines[k].projets.length, data.domaines[k].urgence);
-    root.append(puces);
+    root.append(el("h3", "Projets · Plan Do Check Act", "atoi-titre atoi-projets"), puces);
     const vus = (filtre === TOUS ? tous : data.domaines[filtre].projets).slice();
     vus.sort((a, b) => (a.urgence ? RANG[a.urgence] : 3) - (b.urgence ? RANG[b.urgence] : 3));   // tri stable : le plus urgent d'abord
     const liste_ = el("div", null, "pdca-lignes");
