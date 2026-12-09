@@ -32,6 +32,7 @@ import relances
 import pdca
 import pilotage
 import compta
+import finom_view
 import telegram_sync
 import session_rotation
 import bridge_token
@@ -700,6 +701,8 @@ class Handler(BaseHTTPRequestHandler):
         if not parts:
             return self.send(200, {'enabled': True, 'entites': COMPTA.resume(), 'agent': self.is_agent()})
         entity = parts[0]
+        if entity == 'finom' and len(parts) == 1:               # banque Finom : lecture seule (MCP), cache 2 min, échec propre
+            return self.send(200, finom_view.vue())
         demo = q.get('demo', ['0'])[0] == '1'
         if len(parts) == 1:
             return self.send(200, COMPTA.etat(entity, demo))
