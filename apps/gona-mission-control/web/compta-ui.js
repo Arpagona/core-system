@@ -78,13 +78,13 @@ const Compta = (() => {
     if (t.seuils && t.seuils.jauges.length) root.append(seuils(t.seuils, t.annee));
     root.append(relances(t));
     const tabs = el("div", null, "cp-subtabs", { role: "tablist" });
-    for (const [k, n] of [["devis", "Devis"], ["factures", "Factures"], ["clients", "Clients"], ["emetteur", "Émetteur"], ["controle", "Contrôle"]]) {
+    for (const [k, n] of [["devis", "Devis"], ["factures", "Factures"], ["clients", "Clients"], ["emetteur", "Émetteur"], ["banque", "Banque"], ["controle", "Contrôle"]]) {
       const b = el("button", n, "cp-sub" + (sub === k ? " on" : ""), { role: "tab" }); b.dataset.sub = k;
       b.addEventListener("click", () => { sub = k; render(); }); tabs.append(b);
     }
     root.append(tabs);
     const body = el("div", null, "cp-body");
-    ({ devis: vueDocs, factures: vueDocs, clients: vueClients, emetteur: vueEmetteur, controle: vueControle })[sub](body);
+    ({ devis: vueDocs, factures: vueDocs, clients: vueClients, emetteur: vueEmetteur, banque: vueBanque, controle: vueControle })[sub](body);
     root.append(body);
   }
 
@@ -205,6 +205,46 @@ const Compta = (() => {
     l.append(a); body.append(l);
     body.append(el("p", "Conservation : 10 ans à partir de la clôture de l'exercice (service-public F10029). Les pièces émises et la base sont versionnées localement (git) et copiées par la sauvegarde hebdomadaire du profil.", "hint"));
     body.append(el("p", "Registre des achats : prévu, non inclus dans cette version.", "hint"));
+  }
+
+  // ---- Banque Finom : lecture seule (MCP Finom), aucune action bancaire possible d'ici
+  const FIN_ST = { Completed: "Exécutée", Processing: "En cours", Scheduled: "Programmée", ToPay: "À payer", OnHold: "En attente", Declined: "Refusée", Cancelled: "Annulée" };
+  const FIN_PAIE = { Paid: "Payée", Unpaid: "Impayée", PartiallyPaid: "Partiellement payée" };
+  async function vueBanque(body) {
+    body.append(el("p", "Banque Finom : lecture seule. Soldes, transactions des 30 derniers jours et factures. Aucun virement ni action bancaire depuis ici.", "hint"));
+    const out = el("div", null, "cp-banque"); out.dataset.banque = "chargement"; body.append(out);
+    out.append(el("p", "Lecture de Finom…", "cp-rien"));
+    const v = await api("/api/compta/finom").catch((e) => ({ etat: "erreur", message: e.message }));
+    out.replaceChildren(); out.dataset.banque = v.etat;
+    if (v.etat !== "ok") {
+      out.append(el("p", v.message || "Finom indisponible.", "cp-msg", { role: "status" }));
+      if (v.action) out.append(el("p", "À faire sur le Ryzen : " + v.action, "hint"));
+      if (!v.derniere) return;
+      out.append(el("p", "Dernières données connues (périmées, lues à " + v.derniere.maj.replace("T", " ") + ") :", "hint"));
+      v = v.derniere;
+    }
+    const kp = el("div", null, "cp-kpis");
+    const kpi = (t, val, sous) => { const k = el("div", null, "cp-kpi"); k.append(el("p", t, "cp-kpi-t"), el("p", val, "cp-kpi-v"), el("p", sous, "cp-kpi-s")); return k; };
+    kp.append(kpi("Solde total", v.total_c == null ? "—" : euro(v.total_c), (v.societe || "Finom") + (v.disponible_c != null ? " · disponible " + euro(v.disponible_c) : "")));
+    for (const c of v.comptes) kp.append(kpi(c.nom + (c.defaut ? " (principal)" : ""), c.solde_c == null ? "—" : euro(c.solde_c), c.devise));
+    out.append(kp);
+    out.append(el("h3", "Transactions (30 jours)", "cp-h"));
+    if (!v.transactions.length) out.append(el("p", "Aucune transaction sur 30 jours.", "cp-rien"));
+    else {
+      const tb = el("table", null, "cp-fin"); const th = el("tr"); for (const h of ["Date", "Tiers", "Montant", "État"]) th.append(el("th", h)); tb.append(th);
+      for (const t of v.transactions) { const tr = el("tr"); tr.append(el("td", fd(t.date)), el("td", t.tiers || t.libelle || "—"), el("td", t.montant_c == null ? "—" : euro(t.montant_c), "num"), el("td", FIN_ST[t.statut] || t.statut || "")); tb.append(tr); }
+      out.append(tb);
+      if (v.transactions_plus) out.append(el("p", "Liste tronquée : le détail complet est dans Finom.", "hint"));
+    }
+    out.append(el("h3", "Factures", "cp-h"));
+    if (!v.factures.length) out.append(el("p", "Aucune facture.", "cp-rien"));
+    else {
+      const tb = el("table", null, "cp-fin"); const th = el("tr"); for (const h of ["Numéro", "Tiers", "Total", "État"]) th.append(el("th", h)); tb.append(th);
+      for (const f of v.factures) { const tr = el("tr"); if (f.en_retard) tr.dataset.urgence = "rouge"; tr.append(el("td", f.numero + (f.sens === "emise" ? " (émise)" : " (reçue)")), el("td", f.tiers || "—"), el("td", f.total_c == null ? "—" : euro(f.total_c), "num"), el("td", (FIN_PAIE[f.statut_paiement] || f.statut_paiement || "") + (f.en_retard ? " · en retard" : ""))); tb.append(tr); }
+      out.append(tb);
+      if (v.factures_plus || v.factures_partielles) out.append(el("p", v.factures_partielles ? "Une source de factures n'a pas répondu : liste partielle." : "Liste tronquée : le reste est dans Finom.", "hint"));
+    }
+    out.append(el("p", "Lu à " + v.maj.replace("T", " ") + (v.cache ? " (cache de 2 min)" : "") + " · source : MCP Finom, lecture seule.", "hint"));
   }
 
   // ---- fenêtres
