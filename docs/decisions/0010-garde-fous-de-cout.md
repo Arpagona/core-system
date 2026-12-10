@@ -11,7 +11,7 @@
 5. **Coût mensuel estimé** des tâches planifiées : moyenne des derniers passages mesurés × fréquence (`repetition_jours`, sinon un passage s'il est dû sous 30 jours). Sans passage mesuré : « estimation indisponible ».
 
 ## Mesure du coût
-Le moteur Hermes v0.23.1 ne fournit pas de coût en dollars (mesuré sur Atlas le 30/11 : `cost_usd` absent). Le serveur estime donc : jetons × tarif réglable (défaut 0,30 $ / 1,20 $ par million de jetons d'entrée / sortie, **hypothèse**). La source (`fournisseur` ou `estimé`) accompagne toujours le coût. Si le moteur fournit un jour `cost_usd`, il prime.
+Le moteur Hermes ne fournissait pas de coût en dollars en v0.23.1 (mesuré sur Atlas le 30/11, non remesuré en v1.0.0). Le serveur estime donc : jetons × tarif réglable (défaut 0,30 $ / 1,20 $ par million de jetons d'entrée / sortie, **hypothèse**). La source (`fournisseur` ou `estimé`) accompagne toujours le coût. Si le moteur fournit un jour `cost_usd`, il prime.
 
 Limite : en cours d'exécution, la mesure vient des compteurs de session du moteur. Elle peut sous-estimer le total ; le coût final vient de l'usage du run.
 

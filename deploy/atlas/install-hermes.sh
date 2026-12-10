@@ -3,7 +3,7 @@
 # N'écrit aucun secret : la clé du modèle est fournie par un fichier existant sur la VM.
 set -euo pipefail
 
-HERMES_COMMIT="${HERMES_COMMIT:-3b421578588243f920886e6fe79a6faa87ea026e}"   # tag v0.23.1
+HERMES_COMMIT="${HERMES_COMMIT:-2e0157dd930767521e3f9ed1a7f61a7b59a0576d}"   # tag v1.0.0
 SERVICE_USER="hermes-arpagona"
 SERVICE_HOME="/srv/hermes-arpagona"
 MODEL_KEY_FILE="${MODEL_KEY_FILE:?chemin du fichier contenant la clé opencode-go}"

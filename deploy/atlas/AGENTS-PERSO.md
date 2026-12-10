@@ -7,7 +7,7 @@ Le Hermès personnel de Thibaud (poste, profil `gpt5`) n'est pas concerné : le 
 
 | | **Personnel (privé)** | **Entreprise (commun)** |
 | --- | --- | --- |
-| Agent | `agent-mael`, `agent-thibaud` (comptes système sans shell ni sudo), `HERMES_HOME=/srv/agents/<login>/.hermes` en `0700` : config, `SOUL.md`, sessions (`state.db`), cron, skills perso, préférences | Code Hermès v0.23.1 monté **en lecture seule** dans chaque service |
+| Agent | `agent-mael`, `agent-thibaud` (comptes système sans shell ni sudo), `HERMES_HOME=/srv/agents/<login>/.hermes` en `0700` : config, `SOUL.md`, sessions (`state.db`), cron, skills perso, préférences | Code Hermès v1.0.0 monté **en lecture seule** dans chaque service |
 | Mémoire | banque Hindsight `arpagona-<login>` : mémoire automatique de l'agent (rappel et rétention) | banque Hindsight **`arpagona-equipe`** : faits métier (clients, projets, décisions), **auteur et source conservés** |
 | Fichiers | boîte mail fictive `/srv/agents/<login>/mail` (`0700`), brouillons | **`/srv/arpagona/clients`** : dossiers clients, lisibles et modifiables par les deux agents et les humains habilités |
 | Kanban | — (les anciens tableaux personnels sont conservés en lecture, plus utilisés) | **un seul Kanban d'entreprise**, un **responsable par carte**, filtre « Mes cartes / Toutes » |

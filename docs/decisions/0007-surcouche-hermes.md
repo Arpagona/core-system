@@ -83,3 +83,7 @@ Ces dossiers sont créés au fil des PR qui les remplissent. Le déplacement des
 | Voix : transcription puis synthèse | À décider selon coût et consentement |
 | Reprise automatique d'une mission débloquée par Dream | À décider |
 | Continuité web ↔ Telegram | `/handoff` ne la couvre pas d'après la documentation ; à confirmer par essai, adaptateur probable |
+
+## Version épinglée
+
+Mise à jour 10/12/2026 : **Hermès Agent v1.0.0**, commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d` (tag amont `v1.0.0`, vérifié par `git ls-remote`). Précédent épinglage : v0.23.1 (`3b42157…`). Le Ryzen tourne en v1.0.0 depuis le 10/12 ; Atlas et l'iMac sont vérifiés dans le rapport de la mission (reports/).

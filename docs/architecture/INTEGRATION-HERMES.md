@@ -1,6 +1,6 @@
 # Schéma d'intégration ARPAGONA ↔ Hermès Agent
 
-**Statut : schéma proposé, non entièrement implémenté** (ADR 0007 accepté, Issue #39). Les routes Hermès citées viennent de la documentation de la version 0.23.1 ; elles restent à essayer une par une sur le banc de test avant d'être retenues.
+**Statut : schéma proposé, non entièrement implémenté** (ADR 0007 accepté, Issue #39). Les routes Hermès citées viennent de la documentation de la version 0.23.1 (épinglage passé en v1.0.0 le 10/12, routes non revérifiées une à une) ; elles restent à essayer une par une sur le banc de test avant d'être retenues.
 
 ## Vue d'ensemble
 
@@ -82,7 +82,7 @@ Les routes Kanban HTTP d'Hermès sont servies par le dashboard, qui donne aussi 
 
 | Mécanisme | Portée réelle | Rôle |
 | --- | --- | --- |
-| Hook `pre_tool_call` d'Hermès | Bloque un outil dans le processus de l'agent ; échoue fermé sur délai ou exception (documentation 0.23.1, à vérifier par essai) | Défense en profondeur : limiter les outils disponibles |
+| Hook `pre_tool_call` d'Hermès | Bloque un outil dans le processus de l'agent ; échoue fermé sur délai ou exception (documentation 0.23.1, à revérifier par essai en v1.0.0) | Défense en profondeur : limiter les outils disponibles |
 | Liste d'outils de l'instance | L'agent n'a ni outil d'envoi ni identifiants de messagerie | Barrière principale côté agent |
 | Exécuteur de l'API ARPAGONA | Vérifie l'approbation au moment de l'action, hors de portée de l'agent | **Contrôle final** |
 

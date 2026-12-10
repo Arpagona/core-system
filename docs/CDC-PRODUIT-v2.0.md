@@ -246,7 +246,7 @@ Navigateur (web, PWA)  ──HTTPS──▶  Caddy / reverse proxy
                   ┌────────┴────────┐        ┌──────┴───────┐
                   ▼                 ▼        ▼              ▼
         Hermes Agent API      Pont Kanban   SMTP        Hindsight
-        (v0.23.1 épinglé)     (liste        (1 canal)   (mémoire)
+        (v1.0.0 épinglé)     (liste        (1 canal)   (mémoire)
         127.0.0.1:8642        blanche)
 ```
 
