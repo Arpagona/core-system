@@ -1,7 +1,7 @@
 """Garde-fous de coût : estimation depuis les jetons, seuil, plafonds, tâches planifiées.
 
 Logique pure, sans réseau ni base : le serveur l'applique, jamais le modèle.
-Le moteur Hermès (v0.23.1) ne donne pas de coût en dollars : il donne des jetons.
+Le moteur Hermès (v1.0.0) ne donne pas de coût en dollars : il donne des jetons.
 Le coût est donc estimé (jetons × tarif réglable) et signalé comme tel.
 """
 from __future__ import annotations

@@ -17,7 +17,7 @@ Une surcouche d'Hermès Agent officiel (ADR 0007) qui donne à une PME un copilo
 | Passerelle Kanban (liste blanche sur `hermes kanban`) | fonctionne | 7 tests + parcours local |
 | Plugin `arpagona-core` (3 outils, aucun envoi) | fonctionne | recette banc 12/11 ; parcours local 22/11 |
 | Poste développeur en une commande | fonctionne | `tests/dev`, Python 3.10 à 3.14 |
-| Banc Atlas (VM `agentcore-dev`, Hermès v0.23.1, Hindsight) | en service, accès LAN de test | recette 29/30 le 12/11 ; à rejouer |
+| Banc Atlas (VM `agentcore-dev`, Hermès v1.0.0, Hindsight) | en service, accès LAN de test | recette 29/30 le 12/11 ; à rejouer |
 | Mémoire d'équipe Hindsight | partielle | M0 vert, M1 en échec le 12/11 (contexte tronqué, correctif non rejoué) |
 
 ## Limites à dire à tout interlocuteur

@@ -4,7 +4,7 @@ But : permettre de vérifier vite si une brique existante (outil, connecteur, m�
 
 ## Principe
 
-Core System ne contient pas de moteur d'agent. Le moteur est **Hermès Agent officiel v0.23.1**, sans fork (ADR 0007). Une brique se branche donc à l'un de ces cinq endroits :
+Core System ne contient pas de moteur d'agent. Le moteur est **Hermès Agent officiel v1.0.0**, sans fork (ADR 0007). Une brique se branche donc à l'un de ces cinq endroits :
 
 | # | Point d'extension | Pour quoi | Où |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 # ARPAGONA Core System
 
-Surcouche produit du Hermès Agent officiel épinglé en v0.23.1 : Mission Control web, API ARPAGONA (comptes, approbations et engagements), plugin `arpagona-core` et mémoire Hindsight. Architecture retenue : une instance par client ; son isolation entre deux instances reste à démontrer.
+Surcouche produit du Hermès Agent officiel épinglé en v1.0.0 : Mission Control web, API ARPAGONA (comptes, approbations et engagements), plugin `arpagona-core` et mémoire Hindsight. Architecture retenue : une instance par client ; son isolation entre deux instances reste à démontrer.
 
 **État : banc de test, pas de production client.** Ne pas utiliser de données réelles sans validation et garanties adaptées. Le cahier des charges produit de référence est [`docs/CDC-PRODUIT-v2.0.md`](docs/CDC-PRODUIT-v2.0.md) (ARP-PROD-CDC-002).
 

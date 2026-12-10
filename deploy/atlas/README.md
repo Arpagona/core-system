@@ -7,7 +7,7 @@
 | Élément | Valeur |
 | --- | --- |
 | Machine | VM `agentcore-dev` (VMID 100) sur l'hôte Proxmox Atlas |
-| Hermès | v0.23.1, commit `3b421578588243f920886e6fe79a6faa87ea026e`, installé par le script officiel `scripts/install.sh --commit`, arbre Git sans modification |
+| Hermès | v1.0.0, commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`, installé par le script officiel `scripts/install.sh --commit`, arbre Git sans modification |
 | Composants | CLI et gateway. Ni navigateur, ni computer-use, ni application desktop |
 | Compte | `hermes-arpagona`, compte système sans sudo, mot de passe verrouillé, répertoire `/srv/hermes-arpagona` en `0750` |
 | Service | `hermes-arpagona-gateway.service` (systemd), démarrage automatique |
@@ -31,7 +31,7 @@ Essais faits sur la VM, par l'API en boucle locale, avec des données fictives.
 
 | Essai | Résultat |
 | --- | --- |
-| Version exécutée | `hermes --version` : v0.23.1 ; `git rev-parse HEAD` : `3b42157…` ; `git status` : 0 fichier modifié |
+| Version exécutée | `hermes --version` : v1.0.0 ; `git rev-parse HEAD` : `2e0157d…` ; `git status` : 0 fichier modifié |
 | API sans clé | `/v1/health` 200 ; `POST /v1/runs` 401 |
 | Exécution réelle | `POST /v1/runs` puis `GET /v1/runs/{id}` : statut `completed`, réponse du modèle, 12 800 jetons |
 | Rejeu idempotent | Même `Idempotency-Key` : 202 avec `Idempotency-Replayed: true`, pas de nouvelle exécution |
