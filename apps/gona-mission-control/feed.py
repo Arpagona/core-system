@@ -17,6 +17,7 @@ from contextlib import closing
 from pathlib import Path
 
 from closure import closure as closure_of
+import report_net
 from gateway_live import redact
 
 KANBAN_KINDS = ('completed', 'blocked', 'gave_up', 'crashed', 'timed_out')
@@ -61,16 +62,19 @@ BRIEF_MAX = 6000
 CONTENT_MAX = 60000
 
 
-def card_report(path, task_id):
+def card_report(path, task_id, home=None):
     """Compte rendu d'une carte terminée, lu EN DIRECT dans le Kanban (jamais figé à l'événement).
 
-    Ordre : champ `result` (rapport complet) > résumé de l'événement `completed` > résumé du dernier essai.
-    Jamais le brief (`body`) : il est rendu à part, secondaire. `state` : `result` (rapport complet),
-    `summary` (seulement un résumé de clôture a été enregistré) ou `absent` (rien d'exploitable).
+    Ordre : champ `result` (rapport complet) > commentaire « RAPPORT COMPLET » > fichier de rapport des artifacts
+    (.md/.txt) > résumé de l'événement `completed` > résumé du dernier essai. Un `result` plus court que
+    `report_net.SHORT_RESULT` n'est qu'une conclusion : un rapport plus long trouvé dans la carte passe devant.
+    Jamais le brief (`body`) : il est rendu à part, secondaire. `state` : `result` (rapport complet, d'où qu'il vienne :
+    voir `from`), `summary` (seulement un résumé de clôture a été enregistré) ou `absent` (rien d'exploitable).
     Rien n'est inventé : si aucun contenu n'existe, `content` reste vide."""
     out = {'state': 'absent', 'content': '', 'conclusion': '', 'brief': '', 'from': '', 'closure': None}
     if not path or not Path(path).is_file() or not task_id:
         return out
+    extra, extra_from = '', ''
     try:
         with _ro(path) as c:
             c.row_factory = sqlite3.Row
@@ -94,11 +98,19 @@ def card_report(path, task_id):
                     r = None
                 if r:
                     summary, origin = str(r[0]).strip(), 'dernier essai'
+            if len(str(card.get('result') or '').strip()) < report_net.SHORT_RESULT:
+                extra, extra_from = report_net.find_report(c, card, home)
     except sqlite3.Error:
         return out
     result = str(card.get('result') or '').strip()
     out['brief'] = redact(str(card.get('body') or '').strip())[:BRIEF_MAX]
-    if result:
+    if extra and len(extra) > len(result):
+        # le rapport complet est dans la carte (commentaire) ou son fichier ; le `result` court devient la conclusion
+        out.update(state='result', content=redact(extra)[:CONTENT_MAX], **{'from': extra_from})
+        lead = result or summary
+        if lead:
+            out['conclusion'] = redact(lead)[:600]
+    elif result:
         out.update(state='result', content=redact(result)[:CONTENT_MAX], **{'from': 'result'})
         # conclusion d'abord : si le rapport ne s'ouvre pas sur elle, le résumé de clôture la précède
         if summary and summary[:60].lower() not in result[:400].lower() and not result.lower().startswith('conclusion'):
@@ -106,7 +118,6 @@ def card_report(path, task_id):
     elif summary:
         out.update(state='summary', content=redact(summary)[:CONTENT_MAX], **{'from': origin})
     return out
-
 
 def failure_cause(payload):
     used, cap = payload.get('budget_used'), payload.get('budget_max')
@@ -213,6 +224,7 @@ class Feed:
         self.state_db = state_db
         self.cron_db = cron_db
         self.jobs_file = jobs_file
+        self.report_writer = None   # report_net.Writer : filet « rapport complet dans la carte » (None = désactivé)
         self.reports = None   # reports.Reports : briefs et rapports cron livrés (onglet Comptes rendus)
 
     # -- sources -------------------------------------------------------------
@@ -268,7 +280,20 @@ class Feed:
                         if n:
                             notices.append(n)
                     cursors[key] = str((rows[-1]['id'] if len(rows) == 200 else top))
+                    done = sorted({r['task_id'] for r in rows if r['kind'] == 'completed'})
             except sqlite3.Error:
+                continue
+            self._safety_net(board, path, done)
+
+    def _safety_net(self, board, path, task_ids):
+        """Carte passée à done sans rapport complet : le rapport de ses artifacts est ajouté en commentaire.
+        Jamais bloquant pour le fil : toute erreur est ignorée (le rattrapage `report_net.py catchup` reprend)."""
+        if not self.report_writer:
+            return
+        for tid in task_ids:
+            try:
+                report_net.ensure(path, board, tid, self.report_writer)
+            except Exception:   # noqa: BLE001 — le filet ne doit jamais casser la lecture des événements
                 continue
 
     def _delegations(self, notices, cursors):
