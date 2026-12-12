@@ -36,7 +36,7 @@ try {
   const ges = api.gestes || { total: 0, groupes: [] };
   check(name + " : bloc « À toi » rendu au-dessus des projets", await p.eval(`(() => { const a = document.getElementById("atoi"), l = document.querySelector("#pdca-root .pdca-lignes"); return !!a && !!l && !!(a.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING); })()`));
   check(name + " : " + ges.total + " geste(s) affiché(s), un lien carte + une durée chacun", await p.eval(`(() => { const g = [...document.querySelectorAll("#atoi .atoi-geste")]; return g.length === ${ges.total} && g.every(x => x.querySelector(".atoi-lien").textContent.length > 2 && /⏱/.test(x.querySelector(".atoi-duree").textContent)); })()`));
-  check(name + " : trois blocs en haut, dans l'ordre À toi / À décider / Projets cette semaine", await p.eval(`JSON.stringify([...document.querySelectorAll("#pdca-root .atoi-haut > section")].map(x => x.id)) === '["atoi","atoi-decider","atoi-avance"]'`));
+  check(name + " : trois blocs en haut, dans l'ordre À toi / À décider / Projets cette semaine", await p.eval(`JSON.stringify([...document.querySelectorAll("#pdca-root .atoi-haut > section")].map(x => x.id)) === '["atoi","atoi-decider","atoi-avance"]' || JSON.stringify([...document.querySelectorAll("#pdca-root .atoi-haut > section")].map(x => x.id)) === '["atoi","atoi-qcm","atoi-decider","atoi-avance"]'`));
   const dec = (ges.decisions || []).length;
   check(name + " : " + dec + " décision(s) en attente, cliquables", await p.eval(`document.querySelectorAll("#atoi-decider .atoi-decision .atoi-lien").length === ${dec}`));
   // Questions GONA (ask.py) remontées dans « À décider » : une ligne par question, mêmes actions que l'ancien onglet Décisions

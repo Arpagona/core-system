@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlencode
 import bridge
 import gate
+import qcm
 import config
 import backend_api
 import live_voice
@@ -881,6 +882,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'items':gate.items()})
             if u.path == '/api/decisions':
                 return self.send(200, {'text':ask('list')})
+            if u.path == '/api/qcm':
+                return self.send(200, qcm.snapshot())
             return self.send(404, {'error':'Route inconnue'})
         except pdca.PdcaError as e:
             self.send(e.status, {'error': str(e)})
@@ -1117,11 +1120,17 @@ class Handler(BaseHTTPRequestHandler):
                 if set(b) != {'kind','id','answer'} or not all(isinstance(b[k],str) for k in b):
                     raise ValueError('Décision invalide')
                 return self.send(200, gate.decide(b['kind'], b['id'], b['answer']))
+            if self.path == '/api/qcm/answer':
+                if not set(b) <= {'set','item','choice','other'} or not {'set','item','choice'} <= set(b) or not all(isinstance(v,str) for v in b.values()):
+                    raise ValueError('Réponse invalide')
+                return self.send(200, qcm.answer(b['set'], b['item'], b['choice'], b.get('other')))
             if self.path == '/api/decisions/decide':
                 if set(b) != {'target','action'} or not isinstance(b['target'],str) or not re.fullmatch(r'[1-9][0-9]{0,5}', b['target']) or b['action'] not in ('accept','refuse','defer','seen'):
                     raise ValueError('Décision invalide')
                 return self.send(200, json.loads(ask('decide', b['target'], b['action'])))
             return self.send(404, {'error':'Opération interdite'})
+        except qcm.QcmError as e:
+            self.send(400, {'error': str(e)})
         except pilotage.PilotageError as e:
             self.send(e.status, {'error': str(e)})
         except compta.ComptaError as e:

@@ -109,6 +109,69 @@ const PdcaUI = (() => {
     return sec;
   }
 
+  // 1 bis. À compléter : QCM. Une seule question à la fois, 2 à 4 réponses prêtes (recommandation en premier), « Autre » court.
+  // Une réponse s'enregistre, se rattache à la carte d'origine et met à jour les documents côté serveur (qcm.py). Jamais d'envoi.
+  let qcm = null, passes = new Set(), qcmMsg = "";
+  async function lireQcm() {
+    try {
+      const r = await fetch("/api/qcm");
+      if (r.status !== 200) throw new Error("HTTP " + r.status);
+      qcm = await r.json();
+    } catch (e) { qcm = { items: [], lots: [], erreur: "Questions à compléter indisponibles pour le moment." }; }
+  }
+  function aCompleter() {
+    const items = (qcm && qcm.items) || [];
+    if (!items.length && !(qcm && qcm.erreur) && !qcmMsg) return null;
+    const sec = el("section", null, "atoi atoi-qcm"); sec.id = "atoi-qcm"; sec.setAttribute("aria-labelledby", "atoi-q");
+    const rest = items.filter((x) => !passes.has(x.set + "/" + x.id));
+    const cur = rest[0] || items[0];
+    const secs = items.reduce((n, x) => n + (parseInt(x.duree, 10) || 20), 0);
+    sec.append(titreBloc("atoi-q", "À compléter", items.length ? items.length + (items.length > 1 ? " questions" : " question") + " · ~" + minTxt(Math.max(1, Math.round(secs / 60))) : "tout est rempli"));
+    if (qcm && qcm.erreur) sec.append(el("p", qcm.erreur, "hint atoi-qerreur"));
+    for (const l of (qcm && qcm.lots) || []) if (l.maj && l.maj.ok === false) sec.append(el("p", "Mise à jour des documents en échec (" + l.titre + ") : " + (l.maj.probleme || l.maj.msg || "voir le journal") , "error atoi-qerreur"));
+    if (qcmMsg) { const m = el("p", qcmMsg, "hint atoi-qok"); m.setAttribute("role", "status"); sec.append(m); }
+    if (!cur) return sec;
+    const carte = el("div", null, "atoi-qcm-carte"); carte.dataset.item = cur.id;
+    carte.append(el("span", cur.titre + " · " + cur.position + "/" + cur.total + " · ⏱ " + cur.duree, "atoi-quoi"), el("span", cur.question, "atoi-qtexte"));
+    if (cur.aide) carte.append(el("span", cur.aide, "atoi-qaide"));
+    const choix = el("div", null, "atoi-qcm-choix"); choix.setAttribute("role", "group"); choix.setAttribute("aria-label", "Réponses");
+    const msg = el("span", null, "atoi-erreur error"); msg.setAttribute("role", "alert");
+    const envoyer = async (c, autre) => {
+      for (const x of carte.querySelectorAll("button,input")) x.disabled = true;
+      msg.textContent = "";
+      try {
+        const r = await api("/api/qcm/answer", Object.assign({ set: cur.set, item: cur.id, choice: c.id }, autre ? { other: autre } : {}));
+        qcmMsg = "Enregistré : « " + c.label + (autre ? " : " + autre : "") + " ». Les documents se mettent à jour." + (r && r.restant ? "" : " C'est tout pour ce lot.");
+        await lireQcm(); if (data) render();
+      } catch (e) { msg.textContent = e.message; for (const x of carte.querySelectorAll("button,input")) x.disabled = false; }
+    };
+    for (const c of cur.choices) {
+      if (c.other) {
+        const f = el("form", null, "atoi-qcm-autre"); f.hidden = true;
+        const inp = el("input"); inp.type = "text"; inp.maxLength = 120; inp.placeholder = c.hint || "Ta réponse, courte"; inp.setAttribute("aria-label", "Autre réponse");
+        const ok = el("button", "Valider", "btn atoi-act"); ok.type = "submit";
+        f.append(inp, ok);
+        f.addEventListener("submit", (ev) => { ev.preventDefault(); const v = inp.value.trim(); if (!v) { msg.textContent = "Écris ta réponse."; return; } envoyer(c, v); });
+        const b = el("button", c.label, "btn ghost atoi-choix"); b.type = "button"; b.dataset.choice = c.id;
+        b.addEventListener("click", () => { f.hidden = !f.hidden; if (!f.hidden) inp.focus(); });
+        choix.append(b, f);
+      } else {
+        const b = el("button", c.label, "btn atoi-choix" + (c.reco ? " reco" : "")); b.type = "button"; b.dataset.choice = c.id;
+        if (c.reco) { const t = el("span", "Recommandé", "atoi-reco"); b.prepend(t); }
+        b.addEventListener("click", () => envoyer(c));
+        choix.append(b);
+      }
+    }
+    carte.append(choix, msg);
+    if (items.length > 1) {
+      const pas = el("button", "Passer", "btn ghost atoi-passer"); pas.type = "button";
+      pas.addEventListener("click", () => { passes.add(cur.set + "/" + cur.id); if (passes.size >= items.length) passes.clear(); qcmMsg = ""; render(); });
+      carte.append(pas);
+    }
+    sec.append(carte);
+    return sec;
+  }
+
   // 2. Ce qui attend ma décision : questions GONA (ask.py, mêmes actions qu'avant l'onglet Décisions) puis cartes Kanban en attente.
   // Jamais d'envoi : une réponse enregistre seulement la décision (ask.py decide). Au-delà de 4 lignes (2 sur téléphone) : « Voir tout ».
   const limite = () => (window.matchMedia && window.matchMedia("(max-width: 760px)").matches ? 2 : 4);   // téléphone : 2 lignes, pour que les 3 blocs restent dans le premier écran
@@ -217,7 +280,8 @@ const PdcaUI = (() => {
     const tous = cles.flatMap((k) => data.domaines[k].projets);
     // Haut de l'écran : trois blocs, rien d'autre. Vue personnelle, tous domaines ; le filtre de domaine ne joue que sur les lignes PDCA en dessous.
     const haut = el("div", null, "atoi-haut");
-    haut.append(aToi(data.gestes), aDecider(data.gestes), avance(tous));
+    haut.append(aToi(data.gestes)); const qc = aCompleter(); if (qc) haut.append(qc);
+    haut.append(aDecider(data.gestes), avance(tous));
     root.append(haut);
     if (!cles.length) { root.append(el("p", "Aucun PDCA configuré.", "hint")); return; }
     if (filtre !== TOUS && !cles.includes(filtre)) filtre = TOUS;
@@ -247,10 +311,10 @@ const PdcaUI = (() => {
     const s = await res.json();
     if (!s.enabled) { root.replaceChildren(el("p", "PDCA non configuré sur cette installation.", "hint")); return; }
     data = s;
-    await lireQuestions();
+    await lireQuestions(); await lireQcm();
     try { filtre = filtre !== TOUS ? filtre : (localStorage.getItem(KEY) || TOUS); } catch (e) {}
     render();
   }
-  return { load, render, parseQuestions, _set(d, f, q) { data = d; filtre = f || TOUS; questions = q === undefined ? questions : q; } };
+  return { load, render, parseQuestions, _set(d, f, q, c) { data = d; filtre = f || TOUS; questions = q === undefined ? questions : q; if (c !== undefined) qcm = c; } };
 })();
 if (typeof module !== "undefined") module.exports = PdcaUI;
