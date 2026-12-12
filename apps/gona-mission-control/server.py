@@ -26,6 +26,7 @@ import live_voice
 import live_rt
 import feed
 import memoire
+import report_net
 import reports
 import tasks
 import relances
@@ -96,6 +97,8 @@ if config.BACKEND == 'api':
     API.card_reader = lambda board, task: feed.card_report(dict(_boards()).get(board), task)   # compte rendu lu en direct
     _feed = feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json')
     API.kanban_failure_reader = _feed.failure_notice_text
+    if os.environ.get('GONA_MC_REPORT_NET', '1') != '0':   # rapport complet dans chaque carte terminée (coupure : GONA_MC_REPORT_NET=0)
+        _feed.report_writer = report_net.Writer(config.HERMES_CLI, config.PROFILE_NAME)
     if os.environ.get('GONA_MC_FEED', '1') != '0':
         _feed.reports = reports.Reports(API, PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json', PROFILE / 'cron/output')
         API.start_feed(_feed)

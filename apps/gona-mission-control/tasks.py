@@ -357,7 +357,10 @@ class TaskBoard:
                 'La note commence par MC_PLAN_V1 suivi d’un espace et d’un objet JSON, par exemple '
                 '{"steps":[{"label":"Lire la source","done":false}],"next":"Lire la source"}. '
                 'Envoie toujours tout le plan (y compris les étapes déjà validées), ne coche qu’après vérification. '
-                'Au terme : résumé court, livrables (chemins) et preuve de la condition de fin.' % (brief, done_when, origin or 'inconnu'))
+                'Au terme : résumé court, livrables (chemins) et preuve de la condition de fin. '
+                'RAPPORT COMPLET : Thibaud lit les cartes sur son téléphone, sans accès aux fichiers. Mets donc le rapport complet '
+                '(constats, preuves, chemins, décisions, limites) dans le résultat de clôture, kanban_complete(result=…), '
+                'et pas seulement dans un fichier : un fichier sous reports/ reste une annexe, jamais l’unique copie.' % (brief, done_when, origin or 'inconnu'))
         out = self._cli('create', '--body-file', '-', '--assignee', ASSIGNEE, '--tenant', TENANT,
                         '--created-by', 'gona-chat', '--idempotency-key', key, '--json', '--', title, stdin=body)
         try:
