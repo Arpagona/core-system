@@ -199,15 +199,16 @@ class WriterAndHook(Base):
         def runner(cmd, **kw):
             seen.update(cmd=cmd, env=kw['env']); return R()
         import os
-        os.environ['HERMES_KANBAN_TASK'] = 't_zzz'
+        os.environ['HERMES_KANBAN_TASK'] = 't_zzz'; os.environ['HERMES_KANBAN_DB'] = '/tmp/autre.db'
         try:
             report_net.Writer('/bin/hermes', 'gpt5', runner)('gona', 't_1', 'RAPPORT COMPLET (copie de x)\n\ncorps')
         finally:
-            del os.environ['HERMES_KANBAN_TASK']
+            del os.environ['HERMES_KANBAN_TASK']; del os.environ['HERMES_KANBAN_DB']
         cmd = seen['cmd']
         self.assertEqual(cmd[:6], ['/bin/hermes', '-p', 'gpt5', 'kanban', '--board', 'gona'])
         self.assertIn('comment', cmd); self.assertIn('t_1', cmd)
         self.assertNotIn('HERMES_KANBAN_TASK', seen['env'])
+        self.assertNotIn('HERMES_KANBAN_DB', seen['env'])   # sinon le board `default` écrirait dans la base du worker
 
     def test_writer_error_is_reported(self):
         class R:

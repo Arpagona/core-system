@@ -213,7 +213,8 @@ class Writer:
         import os
         self.cli, self.profile, self.runner = cli, profile, runner
         self.env = env if env is not None else {k: v for k, v in os.environ.items()
-                                                if k not in ('HERMES_KANBAN_TASK', 'HERMES_KANBAN_WORKSPACE')}
+                                                if k not in ('HERMES_KANBAN_TASK', 'HERMES_KANBAN_WORKSPACE', 'HERMES_KANBAN_DB',
+                                                             'HERMES_KANBAN_BOARD')}
 
     def __call__(self, board, task_id, text):
         cmd = [str(self.cli), '-p', self.profile, 'kanban', '--board', board, 'comment', '--author', AUTHOR,
@@ -280,7 +281,7 @@ def main(argv=None):
     ap.add_argument('--boards', default='default,gona')
     ap.add_argument('--json', help='fichier de sortie des lignes')
     a = ap.parse_args(argv)
-    kb = Path(config.KANBAN_DB)
+    kb = Path.home() / '.hermes/kanban.db'   # board default ; indépendant de HERMES_KANBAN_DB (posé dans l'environnement d'un worker)
     root = kb.parent / 'kanban' / 'boards'
     boards = [(b, kb if b == 'default' else root / b / 'kanban.db') for b in a.boards.split(',')]
     writer = Writer(config.HERMES_CLI, config.PROFILE_NAME) if a.apply else None
