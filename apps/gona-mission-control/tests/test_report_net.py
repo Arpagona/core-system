@@ -142,7 +142,7 @@ class Picking(Base):
 
     def test_paths_cited_in_summary_are_used_when_no_artifacts(self):
         md = self.write('profile/reports/cite.md', REPORT)
-        tid = self.card(summary='Rapport : %s' % md)
+        tid = self.card(summary='Rapport : %s' % report_net.short_path(md, self.home))
         d = report_net.ensure(self.db, 'default', tid, lambda *a: None, home=self.home)
         self.assertEqual(d['action'], 'copy')
 
