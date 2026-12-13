@@ -27,6 +27,7 @@ import live_voice
 import live_rt
 import feed
 import memoire
+import report_images
 import report_net
 import reports
 import tasks
@@ -95,7 +96,7 @@ if config.BACKEND == 'api':
         API.tasks = tasks.TaskBoard(API, lambda board: dict(_boards()).get(board), PROFILE / 'state.db', config.HERMES_CLI,
                                     profile=config.PROFILE_NAME)
         API.script = str(ROOT / 'mc_task.py')
-    API.card_reader = lambda board, task: feed.card_report(dict(_boards()).get(board), task)   # compte rendu lu en direct
+    API.card_reader = lambda board, task: feed.card_report(dict(_boards()).get(board), task, media=media_file)   # compte rendu lu en direct
     _feed = feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json')
     API.kanban_failure_reader = _feed.failure_notice_text
     if os.environ.get('GONA_MC_REPORT_NET', '1') != '0':   # rapport complet dans chaque carte terminée (coupure : GONA_MC_REPORT_NET=0)
@@ -255,7 +256,7 @@ def read_kanban(ident=None):
             if row is None:
                 raise ValueError('Carte inconnue')
             task = add_activity(dict(row))
-            task['report'] = feed.card_report(_card_db(ident), ident)   # résultat d'abord ; le brief (body) reste secondaire
+            task['report'] = feed.card_report(_card_db(ident), ident, media=media_file)   # résultat d'abord ; le brief (body) reste secondaire
             return {'task':task}
         tasks = [add_activity(dict(r)) for r in c.execute('select * from tasks order by created_at desc, id')]
     return {'tasks':tasks, 'mapping':json.loads(MAPPING.read_text()), 'total':len(tasks), 'board':'default'}
@@ -517,6 +518,28 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Location', location)
         self.end_headers()
         self.wfile.write(body)
+
+    def report_image(self, task, key):
+        if not re.fullmatch(r't_[0-9a-f]{8,32}', task or ''):
+            raise ValueError('Identifiant invalide')
+        db = _card_db(task)
+        if db is None:
+            raise ValueError('Carte inconnue')
+        with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
+            row = c.execute('select coalesce(result, \'\') from tasks where id=?', (task,)).fetchone()
+            im = report_images.find(c, task, key, row[0] if row else '', media_file)
+        if im is None:
+            raise ValueError('Image inconnue')
+        data = im['path'].read_bytes()
+        etag = '"%s-%d-%d"' % (key, im['size'], im['path'].stat().st_mtime_ns)
+        self.send_response(200 if self.headers.get('If-None-Match') != etag else 304)
+        self.send_header('Content-Type', im['ctype']); self.send_header('ETag', etag)
+        self.send_header('Cache-Control', 'private, no-cache')
+        self.send_header('X-Content-Type-Options', 'nosniff'); self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Length', str(len(data) if self.headers.get('If-None-Match') != etag else 0))
+        self.end_headers()
+        if self.headers.get('If-None-Match') != etag:
+            self.wfile.write(data)
 
     def stream_api(self, sid):
         q, live = API.subscribe(sid)
@@ -848,6 +871,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('X-Content-Type-Options', 'nosniff'); self.send_header('Cache-Control', 'no-store')
                 self.end_headers(); self.wfile.write(data)
                 return
+            if u.path == '/api/report-image':   # image d'une carte, par clé opaque : jamais un chemin libre
+                return self.report_image(q.get('task', [''])[0], q.get('k', [''])[0])
             if u.path == '/api/media':
                 path, ctype = media_file(q.get('path', [''])[0])
                 return self.send(200, path.read_bytes(), ctype)
