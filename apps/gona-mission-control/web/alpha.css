@@ -642,14 +642,12 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
 }
 @media (prefers-reduced-motion:no-preference){.btn.report-cta{transition:transform .16s cubic-bezier(.23,1,.32,1)}.btn.report-cta:active{transform:scale(.98)}}
 
-/* Images dans le compte rendu (13/12/2026) : en ligne, sans débordement, 2 colonnes sur bureau, 1 sur mobile */
-.report-images{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin:12px 0}
-.report-images.single{grid-template-columns:minmax(0,1fr)}
+/* Images dans le compte rendu (13/12/2026) : en ligne, pleine largeur, sans débordement ni déformation */
+.report-images{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:12px 0}   /* une image par ligne : le texte dessiné reste lisible */
 .report-figure{margin:0;min-width:0}
 .report-img{display:block;width:100%;max-width:100%;max-height:none;margin:0;height:auto;border-radius:10px;border:1px solid #ffffff1f;background:#ffffff0d;cursor:zoom-in;box-shadow:0 1px 2px #0006}
 .report-img:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .report-figure figcaption{margin-top:6px;font-size:12.5px;color:var(--dim);overflow-wrap:anywhere}
-@media (max-width:760px){.report-images{grid-template-columns:minmax(0,1fr);gap:10px}}
 
 /* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
    sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,

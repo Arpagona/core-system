@@ -75,6 +75,13 @@ class Liste(Base):
         self.assertEqual(rp['state'], 'result')                      # le texte du rapport reste intact
         self.assertTrue(rp['content'].startswith('Rapport complet.'))
 
+    def test_caption_reuses_accented_wording_of_the_report(self):
+        self.card(result='1. Deux Lumières — le même objet. 2. Cœur de pierre — la surprise. ' + 'x' * 300,
+                  artifacts=[self.pic('lab3d/croquis/deux-lumieres.jpg'), self.pic('lab3d/croquis/coeur-de-pierre.jpg'),
+                             self.pic('lab3d/croquis/Planche_Finale.png', PNG)])
+        self.assertEqual([i['alt'] for i in self.report()['images']], ['Deux Lumières', 'Cœur de pierre', 'Planche Finale'])
+        self.assertEqual(report_images.caption('a-b.jpg', 'xxdeux'), 'A b')
+
     def test_attachments_and_artifacts_are_merged_without_duplicate(self):
         a, b = self.pic('lab3d/croquis/a.jpg'), self.pic('lab3d/croquis/b.png', PNG)
         self.card(artifacts=[a, a], attachments=[a, b])
