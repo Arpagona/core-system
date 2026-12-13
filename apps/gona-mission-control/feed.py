@@ -17,6 +17,7 @@ from contextlib import closing
 from pathlib import Path
 
 from closure import closure as closure_of
+import report_images
 import report_net
 from gateway_live import redact
 
@@ -62,7 +63,7 @@ BRIEF_MAX = 6000
 CONTENT_MAX = 60000
 
 
-def card_report(path, task_id, home=None):
+def card_report(path, task_id, home=None, media=None):
     """Compte rendu d'une carte terminée, lu EN DIRECT dans le Kanban (jamais figé à l'événement).
 
     Ordre : champ `result` (rapport complet) > commentaire « RAPPORT COMPLET » > fichier de rapport des artifacts
@@ -70,8 +71,9 @@ def card_report(path, task_id, home=None):
     `report_net.SHORT_RESULT` n'est qu'une conclusion : un rapport plus long trouvé dans la carte passe devant.
     Jamais le brief (`body`) : il est rendu à part, secondaire. `state` : `result` (rapport complet, d'où qu'il vienne :
     voir `from`), `summary` (seulement un résumé de clôture a été enregistré) ou `absent` (rien d'exploitable).
+    `images` : images de la carte (`report_images.public`, sans chemin) à montrer dans le compte rendu.
     Rien n'est inventé : si aucun contenu n'existe, `content` reste vide."""
-    out = {'state': 'absent', 'content': '', 'conclusion': '', 'brief': '', 'from': '', 'closure': None}
+    out = {'state': 'absent', 'content': '', 'conclusion': '', 'brief': '', 'from': '', 'closure': None, 'images': []}
     if not path or not Path(path).is_file() or not task_id:
         return out
     extra, extra_from = '', ''
@@ -83,6 +85,9 @@ def card_report(path, task_id, home=None):
                 return out
             card = dict(row)
             out['closure'] = closure_of(c, card)
+            # images portées par la carte (artifacts, pièces jointes) : affichées DANS le compte rendu, jamais par chemin
+            out['images'] = report_images.public(report_images.card_images(c, task_id, str(card.get('result') or ''), media, home),
+                                                 task_id, str(card.get('result') or ''))
             summary = ''
             for e in c.execute("select payload from task_events where task_id=? and kind='completed' order by id desc limit 5", (task_id,)):
                 s = str(_json(e[0]).get('summary') or '').strip()

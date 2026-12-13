@@ -785,6 +785,22 @@ function conclusionBlock(label, text) {
   const box = node("section", "", "report-conclusion"); box.append(node("p", label, "report-label"));
   const t = node("div", "", "report-conclusion-text"); t.innerHTML = fmt(text); box.append(t); return box;
 }
+function reportImages(rp, where) {   // images portées par la carte, montrées DANS le compte rendu (aucun clic, aucun chemin)
+  const list = rp && Array.isArray(rp.images) ? rp.images : [];
+  if(!list.length) return null;
+  const box = node("section", "", "report-images report-images-" + (where || "full"));
+  box.setAttribute("aria-label", list.length > 1 ? "Images du compte rendu" : "Image du compte rendu");
+  if(list.length === 1) box.classList.add("single");
+  for(const im of list) {
+    const fig = node("figure", "", "report-figure");
+    const img = node("img", "", "msg-media report-img");
+    img.src = im.url; img.alt = im.alt || im.name; img.title = "Agrandir"; img.tabIndex = 0; img.setAttribute("role", "button");
+    img.decoding = "async"; if(where === "tile") img.loading = "lazy";
+    fig.append(img, node("figcaption", im.alt || im.name));
+    box.append(fig);
+  }
+  return box;
+}
 function renderReportCard(it) {
   const el = node("article", "", "card report " + (it.state || "") + " type-" + it.type);
   el.dataset.key = it.key; el.dataset.type = it.type;
@@ -804,6 +820,7 @@ function renderReportCard(it) {
     else {
       if(parts.state === "summary") el.append(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
       el.append(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : parts.conclusion ? "Conclusion" : (parts.body || parts.cut) ? "Début du compte rendu" : "Compte rendu", parts.conclusion || parts.lead));
+      const pics = reportImages(rep, "tile"); if(pics) el.append(pics);
       if(parts.body || parts.cut) {
         const go = node("button", "", "btn primary report-cta"); go.type = "button";
         go.append(node("span", "📖 Lire le compte rendu complet", "report-cta-label"), node("span", parts.size.toLocaleString("fr-FR") + " caractères · environ " + readMinutes(parts.size) + " min", "report-cta-size"));
@@ -1128,6 +1145,7 @@ function layoutCard(task, rp) {
     if(parts.state === "summary") nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
     const more = parts.body || parts.cut || parts.h1;   // aperçu seulement si le texte intégral a une suite
     if(more && parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
+    const pics = reportImages(rp, "full"); if(pics) nodes.push(pics);
     const txt = node("div", "", "report-full"); txt.innerHTML = fmt(rp.content);
     if(more) nodes.push(node("h3", "Compte rendu complet", "report-full-title"));
     nodes.push(txt); // même un rapport court conserve son texte exact, sans dupliquer sa conclusion
