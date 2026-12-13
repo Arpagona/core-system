@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 
 IMAGE_EXT = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -93,9 +94,29 @@ def card_images(conn, task_id, result='', validate=None, home=None):
     return out
 
 
-def caption(name):
+def _fold(text):
+    """Texte sans accents ni casse + table (position repliée → position d'origine)."""
+    out, idx = [], []
+    for i, ch in enumerate(text):
+        piece = {'œ': 'oe', 'Œ': 'oe', 'æ': 'ae', 'Æ': 'ae'}.get(ch) or ''.join(
+            c for c in unicodedata.normalize('NFD', ch) if not unicodedata.combining(c))
+        for c in piece.lower():
+            out.append(c)
+            idx.append(i)
+    return ''.join(out), idx
+
+
+def caption(name, text=''):
+    """Légende : le nom du fichier, remplacé par la même expression telle qu'écrite dans le rapport (accents, majuscules)."""
     stem = Path(name).stem.replace('-', ' ').replace('_', ' ').strip()
-    return (stem[:1].upper() + stem[1:]) if stem else name
+    if not stem:
+        return name
+    if text and len(stem) > 3:
+        folded, idx = _fold(text)
+        m = re.search(r'(?<![a-z0-9])' + re.escape(stem.lower()) + r'(?![a-z0-9])', folded)
+        if m:
+            return text[idx[m.start()]:idx[m.end() - 1] + 1].strip()
+    return stem[:1].upper() + stem[1:]
 
 
 def public(images, task_id, result=''):
@@ -105,7 +126,7 @@ def public(images, task_id, result=''):
     for im in images:
         if im['name'] in cited:
             continue
-        out.append({'key': im['k'], 'name': im['name'], 'alt': caption(im['name']), 'bytes': im['size'],
+        out.append({'key': im['k'], 'name': im['name'], 'alt': caption(im['name'], result), 'bytes': im['size'],
                     'url': '%s?task=%s&k=%s' % (URL, task_id, im['k'])})
     return out
 
