@@ -37,6 +37,7 @@ RELANCE_DELAI_JOURS = 7            # hypothèse : relance proposée 7 jours apr�
 CV_MAX = 5 * 1024 * 1024
 TEXT_MAX = 60000
 BACKUPS_KEEP = 30
+EN_COURS = ('depose', 'envoye', 'reponse', 'entretien')   # candidatures vivantes : parties, sans réponse finale (hors refus, abandon, brouillons, prêts)
 STATUTS = ('a_etudier', 'pret', 'brouillon', 'depose', 'envoye', 'reponse', 'entretien', 'refus', 'abandon')
 LIBELLES = {'a_etudier': 'À étudier', 'pret': 'Dossier prêt, non envoyé', 'brouillon': 'Brouillon mail (non envoyé)',
             'depose': 'Déposé sur le portail (confirmé)', 'envoye': 'Mail envoyé (confirmé)', 'reponse': 'Réponse reçue',
@@ -329,6 +330,47 @@ def norm(s):
     return re.sub(r'[^a-z0-9]+', ' ', s).strip()
 
 
+def _date_source(j, m, a=None, ref=None):
+    """Jour/mois d'une cellule du suivi -> timestamp. Année absente : la plus proche de `ref` (par défaut aujourd'hui)."""
+    ref = ref or datetime.now(TZ)
+    an = int(a) if a else ref.year
+    try:
+        t = datetime(an, int(m), int(j), 12, tzinfo=TZ)
+    except ValueError:
+        return None
+    if not a and (t - ref).days > 200:
+        t = t.replace(year=an - 1)
+    elif not a and (ref - t).days > 200:
+        t = t.replace(year=an + 1)
+    return t
+
+
+def statut_depuis_source(statut_src, prochaine_action):
+    """Lit la cellule « statut » du suivi (tracker.csv). Seuls « Déposé » et « Écarté » changent l'état ; le reste reste « prêt »/« à étudier »
+    (jamais d'envoi inventé : une ligne « Déposé » porte la preuve ou la mention « déclaration utilisateur » dans son texte).
+    Retourne {} si rien à déduire, sinon statut, depose_le, relance_prevue_le, preuve."""
+    txt = (statut_src or '').strip()
+    n = norm(txt)
+    if n.startswith('depose'):
+        out = {'statut': 'depose', 'preuve': txt}
+        m = re.match(r'D[ée]pos[ée]e?\s+(\d{1,2})/(\d{2})(?:/(\d{4}))?(?:\D{0,4}(\d{1,2}):(\d{2}))?', txt, re.I)
+        if m:
+            t = _date_source(m.group(1), m.group(2), m.group(3))
+            if t:
+                if m.group(4):
+                    t = t.replace(hour=int(m.group(4)), minute=int(m.group(5)))
+                out['depose_le'] = t.timestamp()
+                r = re.search(r'relance[^;]*?(\d{1,2})/(\d{2})(?:/(\d{4}))?', prochaine_action or '', re.I)
+                if r:
+                    rt = _date_source(r.group(1), r.group(2), r.group(3), ref=t)
+                    if rt and rt > t:
+                        out['relance_prevue_le'] = rt.timestamp()
+        return out
+    if n.startswith('ecarte') or n.startswith('refus'):
+        return {'statut': 'abandon' if n.startswith('ecarte') else 'refus', 'preuve': txt}
+    return {}
+
+
 def parse_dossier_md(path):
     text = Path(path).read_text(encoding='utf-8', errors='replace')
     out = {'lien': None, 'ref': None, 'cv': None, 'lettre': None, 'canal': None}
@@ -383,6 +425,9 @@ def importer_source(root):
                     md = (p, info); break
         statut_src = (r.get('statut') or '').lower()
         statut = 'pret' if ('prêt' in statut_src or 'pret' in statut_src) else 'a_etudier'
+        etat_src = statut_depuis_source(r.get('statut'), r.get('prochaine_action'))
+        if etat_src:
+            statut = etat_src['statut']
         canal = (md[1]['canal'] if md and md[1]['canal'] else
                  'approche' if 'approche' in ent.lower() or 'linkedin' in lien else
                  'portail' if lien.startswith('http') else 'inconnu')
@@ -414,9 +459,29 @@ def importer_source(root):
                     'ref': md[1]['ref'] if md else None, 'canal': canal, 'salaire': (r.get('salaire_affiche') or '').strip() or None,
                     'adequation': adq, 'date_publication': (r.get('date_publication') or '').strip() or None,
                     'verifie_le': (r.get('verifie_le') or '').strip() or None, 'statut': statut,
+                    'depose_le': etat_src.get('depose_le'), 'relance_prevue_le': etat_src.get('relance_prevue_le'), 'preuve': etat_src.get('preuve'),
                     'prochaine_action': pa or None, 'prochaine_date': pd, 'notes_import': (r.get('notes') or '').strip() or None,
                     'dossier_rel': str(md[0].relative_to(root)) if md else None, 'lettre': md[1]['lettre'] if md else None, 'cv_key': cv_key})
-    return out, cvs
+    # Même offre publiée dans plusieurs villes / sous plusieurs liens = un seul dossier (entreprise + poste identiques).
+    RANG = {'a_etudier': 0, 'pret': 1, 'abandon': 2, 'refus': 2, 'depose': 3}
+    uniques, vus = [], {}
+    for d in out:
+        k = (norm(d['entreprise']), norm(d['poste']))
+        if k in vus:
+            premier = uniques[vus[k]]
+            autres = premier.setdefault('liens_doublons', [])
+            if d['lien'] and d['lien'] != premier['lien']:
+                autres.append(d['lien'])
+            if RANG.get(d['statut'], 0) > RANG.get(premier['statut'], 0):
+                for c in ('statut', 'depose_le', 'relance_prevue_le', 'preuve'):
+                    premier[c] = d[c]
+            continue
+        vus[k] = len(uniques)
+        uniques.append(d)
+    for d in uniques:
+        if d.get('liens_doublons'):
+            d['notes_import'] = ((d['notes_import'] or '') + ' | Même offre, autres liens (fusionnés) : ' + ' ; '.join(d['liens_doublons'])).strip(' |')
+    return uniques, cvs
 
 
 # --------------------------------------------------------------------------- magasin
@@ -480,6 +545,7 @@ class Candidatures:
         return d
 
     def liste(self):
+        self.sync_source()
         with closing(self._db()) as db:
             rows = db.execute('select * from dossiers where archive=0 order by coalesce(adequation,0) desc, entreprise').fetchall()
             bro = dict(db.execute("select dossier_id, count(*) from brouillons where etat='ouvert' group by dossier_id").fetchall())
@@ -487,7 +553,7 @@ class Candidatures:
         c = {s: 0 for s in STATUTS}
         for d in ds:
             c[d['statut']] += 1
-        compteurs = dict(c, total=len(ds), relances_echues=sum(d['relance_echue'] for d in ds),
+        compteurs = dict(c, total=len(ds), en_cours=sum(d['statut'] in EN_COURS for d in ds), relances_echues=sum(d['relance_echue'] for d in ds),
                          non_envoyes=sum(d['statut'] in ('pret', 'brouillon') for d in ds),
                          actions=sum(1 for d in ds if d['prochaine_action'] and d['statut'] not in ('refus', 'abandon')))
         prochaines = sorted((d for d in ds if d['statut'] not in ('refus', 'abandon', 'a_etudier') and (d['prochaine_date'] or d['relance_echue'])),
@@ -571,7 +637,32 @@ class Candidatures:
         return p.name, data
 
     # -- import idempotent
+    def _source_sig(self):
+        tr = self.source / 'tracker.csv' if self.source else None
+        if not tr or not tr.is_file():
+            return None
+        st = tr.stat()
+        return '%d:%d' % (st.st_mtime_ns, st.st_size)
+
+    def _meta_set(self, db, k, v):
+        db.execute('insert into meta(k, v) values(?, ?) on conflict(k) do update set v=excluded.v', (k, v))
+
+    def sync_source(self):
+        """Resynchronise avec le suivi (tracker.csv) dès qu'il a changé : plus d'import manuel à penser. Sans effet si rien n'a bougé."""
+        sig = self._source_sig()
+        if sig is None:
+            return None
+        with closing(self._db()) as db:
+            r = db.execute("select v from meta where k='source_sig'").fetchone()
+        if r and r['v'] == sig:
+            return None
+        try:
+            return self.importer(acteur='sync')
+        except Exception:   # la vue ne doit jamais tomber pour une source illisible ; l'import manuel montrera l'erreur
+            return None
+
     def importer(self, source_rows=None, acteur='import'):
+        depuis_source = source_rows is None
         if source_rows is None:
             if not (self.source and self.source.is_dir()):
                 raise CandError('Source documentaire non configurée', 503)
@@ -583,10 +674,13 @@ class Candidatures:
                 for s in source_rows:
                     r = db.execute('select * from dossiers where cle=?', (s['cle'],)).fetchone()
                     if r is None:
-                        cols = ['cle', 'source', 'statut', 'cree', 'maj'] + list(IMPORTES)
-                        vals = [s['cle'], 'import', s.get('statut', 'a_etudier'), now(), now()] + [s.get(c) for c in IMPORTES]
+                        cols = ['cle', 'source', 'statut', 'depose_le', 'relance_prevue_le', 'cree', 'maj'] + list(IMPORTES)
+                        vals = [s['cle'], 'import', s.get('statut', 'a_etudier'), s.get('depose_le'), s.get('relance_prevue_le'), now(), now()] + [s.get(c) for c in IMPORTES]
                         cur = db.execute('insert into dossiers(%s) values(%s)' % (','.join(cols), ','.join('?' * len(cols))), vals)
-                        self._hist(db, cur.lastrowid, 'import', 'Dossier importé (%s). Rien n\'est envoyé.' % LIBELLES.get(s.get('statut', 'a_etudier')), acteur)
+                        if s.get('statut') in ('depose', 'abandon', 'refus'):
+                            self._hist(db, cur.lastrowid, 'statut', 'Importé du suivi : %s. Preuve notée dans le suivi : %s' % (LIBELLES.get(s['statut']), s.get('preuve') or '—'), acteur)
+                        else:
+                            self._hist(db, cur.lastrowid, 'import', 'Dossier importé (%s). Rien n\'est envoyé.' % LIBELLES.get(s.get('statut', 'a_etudier')), acteur)
                         cr += 1
                         continue
                     edites = set(json.loads(r['edites']))
@@ -599,13 +693,33 @@ class Candidatures:
                         if new is None or new == r[c]:
                             continue
                         sets.append(c); changed.append(c)
-                    if sets:
-                        db.execute('update dossiers set %s, maj=?, rev=rev+1 where id=?' % ','.join(c + '=?' for c in sets),
-                                   [s[c] for c in sets] + [now(), r['id']])
-                        self._hist(db, r['id'], 'import', 'Source mise à jour : %s. Modifications humaines conservées.' % ', '.join(changed), acteur)
+                    # État venu du suivi : « Déposé » / « Écarté » seulement, jamais de retour en arrière, jamais sur un état fixé à la main.
+                    vals_etat, txt_etat = {}, None
+                    if 'statut' not in edites and r['statut'] in ('a_etudier', 'pret', 'brouillon') and s.get('statut') in ('depose', 'abandon', 'refus'):
+                        vals_etat['statut'] = s['statut']
+                        if s['statut'] == 'depose' and s.get('depose_le') and not r['depose_le']:
+                            vals_etat['depose_le'] = s['depose_le']
+                        if s['statut'] == 'depose' and s.get('relance_prevue_le') and not r['relance_prevue_le'] and 'relance_prevue_le' not in edites:
+                            vals_etat['relance_prevue_le'] = s['relance_prevue_le']
+                        txt_etat = 'Importé du suivi : %s. Preuve notée dans le suivi : %s' % (LIBELLES.get(s['statut']), s.get('preuve') or '—')
+                    elif r['statut'] == 'depose' and s.get('statut') == 'depose' and 'statut' not in edites:
+                        # déjà déposé : on complète seulement les dates manquantes
+                        for c in ('depose_le', 'relance_prevue_le'):
+                            if s.get(c) and not r[c] and c not in edites:
+                                vals_etat[c] = s[c]
+                    if sets or vals_etat:
+                        allc = sets + list(vals_etat)
+                        db.execute('update dossiers set %s, maj=?, rev=rev+1 where id=?' % ','.join(c + '=?' for c in allc),
+                                   [s[c] for c in sets] + list(vals_etat.values()) + [now(), r['id']])
+                        if sets:
+                            self._hist(db, r['id'], 'import', 'Source mise à jour : %s. Modifications humaines conservées.' % ', '.join(changed), acteur)
+                        if txt_etat:
+                            self._hist(db, r['id'], 'statut', txt_etat, acteur)
                         maj += 1
                     else:
                         inchanges += 1
+                if depuis_source:
+                    self._meta_set(db, 'source_sig', self._source_sig() or '')
                 db.commit()
         return {'crees': cr, 'mis_a_jour': maj, 'inchanges': inchanges, 'sauvegarde': sauv, 'total_source': len(source_rows)}
 

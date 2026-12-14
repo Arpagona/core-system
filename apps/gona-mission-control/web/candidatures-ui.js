@@ -68,7 +68,7 @@ const Cand = (() => {
     root.append(el("p", "Un brouillon reste un brouillon tant que tu n'as pas toi-même envoyé ou déposé.", "hint cand-rule"));
     const kp = el("div", null, "cp-kpis");
     for (const [t, v, s, u] of [["Dossiers", k.total, "suivis", ""], ["Prêts, non envoyés", k.non_envoyes, "à décider ou envoyer", k.non_envoyes ? "orange" : ""],
-      ["En cours", k.depose + k.envoye, "déposés ou envoyés (confirmés)", ""], ["À relancer", k.relances_echues, "relance échue", k.relances_echues ? "rouge" : "vert"],
+      ["En cours", k.en_cours, "déposés, envoyés, réponses, entretiens", ""], ["À relancer", k.relances_echues, "relance échue", k.relances_echues ? "rouge" : "vert"],
       ["Entretiens", k.entretien, "prévus", ""]]) {
       const c = el("div", null, "cp-kpi"); if (u) c.dataset.urgence = u;
       c.append(el("p", t, "cp-kpi-t"), el("p", String(v), "cp-kpi-v"), el("p", s, "cp-kpi-s")); kp.append(c);
