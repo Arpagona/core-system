@@ -375,10 +375,11 @@ def importer_source(root):
             if lien and info['lien'] and canon_url(info['lien']) == canon_url(lien):
                 md = (p, info); break
         if md is None:
-            tok = norm(re.split(r'[ (,\-–]', ent)[0])
+            words = norm(re.split(r'[(,\-–]', ent)[0]).split()
+            toks = {words[0], ''.join(words[:2])} if words else set()
             for p, info in mds.items():
-                stem = norm(p.stem)
-                if len(tok) > 3 and re.match(r'^[a-z]\d? ' + re.escape(tok), stem):
+                stem = norm(p.stem).replace(' ', '')
+                if any(len(t) >= 3 and re.match(r'^[a-z]\d?' + re.escape(t), stem) for t in toks):
                     md = (p, info); break
         statut_src = (r.get('statut') or '').lower()
         statut = 'pret' if ('prêt' in statut_src or 'pret' in statut_src) else 'a_etudier'
@@ -389,6 +390,12 @@ def importer_source(root):
         if md and md[1]['cv']:
             for k, p in cvs.items():
                 if p.name == md[1]['cv']:
+                    cv_key = k
+        elif md and md[0].parent.name == 'lettres':
+            # anciennes lettres A*/B*/C* : la lettre de tête indique la famille de CV (A FDE EN, B Industrie IA, C Conseil IA)
+            fam = re.match(r'^([ABC])\d', md[0].name)
+            for k, p in cvs.items():
+                if fam and ('_CV_%s_' % fam.group(1)) in p.name:
                     cv_key = k
         pa = (r.get('prochaine_action') or '').strip()
         pd = None
