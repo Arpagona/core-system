@@ -465,6 +465,11 @@ def importer_source(root):
     # Même offre publiée dans plusieurs villes / sous plusieurs liens = un seul dossier (entreprise + poste identiques).
     RANG = {'a_etudier': 0, 'pret': 1, 'abandon': 2, 'refus': 2, 'depose': 3}
     uniques, vus = [], {}
+    # Même lien d'offre sous deux noms (ex. cabinet partenaire puis cabinet identifié) : même clé de dossier, la ligne la plus récente du suivi l'emporte.
+    par_cle = {}
+    for d in out:
+        par_cle[d['cle']] = d
+    out = [d for d in out if par_cle[d['cle']] is d]
     for d in out:
         k = (norm(d['entreprise']), norm(d['poste']))
         if k in vus:
