@@ -295,6 +295,90 @@ class RelanceTests(Base):
             self.c.relancer(f['id'])
 
 
+class SuiviSourceTests(unittest.TestCase):
+    """Le suivi (tracker.csv) fait foi pour « Déposé » / « Écarté » ; le compteur « En cours » se calcule, jamais codé."""
+    ROWS = [
+        ['A', 'Dep Fictive', 'Poste D', 'Remote', 'CDI', 'https://emploi.dep-fictive.invalid/1', '', '4',
+         'Déposé 14/12 ~18:02 (soumission par Thibaud : déclaration utilisateur) ; accusé mail reçu', 'Relance à préparer, non envoyée : le 04/01/2027 si aucun retour', '', '', '', ''],
+        ['B', 'Dep2 Fictive', 'Poste E', 'Ville', 'CDI', 'https://emploi.dep2-fictive.invalid/2', '', '3',
+         'Déposé 14/12 via Hellowork (CV FR)', 'Surveiller ; relance à préparer, non envoyée, le 21/12', '', '', '', ''],
+        ['B', 'Ecart Fictive', 'Poste F', 'Ville', 'CDI', 'https://emploi.ecart-fictive.invalid/3', '', '3', 'Écarté (décision Thibaud, non)', 'Aucune', '', '', '', ''],
+        ['B', 'Pret Fictive', 'Poste G', 'Ville', 'CDI', 'https://emploi.pret-fictive.invalid/4', '', '3', 'Dossier prêt, non envoyé', 'Choix À toi', '', '', '', ''],
+        ['B', 'Brouillon Fictive', 'Poste H', 'Ville', 'CDI', 'https://emploi.brou-fictive.invalid/5', '', '3', 'Brouillon lettre prêt', '', '', '', '', ''],
+        ['B', 'Multi Fictive', 'Responsable IA', 'Bayonne', 'CDI', 'https://emploi.multi-fictive.invalid/bayonne', '', '3', 'Dossier prêt', '', '', '', '', ''],
+        ['B', 'Multi Fictive', 'Responsable IA', 'Pau', 'CDI', 'https://emploi.multi-fictive.invalid/pau', '', '3', 'Dossier prêt', '', '', '', '', ''],
+    ]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.src = make_source(self.root / 'emploi', self.ROWS)
+        self.c = C.Candidatures(self.root / 'data', source_dir=self.src, mail=None)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def by(self, nom):
+        return next(d for d in self.c.liste()['dossiers'] if d['entreprise'].startswith(nom))
+
+    def test_compteur_en_cours_calcule_depuis_les_etats(self):
+        k = self.c.liste()['compteurs']
+        self.assertEqual(k['depose'], 2)
+        self.assertEqual(k['en_cours'], 2)          # ni écarté, ni prêt, ni brouillon
+        self.assertEqual(k['abandon'], 1)
+        d = self.by('Dep Fictive')
+        self.assertEqual(d['statut'], 'depose')
+        self.assertTrue(d['depose_le'])
+        self.assertIn('déclaration utilisateur', json.dumps(self.c.fiche(d['id'])['historique'], ensure_ascii=False))
+
+    def test_dates_de_depot_et_de_relance_lues_dans_le_suivi(self):
+        d1, d2 = self.by('Dep Fictive'), self.by('Dep2 Fictive')
+        fmt = lambda ts: C.datetime.fromtimestamp(ts, C.TZ).strftime('%Y-%m-%d %H:%M')
+        self.assertEqual(fmt(d1['depose_le'])[5:], '12-14 18:02')
+        self.assertEqual(fmt(d1['relance_prevue_le'])[:10], '2027-01-04')
+        self.assertEqual(fmt(d2['relance_prevue_le'])[5:10], '12-21')
+
+    def test_pret_et_brouillon_ne_comptent_pas_en_cours(self):
+        for n in ('Pret', 'Brouillon'):
+            self.assertNotEqual(self.by(n)['statut'], 'depose')
+            self.assertIsNone(self.by(n)['depose_le'])
+
+    def test_meme_offre_plusieurs_villes_un_seul_dossier(self):
+        multi = [d for d in self.c.liste()['dossiers'] if d['entreprise'].startswith('Multi')]
+        self.assertEqual(len(multi), 1)
+        self.assertIn('/pau', self.c.fiche(multi[0]['id'])['notes_import'])
+
+    def test_synchronisation_automatique_quand_le_suivi_change(self):
+        self.assertEqual(self.c.liste()['compteurs']['en_cours'], 2)
+        with (self.src / 'tracker.csv').open(encoding='utf-8') as fh:
+            rows = list(csv.reader(fh))
+        for r in rows:
+            if r[1] == 'Pret Fictive':
+                r[8] = 'Déposé 15/12 10:00 (CV FR) ; accusé mail reçu'; r[9] = 'relance à préparer, non envoyée, le 22/12'
+        with (self.src / 'tracker.csv').open('w', encoding='utf-8', newline='') as fh:
+            csv.writer(fh).writerows(rows)
+        self.assertEqual(self.c.liste()['compteurs']['en_cours'], 3)    # sans clic sur « Importer »
+        self.assertEqual(self.by('Pret')['statut'], 'depose')
+
+    def test_etat_fixe_a_la_main_jamais_ecrase_ni_ramene_en_arriere(self):
+        e = self.by('Ecart')
+        f = self.c.etat(e['id'], e['rev'], 'reouvrir')           # Thibaud rouvre : état fixé à la main
+        with (self.src / 'tracker.csv').open(encoding='utf-8') as fh:
+            rows = list(csv.reader(fh))
+        for r in rows:
+            if r[1] == 'Ecart Fictive':
+                r[8] = 'Déposé 15/12 (test)'
+            if r[1] == 'Dep Fictive':
+                r[8] = 'Dossier prêt'                              # la source « recule » : l'import ne dégrade pas
+        with (self.src / 'tracker.csv').open('w', encoding='utf-8', newline='') as fh:
+            csv.writer(fh).writerows(rows)
+        self.c.importer()
+        self.assertEqual(self.c.fiche(e['id'])['statut'], 'pret')
+        self.assertEqual(self.by('Dep Fictive')['statut'], 'depose')
+        self.c.importer()
+        self.assertEqual(self.c.importer()['mis_a_jour'], 0)       # idempotent
+
+
 class SecuriteTests(unittest.TestCase):
     def test_aucune_fonction_d_envoi(self):
         src = (Path(__file__).resolve().parents[1] / 'candidatures.py').read_text(encoding='utf-8')
