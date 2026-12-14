@@ -450,6 +450,8 @@ def importer_source(root):
                 pd = datetime(2026, int(m.group(2)), int(m.group(1)), 12, tzinfo=TZ).timestamp()
             except ValueError:
                 pd = None
+        if etat_src.get('statut') == 'depose':
+            pd = etat_src.get('relance_prevue_le')      # dossier parti : la prochaine action est la relance, pas une date d'avant-dépôt
         try:
             adq = int(float(r.get('adequation_1_5') or ''))
         except ValueError:

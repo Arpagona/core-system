@@ -339,6 +339,7 @@ class SuiviSourceTests(unittest.TestCase):
         self.assertEqual(fmt(d1['depose_le'])[5:], '12-14 18:02')
         self.assertEqual(fmt(d1['relance_prevue_le'])[:10], '2027-01-04')
         self.assertEqual(fmt(d2['relance_prevue_le'])[5:10], '12-21')
+        self.assertEqual(d2['prochaine_date'], d2['relance_prevue_le'])
 
     def test_pret_et_brouillon_ne_comptent_pas_en_cours(self):
         for n in ('Pret', 'Brouillon'):
