@@ -121,7 +121,8 @@ const PdcaUI = (() => {
   }
   function aCompleter() {
     const items = (qcm && qcm.items) || [];
-    if (!items.length && !(qcm && qcm.erreur) && !qcmMsg) return null;
+    const suivis = ((qcm && qcm.lots) || []).filter((l) => l.reprise && (l.reprise.etat === "echec" || l.reprise.etat === "planifiee"));
+    if (!items.length && !(qcm && qcm.erreur) && !qcmMsg && !suivis.length) return null;
     const sec = el("section", null, "atoi atoi-qcm"); sec.id = "atoi-qcm"; sec.setAttribute("aria-labelledby", "atoi-q");
     const rest = items.filter((x) => !passes.has(x.set + "/" + x.id));
     const cur = rest[0] || items[0];
@@ -129,6 +130,22 @@ const PdcaUI = (() => {
     sec.append(titreBloc("atoi-q", "À compléter", items.length ? items.length + (items.length > 1 ? " questions" : " question") + " · ~" + minTxt(Math.max(1, Math.round(secs / 60))) : "tout est rempli"));
     if (qcm && qcm.erreur) sec.append(el("p", qcm.erreur, "hint atoi-qerreur"));
     for (const l of (qcm && qcm.lots) || []) if (l.maj && l.maj.ok === false) sec.append(el("p", "Mise à jour des documents en échec (" + l.titre + ") : " + (l.maj.probleme || l.maj.msg || "voir le journal") , "error atoi-qerreur"));
+    for (const l of suivis) {
+      const echec = l.reprise.etat === "echec";
+      const p = el("p", (echec ? "Reprise de la carte non faite (" + l.titre + ") : " : "En cours (" + l.titre + ") : ") + (l.reprise.msg || ""), echec ? "error atoi-qerreur" : "hint atoi-qok");
+      p.setAttribute("role", echec ? "alert" : "status");
+      if (echec) {
+        const b = el("button", "Relancer la reprise", "btn ghost atoi-act"); b.type = "button"; b.dataset.reprise = l.id;
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          try { const r = await api("/api/qcm/reprendre", { set: l.id }); qcmMsg = (r && r.reprise && r.reprise.msg) || "Reprise demandée."; }
+          catch (e) { qcmMsg = "Reprise refusée : " + e.message; }
+          await lireQcm(); if (data) render();
+        });
+        p.append(" ", b);
+      }
+      sec.append(p);
+    }
     if (qcmMsg) { const m = el("p", qcmMsg, "hint atoi-qok"); m.setAttribute("role", "status"); sec.append(m); }
     if (!cur) return sec;
     const carte = el("div", null, "atoi-qcm-carte"); carte.dataset.item = cur.id;
@@ -141,7 +158,7 @@ const PdcaUI = (() => {
       msg.textContent = "";
       try {
         const r = await api("/api/qcm/answer", Object.assign({ set: cur.set, item: cur.id, choice: c.id }, autre ? { other: autre } : {}));
-        qcmMsg = "Enregistré : « " + c.label + (autre ? " : " + autre : "") + " ». Les documents se mettent à jour." + (r && r.restant ? "" : " C'est tout pour ce lot.");
+        qcmMsg = "Enregistré : « " + c.label + (autre ? " : " + autre : "") + " ». Les documents se mettent à jour." + (r && r.restant ? "" : " C'est tout pour ce lot.") + (r && r.reprise && r.reprise.msg ? " " + r.reprise.msg : "");
         await lireQcm(); if (data) render();
       } catch (e) { msg.textContent = e.message; for (const x of carte.querySelectorAll("button,input")) x.disabled = false; }
     };

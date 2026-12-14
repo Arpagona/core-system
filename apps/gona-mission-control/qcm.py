@@ -14,22 +14,36 @@ Le reste de l'item (effets sur les documents) n'est lu que par le hook.
 
 Une réponse : (1) s'ajoute à `answers.jsonl` et à `refonte/loop/decisions.jsonl` (type `qcm`), (2) laisse un commentaire
 sur la carte Kanban d'origine, (3) lance le hook en arrière-plan (sérialisé par verrou ; il relit toutes les réponses,
-donc plusieurs lancements rapprochés restent corrects). Aucun envoi à un tiers. Bibliothèque standard seulement.
+donc plusieurs lancements rapprochés restent corrects), (4) si cette réponse complète le lot, reprend la carte qui l'attend
+(après la fin du hook : les pièces sont à jour avant que l'agent relise). Aucun envoi à un tiers. Bibliothèque standard seulement.
+
+Reprise (une fois par attente) : seulement une carte `blocked`+`needs_input`, ou en `triage` à cause de `block_loop_detected`
+needs_input, avec un responsable et sans événement d'état ensuite (voir `kanban_attente.py`). Pause, arrêt, autre sécurité,
+dépendances non terminées, autre triage : rien n'est repris. Le signal de reprise est mémorisé dans `resume-<lot>.json`
+(identifiant de l'événement d'attente) : rejouer la dernière réponse ne relance jamais deux fois la même attente.
 """
 import fcntl
 import json
 import os
 import re
+import sqlite3
 import subprocess
+import threading
 import time
 from pathlib import Path
 
 import config
+import kanban_attente
 
 PROFILE = Path(os.environ.get('GONA_PROFILE', str(config.PROFILE)))
 QCM_DIR = Path(os.environ.get('GONA_QCM_DIR', str(PROFILE / 'refonte/qcm')))
 DECISIONS = Path(os.environ.get('GONA_QCM_DECISIONS', str(PROFILE / 'refonte/loop/decisions.jsonl')))
 MAX_AUTRE = 120
+HERMES_PY = config.HERMES_SRC / 'venv/bin/python'
+RESUME_HELPER = Path(__file__).with_name('qcm_reprise_triage.py')
+HOOK_WAIT_S = 300            # attente maximale du hook avant la reprise
+ATTENTE_PERIMEE_S = HOOK_WAIT_S + 120
+BOARD_RE = re.compile(r'[a-z0-9][a-z0-9_-]{0,40}')
 ID_RE = re.compile(r'[a-z0-9][a-z0-9_.-]{0,63}')
 CARD_RE = re.compile(r't_[0-9a-f]{8}')
 
@@ -64,6 +78,12 @@ def _answers():
     return res
 
 
+def _complet(s):
+    done = _answers()
+    its = [i['id'] for i in s.get('items', []) if isinstance(i, dict) and ID_RE.fullmatch(str(i.get('id', '')))]
+    return bool(its) and all((s['id'], i) in done for i in its)
+
+
 def _public_choice(c):
     return {'id': c['id'], 'label': c['label'], 'reco': bool(c.get('reco')), 'other': bool(c.get('other')), 'hint': c.get('hint', '')}
 
@@ -84,7 +104,8 @@ def snapshot():
                      key=lambda i: (i.get('ordre', 0), i['id']))
         reste = [i for i in its if (s['id'], i['id']) not in done]
         lots.append({'id': s['id'], 'titre': s.get('titre', s['id']), 'card': s.get('card'),
-                     'total': len(its), 'repondues': len(its) - len(reste), 'maj': _etat_hook(s['id'])})
+                     'total': len(its), 'repondues': len(its) - len(reste), 'maj': _etat_hook(s['id']),
+                     'reprise': _vue_reprise(s['id'])})
         for i in reste:
             items.append({'set': s['id'], 'id': i['id'], 'ordre': i.get('ordre', 0), 'titre': s.get('titre', s['id']),
                           'card': s.get('card'), 'question': i['question'], 'aide': i.get('aide', ''),
@@ -102,21 +123,191 @@ def _cli(*args):
 
 
 def _lancer_hook(s):
+    """Lance le hook du lot ; renvoie le processus (ou None si le lot n'a pas de hook)."""
     hook = s.get('hook')
     if not (isinstance(hook, list) and hook and all(isinstance(x, str) for x in hook)):
-        return False
+        return None
     log = QCM_DIR / ('hook-%s.log' % s['id'])
     with open(log, 'ab') as lf:
-        subprocess.Popen(hook, stdout=lf, stderr=lf, stdin=subprocess.DEVNULL, start_new_session=True, cwd=str(QCM_DIR))
-    return True
+        return subprocess.Popen(hook, stdout=lf, stderr=lf, stdin=subprocess.DEVNULL, start_new_session=True, cwd=str(QCM_DIR))
 
 
-def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True):
+# -- reprise de la carte qui attend le lot ----------------------------------------------------------------------
+def _kanban_db(board):
+    """kanban.db du board (même règle que le serveur : `default` = kanban.db, sinon kanban/boards/<board>/)."""
+    if board == 'default':
+        return config.KANBAN_DB
+    return config.KANBAN_DB.parent / 'kanban' / 'boards' / board / 'kanban.db'
+
+
+def _ro(path):
+    return sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=5)
+
+
+def _diag(board, card):
+    path = _kanban_db(board)
+    if not Path(path).is_file():
+        return {'mode': None, 'event': None, 'status': None, 'why': 'board Kanban introuvable'}
+    try:
+        c = _ro(path)
+        try:
+            return kanban_attente.diagnostic(c, card)
+        finally:
+            c.close()
+    except sqlite3.Error as e:
+        return {'mode': None, 'event': None, 'status': None, 'why': 'base Kanban illisible (%s)' % str(e)[:80]}
+
+
+def _fichier_reprise(set_id):
+    return QCM_DIR / ('resume-%s.json' % set_id)
+
+
+def _lire_reprise(set_id):
+    try:
+        r = json.loads(_fichier_reprise(set_id).read_text(encoding='utf-8'))
+        return r if isinstance(r, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _noter_reprise(set_id, etat, msg, card=None, fait=None):
+    """Écrit l'état de la reprise (remplacement atomique). `faits` garde les attentes déjà reprises : jamais deux fois."""
+    prev = _lire_reprise(set_id)
+    faits = [x for x in prev.get('faits', []) if isinstance(x, int)]
+    if fait is not None and fait not in faits:
+        faits.append(fait)
+    rec = {'etat': etat, 'msg': msg, 'card': card or prev.get('card'), 'ts': time.time(), 'faits': faits[-20:]}
+    tmp = _fichier_reprise(set_id).with_suffix('.tmp')
+    tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding='utf-8')
+    os.replace(tmp, _fichier_reprise(set_id))
+    return rec
+
+
+def _vue_reprise(set_id):
+    """État montré à l'interface : etat ∈ planifiee | faite | ignoree | echec ; une attente trop longue devient `echec`."""
+    r = _lire_reprise(set_id)
+    if not r.get('etat'):
+        return None
+    etat, msg = r['etat'], r.get('msg', '')
+    if etat == 'planifiee' and time.time() - float(r.get('ts') or 0) > ATTENTE_PERIMEE_S:
+        etat, msg = 'echec', 'La reprise a été interrompue avant la fin de la mise à jour des documents.'
+    return {'etat': etat, 'msg': msg, 'ts': r.get('ts')}
+
+
+def _helper_triage(board, card, event):
+    env = {k: v for k, v in os.environ.items() if not k.startswith('HERMES_KANBAN') and k != 'HERMES_DELEGATED_CHILD_CONTEXT'}
+    env.update(HERMES_HOME=str(PROFILE), PYTHONPATH=str(config.HERMES_SRC))
+    r = subprocess.run([str(HERMES_PY), str(RESUME_HELPER), str(_kanban_db(board)), card, str(event)],
+                       capture_output=True, text=True, timeout=40, env=env, cwd=str(RESUME_HELPER.parent))
+    if r.returncode:
+        try:
+            raise RuntimeError(json.loads((r.stdout or '{}').strip().splitlines()[-1]).get('error') or 'refusé')
+        except (ValueError, IndexError):
+            raise RuntimeError((r.stderr or r.stdout or 'refusé')[-200:])
+
+
+def _reprendre_verrouille(s):
+    """Reprend la carte du lot `s` si, et seulement si, elle attend exactement ces réponses. Appelé sous le verrou du lot."""
+    sid, card, board = s['id'], s.get('card'), s.get('board') or 'default'
+    if not _complet(s):
+        return {'etat': 'ignoree', 'msg': 'Le lot n’est pas complet : la carte attend encore des réponses.'}
+    if not (CARD_RE.fullmatch(str(card or '')) and BOARD_RE.fullmatch(str(board))):
+        return _noter_reprise(sid, 'ignoree', 'Ce lot n’est lié à aucune carte à reprendre.')
+    d = _diag(board, card)
+    if d['mode'] is None:
+        return _noter_reprise(sid, 'ignoree', 'Carte non reprise : %s.' % d['why'], card)
+    if d['event'] in _lire_reprise(sid).get('faits', []):
+        return _noter_reprise(sid, 'faite', 'Cette attente a déjà été reprise : rien de plus à faire.', card)
+    try:
+        _cli('--board', board, 'comment', card, '--author', 'mission-control',
+             'Lot QCM « %s » complet : reprise automatique de la carte.' % str(s.get('titre', sid))[:120])
+    except Exception:    # simple trace ; la reprise ne dépend pas d'elle
+        pass
+    try:
+        if d['mode'] == 'blocked':
+            _cli('--board', board, 'unblock', card, '--reason', 'Lot QCM complet : réponses de Thibaud enregistrées')
+        else:
+            _helper_triage(board, card, d['event'])
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        apres = _diag(board, card)
+        if apres['mode'] is None and apres['status'] not in ('blocked', 'triage', None):
+            # perdu une course : quelqu'un a déjà relancé la carte
+            return _noter_reprise(sid, 'faite', 'La carte avait déjà repris (statut %s).' % apres['status'], card, d['event'])
+        return _noter_reprise(sid, 'echec', 'Reprise non faite : %s' % str(e)[:160], card)
+    apres = _diag(board, card)
+    if apres['status'] in ('blocked', 'triage', None) and apres['event'] == d['event']:
+        return _noter_reprise(sid, 'echec', 'Reprise demandée mais la carte n’a pas bougé (statut %s).' % apres['status'], card)
+    msg = ('La carte repart avec tes réponses.' if apres['status'] in ('ready', 'running')
+           else 'Réponses transmises ; la carte repartira quand ses dépendances seront terminées.')
+    return _noter_reprise(sid, 'faite', msg, card, d['event'])
+
+
+def _suite_hook(set_id, proc):
+    """Attend la fin du hook (pièces à jour) puis reprend. Fil de fond : ne lève jamais."""
+    try:
+        try:
+            rc = proc.wait(timeout=HOOK_WAIT_S)
+        except subprocess.TimeoutExpired:
+            rc = None
+        with _verrou():
+            s = next((x for x in _sets() if x['id'] == set_id), None)
+            if s is None:
+                return
+            if rc != 0:
+                _noter_reprise(set_id, 'echec', 'Mise à jour des documents %s : la carte n’est pas relancée.'
+                               % ('trop longue' if rc is None else 'en échec (code %s)' % rc), s.get('card'))
+            else:
+                _reprendre_verrouille(s)
+    except Exception as e:   # noqa: BLE001 — l'état doit rester lisible
+        try:
+            _noter_reprise(set_id, 'echec', 'Reprise interrompue : %s' % str(e)[:160])
+        except OSError:
+            pass
+
+
+def _planifier(set_id, proc):
+    threading.Thread(target=_suite_hook, args=(set_id, proc), daemon=True, name='qcm-reprise-' + set_id).start()
+
+
+class _verrou:
+    def __enter__(self):
+        QCM_DIR.mkdir(parents=True, exist_ok=True)
+        self.f = open(QCM_DIR / '.lock', 'w')
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *a):
+        self.f.close()
+
+
+def _finaliser(s, proc):
+    """Après le hook (déjà lancé) : planifie la reprise, ou la fait tout de suite si le lot n'a pas de hook."""
+    if proc is not None:
+        rec = _noter_reprise(s['id'], 'planifiee', 'Mise à jour des documents, puis reprise de la carte.', s.get('card'))
+        _planifier(s['id'], proc)
+        return {'etat': rec['etat'], 'msg': rec['msg']}
+    rec = _reprendre_verrouille(s)
+    return {'etat': rec['etat'], 'msg': rec['msg']}
+
+
+def reprendre(set_id):
+    """Relance manuelle (bouton) : mêmes règles et même garde d'idempotence que la reprise automatique."""
+    if not ID_RE.fullmatch(str(set_id)):
+        raise QcmError('Lot invalide')
+    with _verrou():
+        s = next((x for x in _sets() if x['id'] == set_id), None)
+        if not s:
+            raise QcmError('Lot inconnu')
+        if not _complet(s):
+            raise QcmError('Le lot n’est pas complet')
+        return {'ok': True, 'set': set_id, 'reprise': _finaliser(s, _lancer_hook(s))}
+
+
+def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True):
     if not (ID_RE.fullmatch(str(set_id)) and ID_RE.fullmatch(str(item_id)) and ID_RE.fullmatch(str(choice_id))):
         raise QcmError('Réponse invalide')
-    QCM_DIR.mkdir(parents=True, exist_ok=True)
-    with open(QCM_DIR / '.lock', 'w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    reprise = None
+    with _verrou():
         s = next((x for x in _sets() if x['id'] == set_id), None)
         it = next((i for i in (s or {}).get('items', []) if isinstance(i, dict) and i.get('id') == item_id), None)
         if not s or not it:
@@ -154,6 +345,12 @@ def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True):
                      'QCM À toi — %s : %s%s' % (it['question'][:140], ch['label'], (' → ' + txt) if txt else ''))
             except Exception as e:   # la réponse reste enregistrée ; le commentaire est un double
                 note = 'commentaire non posé : %s' % str(e)[:120]
-        lance = _lancer_hook(s) if run_hook else False
+        proc = _lancer_hook(s) if run_hook else None
+        lance = proc is not None
+        if resume and _complet(s):
+            try:
+                reprise = _finaliser(s, proc)
+            except Exception as e:   # noqa: BLE001 — la réponse est déjà enregistrée
+                reprise = {'etat': 'echec', 'msg': 'Reprise non faite : %s' % str(e)[:160]}
     return {'ok': True, 'set': set_id, 'item': item_id, 'choice': choice_id, 'replaced': bool(prev),
-            'hook': lance, 'note': note, 'restant': sum(1 for x in snapshot()['items'] if x['set'] == set_id)}
+            'hook': lance, 'note': note, 'reprise': reprise, 'restant': sum(1 for x in snapshot()['items'] if x['set'] == set_id)}
