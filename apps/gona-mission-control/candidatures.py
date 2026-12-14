@@ -450,6 +450,8 @@ def importer_source(root):
                 pd = datetime(2026, int(m.group(2)), int(m.group(1)), 12, tzinfo=TZ).timestamp()
             except ValueError:
                 pd = None
+        if etat_src.get('statut') == 'depose':
+            pd = etat_src.get('relance_prevue_le')      # dossier parti : la prochaine action est la relance, pas une date d'avant-dépôt
         try:
             adq = int(float(r.get('adequation_1_5') or ''))
         except ValueError:
@@ -465,6 +467,11 @@ def importer_source(root):
     # Même offre publiée dans plusieurs villes / sous plusieurs liens = un seul dossier (entreprise + poste identiques).
     RANG = {'a_etudier': 0, 'pret': 1, 'abandon': 2, 'refus': 2, 'depose': 3}
     uniques, vus = [], {}
+    # Même lien d'offre sous deux noms (ex. cabinet partenaire puis cabinet identifié) : même clé de dossier, la ligne la plus récente du suivi l'emporte.
+    par_cle = {}
+    for d in out:
+        par_cle[d['cle']] = d
+    out = [d for d in out if par_cle[d['cle']] is d]
     for d in out:
         k = (norm(d['entreprise']), norm(d['poste']))
         if k in vus:

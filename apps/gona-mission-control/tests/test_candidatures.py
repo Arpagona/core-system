@@ -307,6 +307,8 @@ class SuiviSourceTests(unittest.TestCase):
         ['B', 'Brouillon Fictive', 'Poste H', 'Ville', 'CDI', 'https://emploi.brou-fictive.invalid/5', '', '3', 'Brouillon lettre prêt', '', '', '', '', ''],
         ['B', 'Multi Fictive', 'Responsable IA', 'Bayonne', 'CDI', 'https://emploi.multi-fictive.invalid/bayonne', '', '3', 'Dossier prêt', '', '', '', '', ''],
         ['B', 'Multi Fictive', 'Responsable IA', 'Pau', 'CDI', 'https://emploi.multi-fictive.invalid/pau', '', '3', 'Dossier prêt', '', '', '', '', ''],
+        ['A', 'Partenaire Fictif', 'Poste P', 'Remote', 'CDI', 'https://emploi.part-fictive.invalid/9', '', '3', 'À étudier', '', '', '', '', ''],
+        ['A', 'Cabinet Identifie', 'Poste P', 'Remote', 'CDI', 'https://emploi.part-fictive.invalid/9', '', '3', 'Dossier prêt', '', '', '', '', ''],
     ]
 
     def setUp(self):
@@ -337,6 +339,7 @@ class SuiviSourceTests(unittest.TestCase):
         self.assertEqual(fmt(d1['depose_le'])[5:], '12-14 18:02')
         self.assertEqual(fmt(d1['relance_prevue_le'])[:10], '2027-01-04')
         self.assertEqual(fmt(d2['relance_prevue_le'])[5:10], '12-21')
+        self.assertEqual(d2['prochaine_date'], d2['relance_prevue_le'])
 
     def test_pret_et_brouillon_ne_comptent_pas_en_cours(self):
         for n in ('Pret', 'Brouillon'):
@@ -359,6 +362,12 @@ class SuiviSourceTests(unittest.TestCase):
             csv.writer(fh).writerows(rows)
         self.assertEqual(self.c.liste()['compteurs']['en_cours'], 3)    # sans clic sur « Importer »
         self.assertEqual(self.by('Pret')['statut'], 'depose')
+
+    def test_meme_lien_sous_deux_noms_un_dossier_et_import_idempotent(self):
+        L = [d for d in self.c.liste()['dossiers'] if d['poste'] == 'Poste P']
+        self.assertEqual(len(L), 1)
+        self.assertTrue(L[0]['entreprise'].startswith('Cabinet'))
+        self.assertEqual(self.c.importer()['mis_a_jour'], 0)
 
     def test_etat_fixe_a_la_main_jamais_ecrase_ni_ramene_en_arriere(self):
         e = self.by('Ecart')
