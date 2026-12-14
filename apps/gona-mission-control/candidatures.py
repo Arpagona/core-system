@@ -708,7 +708,13 @@ class Candidatures:
                             vals_etat['depose_le'] = s['depose_le']
                         if s['statut'] == 'depose' and s.get('relance_prevue_le') and not r['relance_prevue_le'] and 'relance_prevue_le' not in edites:
                             vals_etat['relance_prevue_le'] = s['relance_prevue_le']
+                        if s['statut'] in ('abandon', 'refus') and r['prochaine_date'] and 'prochaine_date' not in edites:
+                            vals_etat['prochaine_date'] = None      # dossier clos : plus d'action à venir
                         txt_etat = 'Importé du suivi : %s. Preuve notée dans le suivi : %s' % (LIBELLES.get(s['statut']), s.get('preuve') or '—')
+                    elif r['statut'] in ('abandon', 'refus') and s.get('statut') in ('abandon', 'refus') and r['prochaine_date'] and 'prochaine_date' not in edites:
+                        vals_etat['prochaine_date'] = None
+                    elif 'statut' not in edites and r['statut'] == 'a_etudier' and s.get('statut') == 'pret':
+                        vals_etat['statut'] = 'pret'              # dossier devenu prêt dans le suivi
                     elif r['statut'] == 'depose' and s.get('statut') == 'depose' and 'statut' not in edites:
                         # déjà déposé : on complète seulement les dates manquantes
                         for c in ('depose_le', 'relance_prevue_le'):
