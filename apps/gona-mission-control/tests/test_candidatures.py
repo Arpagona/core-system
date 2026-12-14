@@ -369,6 +369,24 @@ class SuiviSourceTests(unittest.TestCase):
         self.assertTrue(L[0]['entreprise'].startswith('Cabinet'))
         self.assertEqual(self.c.importer()['mis_a_jour'], 0)
 
+    def test_ecarte_efface_la_date_d_action_et_a_etudier_devient_pret(self):
+        e = self.by('Ecart')
+        with closing(self.c._db()) as db:
+            db.execute('update dossiers set prochaine_date=? where id=?', (1797000000.0, e['id'])); db.commit()
+        with (self.src / 'tracker.csv').open(encoding='utf-8') as fh:
+            rows = list(csv.reader(fh))
+        for r in rows:
+            if r[1] == 'Ecart Fictive':
+                r[8] = 'Écarté (décision, non) v2'
+        with (self.src / 'tracker.csv').open('w', encoding='utf-8', newline='') as fh:
+            csv.writer(fh).writerows(rows)
+        self.c.importer()
+        self.assertIsNone(self.by('Ecart')['prochaine_date'])
+        with closing(self.c._db()) as db:
+            db.execute("update dossiers set statut='a_etudier' where id=?", (self.by('Pret')['id'],)); db.commit()
+        self.c.importer()
+        self.assertEqual(self.by('Pret')['statut'], 'pret')
+
     def test_etat_fixe_a_la_main_jamais_ecrase_ni_ramene_en_arriere(self):
         e = self.by('Ecart')
         f = self.c.etat(e['id'], e['rev'], 'reouvrir')           # Thibaud rouvre : état fixé à la main
