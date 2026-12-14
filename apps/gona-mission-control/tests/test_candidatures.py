@@ -103,6 +103,17 @@ class ImportTests(Base):
         self.assertEqual(a['ref'], '2026-0001')
         self.assertTrue(a['dossier_fichier'])
 
+    def test_lettre_ancienne_famille_cv_et_nom_court(self):
+        (self.src / 'lettres').mkdir()
+        (self.src / 'lettres' / 'A1_Zed_Forward_Engineer.md').write_text('# lettre\n\n## Lettre\nBonjour Zed.\n', encoding='utf-8')
+        (self.src / '2026-12-12_CV_A_FDE_Solutions_EN.pdf').write_bytes(PDF_A)
+        with (self.src / 'tracker.csv').open('a', encoding='utf-8', newline='') as fh:
+            csv.writer(fh).writerow(['A', 'Zed', 'Forward Engineer', 'Remote', 'CDI', 'https://emploi.zed-fictive.invalid/1', '', '4', 'Brouillon lettre prêt', '', '', '', '', ''])
+        self.c.importer()
+        z = self.c.fiche(self.by('Zed')['id'])
+        self.assertIn('Bonjour Zed', z['lettre'])
+        self.assertEqual(z['cv']['nom'], '2026-12-12_CV_A_FDE_Solutions_EN.pdf')
+
     def test_sauvegarde_avant_import(self):
         r = self.c.importer()
         self.assertTrue(r['sauvegarde'])
