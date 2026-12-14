@@ -138,7 +138,7 @@ def _candidatures():
         mail = candidatures.FileMail(mode[5:])
     elif mode == 'imap':
         hub = Path(os.environ.get('GONA_MC_CANDIDATURES_MAILHUB', str(PROFILE / 'scripts/mail_hub.py')))
-        mail = candidatures.ImapMail(hub) if hub.is_file() else None
+        mail = candidatures.ImapMail(hub, os.environ.get('GONA_MC_CANDIDATURES_FROM', '')) if hub.is_file() else None
     else:
         mail = None
     src = os.environ.get('GONA_MC_CANDIDATURES_SOURCE')
