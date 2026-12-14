@@ -26,7 +26,8 @@ class QcmTests(unittest.TestCase):
         root = Path(self.tmp.name)
         (root / 'sets').mkdir()
         (root / 'sets' / 'demo.json').write_text(json.dumps(SET))
-        self.patches = [patch.object(qcm, 'QCM_DIR', root), patch.object(qcm, 'DECISIONS', root / 'decisions.jsonl')]
+        self.patches = [patch.object(qcm, 'QCM_DIR', root), patch.object(qcm, 'DECISIONS', root / 'decisions.jsonl'),
+                        patch.object(qcm, '_kanban_db', lambda board: root / 'absent.db')]
         for p in self.patches:
             p.start()
         self.root = root

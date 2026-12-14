@@ -1275,6 +1275,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not set(b) <= {'set','item','choice','other'} or not {'set','item','choice'} <= set(b) or not all(isinstance(v,str) for v in b.values()):
                     raise ValueError('Réponse invalide')
                 return self.send(200, qcm.answer(b['set'], b['item'], b['choice'], b.get('other')))
+            if self.path == '/api/qcm/reprendre':
+                if set(b) != {'set'} or not isinstance(b['set'], str):
+                    raise ValueError('Lot invalide')
+                return self.send(200, qcm.reprendre(b['set']))
             if self.path == '/api/decisions/decide':
                 if set(b) != {'target','action'} or not isinstance(b['target'],str) or not re.fullmatch(r'[1-9][0-9]{0,5}', b['target']) or b['action'] not in ('accept','refuse','defer','seen'):
                     raise ValueError('Décision invalide')
