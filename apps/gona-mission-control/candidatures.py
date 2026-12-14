@@ -159,10 +159,11 @@ class ImapMail:
     """Vraie boîte, via le point d'accès unique `mail_hub.py` du profil (IMAP APPEND dans le dossier Brouillons).
     Le dossier et les identifiants restent dans le profil, jamais dans ce code. Aucun SMTP."""
 
-    def __init__(self, hub_path):
+    def __init__(self, hub_path, from_addr=''):
         self.hub_path = Path(hub_path)
         self._hub = None
         self._addr = {}
+        self._from = from_addr or ''
 
     def _load(self):
         if self._hub is None:
@@ -185,7 +186,7 @@ class ImapMail:
             m = hub.connect(box)
         except Exception as e:
             raise MailError('Connexion à la boîte impossible (%s)' % type(e).__name__, 502)
-        self._addr[box] = hub.ADDR.get(box) or ''
+        self._addr[box] = hub.ADDR.get(box) or self._from
         return m, hub.drafts_folder(m)
 
     def from_addr(self, box):
