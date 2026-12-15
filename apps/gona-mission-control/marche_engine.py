@@ -1505,7 +1505,7 @@ def _ctx_18h(vue, bilan):
         L.append('  - %s : %s, %d lues, %d IA, %d nouvelles%s' % (b['source'], b['statut'], b['recues'], b['ia'], b['nouvelles'], (' [' + b['erreur'][:70] + ']') if b['erreur'] else ''))
     L.append('  Un statut « panne » ou « suspect » n\'est PAS « zéro offre ». Missions IA actives distinctes : %d (FR freelance %d, FR emploi %d).' %
              (m['meta']['missions_ia_actives'], m['meta']['france_freelance_actives'], m['meta']['france_emploi_actives']))
-    L.append('  Offre IA pertinente vue sur une page sans API (employeur, WTTJ, plateforme), MÊME hors critères de candidature : `marche.py ajouter --json \'{"titre":..,"entreprise":..,"url":..,"flux":"freelance|emploi","publie_le":"AAAA-MM-JJ","lieu":..,"teletravail":"full|partiel|aucun|inconnu","tjm_min":..,"tjm_max":..,"texte":"extrait"}\'` '
+    L.append('  Offre IA pertinente vue sur une page sans API (employeur, WTTJ, plateforme), MÊME hors critères de candidature : `/home/thibaud/projects/gona-mission-control/marche_engine.py ajouter --json \'{"titre":..,"entreprise":..,"url":..,"flux":"freelance|emploi","publie_le":"AAAA-MM-JJ","lieu":..,"teletravail":"full|partiel|aucun|inconnu","tjm_min":..,"tjm_max":..,"texte":"extrait"}\'` '
              '(date de l\'annonce et lien obligatoires ; rien n\'est envoyé, aucune candidature).')
     return '\n'.join(L)
 
