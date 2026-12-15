@@ -35,6 +35,7 @@ import relances
 import pdca
 import pilotage
 import candidatures
+import freelance
 import compta
 import finom_view
 import telegram_sync
@@ -146,6 +147,25 @@ def _candidatures():
                                      signature=os.environ.get('GONA_MC_CANDIDATURES_SIGNATURE', ''),
                                      opener=candidatures.xdg_opener if os.environ.get('GONA_MC_CANDIDATURES_OPEN', '0') == '1' else None)
 CANDS = _candidatures()
+def _freelance():
+    """Onglet Freelance : même tableau que Candidatures, pour la prospection de missions ARPAGONA. PRIVÉ, base séparée, source unique =
+    cockpit ARPAGONA (freelance.json). Activation explicite (GONA_MC_FREELANCE=1) ; absent = routes 404 (Atlas : code seul, aucune donnée)."""
+    if os.environ.get('GONA_MC_FREELANCE') != '1':
+        return None
+    mode = os.environ.get('GONA_MC_FREELANCE_MAIL', 'imap')
+    if mode.startswith('file:'):
+        mail = candidatures.FileMail(mode[5:])
+    elif mode == 'imap':
+        hub = Path(os.environ.get('GONA_MC_FREELANCE_MAILHUB', str(PROFILE / 'scripts/mail_hub.py')))
+        mail = candidatures.ImapMail(hub, os.environ.get('GONA_MC_FREELANCE_FROM', '')) if hub.is_file() else None
+    else:
+        mail = None
+    return freelance.Freelance(config.DATA_DIR, feed=os.environ.get('GONA_MC_FREELANCE_FEED'), docs_root=os.environ.get('GONA_MC_FREELANCE_DOCS'),
+                               cv_dir=os.environ.get('GONA_MC_FREELANCE_CV_DIR'), mail=mail, box=os.environ.get('GONA_MC_FREELANCE_BOX', 'arpagona'),
+                               signature=os.environ.get('GONA_MC_FREELANCE_SIGNATURE', ''),
+                               opener=candidatures.xdg_opener if os.environ.get('GONA_MC_FREELANCE_OPEN', '0') == '1' else None)
+FREE = _freelance()
+FREE_OWNERS = {x.strip().lower() for x in os.environ.get('GONA_MC_FREELANCE_OWNERS', os.environ.get('GONA_MC_CANDIDATURES_OWNERS', 'thibaud')).split(',') if x.strip()}
 CAND_OWNERS = {x.strip().lower() for x in os.environ.get('GONA_MC_CANDIDATURES_OWNERS', 'thibaud').split(',') if x.strip()}
 PILOTAGE = pilotage.Pilotage()   # pilotage stratégique : fichier d'état unique ; absent = onglet caché (autre installation)
 LIVE = live_voice.LiveVoice() if live_voice.enabled() else None   # voix locale du mode Live (STT + TTS), modèles chargés à la demande
@@ -713,10 +733,11 @@ class Handler(BaseHTTPRequestHandler):
         self.memoire_audit(who, op, zone, mid, 'ok' + (' verifie=%s' % proof.get('verifie') if proof else ''))
         return self.send(200, data)
 
-    def cand_status(self):
+    def cand_status(self, kind='cand'):
         """Candidatures = espace privé de Thibaud, décidé CÔTÉ SERVEUR. 0 = permis ; sinon code de refus :
         404 module absent, 401 non authentifié, 403 jeton de service/agent ou compte Access/pont autre que le propriétaire."""
-        if CANDS is None:
+        inst, owners = (FREE, FREE_OWNERS) if kind == 'free' else (CANDS, CAND_OWNERS)
+        if inst is None:
             return 404
         if not self.authorized():
             return 401
@@ -729,27 +750,27 @@ class Handler(BaseHTTPRequestHandler):
         if human:
             return 0
         if self.via_access():
-            return 0 if self.headers.get('X-Auth-User', '').strip().lower() in CAND_OWNERS else 403
+            return 0 if self.headers.get('X-Auth-User', '').strip().lower() in owners else 403
         if BRIDGE_KEY and bridge:
             login = bridge_token.verify(BRIDGE_KEY, bridge, config.BRIDGE_LOGINS)
-            if login and login.lower() in CAND_OWNERS:
+            if login and login.lower() in owners:
                 return 0
         return 403
 
-    def cand_owner_quiet(self):
-        return self.cand_status() == 0
+    def cand_owner_quiet(self, kind='cand'):
+        return self.cand_status(kind) == 0
 
-    def cand_gate(self):
-        code = self.cand_status()
+    def cand_gate(self, kind='cand'):
+        code = self.cand_status(kind)
         if code:
-            self.send(code, {'error': {404: 'Candidatures indisponibles', 401: 'Authentification requise'}.get(code, 'Espace privé')})
+            self.send(code, {'error': {404: 'Onglet indisponible', 401: 'Authentification requise'}.get(code, 'Espace privé')})
         return code == 0
 
-    def cand_get(self, u, q):
-        if not self.cand_gate():
+    def cand_get(self, u, q, kind='cand'):
+        if not self.cand_gate(kind):
             return
         parts = [x for x in u.path.split('/') if x][2:]
-        C = CANDS
+        C = FREE if kind == 'free' else CANDS
         if not parts:
             return self.send(200, dict(C.liste(), enabled=True))
         if parts == ['cv']:
@@ -764,6 +785,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, C.fiche(did))
         if parts[1] == 'brouillon':
             return self.send(200, C.brouillon_vue(did, q.get('genre', ['candidature'])[0]))
+        if parts[1] == 'dossier' and hasattr(C, 'dossier_texte'):
+            return self.send(200, C.dossier_texte(did))
         if parts[1] == 'piece':
             nom, ctype, data = C.brouillon_piece(did, int(q.get('n', ['0'])[0]), q.get('genre', ['candidature'])[0])
             return self.send_file(data, ctype if ctype == 'application/pdf' else 'application/octet-stream', nom)
@@ -776,11 +799,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Disposition', "inline; filename*=UTF-8''" + urlencode({'': name})[1:])
         self.end_headers(); self.wfile.write(data)
 
-    def cand_post(self, b):
-        if not self.cand_gate():
+    def cand_post(self, b, kind='cand'):
+        if not self.cand_gate(kind):
             return
         parts = [x for x in self.path.split('/') if x][2:]
-        C = CANDS
+        C = FREE if kind == 'free' else CANDS
         if not parts:
             return self.send(201, C.creer(b))
         if parts == ['importer']:
@@ -927,12 +950,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -944,12 +967,15 @@ class Handler(BaseHTTPRequestHandler):
                       'memoire': bool(MEMOIRE and self.memoire_login() in MEMOIRE.config.banks),
                       'pilotage': PILOTAGE.enabled, 'pdca': PDCA.enabled, 'compta': COMPTA.enabled, 'live': bool(LIVE),
                       'candidatures': CANDS is not None and self.cand_owner_quiet(),
+                      'freelance': FREE is not None and self.cand_owner_quiet('free'),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
             if u.path == '/api/candidatures' or u.path.startswith('/api/candidatures/'):
                 return self.cand_get(u, q)
+            if u.path == '/api/freelance' or u.path.startswith('/api/freelance/'):
+                return self.cand_get(u, q, 'free')
             if u.path.startswith('/api/compta'):
                 return self.compta_get(u.path, q)
             if u.path == '/api/pdca':
@@ -1129,6 +1155,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(st, data)
             if self.path == '/api/candidatures' or self.path.startswith('/api/candidatures/'):
                 return self.cand_post(b)
+            if self.path == '/api/freelance' or self.path.startswith('/api/freelance/'):
+                return self.cand_post(b, 'free')
             if self.path.startswith('/api/compta/'):
                 return self.compta_post(self.path, b)
             if self.path == '/api/logout':

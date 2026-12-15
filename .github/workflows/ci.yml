@@ -27,6 +27,7 @@ jobs:
           node --check apps/gona-mission-control/web/pdca-ui.js
           node --check apps/gona-mission-control/web/compta-ui.js
           node --check apps/gona-mission-control/web/candidatures-ui.js
+          node --check apps/gona-mission-control/web/freelance-ui.js
           node --check apps/gona-mission-control/web/live.js
       - name: Vérifier les espaces
         run: git diff --check

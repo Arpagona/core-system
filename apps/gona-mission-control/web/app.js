@@ -458,6 +458,7 @@ async function start() {
   document.querySelector('.tab[data-view="pilotage"]').hidden = !me.pilotage; document.querySelector('.tab[data-view="pdca"]').hidden = !me.pdca; window.MC_BACKEND = me.backend || "telegram";
   document.querySelector('.tab[data-view="compta"]').hidden = !me.compta;
   document.querySelector('.tab[data-view="candidatures"]').hidden = !me.candidatures;
+  document.querySelector('.tab[data-view="freelance"]').hidden = !me.freelance;
   if (me.atlas) {
     // Même hôte, port voisin : 8710 → 8700. La session de 90 jours émise par Atlas reste valable des deux côtés.
     const sw = $("switch-atlas");
@@ -903,7 +904,7 @@ $("reports-empty").addEventListener("change", ev => { reportsState.empty = ev.ta
 setTimeout(refreshReportsBadge, 1200); setInterval(refreshReportsBadge, 60000);
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
-const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "memoire", "pdca", "pilotage", "compta", "candidatures", "engagements", "settings"];
+const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "engagements", "settings"];
 function openView(name, focus) {
   const view = GONA_VIEWS.includes(name) ? name : "chat";
   document.querySelectorAll(".tab").forEach(t => {
@@ -924,6 +925,7 @@ function openView(name, focus) {
   if (view === "pilotage") Cap.load();
   if (view === "compta") Compta.load();
   if (view === "candidatures") Cand.load();
+  if (view === "freelance") Free.load();
   if (view === "kanban") loadKanban();
   if (view === "settings") loadSettings();
   if (view === "chat" && focus !== false) $("text").focus();

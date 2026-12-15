@@ -495,11 +495,26 @@ def importer_source(root):
 
 
 class Candidatures:
+    # Profil du tableau : la classe fille Freelance (freelance.py) ne change que ces valeurs et la source d'import.
+    DIRNAME, DBNAME = 'candidatures', 'candidatures.db'
+    STATUTS, LIBELLES, EN_COURS = STATUTS, LIBELLES, EN_COURS
+    EDITABLES, IMPORTES = EDITABLES, IMPORTES
+    EXTRA_COLS = ()                    # colonnes ajoutées à la table dossiers (texte libre) par un tableau dérivé
+    ACTIONS = {'envoi_confirme': 'envoye', 'depot_confirme': 'depose', 'reponse': 'reponse', 'entretien': 'entretien',
+               'refus': 'refus', 'abandon': 'abandon', 'reouvrir': 'pret'}
+    CONFIRMEES = ('envoi_confirme', 'depot_confirme')
+    FINAUX = ('refus', 'abandon')       # dossiers clos : plus de relance
+    REPONDUS = ('reponse', 'entretien')
+    CV_REQUIS = True
+    NOUN = 'Candidature'
+    TXT_ENTRETIEN = 'Entretien prévu le %s.'
+    TXT_ETAT = {'refus': 'Refus reçu.', 'abandon': 'Candidature abandonnée.'}
+    TXT_CREATION = 'Candidature créée à la main.'
     def __init__(self, data_dir, source_dir=None, mail=None, box='yahoo', signature='', uploads=None, opener=None):
-        self.dir = Path(data_dir) / 'candidatures'
+        self.dir = Path(data_dir) / self.DIRNAME
         self.dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.dir, 0o700)
-        self.db_path = self.dir / 'candidatures.db'
+        self.db_path = self.dir / self.DBNAME
         self.source = Path(source_dir) if source_dir else None
         self.mail, self.box, self.signature = mail, box, signature or ''
         self.uploads = Path(uploads) if uploads else self.dir / 'cv'
@@ -509,6 +524,10 @@ class Candidatures:
         self.enabled = True
         with closing(self._db()) as db:
             db.executescript(SCHEMA)
+            have = {r['name'] for r in db.execute('pragma table_info(dossiers)')}
+            for col in self.EXTRA_COLS:
+                if col not in have:
+                    db.execute('alter table dossiers add column %s text' % col)
             db.commit()
         os.chmod(self.db_path, 0o600)
         self.backup('demarrage', daily=True)
@@ -545,7 +564,7 @@ class Candidatures:
         due = d['relance_prevue_le']
         d.pop('lettre', None); d.pop('notes_import', None)
         d['edites'] = json.loads(d['edites'])
-        d['statut_libelle'] = LIBELLES.get(d['statut'], d['statut'])
+        d['statut_libelle'] = self.LIBELLES.get(d['statut'], d['statut'])
         d['relance_echue'] = bool(due and due < now() and d['statut'] in ('envoye', 'depose') and not d['reponse_le'])
         d['brouillons_ouverts'] = brouillons
         d['contact_connu'] = bool(d['contact_email'])
@@ -557,15 +576,15 @@ class Candidatures:
             rows = db.execute('select * from dossiers where archive=0 order by coalesce(adequation,0) desc, entreprise').fetchall()
             bro = dict(db.execute("select dossier_id, count(*) from brouillons where etat='ouvert' group by dossier_id").fetchall())
         ds = [self._resume(r, bro.get(r['id'], 0)) for r in rows]
-        c = {s: 0 for s in STATUTS}
+        c = {s: 0 for s in self.STATUTS}
         for d in ds:
             c[d['statut']] += 1
-        compteurs = dict(c, total=len(ds), en_cours=sum(d['statut'] in EN_COURS for d in ds), relances_echues=sum(d['relance_echue'] for d in ds),
+        compteurs = dict(c, total=len(ds), en_cours=sum(d['statut'] in self.EN_COURS for d in ds), relances_echues=sum(d['relance_echue'] for d in ds),
                          non_envoyes=sum(d['statut'] in ('pret', 'brouillon') for d in ds),
                          actions=sum(1 for d in ds if d['prochaine_action'] and d['statut'] not in ('refus', 'abandon')))
         prochaines = sorted((d for d in ds if d['statut'] not in ('refus', 'abandon', 'a_etudier') and (d['prochaine_date'] or d['relance_echue'])),
                             key=lambda d: d['prochaine_date'] or d['relance_prevue_le'] or 0)[:8]
-        return {'dossiers': ds, 'compteurs': compteurs, 'statuts': [{'id': s, 'libelle': LIBELLES[s]} for s in STATUTS],
+        return {'dossiers': ds, 'compteurs': compteurs, 'statuts': [{'id': s, 'libelle': self.LIBELLES[s]} for s in self.STATUTS],
                 'prochaines': [{'id': d['id'], 'entreprise': d['entreprise'], 'poste': d['poste'], 'action': d['prochaine_action'],
                                 'date': d['prochaine_date'] or d['relance_prevue_le'], 'echue': d['relance_echue']} for d in prochaines],
                 'messagerie': {'boite': self.box, 'branchee': self.mail is not None},
@@ -575,12 +594,12 @@ class Candidatures:
         with closing(self._db()) as db:
             r = db.execute('select * from dossiers where id=?', (did,)).fetchone()
             if not r:
-                raise CandError('Candidature introuvable', 404)
+                raise CandError(self.NOUN + ' introuvable', 404)
             hist = [dict(h) for h in db.execute('select ts, genre, texte, acteur from historique where dossier_id=? order by ts desc, id desc', (did,))]
             bro = [dict(b) for b in db.execute('select * from brouillons where dossier_id=? order by id desc', (did,))]
         d = dict(r)
         d['edites'] = json.loads(d['edites'])
-        d['statut_libelle'] = LIBELLES.get(d['statut'], d['statut'])
+        d['statut_libelle'] = self.LIBELLES.get(d['statut'], d['statut'])
         d['contact_connu'] = bool(d['contact_email'])
         d['relance_echue'] = bool(d['relance_prevue_le'] and d['relance_prevue_le'] < now() and d['statut'] in ('envoye', 'depose') and not d['reponse_le'])
         d['historique'], d['brouillons'] = hist, bro
@@ -681,18 +700,18 @@ class Candidatures:
                 for s in source_rows:
                     r = db.execute('select * from dossiers where cle=?', (s['cle'],)).fetchone()
                     if r is None:
-                        cols = ['cle', 'source', 'statut', 'depose_le', 'relance_prevue_le', 'cree', 'maj'] + list(IMPORTES)
-                        vals = [s['cle'], 'import', s.get('statut', 'a_etudier'), s.get('depose_le'), s.get('relance_prevue_le'), now(), now()] + [s.get(c) for c in IMPORTES]
+                        cols = ['cle', 'source', 'statut', 'depose_le', 'relance_prevue_le', 'cree', 'maj'] + list(self.IMPORTES)
+                        vals = [s['cle'], 'import', s.get('statut', 'a_etudier'), s.get('depose_le'), s.get('relance_prevue_le'), now(), now()] + [s.get(c) for c in self.IMPORTES]
                         cur = db.execute('insert into dossiers(%s) values(%s)' % (','.join(cols), ','.join('?' * len(cols))), vals)
                         if s.get('statut') in ('depose', 'abandon', 'refus'):
-                            self._hist(db, cur.lastrowid, 'statut', 'Importé du suivi : %s. Preuve notée dans le suivi : %s' % (LIBELLES.get(s['statut']), s.get('preuve') or '—'), acteur)
+                            self._hist(db, cur.lastrowid, 'statut', 'Importé du suivi : %s. Preuve notée dans le suivi : %s' % (self.LIBELLES.get(s['statut']), s.get('preuve') or '—'), acteur)
                         else:
-                            self._hist(db, cur.lastrowid, 'import', 'Dossier importé (%s). Rien n\'est envoyé.' % LIBELLES.get(s.get('statut', 'a_etudier')), acteur)
+                            self._hist(db, cur.lastrowid, 'import', 'Dossier importé (%s). Rien n\'est envoyé.' % self.LIBELLES.get(s.get('statut', 'a_etudier')), acteur)
                         cr += 1
                         continue
                     edites = set(json.loads(r['edites']))
                     sets, changed = [], []
-                    for c in IMPORTES:
+                    for c in self.IMPORTES:
                         # notes_import n'appartient qu'à l'import ; les autres champs sont protégés dès que l'humain les a touchés.
                         if c != 'notes_import' and c in edites:
                             continue
@@ -710,7 +729,7 @@ class Candidatures:
                             vals_etat['relance_prevue_le'] = s['relance_prevue_le']
                         if s['statut'] in ('abandon', 'refus') and r['prochaine_date'] and 'prochaine_date' not in edites:
                             vals_etat['prochaine_date'] = None      # dossier clos : plus d'action à venir
-                        txt_etat = 'Importé du suivi : %s. Preuve notée dans le suivi : %s' % (LIBELLES.get(s['statut']), s.get('preuve') or '—')
+                        txt_etat = 'Importé du suivi : %s. Preuve notée dans le suivi : %s' % (self.LIBELLES.get(s['statut']), s.get('preuve') or '—')
                     elif r['statut'] in ('abandon', 'refus') and s.get('statut') in ('abandon', 'refus') and r['prochaine_date'] and 'prochaine_date' not in edites:
                         vals_etat['prochaine_date'] = None
                     elif 'statut' not in edites and r['statut'] == 'a_etudier' and s.get('statut') == 'pret':
@@ -737,6 +756,9 @@ class Candidatures:
         return {'crees': cr, 'mis_a_jour': maj, 'inchanges': inchanges, 'sauvegarde': sauv, 'total_source': len(source_rows)}
 
     # -- édition
+    def _creer_extra(self, db, did, b):
+        """Point d'extension : champs propres à un tableau dérivé, écrits dans la même transaction que la création."""
+
     def creer(self, b):
         ent, poste = clean(b.get('entreprise'), 200), clean(b.get('poste'), 300)
         if not ent or not poste:
@@ -755,20 +777,21 @@ class Candidatures:
                              'values(?,?,?,?,?,?,?,?,?,?,?,?,?)', (cle, 'manuel', ent, poste, clean(b.get('ville'), 200), clean(b.get('contrat'), 100), lien,
                                                                    b.get('canal') if b.get('canal') in CANAUX else ('portail' if lien else 'inconnu'),
                                                                    clean(b.get('contact_nom'), 200), email_c, 'a_etudier', now(), now()))
-            self._hist(db, cur.lastrowid, 'creation', 'Candidature créée à la main.')
+            self._creer_extra(db, cur.lastrowid, b)
+            self._hist(db, cur.lastrowid, 'creation', self.TXT_CREATION)
             db.commit()
         return self.fiche(cur.lastrowid)
 
     def modifier(self, did, rev, champs):
         if not isinstance(champs, dict) or not champs:
             raise CandError('Aucun champ')
-        bad = set(champs) - set(EDITABLES)
+        bad = set(champs) - set(self.EDITABLES)
         if bad:
             raise CandError('Champ non modifiable : %s' % ', '.join(sorted(bad)))
         with self.lock, closing(self._db()) as db:
             r = db.execute('select * from dossiers where id=?', (did,)).fetchone()
             if not r:
-                raise CandError('Candidature introuvable', 404)
+                raise CandError(self.NOUN + ' introuvable', 404)
             if rev != r['rev']:
                 raise CandError('Cette fiche a changé depuis ton ouverture. Recharge-la pour ne rien perdre.', 409, courant=self.fiche(did))
             vals, edites, notes = {}, set(json.loads(r['edites'])), []
@@ -810,17 +833,16 @@ class Candidatures:
 
     def etat(self, did, rev, action, date=None, confirme=False):
         """Changements d'état faisant foi. « envoyé » et « déposé » exigent une confirmation humaine explicite."""
-        table = {'envoi_confirme': 'envoye', 'depot_confirme': 'depose', 'reponse': 'reponse', 'entretien': 'entretien',
-                 'refus': 'refus', 'abandon': 'abandon', 'reouvrir': 'pret'}
+        table = self.ACTIONS
         if action not in table:
             raise CandError('Action inconnue')
-        if action in ('envoi_confirme', 'depot_confirme') and confirme is not True:
+        if action in self.CONFIRMEES and confirme is not True:
             raise CandError('Confirmation requise : cela atteste que tu as réellement envoyé / déposé. GONA ne le fait jamais.', 400)
         ts = day_ts(date) if date else now()
         with self.lock, closing(self._db()) as db:
             r = db.execute('select * from dossiers where id=?', (did,)).fetchone()
             if not r:
-                raise CandError('Candidature introuvable', 404)
+                raise CandError(self.NOUN + ' introuvable', 404)
             if rev != r['rev']:
                 raise CandError('Cette fiche a changé depuis ton ouverture. Recharge-la pour ne rien perdre.', 409, courant=self.fiche(did))
             sets = {'statut': table[action]}
@@ -834,12 +856,12 @@ class Candidatures:
             elif action == 'reponse':
                 sets.update(reponse_le=ts); txt = 'Réponse reçue (%s).' % datetime.fromtimestamp(ts, TZ).strftime('%d/%m/%Y')
             elif action == 'entretien':
-                sets.update(entretien_le=ts); txt = 'Entretien prévu le %s.' % datetime.fromtimestamp(ts, TZ).strftime('%d/%m/%Y %H:%M')
+                sets.update(entretien_le=ts); txt = self.TXT_ENTRETIEN % datetime.fromtimestamp(ts, TZ).strftime('%d/%m/%Y %H:%M')
             elif action == 'reouvrir':
                 txt = 'Candidature rouverte (non envoyée).'
                 sets['statut'] = 'brouillon' if db.execute("select 1 from brouillons where dossier_id=? and etat='ouvert' and box!='local'", (did,)).fetchone() else 'pret'
             else:
-                txt = {'refus': 'Refus reçu.', 'abandon': 'Candidature abandonnée.'}[action]
+                txt = self.TXT_ETAT[action]
             db.execute('update dossiers set %s, edites=?, maj=?, rev=rev+1 where id=?' % ','.join(k + '=?' for k in sets),
                        list(sets.values()) + [json.dumps(sorted(edites)), now(), did])
             self._hist(db, did, 'statut', txt)
@@ -859,7 +881,7 @@ class Candidatures:
         with closing(self._db()) as db:
             d = db.execute('select * from dossiers where id=?', (did,)).fetchone()
             if not d:
-                raise CandError('Candidature introuvable', 404)
+                raise CandError(self.NOUN + ' introuvable', 404)
             b = self._row_brouillon(db, did, genre)
         base = {'existe': False, 'peut_creer': bool(d['contact_email']), 'raison': None if d['contact_email'] else
                 'Aucune adresse connue : rien n\'est inventé. Ouvre le lien du portail, ou saisis l\'adresse du contact.',
@@ -913,7 +935,7 @@ class Candidatures:
             with closing(self._db()) as db:
                 d = db.execute('select * from dossiers where id=?', (did,)).fetchone()
                 if not d:
-                    raise CandError('Candidature introuvable', 404)
+                    raise CandError(self.NOUN + ' introuvable', 404)
                 if rev is not None and rev != d['rev']:
                     raise CandError('Cette fiche a changé depuis ton ouverture. Recharge-la pour ne rien perdre.', 409, courant=self.fiche(did))
                 b = self._row_brouillon(db, did, genre)
@@ -921,7 +943,7 @@ class Candidatures:
             if avec_cv is None:
                 avec_cv = genre == 'candidature'
             cv = self._cv_piece(key) if (avec_cv and key) else None
-            if genre == 'candidature' and not cv:
+            if genre == 'candidature' and not cv and self.CV_REQUIS:
                 raise CandError('Choisis le CV à joindre avant d\'enregistrer le brouillon.')
             autres, old_mid, in_reply = [], None, None
             if b and b['box'] != 'local':
@@ -999,9 +1021,9 @@ class Candidatures:
 
     # -- relance
     def _peut_relancer(self, d):
-        if d['statut'] in ('refus', 'abandon'):
-            return False, 'Candidature close : pas de relance.'
-        if d['reponse_le'] or d['statut'] in ('reponse', 'entretien'):
+        if d['statut'] in self.FINAUX:
+            return False, self.NOUN + ' close : pas de relance.'
+        if d['reponse_le'] or d['statut'] in self.REPONDUS:
             return False, 'Une réponse est déjà arrivée : pas de relance.'
         if not (d['envoye_le'] or d['depose_le']) or d['statut'] not in ('envoye', 'depose'):
             return False, 'Pas encore envoyée ni déposée (confirmé) : il n\'y a rien à relancer.'
@@ -1053,7 +1075,7 @@ class Candidatures:
         with self.lock, closing(self._db()) as db:
             r = db.execute('select * from dossiers where id=?', (did,)).fetchone()
             if not r:
-                raise CandError('Candidature introuvable', 404)
+                raise CandError(self.NOUN + ' introuvable', 404)
             if rev != r['rev']:
                 raise CandError('Cette fiche a changé depuis ton ouverture. Recharge-la pour ne rien perdre.', 409, courant=self.fiche(did))
             db.execute("update brouillons set etat='clos', maj=? where dossier_id=? and genre='relance' and etat='ouvert'", (now(), did))
