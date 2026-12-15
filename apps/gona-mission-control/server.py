@@ -36,6 +36,7 @@ import pdca
 import pilotage
 import candidatures
 import freelance
+import marche
 import compta
 import finom_view
 import telegram_sync
@@ -165,6 +166,13 @@ def _freelance():
                                signature=os.environ.get('GONA_MC_FREELANCE_SIGNATURE', ''),
                                opener=candidatures.xdg_opener if os.environ.get('GONA_MC_FREELANCE_OPEN', '0') == '1' else None)
 FREE = _freelance()
+def _marche():
+    """Onglet Marché (observatoire Intelligence marché) : PRIVÉ, vue calculée hors dépôt (MARCHE_ROOT). Activation explicite ; absent = 404."""
+    if os.environ.get('GONA_MC_MARCHE') != '1' or not os.environ.get('MARCHE_ROOT'):
+        return None
+    return marche.Marche(os.environ['MARCHE_ROOT'])
+MARCHE = _marche()
+MARCHE_OWNERS = {x.strip().lower() for x in os.environ.get('GONA_MC_MARCHE_OWNERS', os.environ.get('GONA_MC_CANDIDATURES_OWNERS', 'thibaud')).split(',') if x.strip()}
 FREE_OWNERS = {x.strip().lower() for x in os.environ.get('GONA_MC_FREELANCE_OWNERS', os.environ.get('GONA_MC_CANDIDATURES_OWNERS', 'thibaud')).split(',') if x.strip()}
 CAND_OWNERS = {x.strip().lower() for x in os.environ.get('GONA_MC_CANDIDATURES_OWNERS', 'thibaud').split(',') if x.strip()}
 PILOTAGE = pilotage.Pilotage()   # pilotage stratégique : fichier d'état unique ; absent = onglet caché (autre installation)
@@ -736,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
     def cand_status(self, kind='cand'):
         """Candidatures = espace privé de Thibaud, décidé CÔTÉ SERVEUR. 0 = permis ; sinon code de refus :
         404 module absent, 401 non authentifié, 403 jeton de service/agent ou compte Access/pont autre que le propriétaire."""
-        inst, owners = (FREE, FREE_OWNERS) if kind == 'free' else (CANDS, CAND_OWNERS)
+        inst, owners = (MARCHE, MARCHE_OWNERS) if kind == 'marche' else (FREE, FREE_OWNERS) if kind == 'free' else (CANDS, CAND_OWNERS)
         if inst is None:
             return 404
         if not self.authorized():
@@ -791,6 +799,32 @@ class Handler(BaseHTTPRequestHandler):
             nom, ctype, data = C.brouillon_piece(did, int(q.get('n', ['0'])[0]), q.get('genre', ['candidature'])[0])
             return self.send_file(data, ctype if ctype == 'application/pdf' else 'application/octet-stream', nom)
         return self.send(404, {'error': 'Route inconnue'})
+
+    def marche_get(self, u, q):
+        if not self.cand_gate('marche'):
+            return
+        parts = [x for x in u.path.split('/') if x][2:]
+        try:
+            if not parts:
+                return self.send(200, MARCHE.vue())
+            if parts == ['synthese']:
+                return self.send(200, MARCHE.synthese(q.get('kind', ['hebdo'])[0], q.get('periode', [None])[0]))
+        except marche.MarcheError as e:
+            return self.send(e.status, {'error': e.message})
+        return self.send(404, {'error': 'Route inconnue'})
+
+    def marche_post(self, b):
+        if not self.cand_gate('marche'):
+            return
+        parts = [x for x in self.path.split('/') if x][2:]
+        try:
+            if parts == ['recalculer']:
+                return self.send(200, MARCHE.recalculer())
+            if len(parts) == 2 and parts[0] == 'lab':
+                return self.send(200, MARCHE.lab(parts[1], b))
+        except marche.MarcheError as e:
+            return self.send(e.status, {'error': e.message})
+        return self.send(404, {'error': 'Opération inconnue'})
 
     def send_file(self, data, ctype, name):
         self.send_response(200); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(data)))
@@ -950,12 +984,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -968,6 +1002,7 @@ class Handler(BaseHTTPRequestHandler):
                       'pilotage': PILOTAGE.enabled, 'pdca': PDCA.enabled, 'compta': COMPTA.enabled, 'live': bool(LIVE),
                       'candidatures': CANDS is not None and self.cand_owner_quiet(),
                       'freelance': FREE is not None and self.cand_owner_quiet('free'),
+                      'marche': MARCHE is not None and self.cand_owner_quiet('marche'),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
@@ -976,6 +1011,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.cand_get(u, q)
             if u.path == '/api/freelance' or u.path.startswith('/api/freelance/'):
                 return self.cand_get(u, q, 'free')
+            if u.path == '/api/marche' or u.path.startswith('/api/marche/'):
+                return self.marche_get(u, q)
             if u.path.startswith('/api/compta'):
                 return self.compta_get(u.path, q)
             if u.path == '/api/pdca':
@@ -1157,6 +1194,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.cand_post(b)
             if self.path == '/api/freelance' or self.path.startswith('/api/freelance/'):
                 return self.cand_post(b, 'free')
+            if self.path == '/api/marche' or self.path.startswith('/api/marche/'):
+                return self.marche_post(b)
             if self.path.startswith('/api/compta/'):
                 return self.compta_post(self.path, b)
             if self.path == '/api/logout':
