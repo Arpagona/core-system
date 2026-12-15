@@ -35,3 +35,40 @@
 .cand-source{margin:0 0 8px}
 .cand-dossier{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit;font-size:.9rem;line-height:1.45;margin:8px 0}
 #free-root .cp-kpis{grid-template-columns:repeat(auto-fit,minmax(138px,1fr))}
+
+/* Onglet Marché : mêmes variables que Candidatures/Freelance ; seul l'appui sur un bouton réagit (transform 120 ms). */
+#marche-root .mk-top{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#marche-root .mk-nav{display:flex;gap:6px;flex-wrap:wrap}
+#marche-root .chip{background:transparent;color:var(--ink);border:1px solid var(--line);min-height:40px}
+#marche-root .chip.on{background:#4cd7f61a;border-color:#4cd7f655}
+#marche-root .mk-card{margin:12px 0;overflow-wrap:anywhere}
+#marche-root .mk-card h3{margin:0 0 8px;font-size:1.05rem}
+#marche-root .mk-card h4{margin:10px 0 4px;font-size:.95rem}
+#marche-root .mk-kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:10px 0}
+#marche-root .mk-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+#marche-root .mk-table{border-collapse:collapse;width:100%;font-size:.88rem}
+#marche-root .mk-table th{text-align:left;font-weight:600;color:var(--muted,#9aa6c0);border-bottom:1px solid var(--line);padding:6px 8px;white-space:nowrap}
+#marche-root .mk-table td{border-bottom:1px solid #ffffff12;padding:6px 8px;vertical-align:top;min-width:64px}
+#marche-root .mk-badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 10px;font-size:.78rem;white-space:nowrap}
+#marche-root .mk-ok{color:#3ecf8e;border-color:#3ecf8e66}#marche-root .mk-mid{color:#f4e585;border-color:#f4e58566}#marche-root .mk-ko{color:#ff8b8b;border-color:#ff6b6b66}#marche-root .mk-zero{color:var(--ink)}
+#marche-root .mk-warn{border-left:4px solid #f59e51;padding:6px 10px;margin:8px 0;background:#f59e5114}
+#marche-root .mk-grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+#marche-root .mk-serie{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+#marche-root .mk-big{font-size:1.5rem;font-weight:700;margin:2px 0}
+#marche-root .mk-bars{display:grid;gap:6px}
+#marche-root .mk-bar{display:grid;grid-template-columns:minmax(120px,220px) 1fr minmax(120px,auto);gap:8px;align-items:center;font-size:.88rem}
+#marche-root .mk-bt{display:block;height:8px;background:#ffffff14;border-radius:99px;overflow:hidden}
+#marche-root .mk-fill{display:block;height:100%;background:var(--accent);border-radius:99px}
+#marche-root .mk-det{margin:10px 0}#marche-root .mk-det summary{cursor:pointer;min-height:40px;display:flex;align-items:center}
+#marche-root .mk-md{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.92rem;line-height:1.5;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;margin:0}
+#marche-root .mk-reco{border-left:4px solid var(--accent);padding:2px 0 2px 10px;margin:10px 0}#marche-root .mk-reco p{margin:2px 0}
+#marche-root .mk-lecture{border-left:4px solid #f4e585;padding-left:10px}
+#marche-root .mk-line span{margin-right:4px}
+#marche-root .mk-form{display:grid;gap:8px;margin:12px 0;padding:10px;border:1px solid var(--line);border-radius:10px}
+#marche-root .mk-f{display:grid;gap:2px;font-size:.85rem}
+#marche-root .mk-f input{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;min-height:40px}
+#marche-root .btn{transition:transform .12s ease-out;min-height:40px}#marche-root .btn:active{transform:scale(.97)}
+#marche-root .mk-mini{min-height:36px;padding:4px 12px}
+#marche-root a{color:var(--accent);overflow-wrap:anywhere}
+@media (max-width:700px){#marche-root .mk-bar{grid-template-columns:1fr}#marche-root .mk-grid3{grid-template-columns:1fr}#marche-root .mk-table{font-size:.82rem}}
+@media (prefers-reduced-motion:reduce){#marche-root .btn{transition:none}}
