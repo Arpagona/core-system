@@ -184,7 +184,8 @@ const Marche = (() => {
   /* ---- 5. Recommandations ---- */
   function viewReco(rc, mk) {
     const root = el("div");
-    const pre = (md) => el("pre", md, "mk-md");
+    const plain = (md) => String(md).replace(/\*\*/g, "").replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1$2").replace(/^# /gm, "").replace(/^## /gm, "▸ ");
+    const pre = (md) => el("pre", plain(md), "mk-md");
     root.append(card("Recommandations GONA (propositions : rien n'est appliqué automatiquement)", ...rc.items.map((r) => { const d = el("div", null, "mk-reco"); d.append(el("h4", r.titre), el("p", r.texte), el("p", r.action, "hint"), el("p", "Confiance : " + r.confiance + " · source : " + r.sources.join(", "), "hint")); return d; })));
     for (const [k, t] of [["alerte", "Changement significatif"], ["hebdo", "Synthèse hebdomadaire"], ["mensuelle", "Revue mensuelle"]]) {
       const s = rc[k]; root.append(card(t + (s ? " — " + s.periode : ""), s ? pre(s.md) : note(k === "alerte" ? "Aucun changement significatif détecté." : "Pas encore de " + t.toLowerCase() + ".")));

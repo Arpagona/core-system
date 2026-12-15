@@ -48,7 +48,8 @@
 #marche-root .mk-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 #marche-root .mk-table{border-collapse:collapse;width:100%;font-size:.88rem}
 #marche-root .mk-table th{text-align:left;font-weight:600;color:var(--muted,#9aa6c0);border-bottom:1px solid var(--line);padding:6px 8px;white-space:nowrap}
-#marche-root .mk-table td{border-bottom:1px solid #ffffff12;padding:6px 8px;vertical-align:top;min-width:64px}
+#marche-root .mk-table td{border-bottom:1px solid #ffffff12;padding:6px 8px;vertical-align:top;min-width:84px;overflow-wrap:normal;word-break:normal}
+#marche-root .mk-table td:first-child{min-width:150px}
 #marche-root .mk-badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 10px;font-size:.78rem;white-space:nowrap}
 #marche-root .mk-ok{color:#3ecf8e;border-color:#3ecf8e66}#marche-root .mk-mid{color:#f4e585;border-color:#f4e58566}#marche-root .mk-ko{color:#ff8b8b;border-color:#ff6b6b66}#marche-root .mk-zero{color:var(--ink)}
 #marche-root .mk-warn{border-left:4px solid #f59e51;padding:6px 10px;margin:8px 0;background:#f59e5114}
