@@ -27,6 +27,13 @@ try {
   check(name + " : bloc visible sans défiler plus d'un écran (titre dans le 1er écran)", await p.eval(`document.getElementById("atoi-qcm").getBoundingClientRect().top < window.innerHeight`));
   await p.eval(`document.getElementById("atoi-qcm").scrollIntoView()`);
   await p.shot(`${OUT}/${name}-qcm-1.png`);
+  // Liens dans l'aide : le banc injecte (QCM_AIDE_LIEN=1) une aide avec URL https:// + ponctuation finale + balise inerte
+  const lien = await p.eval(`(() => { const a = document.querySelector("#atoi-qcm .atoi-qaide a"); const h = document.querySelector("#atoi-qcm .atoi-qaide"); return a ? JSON.stringify({ href: a.getAttribute("href"), txt: a.textContent, t: a.target, rel: a.rel, n: h.querySelectorAll("a").length, html: h.querySelectorAll("img,script,b").length, full: h.textContent }) : ""; })()`);
+  if (process.env.QCM_AIDE_LIEN) {
+    const L = lien ? JSON.parse(lien) : {};
+    check(name + " : l'URL https:// de l'aide est un lien (target=_blank, rel noopener noreferrer)", L.t === "_blank" && /noopener/.test(L.rel || "") && /noreferrer/.test(L.rel || "") && L.href === "https://example.org/fiche?a=1&b=2", lien);
+    check(name + " : ponctuation finale hors du lien, texte autour conservé, aucun nœud HTML injecté", L.txt === "https://example.org/fiche?a=1&b=2" && /^Ouvre .*\. Puis <b>/.test(L.full || "") && L.html === 0 && L.n === 1, L.full);
+  }
   const q1 = await p.eval(`document.querySelector("#atoi-qcm .atoi-qtexte").textContent`);
   await p.eval(`document.querySelector("#atoi-qcm .atoi-choix.reco").click()`);
   check(name + " : après 1 clic, la question suivante s'affiche et le compte baisse de 1", await p.waitFor(`document.querySelector("#atoi-qcm .atoi-qtexte") && document.querySelector("#atoi-qcm .atoi-qtexte").textContent !== ${JSON.stringify(q1)}`, 8000)
