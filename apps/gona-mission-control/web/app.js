@@ -14,11 +14,69 @@ function paintAttached() {
   attached.forEach((f, i) => { const c = node("button", (f.kind === "image" ? "🖼 " : "📄 ") + f.name + " ✕", "btn ghost"); c.type = "button"; c.onclick = () => { attached.splice(i, 1); paintAttached(); }; l.append(c); });
 }
 const CMDKEY = "mc_cmd_bubbles";
+// /status et /model : encarts éphémères (commande + résultat). Visibles 8 s après la réponse, puis retirés du fil ;
+// jamais enregistrés ni restaurés (l'historique de la conversation n'est pas touché : ce sont des notes locales).
+const EPHEMERAL_CMD = /^\/(status|model)(\s|$)/i, EPHEMERAL_MS = 8000;
+const isEphemeralCmd = t => EPHEMERAL_CMD.test(String(t == null ? "" : t).trim());
+function setHold(box, why) {   // suspend le retrait (sélecteur ouvert, changement en cours, confirmation attendue)
+  if(!box || !box.dataset) return;
+  if(why) { box.dataset.hold = why; if(box._eph) box._eph.pause(); }
+  else { delete box.dataset.hold; if(box._eph) box._eph.arm(); }
+}
+function dismissBubble(b) {
+  const i = cmdBubbles.indexOf(b); if(i >= 0) cmdBubbles.splice(i, 1);
+  const log = $("log");
+  if(!b.isConnected || !log) { b.remove(); return; }
+  const lr = log.getBoundingClientRect(), br = b.getBoundingClientRect();
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 4;
+  const above = br.bottom <= lr.top, hidden = br.height === 0 || br.top >= lr.bottom;
+  const drop = () => {
+    const before = log.scrollHeight, top = log.scrollTop;
+    log.style.overflowAnchor = "none"; b.remove();
+    if(atBottom) log.scrollTop = log.scrollHeight;
+    else if(above) log.scrollTop = Math.max(0, top - (before - log.scrollHeight));
+    requestAnimationFrame(() => { log.style.overflowAnchor = ""; });
+  };
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if(above || hidden || still) { drop(); return; }
+  // Repli doux : la hauteur se referme, aucune case vide ne reste.
+  const cs = getComputedStyle(b);
+  b.style.boxSizing = "border-box"; b.style.overflow = "hidden"; b.style.height = br.height + "px";
+  b.style.transition = "height .18s ease, opacity .18s ease, margin .18s ease, padding .18s ease, border-width .18s ease";
+  requestAnimationFrame(() => { b.style.height = "0"; b.style.opacity = "0"; b.style.marginTop = "0"; b.style.marginBottom = "0";
+    b.style.paddingTop = "0"; b.style.paddingBottom = "0"; b.style.borderWidth = "0"; });
+  let fin = false; const end = () => { if(fin) return; fin = true; drop(); };
+  b.addEventListener("transitionend", e => { if(e.propertyName === "height") end(); });
+  setTimeout(end, 320);
+}
+function makeEphemeral(b) {
+  b.dataset.eph = "1";
+  let timer = null, over = false, focus = false;
+  const held = () => over || focus || !!b.dataset.hold;
+  const pause = () => { clearTimeout(timer); timer = null; };
+  const arm = () => { pause(); if(!held()) timer = setTimeout(() => { if(!held()) dismissBubble(b); }, EPHEMERAL_MS); };
+  b._eph = { arm, pause };
+  b.addEventListener("pointerenter", () => { over = true; pause(); });
+  b.addEventListener("pointerleave", () => { over = false; arm(); });
+  b.addEventListener("pointerdown", () => { over = true; pause(); });
+  b.addEventListener("focusin", () => { focus = true; pause(); });
+  b.addEventListener("focusout", () => { setTimeout(() => { focus = b.contains(document.activeElement); arm(); }, 0); });
+  return arm;
+}
 function saveBubbles() {
-  try { sessionStorage.setItem(CMDKEY, JSON.stringify(cmdBubbles.map(b => { const c = b.cloneNode(true); c.querySelectorAll("button,input,select").forEach(x => x.remove()); return c.innerHTML; }))); } catch(e) {}
+  try { sessionStorage.setItem(CMDKEY, JSON.stringify(cmdBubbles.filter(b => !b.dataset.eph).map(b => { const c = b.cloneNode(true); c.querySelectorAll("button,input,select").forEach(x => x.remove()); return c.innerHTML; }))); } catch(e) {}
 }
 function restoreBubbles() {
-  try { for(const h of JSON.parse(sessionStorage.getItem(CMDKEY) || "[]")) { const b = document.createElement("div"); b.className = "msg system cmd"; b.innerHTML = h; cmdBubbles.push(b); } } catch(e) {}
+  try {
+    let dropped = false;
+    for(const h of JSON.parse(sessionStorage.getItem(CMDKEY) || "[]")) {
+      const b = document.createElement("div"); b.className = "msg system cmd"; b.innerHTML = h;
+      const head = b.querySelector("small");   // anciens encarts /status et /model : retirés dès le chargement
+      if(head && isEphemeralCmd(head.textContent)) { dropped = true; continue; }
+      cmdBubbles.push(b);
+    }
+    if(dropped) sessionStorage.setItem(CMDKEY, JSON.stringify(cmdBubbles.map(b => b.innerHTML)));
+  } catch(e) {}
 }
 restoreBubbles();
 let busy = false, session = null, snapshot = null, missionFilter = "", lastMessages = null;
@@ -561,9 +619,10 @@ function modelPicker(box, out) {
     for(const p of providers) {
       const b = node("button", (p.name || p.slug) + " · " + p.models.length, "btn");
       b.onclick = () => {
+        setHold(box, "picker");
         list.replaceChildren(node("p", p.name || p.slug, "hint"));
         const back = node("button", "← Fournisseurs", "btn ghost");
-        back.onclick = showProviders;
+        back.onclick = () => { setHold(box, ""); showProviders(); };
         list.append(back);
         for(const m of p.models.slice(0, 40)) {
           const mb = node("button", typeof m === "string" ? m : (m.label || m.id || m.model || String(m)), "btn");
@@ -580,18 +639,21 @@ function modelPicker(box, out) {
 
 async function switchModel(model, provider, box, btn) {
   box.querySelectorAll(".picker-list button").forEach(x => x.disabled = true);
+  setHold(box, "switch");
   if(btn) btn.classList.add("primary");
   const note = node("p", "Changement vers " + model + "…", "hint"); box.append(note);
   box.scrollIntoView({block: "end", behavior: "smooth"});
   const done = (txt, err) => { note.textContent = txt; note.className = err ? "error" : "hint ok";
-    box.querySelectorAll(".picker-list button").forEach(x => x.disabled = false); box.scrollIntoView({block: "end"}); };
+    box.querySelectorAll(".picker-list button").forEach(x => x.disabled = false); box.scrollIntoView({block: "end"});
+    setHold(box, box.dataset.confirm ? "confirm" : ""); };
   try {
     const r = await api("/api/command", { id: session, command: "/model " + model + (provider ? " --provider " + provider : "") });
     if(r.ok === false) { done("⚠ " + (r.error || "Modèle refusé"), true); return; }
     if(r.kind === "confirm") {
       done(r.text || "Confirmation requise.");
       const b = node("button", "Confirmer " + model, "btn primary");
-      b.onclick = () => { b.disabled = true; runCommand(r.confirm_command); };
+      box.dataset.confirm = "1"; setHold(box, "confirm");
+      b.onclick = () => { b.disabled = true; delete box.dataset.confirm; setHold(box, ""); runCommand(r.confirm_command); };
       box.append(b);
       return;
     }
@@ -632,6 +694,7 @@ async function runCommand(text) {
     return;
   }
   const b = node("div", "", "msg system cmd");
+  const eph = isEphemeralCmd(text);
   cmdBubbles.push(b); if(cmdBubbles.length > 6) cmdBubbles.shift();
   setTimeout(saveBubbles, 1500);
   b.append(node("small", text));
@@ -652,13 +715,15 @@ async function runCommand(text) {
   } else if(out.kind === "confirm") {
     b.append(node("pre", out.text || "Confirmation requise."));
     const btn = node("button", "Confirmer", "btn primary");
-    btn.onclick = () => { btn.disabled = true; runCommand(out.confirm_command); };
+    b.dataset.confirm = "1"; if(eph) setHold(b, "confirm");
+    btn.onclick = () => { btn.disabled = true; delete b.dataset.confirm; setHold(b, ""); runCommand(out.confirm_command); };
     b.append(btn);
   } else {
     b.append(node("pre", out.text || JSON.stringify(out)));
   }
   $("log").append(b);
   $("log").scrollTop = $("log").scrollHeight;
+  if(eph) makeEphemeral(b)();   // 8 s à partir de l'affichage de la réponse
   $("text").value = "";
   hideCommandMenu();
 }
