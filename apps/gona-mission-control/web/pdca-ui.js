@@ -150,7 +150,22 @@ const PdcaUI = (() => {
     if (!cur) return sec;
     const carte = el("div", null, "atoi-qcm-carte"); carte.dataset.item = cur.id;
     carte.append(el("span", cur.titre + " · " + cur.position + "/" + cur.total + " · ⏱ " + cur.duree, "atoi-quoi"), el("span", cur.question, "atoi-qtexte"));
-    if (cur.aide) carte.append(el("span", cur.aide, "atoi-qaide"));
+    if (cur.aide) {
+      // URL https:// de la consigne -> lien cliquable, nœuds DOM uniquement (jamais innerHTML)
+      const aide = el("span", null, "atoi-qaide");
+      let pos = 0;
+      for (const m of String(cur.aide).matchAll(/https:\/\/[^\s<>"'`]+/g)) {
+        let url = m[0], fin = "";
+        while (/[.,;:!?)\]»]$/.test(url)) { fin = url.slice(-1) + fin; url = url.slice(0, -1); }
+        if (url.length < 9) continue;
+        if (m.index > pos) aide.append(document.createTextNode(cur.aide.slice(pos, m.index)));
+        const a = document.createElement("a"); a.href = url; a.textContent = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+        aide.append(a);
+        pos = m.index + url.length;
+      }
+      if (pos < cur.aide.length) aide.append(document.createTextNode(cur.aide.slice(pos)));
+      carte.append(aide);
+    }
     const choix = el("div", null, "atoi-qcm-choix"); choix.setAttribute("role", "group"); choix.setAttribute("aria-label", "Réponses");
     const msg = el("span", null, "atoi-erreur error"); msg.setAttribute("role", "alert");
     const envoyer = async (c, autre) => {
