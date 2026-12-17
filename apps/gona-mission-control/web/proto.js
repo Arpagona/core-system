@@ -84,6 +84,8 @@
     writeLocal(); paint(); refreshUi();
     return save(on, vd, source).then(function (r) { if (!r) statut("Enregistré sur cet appareil seulement (serveur injoignable)."); });
   }
+  function adopte() { return ELS.every(function (k) { return state.verdict[k] === "garde"; }); }   // verdict rendu : tout gardé
+  function titrePanneau() { return adopte() ? "Interface adoptée · retour possible" : "Essai d'interface · garder quoi ?"; }
   function anyOn() { return ELS.some(function (k) { return state.on[k]; }); }
 
   // ---- interface ----
@@ -229,7 +231,10 @@
     vues.push(s); majLigne2(s); return s;
   }
   function majLigne2(s) { s.querySelectorAll(".px-row").forEach(majLigne); }
-  function refreshUi() { vues.forEach(function (s) { if (s.isConnected) majLigne2(s); }); majPied(); }
+  function refreshUi() {
+    vues.forEach(function (s) { if (s.isConnected) majLigne2(s); }); majPied();
+    var sm = document.querySelector("#px-atoi > summary"); if (sm && sm.textContent !== titrePanneau()) sm.textContent = titrePanneau();
+  }
 
   // Pied de menu : un bouton, toujours le même, pour basculer d'un geste (bureau : bas du menu ; téléphone : dans le tiroir Menu)
   var pied_menu = null;
@@ -252,8 +257,9 @@
   function buildPanels() {
     var a = document.getElementById("view-pdca");
     if (a && !document.getElementById("px-atoi")) {
-      var d = el("details", "px-atoi", null, { id: "px-atoi", "data-px-ui": "1", open: "" });
-      d.append(el("summary", null, "Essai d'interface · garder quoi ?"));
+      var d = el("details", "px-atoi", null, { id: "px-atoi", "data-px-ui": "1" });
+      if (!adopte()) d.open = true;   // plus rien à arbitrer : le panneau reste là (restauration) mais replié
+      d.append(el("summary", null, titrePanneau()));
       var corps = bloc(true, "Chaque élément se garde ou se retire seul", "Compare avant et après, puis choisis. Rien n'est définitif avant ton verdict : « Revenir » remet l'ancienne interface tout de suite.");
       d.append(corps);
       var h2 = a.querySelector("h2"); if (h2) h2.after(d); else a.prepend(d);
