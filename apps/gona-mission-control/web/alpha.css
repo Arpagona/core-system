@@ -665,6 +665,42 @@ header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;bo
 .report-readall{margin:0 0 10px;min-height:40px}
 .report-readall[hidden]{display:none}
 
+/* Décisions d'un compte rendu (report-decisions.js) : Oui / Non / texte libre dans la fiche. Transitions ciblées (propriété par propriété),
+   appui 0.97 en 160 ms, survol seulement sur pointeur fin ; aucune animation de mise en page. */
+.rd{margin:14px 0 18px;padding:14px 16px;border:1px solid var(--accent);border-radius:12px;background:#4cd7f60f}
+.rd[data-open="0"]{border-color:var(--line);background:#ffffff08}
+.rd-title{margin:0 0 4px;font-size:1.15rem;color:#fff}
+.rd-lead{margin:0 0 12px}
+.rd-item{padding:12px 0;border-top:1px solid var(--line)}
+.rd-q{display:flex;gap:10px;align-items:flex-start;margin:0 0 10px;font-size:1.05rem;line-height:1.45;color:#fff;overflow-wrap:anywhere}
+.rd-n{flex:0 0 1.7em;height:1.7em;display:inline-grid;place-items:center;border-radius:50%;background:#ffffff1f;font-size:.85rem;font-weight:700;font-variant-numeric:tabular-nums}
+.rd-actions{display:flex;flex-wrap:wrap;gap:8px}
+.rd-actions[hidden],.rd-free[hidden],.rd-mod[hidden]{display:none}
+.btn.rd-btn{min-height:48px;min-width:7.5rem;padding:8px 18px;font-size:1rem;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15;transition:background-color 160ms var(--ease-out,cubic-bezier(.23,1,.32,1)),border-color 160ms var(--ease-out,cubic-bezier(.23,1,.32,1)),transform 160ms var(--ease-out,cubic-bezier(.23,1,.32,1))}
+.btn.rd-btn.ghost{min-width:0;font-weight:500}
+.btn.rd-btn:active,.rd-send:active,.rd-mod:active{transform:scale(.97)}
+.btn.rd-btn:disabled,.rd-send:disabled{opacity:.55;transform:none}
+.rd-reco{font-size:.7rem;font-weight:600;opacity:.9;letter-spacing:.02em}
+.btn.rd-btn.reco{box-shadow:0 0 0 2px #ffffffb0 inset}
+.rd-status{margin:6px 0 0}.rd-status:empty,.rd-err[hidden],.rd-err:empty{display:none}.rd-err{margin:8px 0 0}
+.rd-chip{display:inline-block;padding:4px 12px;border-radius:999px;font-weight:700;border:1px solid transparent}
+.rd-chip-oui{background:#1f9d5533;color:#8be0b0;border-color:#1f9d55}
+.rd-chip-non{background:#c6282833;color:#ffb4b4;border-color:#c62828}
+.rd-chip-libre{background:#ffffff14;color:#fff;border-color:var(--line)}
+.rd-when,.rd-ack,.rd-where,.rd-note{font-size:.9rem;color:var(--dim)}
+.rd-ack{margin:4px 0 0}
+.rd-mod{margin-top:8px;min-height:44px}
+.rd-free{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.rd-text{width:100%;box-sizing:border-box;min-height:5.5rem;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0b1224;color:var(--ink);font:inherit;font-size:1rem;resize:vertical}
+.rd-text:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.rd-send{align-self:flex-end;min-height:44px;min-width:8rem}
+.rd-more{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.rd-more>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--accent)}
+.card.report .report-decide{font-weight:700}
+@media (hover:hover) and (pointer:fine){.btn.rd-btn:not(:disabled):hover{border-color:var(--accent)}}
+@media (max-width:760px){.rd{padding:12px}.rd-actions .btn.rd-btn{flex:1 1 calc(50% - 8px)}.rd-actions .btn.rd-btn.ghost{flex:1 1 100%}.rd-send{align-self:stretch}}
+@media (prefers-reduced-motion:reduce){.btn.rd-btn{transition:background-color 160ms,border-color 160ms}.btn.rd-btn:active,.rd-send:active,.rd-mod:active{transform:none}}
+
 /* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
    sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
    bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */

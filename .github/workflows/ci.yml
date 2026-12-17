@@ -33,5 +33,6 @@ jobs:
           node --check apps/gona-mission-control/web/proto.js
           node --check apps/gona-mission-control/web/notifs.js
           node --check apps/gona-mission-control/web/relances.js
+          node --check apps/gona-mission-control/web/report-decisions.js
       - name: Vérifier les espaces
         run: git diff --check
