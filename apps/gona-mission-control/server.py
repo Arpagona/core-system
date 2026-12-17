@@ -30,6 +30,7 @@ import memoire
 import report_images
 import report_net
 import ryzen_audio
+import proto
 import reports
 import tasks
 import relances
@@ -128,6 +129,8 @@ def _pdca_pilotage():
     except pilotage.PilotageError:
         return None
 PDCA = pdca.Pdca(card=lambda ident: read_kanban(ident)['task'], cards=lambda: read_kanban()['tasks'], pilotage=_pdca_pilotage)   # PDCA par projet, domaines lus dans le fichier : lecture seule sur les cartes ; fichier absent = onglet caché
+PROTO = proto.Proto(Path(os.environ.get('GONA_MC_PROTO_FILE', str(config.DATA_DIR / 'proto-interface.json'))), Path(os.environ.get('GONA_MC_PROTO_LOG', str(config.DATA_DIR / 'proto-interface.jsonl'))),
+                    enabled=os.environ.get('GONA_MC_PROTO', '1') != '0')   # essai d'interface réversible (propriétaire seul) ; GONA_MC_PROTO=0 le coupe
 COMPTA = compta.Compta()   # onglet Compta : devis/factures LAB3D et ARPAGONA (bases séparées) ; GONA_MC_COMPTA=0 le coupe
 if API and COMPTA.enabled and os.environ.get('GONA_MC_COMPTA_VOCAL', '1') != '0':   # consigne « devis à la voix » donnée à l'agent (coupure : GONA_MC_COMPTA_VOCAL=0)
     API.compta_script = str(ROOT / 'mc_compta.py')
@@ -995,12 +998,18 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/proto.js', '/proto.css'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
+        if re.fullmatch(r'/proto-img/(menu|fermer|couleur|mouvement|relief)-(avant|apres)\.png', u.path):   # aperçus avant/après (images synthétiques, aucune donnée privée)
+            f = ROOT / 'web' / u.path[1:]
+            try:
+                return self.send(200, f.read_bytes(), 'image/png')
+            except OSError:
+                return self.send(404, {'error': 'Aperçu absent'})
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'proto.js', 'proto.css'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -1014,10 +1023,15 @@ class Handler(BaseHTTPRequestHandler):
                       'candidatures': CANDS is not None and self.cand_owner_quiet(),
                       'freelance': FREE is not None and self.cand_owner_quiet('free'),
                       'marche': MARCHE is not None and self.cand_owner_quiet('marche'),
+                      'proto': PROTO.enabled and self.ryzen_owner(),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
+            if u.path == '/api/proto':
+                if not (PROTO.enabled and self.ryzen_owner()):
+                    return self.send(200, {'enabled': False})
+                return self.send(200, PROTO.state())
             if u.path == '/api/candidatures' or u.path.startswith('/api/candidatures/'):
                 return self.cand_get(u, q)
             if u.path == '/api/freelance' or u.path.startswith('/api/freelance/'):
@@ -1324,6 +1338,13 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Réponse invalide')
                     payload['answer'] = b['answer']
                 return self.send(200, live_op(payload, timeout=60))
+            if self.path == '/api/proto':
+                if not (PROTO.enabled and self.ryzen_owner()):
+                    return self.send(403, {'error': 'Réservé à Thibaud'})
+                try:
+                    return self.send(200, PROTO.update(b.get('on'), b.get('verdict'), self.memoire_login() or 'owner', str(b.get('source') or '')))
+                except proto.ProtoError as e:
+                    return self.send(400, {'error': str(e)})
             if self.path in ('/api/ryzen-audio/play', '/api/ryzen-audio/stop'):
                 if not self.ryzen_owner():
                     return self.send(403, {'error': 'Réservé à Thibaud'})
