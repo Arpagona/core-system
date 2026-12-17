@@ -800,17 +800,9 @@ function isReportRef(ref) {
   if(ref.type === "kanban") return ref.state === "done" || ref.state === "failed";   // « partial » : jamais listée comme terminée
   return ref.type === "delegation" || ref.type === "cron";
 }
-function reportSeenTs() { try { return parseFloat(localStorage.getItem(reportsState.seenKey) || "0") || 0; } catch(e) { return 0; } }
-function markReportsSeen(ts) { try { localStorage.setItem(reportsState.seenKey, String(ts)); } catch(e) {} }
-async function refreshReportsBadge() {
-  try {
-    const d = await api("/api/reports?limit=30");
-    const seen = reportSeenTs(), n = (d.items || []).filter(i => i.ts > seen).length, b = $("reports-badge");
-    if(!b) return;
-    b.hidden = !n || $("app-view").dataset.view === "reports"; b.textContent = n > 29 ? "30+" : String(n);
-  } catch(e) {}
-}
-function reportsChanged() { if($("app-view").dataset.view === "reports") loadReports(true); else refreshReportsBadge(); }
+// Pastilles et « non lu » : web/notifs.js (état de lecture côté serveur, partagé entre appareils).
+function refreshReportsBadge() { if(window.Notifs) Notifs.refresh(); }
+function reportsChanged() { if($("app-view").dataset.view === "reports") loadReports(true); refreshReportsBadge(); }
 // Carte terminée : le compte rendu (résultat) d'abord, jamais le brief présenté comme rapport (06/12/2026).
 // Correction 06/12 (2e passe) : titre « Compte rendu », conclusion d'emblée, UN bouton « Lire le compte rendu complet »,
 // texte intégral au premier plan dans la fiche, brief et suivi technique repliés.
@@ -871,7 +863,7 @@ function reportImages(rp, where) {   // images portées par la carte, montrées 
 }
 function renderReportCard(it) {
   const el = node("article", "", "card report " + (it.state || "") + " type-" + it.type);
-  el.dataset.key = it.key; el.dataset.type = it.type;
+  el.dataset.key = it.key; el.dataset.type = it.type; if(it.task) el.dataset.task = it.task;
   const head = node("div", "", "report-head");
   head.append(node("span", it.state === "failed" ? "Compte rendu · échec" : "Compte rendu", "report-kicker"));
   const meta = [REPORT_LABELS[it.type] || it.type, it.channel === "telegram" ? "envoyé sur Telegram" : it.channel === "local" ? "interne" : ""].filter(Boolean).join(" · ");
@@ -901,7 +893,7 @@ function renderReportCard(it) {
     if(window.Tasks) { const f = node("button", "Fiche de la tâche", "btn ghost"); f.type = "button"; f.onclick = () => Tasks.openFiche(it.task); sec.append(f); }
     const talk = node("button", "↪ En parler dans la conversation", "btn ghost report-talk"); talk.type = "button";
     talk.onclick = () => talkAbout(it); sec.append(talk);
-    if(row.children.length) el.append(row);
+    if(row.children.length) el.append(row); else el.dataset.inline = "1";   // tout est déjà lisible dans la tuile : lu quand elle reste affichée
     el.append(sec);
     if(rep.brief) el.append(briefDetails(rep.brief));
     return el;
@@ -923,6 +915,7 @@ function renderReportCard(it) {
   talk.onclick = () => talkAbout(it); sec.append(talk);
   if(/^\s*❓|\n\s*❓/.test(it.text || "")) { const dec = node("button", "Voir ce qui t'attend", "btn ghost"); dec.type = "button"; dec.onclick = () => openView("pdca"); sec.append(dec); }
   if(row.children.length) el.append(row);
+  if(!long) el.dataset.inline = "1";
   el.append(sec);
   return el;
 }
@@ -956,8 +949,7 @@ async function loadReports(reset) {
     $("reports-more").hidden = !d.more;
     $("reports-empty-n").textContent = d.empty ? " (" + d.empty + ")" : "";
     st.textContent = reportsState.items.length ? "" : "Aucun compte rendu pour ce filtre.";
-    if(reset && reportsState.kind === "all" && d.items && d.items[0]) markReportsSeen(d.items[0].ts);
-    $("reports-badge").hidden = true;
+    if(window.Notifs) Notifs.refresh();   // ouvrir la liste ne marque rien : un compte rendu est lu quand il est réellement ouvert
     // questions en attente : elles restent dans la conversation et dans « À toi » (À décider), jamais copiées ici
     api("/api/tasks").then(t => {
       const n = t.waiting || 0, p = $("reports-decisions");
@@ -967,7 +959,6 @@ async function loadReports(reset) {
 }
 $("reports-more").addEventListener("click", () => loadReports(false));
 $("reports-empty").addEventListener("change", ev => { reportsState.empty = ev.target.checked; loadReports(true); });
-setTimeout(refreshReportsBadge, 1200); setInterval(refreshReportsBadge, 60000);
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
 const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "engagements", "settings"];
@@ -998,16 +989,7 @@ function openView(name, focus) {
   if (view === "chat" && focus !== false) $("text").focus();
 }
 for (const tab of document.querySelectorAll(".tab")) tab.addEventListener("click", () => openView(tab.dataset.view));
-// Badges (comptes rendus, compta, relances) : visibles sur leur entrée ; sur téléphone le menu est replié, le total remonte sur « ☰ Menu ».
-function syncNavBadge() {
-  const nb = $("nav-badge"); if (!nb) return;
-  let n = 0;
-  for (const id of ["reports-badge", "compta-badge", "relances-badge"]) { const b = $(id); if (b && !b.hidden) n += parseInt(b.textContent, 10) || 0; }
-  nb.hidden = !n; nb.textContent = n ? String(n) : ""; nb.setAttribute("aria-label", n + " à voir");
-}
-{ const mo = new MutationObserver(syncNavBadge);
-  for (const id of ["reports-badge", "compta-badge", "relances-badge"]) { const b = $(id); if (b) mo.observe(b, {attributes: true, childList: true, characterData: true, subtree: true}); }
-  syncNavBadge(); }
+// Badges (À toi, Tâches, Comptes rendus, Relances, Compta) et signal agrégé « ☰ Menu » : web/notifs.js.
 // Retour Android (05/12) : le bouton ou le geste retour de l'appli appelle window.MCBack().
 // true = la page a géré (fenêtre fermée, menu fermé, ou retour à la conversation par défaut) ; false = déjà sur la conversation → l'appli passe en arrière-plan.
 window.MCBack = function () {
@@ -1225,6 +1207,7 @@ function layoutCard(task, rp) {
   const brief = rp.brief || task.body; if(brief) tech.after(briefDetails(brief));
 }
 async function openCard(id) {
+  if(window.Notifs) Notifs.readTask(id);   // carte ouverte pour de bon : son compte rendu est lu sur tous les appareils
   try {
     const result = await kanban("show?id=" + encodeURIComponent(id));
     const task = result.task || result;

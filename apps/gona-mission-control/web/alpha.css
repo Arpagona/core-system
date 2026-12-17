@@ -653,6 +653,18 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
 .report-img:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .report-figure figcaption{margin-top:6px;font-size:12.5px;color:var(--dim);overflow-wrap:anywhere}
 
+/* Pastilles (notifs.js) : « à traiter » = pastille pleine, « non lu » = pastille creuse. Une seule forme, discrète, un chiffre.
+   Sur le bandeau blanc (bouton Menu) les couleurs sont foncées pour rester lisibles ; le tiroir et le menu restent sombres. */
+.rail .tab .badge,.nav-toggle .badge{font-variant-numeric:tabular-nums;line-height:1.35;letter-spacing:0}
+.rail .tab .badge[data-kind=action]{background:var(--accent);color:#06101c;border:1px solid transparent;font-weight:800}
+html:root .rail .tab .badge[data-kind=unread]{background:transparent;color:var(--accent);border:1px solid #4cd7f6aa;font-weight:700}
+.rail .tab[data-notif]{font-weight:600}
+header.bar .nav-toggle .badge[data-kind=action]{background:#0e7490;color:#fff;border:1px solid #0e7490;font-weight:800}
+header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;border:1.5px solid #0e7490;font-weight:800}
+.report-new{display:inline-block;margin-right:8px;padding:1px 8px;border-radius:999px;border:1px solid #4cd7f6aa;color:var(--accent);font-size:11px;font-weight:700;line-height:1.5;vertical-align:middle}
+.report-readall{margin:0 0 10px;min-height:40px}
+.report-readall[hidden]{display:none}
+
 /* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
    sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
    bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */

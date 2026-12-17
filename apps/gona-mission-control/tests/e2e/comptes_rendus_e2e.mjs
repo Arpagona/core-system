@@ -57,8 +57,10 @@ try {
   check(name + " : rapport interne marqué interne", cards.some(c => c.type === "cron" && /interne/.test(c.text)));
   check(name + " : carte terminée avec son résumé", cards.some(c => c.type === "kanban" && /Livrable du banc vérifié/.test(c.text)));
   check(name + " : alerte cron avec cause", cards.some(c => c.type === "cron_alert" && /code 1/.test(c.text)));
-  check(name + " : lien vers les décisions sur le brief qui pose une question", await p.eval(`[...document.querySelectorAll('#reports-list .card.report[data-type="brief"] .btn')].some(x=>/décisions/.test(x.textContent))`));
-  check(name + " : pastille retirée après lecture", await p.eval(`document.getElementById("reports-badge").hidden`));
+  check(name + " : lien vers les décisions sur le brief qui pose une question", await p.eval(`[...document.querySelectorAll('#reports-list .card.report[data-type="brief"] .btn')].some(x=>/décisions|attend/.test(x.textContent))`));
+  // Lecture réelle (état serveur) : ouvrir l'onglet ne marque pas tout ; « Tout marquer comme lu » vide la pastille.
+  await p.eval(`(()=>{const b=document.getElementById("reports-readall");b&&!b.hidden&&b.click();return 1})()`);
+  check(name + " : pastille retirée après lecture (Tout marquer comme lu)", await p.waitFor(`document.getElementById("reports-badge").hidden`, 6000));
   await p.shot(`${OUT}/${name}-22-onglet-comptes-rendus.png`);
   check(name + " : brief long replié puis déplié", await p.eval(`(()=>{const c=document.querySelector('#reports-list .card.report[data-type="brief"]');const body=c.querySelector(".report-body");const was=body.classList.contains("clamped");[...c.querySelectorAll(".btn")].find(x=>/Lire le compte rendu complet/.test(x.textContent)).click();return was&&!body.classList.contains("clamped")})()`));
   await p.shot(`${OUT}/${name}-23-brief-deplie.png`);

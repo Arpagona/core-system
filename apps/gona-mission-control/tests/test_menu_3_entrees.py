@@ -31,7 +31,9 @@ class MenuTrois(unittest.TestCase):
     def test_badges_conserves(self):
         for i in ('reports-badge', 'compta-badge', 'relances-badge', 'nav-badge'):
             self.assertIn('id="%s"' % i, HTML)
-        self.assertIn('syncNavBadge', APP)
+        notifs_js = (Path(__file__).resolve().parents[1] / 'web' / 'notifs.js').read_text(encoding='utf-8')
+        self.assertIn('nav-badge', notifs_js)   # signal agrégé « Menu » : écrit par notifs.js (état serveur), plus par syncNavBadge
+        self.assertNotIn('syncNavBadge', APP)
 
     def test_questions_ask_dans_a_decider_sans_envoi(self):
         self.assertIn('/api/decisions/decide', PDCA_UI)
