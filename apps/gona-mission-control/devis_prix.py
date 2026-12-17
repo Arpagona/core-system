@@ -269,10 +269,11 @@ def resoudre_client(api, entity, client, demo):
 
 
 # ------------------------------------------------------------------------------------------------ lot « À toi »
-def _aide(est, regime, client_nom, doc_prestation, hauteur_txt):
+def _aide(est, regime, client_nom, doc_prestation, hauteur_txt, recette=False):
     p = est['prix']
     cond = est['conditions']
-    lignes = [
+    lignes = ['RECETTE DU NOUVEAU FLUX : ton choix teste le parcours (devis brouillon + PDF + brouillon de mail). Il ne valide pas le devis officiel et n\'envoie rien.'] if recette else []
+    lignes += [
         'ESTIMATION CONDITIONNELLE : %s.' % ('; '.join(est.get('limites') or ['hypothèses non mesurées'])),
         'Fourchette conseillée %s à %s. Prix %s.' % (eur(Decimal(p['bas'])), eur(Decimal(p['haut'])), 'HT = TTC (franchise art. 293 B)' if regime == 'franchise' else 'HT, TTC = HT × 1,2'),
         'Base : machine %s–%s h, matière %s–%s g (+pertes), coût %s à %s.' % (
@@ -329,7 +330,7 @@ def proposer(entity, client, prestation, spec, mail, card, board='gona', demo=Fa
          'hint': 'ex. 950 €' if regime == 'franchise' else 'ex. 950 HT ou 1140 TTC'},
     ]
     item = {'id': 'prix', 'ordre': 1, 'duree': '20 s', 'question': 'Quel prix pour le devis de %s ?' % client['nom'],
-            'aide': _aide(est, regime, client['nom'], prestation, spec.get('hauteur_mm')), 'choices': choix,
+            'aide': _aide(est, regime, client['nom'], prestation, spec.get('hauteur_mm'), bool(spec.get('recette'))), 'choices': choix,
             'other_re': regle_libre(regime), 'other_err': 'Un montant en euros, ex. 950' + ('' if regime == 'franchise' else ' HT ou TTC')}
     env = hook_env or {}
     py = sys.executable or '/usr/bin/python3'

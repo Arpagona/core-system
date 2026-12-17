@@ -138,6 +138,12 @@ class DevisPrixTests(unittest.TestCase):
         self.assertIn('Port facturé à part', snap['aide'])
         self.assertNotIn('"ht"', json.dumps(snap))                # les valeurs de document ne sortent pas vers le navigateur
 
+    def test_recette_distincte_de_la_validation_officielle(self):
+        dp.proposer('lab3d', {'nom': 'Hugo Lapouge', 'email': 'hugo@example.invalid', 'kind': 'particulier'}, 'x', dict(SPEC, recette=True), MAIL, None, api=self.api, aujourdhui='20261217')
+        aide = qcm.snapshot()['items'][0]['aide']
+        self.assertTrue(aide.startswith('RECETTE DU NOUVEAU FLUX'))
+        self.assertIn('ne valide pas le devis officiel', aide)
+
     def test_client_homonyme_ou_incomplet_pose_une_question(self):
         self.c.save_client('lab3d', {'name': 'Hugo Lapouge', 'kind': 'particulier', 'ville': 'A'})
         self.c.save_client('lab3d', {'name': 'Hugo Lapouge', 'kind': 'particulier', 'ville': 'B'})
