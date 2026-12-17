@@ -39,7 +39,11 @@ class ReportsTests(unittest.TestCase):
         self.feed = feed.Feed(self.be, lambda: [('default', self.kb)], self.st, self.cr, t / 'jobs.json'); self.feed.reports = self.rep
         self.be.card_reader = lambda board, task: feed.card_report(self.kb, task)
 
-    def tearDown(self): self.tmp.cleanup()
+    def tearDown(self):
+        # Les fils de réponse lancés par send() écrivent dans chat.db : on les laisse finir avant d'effacer le dossier jetable.
+        deadline = time.time() + 10
+        while time.time() < deadline and any((v or {}).get('running') for v in list(self.be._live.values())): time.sleep(0.02)
+        self.tmp.cleanup()
 
     def run_cron(self, job, body, outcome='delivered', status='completed', error=None, when=None, write=True):
         now = when or time.time(); eid = 'ex%d' % (now * 1000)
@@ -134,6 +138,7 @@ class ReportsTests(unittest.TestCase):
 
     def test_human_exchanges_never_move_even_if_they_are_reports(self):
         sid = self.be.active_id()
+        self.be._enqueue = lambda *a, **k: None    # aucun moteur : sinon un fil de réponse ajoute 'ok' au fil à un instant imprévisible
         self.be.send(sid, '**Compte rendu** de la semaine : brief, rapport, alerte cron', 'h1')
         self.be.send(sid, 'Colle ici le rapport du soir', 'h2', origin='tg')    # message Telegram de Thibaud
         with self.be._db() as c:
