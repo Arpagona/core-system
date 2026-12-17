@@ -31,6 +31,7 @@ import report_images
 import report_net
 import ryzen_audio
 import proto
+import notifs
 import reports
 import tasks
 import relances
@@ -557,11 +558,55 @@ def ask(*args):
     return p.stdout
 
 
+def _n_questions():
+    """Questions GONA en attente (même lecture que l'écran « À décider »)."""
+    n = 0
+    for ligne in ask('list').splitlines():
+        if re.match(r'^\d+\.\s', ligne):
+            n += 1
+    return n
+
+
+def _n_a_toi():
+    """« À toi » : gestes + questions à compléter + décisions. Même total que les trois blocs de l'écran."""
+    if not PDCA.enabled:
+        return 0
+    g = PDCA._gestes()
+    n = int(g.get('total') or 0) + len(g.get('decisions') or [])
+    try:
+        n += len(qcm.snapshot().get('items') or [])
+    except Exception:
+        pass
+    try:
+        n += _n_questions()
+    except Exception:
+        pass
+    return n
+
+
+def _n_compta():
+    if not COMPTA.enabled:
+        return 0
+    return sum(len([d for d in COMPTA.a_valider(e) if d.get('prep') == 'a_valider']) for e in compta.ENTITES)
+
+
+# Pastilles (PR « pastilles et lecture synchronisée ») : état de lecture par utilisateur dans lectures.db ; coupure : GONA_MC_NOTIFS=0.
+NOTIFS = None
+if API and os.environ.get('GONA_MC_NOTIFS', '1') != '0':
+    _src = {'tasks': lambda: (API.tasks.snapshot().get('waiting', 0) if API.tasks else 0),
+            'relances': lambda: (API.relances.snapshot().get('a_traiter', 0) if API.relances else 0),
+            'pdca': _n_a_toi, 'compta': _n_compta}
+    NOTIFS = notifs.Notifs(Path(os.environ.get('GONA_MC_NOTIFS_FILE', str(config.DATA_DIR / 'lectures.db'))), API.report_index, _src)
+NOTIFS_OWNER_VIEWS = {'pdca', 'compta'}   # espaces privés de Thibaud : jamais comptés pour un autre compte
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Aucune URL, aucun message ni credential dans le journal.
 
     def send(self, status, payload, content_type='application/json', cookie=None, location=None):
+        if NOTIFS and self.command == 'POST' and status < 300 and not self.path.startswith('/api/notifs'):
+            NOTIFS.invalidate()   # une action vient d'aboutir : les compteurs « à traiter » se relisent aussitôt
         body = json.dumps(payload, ensure_ascii=False).encode() if content_type == 'application/json' else payload
         self.send_response(status)
         self.send_header('Content-Type', content_type)
@@ -721,6 +766,40 @@ class Handler(BaseHTTPRequestHandler):
     def ryzen_owner(self):
         who = self.memoire_login()
         return who == 'owner' or who in CAND_OWNERS
+
+    def notif_user(self):
+        """Identité stable de l'état de lecture : jeton local, Access et pont d'un même propriétaire = « owner »."""
+        who = self.memoire_login()
+        if not who:
+            return ''
+        return 'owner' if self.ryzen_owner() else 'u:' + who
+
+    def notif_views(self):
+        return None if self.ryzen_owner() else set(notifs.VIEWS) - NOTIFS_OWNER_VIEWS
+
+    def notif_stream(self, user, views):
+        """Flux SSE : l'état complet à l'ouverture, puis à chaque changement (lecture sur un autre appareil, action résolue)."""
+        self.close_connection = True
+        self.send_response(200)
+        for k, v in (('Content-Type', 'text/event-stream; charset=utf-8'), ('Cache-Control', 'no-cache, no-store'),
+                     ('Connection', 'close'), ('X-Accel-Buffering', 'no'), ('X-Content-Type-Options', 'nosniff'),
+                     ('Referrer-Policy', 'no-referrer'), ('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")):
+            self.send_header(k, v)
+        self.end_headers()
+        last, quiet = None, 0
+        try:
+            while True:
+                snap = NOTIFS.snapshot(user, views)
+                body = json.dumps(snap, ensure_ascii=False, sort_keys=True)
+                if body != last:
+                    self.wfile.write(('data: ' + body + '\n\n').encode()); self.wfile.flush(); last, quiet = body, 0
+                elif quiet >= 3:
+                    self.wfile.write(b': keep-alive\n\n'); self.wfile.flush(); quiet = 0
+                else:
+                    quiet += 1
+                NOTIFS.wait_change(user, 4.0)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def memoire_audit(self, who, action, zone, memory_id, outcome):
         """Journal sans contenu : qui, quoi, identifiant court, issue."""
@@ -998,7 +1077,7 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/proto.js', '/proto.css'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/proto.js', '/proto.css', '/notifs.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if re.fullmatch(r'/proto-img/(menu|fermer|couleur|mouvement|relief)-(avant|apres)\.png', u.path):   # aperçus avant/après (images synthétiques, aucune donnée privée)
@@ -1009,7 +1088,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {'error': 'Aperçu absent'})
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'proto.js', 'proto.css'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'proto.js', 'proto.css', 'notifs.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -1028,6 +1107,13 @@ class Handler(BaseHTTPRequestHandler):
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
+            if u.path in ('/api/notifs', '/api/notifs/stream'):   # pastilles : à traiter (source) + non lus (état partagé par utilisateur)
+                user = self.notif_user()
+                if not NOTIFS or not user:
+                    return self.send(200, {'enabled': False, 'rev': 0, 'rub': {}, 'unread': [], 'total': {'action': 0, 'unread': 0, 'n': 0}})
+                if u.path.endswith('/stream'):
+                    return self.notif_stream(user, self.notif_views())
+                return self.send(200, dict(NOTIFS.snapshot(user, self.notif_views()), enabled=True))
             if u.path == '/api/proto':
                 if not (PROTO.enabled and self.ryzen_owner()):
                     return self.send(200, {'enabled': False})
@@ -1338,6 +1424,18 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Réponse invalide')
                     payload['answer'] = b['answer']
                 return self.send(200, live_op(payload, timeout=60))
+            if self.path in ('/api/notifs/read', '/api/notifs/seed'):
+                user = self.notif_user()
+                if not NOTIFS or not user or self.is_agent():
+                    return self.send(403, {'error': 'Lecture non disponible'})
+                try:
+                    if self.path.endswith('/seed'):
+                        NOTIFS.seed(user, b.get('seen'))
+                    else:
+                        NOTIFS.mark_read(user, keys=b.get('keys'), task=b.get('task'), everything=b.get('all') is True, device=str(b.get('device') or ''))
+                except ValueError:
+                    return self.send(400, {'error': 'Requête invalide'})
+                return self.send(200, dict(NOTIFS.snapshot(user, self.notif_views()), enabled=True))
             if self.path == '/api/proto':
                 if not (PROTO.enabled and self.ryzen_owner()):
                     return self.send(403, {'error': 'Réservé à Thibaud'})

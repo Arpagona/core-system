@@ -404,13 +404,9 @@ class ApiBackend:
         except Exception:
             pass
 
-    def reports_list(self, limit=60, before=None, kind=None, empty=False):
-        """Onglet « Comptes rendus » : notices du fil vivant (cartes terminées/échouées, délégations, alertes cron)
-        + exécutions cron livrées (briefs, rapports). Une seule entrée par clé de source ; les messages humains et les
-        réponses de GONA n'y figurent jamais (classement par rôle et provenance, pas par le texte)."""
-        limit = max(1, min(int(limit or 60), 200))
-        before = float(before) if before not in (None, '') else None
-        items, counts = {}, {t: 0 for t in REPORT_TYPES}
+    def _report_items(self):
+        """Entrées de Comptes rendus par clé stable (sans le contenu des cartes) : sert à la liste et aux pastilles."""
+        items = {}
         with self._db() as c:
             for r in c.execute("select id,ts,text,source,kind,ref from messages where role='notice' and kind in ('kanban','delegation','cron')"):
                 if not is_report_notice(r['kind'], r['ref']):
@@ -432,6 +428,22 @@ class ApiBackend:
                 items[r['key']] = {'key': r['key'], 'ts': it['ts'] if it else r['ts'], 'type': r['kind'], 'state': r['state'],
                                    'text': r['text'], 'ref': json.loads(r['ref'] or '{}'), 'source': r['name'] or r['job'],
                                    'channel': r['channel'], 'job': r['job']}
+        return items
+
+    def report_index(self):
+        """Pastilles : [(clé, ts, tâche, vide)] des comptes rendus, sans lire le contenu des cartes (appel fréquent)."""
+        out = []
+        for k, it in self._report_items().items():
+            out.append({'key': k, 'ts': it['ts'], 'task': it.get('task') or (it.get('ref') or {}).get('task'), 'empty': it['text'].startswith(reports.EMPTY_PREFIX)})
+        return out
+
+    def reports_list(self, limit=60, before=None, kind=None, empty=False):
+        """Onglet « Comptes rendus » : notices du fil vivant (cartes terminées/échouées, délégations, alertes cron)
+        + exécutions cron livrées (briefs, rapports). Une seule entrée par clé de source ; les messages humains et les
+        réponses de GONA n'y figurent jamais (classement par rôle et provenance, pas par le texte)."""
+        limit = max(1, min(int(limit or 60), 200))
+        before = float(before) if before not in (None, '') else None
+        items, counts = self._report_items(), {t: 0 for t in REPORT_TYPES}
         for it in items.values():   # carte terminée : contenu lu en direct, pas le texte figé à l'événement
             if it.get('type') == 'kanban' and it.get('state') == 'done' and it.get('task') and self.card_reader:
                 try:

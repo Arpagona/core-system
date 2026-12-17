@@ -9,14 +9,8 @@ const Relances = (() => {
     const data = r ? await r.json().catch(() => ({})) : {};
     return { ok: !!r && r.status < 300, status: r ? r.status : 0, data };
   }
-  function badge(n) {
-    const b = $r("relances-badge"); if (!b) return;
-    b.hidden = !n; b.textContent = String(n || "");
-    b.setAttribute("aria-label", n + " relance(s) à traiter");
-  }
-  async function refreshBadge() {
-    try { const r = await fetch("/api/relances"); if (r.status === 200) badge((await r.json()).a_traiter || 0); } catch (e) {}
-  }
+  function badge() {}   // la pastille (À traiter) est écrite par notifs.js, d'après le serveur
+  async function refreshBadge() { if (window.Notifs) Notifs.refresh(); }
   function sourceLine(src) {
     if (!src.configuree) return "Aucune messagerie branchée : sans lecture des réponses, tu confirmes toi-même « aucune réponse reçue » (24 h).";
     if (!src.derniere_lecture) return "Messagerie : pas encore lue.";
@@ -28,7 +22,7 @@ const Relances = (() => {
     if (!res || res.status !== 200) return;
     const data = await res.json();
     const box = $r("relances-list"); box.replaceChildren();
-    badge(data.a_traiter || 0);
+    refreshBadge();
     box.append(node("p", sourceLine(data.source || {}), "hint"));
     if (message && !onRef) box.append(node("p", message, "hint"));
     if (!data.devis.length) { box.append(node("p", "Aucun devis enregistré.", "hint")); return; }
@@ -91,6 +85,6 @@ const Relances = (() => {
       if (out.ok) { f.reset(); load(); }
     });
   }
-  bind(); refreshBadge(); setInterval(refreshBadge, 30000);
+  bind();
   return { load, refreshBadge, ADRESSE };
 })();
