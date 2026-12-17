@@ -55,6 +55,14 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn('📎 rapport.log', out)
         self.assertNotIn('MEDIA:', out)
 
+    def test_audio_lecteur_integre_et_lien_de_secours(self):
+        out = self.render('Écoute :\n\nMEDIA:~/.hermes/profiles/gpt5/reports/x/a-b.wav\n\nMEDIA:/tmp/&x.mp3')
+        self.assertIn('<audio controls preload="metadata" src="/api/file?inline=1&path=', out)
+        self.assertEqual(out.count('<audio '), 2)
+        self.assertIn('href="/api/file?path=', out)   # lien de téléchargement conservé
+        self.assertIn('📎 a-b.wav', out)
+        self.assertNotIn('MEDIA:', out)
+
     def test_tableau_markdown_rendu_et_echappe(self):
         out = self.render('Avant\n| Pièce | Statut |\n|---|---|\n| CV | **prête** |\n| <b>x</b> | à voir |\n\nAprès')
         self.assertIn('<div class="md-table"><table><thead><tr><th>Pièce</th><th>Statut</th></tr></thead>', out)

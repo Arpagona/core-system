@@ -73,6 +73,26 @@ class AlphaTests(unittest.TestCase):
         r=conn.getresponse();raw=r.read();status=r.status;heads=dict(r.getheaders());conn.close()
         return status,heads,json.loads(raw) if heads['Content-Type']=='application/json' else raw
 
+    def test_audio_inline_plage_et_telechargement(self):
+        f = self.root / 'extrait.wav'; f.write_bytes(b'RIFF' + bytes(range(256)) * 4)
+        size = f.stat().st_size
+        with patch.object(server, 'FILE_ROOTS', (self.root,)):
+            q = '/api/file?path=' + str(f)
+            code, h, raw = self.request(q)   # sans inline : téléchargement forcé, comme avant
+            self.assertEqual((code, len(raw)), (200, size)); self.assertTrue(h['Content-Disposition'].startswith('attachment'))
+            self.assertNotIn('Accept-Ranges', h)
+            code, h, raw = self.request(q + '&inline=1')
+            self.assertEqual((code, h['Content-Type'], len(raw)), (200, 'audio/wav', size))
+            self.assertTrue(h['Content-Disposition'].startswith('inline')); self.assertEqual(h['Accept-Ranges'], 'bytes')
+            code, h, raw = self.request(q + '&inline=1', extra={'Range': 'bytes=10-19'})
+            self.assertEqual((code, len(raw), h['Content-Range']), (206, 10, 'bytes 10-19/%d' % size))
+            code, h, raw = self.request(q + '&inline=1', extra={'Range': 'bytes=-8'})
+            self.assertEqual((code, len(raw)), (206, 8))
+            self.assertEqual(self.request(q + '&inline=1', extra={'Range': 'bytes=99999-'})[0], 416)
+            t = self.root / 'note.txt'; t.write_text('x')   # inline refusé hors audio : reste un téléchargement
+            code, h, _ = self.request('/api/file?inline=1&path=' + str(t))
+            self.assertTrue(h['Content-Disposition'].startswith('attachment'))
+
     def test_auth_and_brand(self):
         self.assertEqual(self.request('/api/kanban/list',auth=False)[0],401)
         code,h,raw=self.request('/?t=fixture-token',auth=False)
