@@ -1,0 +1,32 @@
+{
+  "_doc": "Tarifs vérifiés servant au calcul d'une fourchette de devis (devis_prix.py). Aucune valeur inventée : chaque nombre cite sa source. Surcharge privée : <profil>/gona-mission-control/devis_tarifs.json (clés fusionnées).",
+  "lab3d": {
+    "taux_horaire_eur": 50,
+    "filament_eur_kg": 19.99,
+    "electricite_eur_h": 0.08,
+    "emballage_eur": 2,
+    "pertes_matiere_pct": 20,
+    "cotisations_pct": 21.2,
+    "marge_cible_pct": 40,
+    "plafond_sans_accord_ht_eur": 500,
+    "arrondi_eur": 10,
+    "reference_cmykw": {
+      "nom": "trophée Dame Nature, tranchage H2C variante B",
+      "hauteur_mm": 165.3,
+      "masse_g": 408.9,
+      "duree_h": 77.4,
+      "exposants": [2.5, 3.0]
+    },
+    "sources": {
+      "taux_horaire_eur": "lab3d-venture-zero/CHARTE.md : temps humain valorisé 50 €/h",
+      "filament_eur_kg": "lab3d-venture-zero/experiences/trophee-dame-nature/tranchage-h2c/2026-11-18-tranchage-cmykw-h2c.md : PLA Palette 19,99 €/kg",
+      "electricite_eur_h": "lab3d-venture-zero/etsy/vase-organique-v1/FICHE-PRODUCTION.md : 0,08 €/h",
+      "emballage_eur": "lab3d-venture-zero/ETSY_CANAL_TEST.md : commande de création, emballage 2 €",
+      "pertes_matiere_pct": "lab3d-venture-zero/etsy/2026-11-12-runbook-impression-prototypes.pre-A74.md : marge matière 20 %",
+      "cotisations_pct": "service-public.gouv.fr F37353 (vérifié 21/02/2026) : prestation de service BIC 21,2 % du CA encaissé (hypothèse prudente ; vente 12,3 %, ACRE non appliqué)",
+      "marge_cible_pct": "lab3d-venture-zero/CAT-RG-01-coffret-galet/operations/2026-09-05-cadre-operations-rentabilite.md : scénario marge 40 %",
+      "plafond_sans_accord_ht_eur": "lab3d-venture-zero/CHARTE.md : prix maximal proposé sans validation spécifique 500 € HT",
+      "reference_cmykw": "tranchage réel CMYKW, un seul précédent mesuré ; rien n'a été imprimé"
+    }
+  }
+}
