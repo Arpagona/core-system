@@ -17,6 +17,11 @@ Devis à la voix (l'agent structure la phrase, l'outil fait le travail ; chaque 
         [--validite-jours N] [--note "…"]            → "corrige" + liste des modifications (à relire à voix haute)
   mc_compta.py devis-voir ENTITE ID           état actuel du devis (lignes, total, manques)
   mc_compta.py devis-annuler ENTITE ID        supprime un brouillon non numéroté
+Devis chiffré, prix choisi dans « À toi » (fourchette sur tarifs vérifiés ; rien n'est créé avant le choix de Thibaud) :
+  mc_compta.py devis-prix ENTITE --client "nom" --prestation "…" --spec spec.json [--mail mail.json] [--email E --type particulier|pro]
+        [--card t_xxxxxxxx --board gona] [--demo]     → lot « À toi » (prix recommandé, alternatives, montant libre) ; idempotent
+        Au choix : devis brouillon (devis-vocal / devis-corriger), PDF d'aperçu BROUILLON, brouillon de mail avec PDF dans la boîte de l'entité.
+  mc_compta.py devis-prix-etat LOT | devis-prix-actualiser LOT (après validation humaine : PDF + brouillon à jour, même prix)
 La VALIDATION d'un devis préparé est refusée à l'agent (403) : seul Thibaud la donne, dans l'onglet Compta.
 
 L'agent PRÉPARE seulement. Le service refuse (403) à l'agent : émettre, marquer envoyé, enregistrer un paiement,
@@ -60,6 +65,35 @@ def call(path, body=None, raw=False):
     return {'ok': False, 'error': 'service injoignable (%s)' % last}
 
 
+def _devis_prix(a):
+    import devis_prix as dp
+    try:
+        if a.cmd == 'devis-prix':
+            if not (a.client and a.prestation):
+                return {'ok': False, 'error': '--client et --prestation obligatoires'}
+            env = {k: os.environ[k] for k in ('GONA_MC_PORT', 'GONA_MC_TOKEN_FILE', 'GONA_MC_PROFILE', 'GONA_QCM_DIR', 'GONA_QCM_DECISIONS', 'GONA_MAIL_HUB', 'GONA_PROFILE')
+                   if os.environ.get(k)}
+            env['GONA_MC_PORT'] = PORT
+            env['GONA_MC_TOKEN_FILE'] = str(TOKEN_FILE)
+            client = {'nom': a.client}
+            if a.email:
+                client['email'] = a.email
+            if a.type:
+                client['kind'] = a.type
+            mail = json.loads(Path(a.mail).read_text(encoding='utf-8')) if a.mail else None
+            return dp.proposer(a.entity, client, a.prestation, json.loads(Path(a.spec).read_text(encoding='utf-8')), mail, a.card, a.board,
+                               demo=a.demo, titre=a.titre, api=call, hook_env=env)
+        if a.cmd == 'devis-prix-hook':
+            return dp.appliquer(a.lot, api=call)
+        if a.cmd == 'devis-prix-suite-hook':
+            return dp.suite(a.lot)
+        if a.cmd == 'devis-prix-actualiser':
+            return dp.actualiser(a.lot, api=call)
+        return dict(dp.etat_lot(a.lot), ok=True)
+    except dp.DevisPrixError as e:
+        return {'ok': False, 'error': str(e)}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -78,6 +112,12 @@ def main(argv=None):
     s.add_argument('--ligne', type=int); s.add_argument('--supprimer-ligne', type=int); s.add_argument('--validite-jours', type=int); s.add_argument('--client-id', type=int)
     for n in ('devis-voir', 'devis-annuler'):
         s = sub.add_parser(n); s.add_argument('entity'); s.add_argument('id', type=int)
+    s = sub.add_parser('devis-prix'); s.add_argument('entity')
+    for o in ('--client', '--prestation', '--email', '--type', '--card', '--titre'):
+        s.add_argument(o)
+    s.add_argument('--spec', required=True); s.add_argument('--mail'); s.add_argument('--board', default='gona'); s.add_argument('--demo', action='store_true')
+    for n in ('devis-prix-hook', 'devis-prix-suite-hook', 'devis-prix-actualiser', 'devis-prix-etat'):
+        s = sub.add_parser(n); s.add_argument('lot')
     s = sub.add_parser('relance'); s.add_argument('entity'); s.add_argument('id', type=int)
     s = sub.add_parser('pdf'); s.add_argument('entity'); s.add_argument('id', type=int); s.add_argument('--out', required=True)
     a = ap.parse_args(argv)
@@ -105,6 +145,8 @@ def main(argv=None):
         if a.nouveau_client:
             b['nouveau_client'] = {'name': a.nouveau_client, 'kind': a.type or 'particulier'}
         r = call('/api/compta/%s/devis_corriger' % a.entity, {k: v for k, v in b.items() if v is not None})
+    elif a.cmd.startswith('devis-prix'):
+        r = _devis_prix(a)
     elif a.cmd == 'devis-voir':
         r = call('/api/compta/%s/doc/%d' % (a.entity, a.id))
     elif a.cmd == 'devis-annuler':
