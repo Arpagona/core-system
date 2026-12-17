@@ -27,6 +27,7 @@ import live_voice
 import live_rt
 import feed
 import memoire
+import report_decisions
 import report_images
 import report_net
 import ryzen_audio
@@ -102,7 +103,7 @@ if config.BACKEND == 'api':
         API.tasks = tasks.TaskBoard(API, lambda board: dict(_boards()).get(board), PROFILE / 'state.db', config.HERMES_CLI,
                                     profile=config.PROFILE_NAME)
         API.script = str(ROOT / 'mc_task.py')
-    API.card_reader = lambda board, task: feed.card_report(dict(_boards()).get(board), task, media=media_file)   # compte rendu lu en direct
+    API.card_reader = lambda board, task: with_decisions(feed.card_report(dict(_boards()).get(board), task, media=media_file), task)   # compte rendu lu en direct
     _feed = feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json')
     API.kanban_failure_reader = _feed.failure_notice_text
     if os.environ.get('GONA_MC_REPORT_NET', '1') != '0':   # rapport complet dans chaque carte terminée (coupure : GONA_MC_REPORT_NET=0)
@@ -281,6 +282,97 @@ def _other_board_card(ident):
     return None
 
 
+RD_STORE = report_decisions.Store(os.environ.get('GONA_MC_REPONSES_DIR', str(PROFILE / 'refonte/reponses')))
+RD_LOCK = __import__('threading').Lock()
+
+
+def _board_name(db):
+    return 'default' if db is None or Path(db) == KANBAN_DB else Path(db).parent.name
+
+
+def _rd_context(task):
+    """Réponses déjà données dans « À toi » (decisions.jsonl) et questions encore ouvertes d'un lot QCM de la carte."""
+    elsewhere, pending = [], []
+    try:
+        for line in qcm.DECISIONS.read_text(encoding='utf-8').splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get('card') == task and r.get('type') in ('qcm', 'kanban-gate') and r.get('question'):
+                elsewhere.append({'question': r['question'], 'label': r.get('label') or str(r.get('answer') or ''), 'ts': r.get('ts', '')})
+    except OSError:
+        pass
+    try:
+        pending = [i for i in qcm.snapshot()['items'] if i.get('card') == task]
+    except Exception:
+        pending = []
+    return elsewhere, pending
+
+
+def with_decisions(rp, task):
+    """Ajoute `decisions` (boutons + réponses mémorisées) à un compte rendu texte qui se termine par des questions."""
+    if rp and rp.get('state') == 'result':
+        elsewhere, pending = _rd_context(task)
+        d = report_decisions.build(task, rp.get('content') or '', RD_STORE, elsewhere, pending)
+        if d:
+            rp['decisions'] = d
+    return rp
+
+
+def _kanban_comment(board, task, text):
+    r = subprocess.run([config.HERMES_CLI, '-p', config.PROFILE_NAME, 'kanban', '--board', board, 'comment', task,
+                        '--author', 'thibaud', '--', text], capture_output=True, text=True, timeout=40, check=False,
+                       env=tasks._hermes_env())
+    if r.returncode:
+        raise RuntimeError('Commentaire refusé : ' + (r.stderr or r.stdout or '')[-160:])
+
+
+def _rd_journal(rec):
+    qcm.DECISIONS.parent.mkdir(parents=True, exist_ok=True)
+    with qcm.DECISIONS.open('a', encoding='utf-8') as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def report_answer(b):
+    """Réponse donnée DANS la fiche d'un compte rendu : carte terminée, jamais relancée."""
+    task = b.get('task')
+    if not isinstance(task, str) or not re.fullmatch(r't_[0-9a-f]{8,32}', task):
+        raise report_decisions.DecisionError('Carte invalide')
+    db = _card_db(task)
+    if db is None:
+        raise report_decisions.DecisionError('Carte inconnue')
+    board = _board_name(db)
+    with closing(sqlite3.connect(Path(db).resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
+        row = c.execute('select status,title from tasks where id=?', (task,)).fetchone()
+    if not row or row[0] != 'done':
+        raise report_decisions.DecisionError('Cette carte n’est pas terminée : réponds dans le fil.')
+    rp = feed.card_report(db, task, media=media_file)
+    content = rp.get('content') or '' if rp.get('state') == 'result' else ''
+    with RD_LOCK:
+        if 'note' in b:
+            res = report_decisions.note(task, board, b.get('note'), RD_STORE, _kanban_comment, _rd_journal, row[1])
+            what = 'Réponse libre'
+        else:
+            _, pending = _rd_context(task)
+            res = report_decisions.answer(task, board, content, str(b.get('key') or ''), str(b.get('choice') or ''),
+                                          b.get('text'), RD_STORE, _kanban_comment, _rd_journal, pending=pending,
+                                          qcm_answer=lambda s, i, ch, other: qcm.answer(s, i, ch, other), title=row[1])
+            what = res.get('label') or ''
+    if API and not res.get('duplicate'):   # accusé dans le fil (et Telegram), une seule fois par réponse
+        try:
+            txt = '✔ Décision transmise : %s — compte rendu « %s ». La carte reste terminée.' % (what, str(row[1])[:80])
+            API.commit_feed([{'text': txt, 'source': 'rd:%s:%d' % (task, time.time_ns()),
+                              'ref': {'type': 'reply', 'task': task, 'board': board}}], {})
+        except Exception:
+            pass
+    rp = with_decisions(rp, task)
+    res['decisions'] = (rp or {}).get('decisions')
+    return res
+
+
 def _card_db(ident):
     """Chemin du kanban.db qui contient la carte (default puis autres boards)."""
     root = KANBAN_DB.parent / 'kanban' / 'boards'
@@ -309,7 +401,7 @@ def read_kanban(ident=None):
             if row is None:
                 raise ValueError('Carte inconnue')
             task = add_activity(dict(row))
-            task['report'] = feed.card_report(_card_db(ident), ident, media=media_file)   # résultat d'abord ; le brief (body) reste secondaire
+            task['report'] = with_decisions(feed.card_report(_card_db(ident), ident, media=media_file), ident)   # résultat d'abord ; le brief (body) reste secondaire
             return {'task':task}
         tasks = [add_activity(dict(r)) for r in c.execute('select * from tasks order by created_at desc, id')]
     return {'tasks':tasks, 'mapping':json.loads(MAPPING.read_text()), 'total':len(tasks), 'board':'default'}
@@ -1077,7 +1169,7 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/proto.js', '/proto.css', '/notifs.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if re.fullmatch(r'/proto-img/(menu|fermer|couleur|mouvement|relief)-(avant|apres)\.png', u.path):   # aperçus avant/après (images synthétiques, aucune donnée privée)
@@ -1088,7 +1180,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {'error': 'Aperçu absent'})
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'proto.js', 'proto.css', 'notifs.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -1219,7 +1311,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/kanban/show':
                 return self.send(200, read_kanban(q.get('id',[''])[0]))
             if u.path == '/api/gate':
-                return self.send(200, {'items':gate.items()})
+                done_q = report_decisions.answered_questions(RD_STORE)   # déjà tranché dans la fiche d'un compte rendu : pas redemandé
+                return self.send(200, {'items': [i for i in gate.items() if not (i.get('kind') == 'ask' and any(
+                    report_decisions.similar(i.get('question') or '', q) >= 0.8 for q in done_q))]})
             if u.path == '/api/decisions':
                 return self.send(200, {'text':ask('list')})
             if u.path == '/api/qcm':
@@ -1502,6 +1596,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not set(b) <= {'set','item','choice','other'} or not {'set','item','choice'} <= set(b) or not all(isinstance(v,str) for v in b.values()):
                     raise ValueError('Réponse invalide')
                 return self.send(200, qcm.answer(b['set'], b['item'], b['choice'], b.get('other')))
+            if self.path == '/api/report/answer':
+                if not self.ryzen_owner():
+                    return self.send(403, {'error': 'Réservé au propriétaire'})
+                if not set(b) <= {'task', 'key', 'choice', 'text', 'note'} or not all(isinstance(v, str) for v in b.values()):
+                    raise ValueError('Réponse invalide')
+                return self.send(200, report_answer(b))
             if self.path == '/api/qcm/reprendre':
                 if set(b) != {'set'} or not isinstance(b['set'], str):
                     raise ValueError('Lot invalide')
@@ -1511,7 +1611,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Décision invalide')
                 return self.send(200, json.loads(ask('decide', b['target'], b['action'])))
             return self.send(404, {'error':'Opération interdite'})
-        except qcm.QcmError as e:
+        except (qcm.QcmError, report_decisions.DecisionError) as e:
             self.send(400, {'error': str(e)})
         except candidatures.CandError as e:
             self.send(e.status, dict(e.extra, error=str(e)))

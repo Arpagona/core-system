@@ -881,6 +881,11 @@ function renderReportCard(it) {
       if(parts.state === "summary") el.append(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
       el.append(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : parts.conclusion ? "Conclusion" : (parts.body || parts.cut) ? "Début du compte rendu" : "Compte rendu", parts.conclusion || parts.lead));
       const pics = reportImages(rep, "tile"); if(pics) el.append(pics);
+      const rdChip = window.ReportDecisions && ReportDecisions.chip(rep);
+      if(rdChip) {
+        const ans = node("button", rdChip, "btn report-decide" + (rep.decisions.open ? " primary" : " ghost")); ans.type = "button";
+        ans.onclick = () => openCard(it.task, true); row.append(ans);
+      }
       if(parts.body || parts.cut) {
         const go = node("button", "", "btn primary report-cta"); go.type = "button";
         go.append(node("span", "📖 Lire le compte rendu complet", "report-cta-label"), node("span", parts.size.toLocaleString("fr-FR") + " caractères · environ " + readMinutes(parts.size) + " min", "report-cta-size"));
@@ -1168,7 +1173,7 @@ async function loadKanban() {
     const all=node("option","Tous");all.value="";$("tenant-filter").replaceChildren(all);
     for(const tenant of [...new Set(snapshot.tasks.map(t=>t.tenant).filter(Boolean))].sort()) {
       const o=node("option",tenant);o.value=tenant;$("tenant-filter").append(o);
-    } $("tenant-filter").value=current;renderKanban(); if($("card-dialog").open && selectedCard){const t=snapshot.tasks.find(x=>x.id===selectedCard);if(t) activityDetail(t)}
+    } $("tenant-filter").value=current;renderKanban(); if($("card-dialog").open && selectedCard){const t=snapshot.tasks.find(x=>x.id===selectedCard);if(t) activityDetail(t)} if($("card-dialog").open && window.ReportDecisions) ReportDecisions.refresh();
   } catch(e) { document.querySelectorAll(".project-signal").forEach(x=>{x.dataset.kind="stale";x.textContent="Actualisation interrompue · activité inconnue"});$("kanban-status").textContent=e.message; }
 }
 $("tenant-filter").onchange=()=>{missionFilter="";renderKanban();};
@@ -1199,6 +1204,7 @@ function layoutCard(task, rp) {
     const more = parts.body || parts.cut || parts.h1;   // aperçu seulement si le texte intégral a une suite
     if(more && parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
     const pics = reportImages(rp, "full"); if(pics) nodes.push(pics);
+    const rd = window.ReportDecisions && ReportDecisions.block(task.id, rp); if(rd) nodes.push(rd);   // réponses Oui/Non + texte libre, dans la fiche
     const txt = node("div", "", "report-full"); txt.innerHTML = fmt(rp.content);
     if(more) nodes.push(node("h3", "Compte rendu complet", "report-full-title"));
     nodes.push(txt); // même un rapport court conserve son texte exact, sans dupliquer sa conclusion
@@ -1206,7 +1212,7 @@ function layoutCard(task, rp) {
   main.replaceChildren(...nodes);
   const brief = rp.brief || task.body; if(brief) tech.after(briefDetails(brief));
 }
-async function openCard(id) {
+async function openCard(id, toDecisions) {
   if(window.Notifs) Notifs.readTask(id);   // carte ouverte pour de bon : son compte rendu est lu sur tous les appareils
   try {
     const result = await kanban("show?id=" + encodeURIComponent(id));
@@ -1228,6 +1234,7 @@ async function openCard(id) {
     $("card-error").textContent = "";
     if(!$("card-dialog").open) $("card-dialog").showModal();
     $("card-dialog").scrollTop = 0;   // le compte rendu est la première chose lue
+    const rdBox = toDecisions && $("report-decisions"); if(rdBox) rdBox.scrollIntoView({block: "start"});
   } catch(err) { $("kanban-status").textContent = err.message; }
 }
 $("new-card").addEventListener("click", () => {

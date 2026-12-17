@@ -29,7 +29,7 @@ if cmd == 'create':
                (tid, title, body, opt('--assignee'), 'ready', 0, opt('--created-by'), now, opt('--tenant'), key))
     ev(tid, 'created'); db.commit(); print(json.dumps({'id': tid, 'tenant': opt('--tenant'), 'assignee': opt('--assignee')}))
 elif cmd == 'comment':
-    author = rest[rest.index('--author') + 1]; tid = rest[rest.index('--author') + 2]; text = rest[-1]
+    author = rest[rest.index('--author') + 1]; tid = next(x for x in rest if x.startswith('t_')); text = rest[-1]
     db.execute('insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)', (tid, author, text, now)); db.commit()
 elif cmd == 'unblock':
     tid = rest[0]
