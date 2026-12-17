@@ -29,6 +29,7 @@ import feed
 import memoire
 import report_images
 import report_net
+import ryzen_audio
 import reports
 import tasks
 import relances
@@ -389,6 +390,12 @@ FILE_ROOTS = (PROFILE / 'cache', config.HOME / 'Downloads', config.HOME / 'Deskt
               config.HOME / 'lab3d-venture-zero', config.HOME / 'enseignement', PROFILE / 'reports') + config.MEDIA_EXTRA
 
 
+def kanban_dbs():
+    root = KANBAN_DB.parent / 'kanban' / 'boards'
+    return [KANBAN_DB] + [d / 'kanban.db' for d in (sorted(root.iterdir()) if root.is_dir() else [])
+                          if d.name != 'default' and not d.name.startswith('_')]
+
+
 def download_file(raw):
     """Fichier envoyé par l'agent (MEDIA:/chemin) : téléchargement forcé, extensions et dossiers listés."""
     if not isinstance(raw, str) or not raw or len(raw) > 4096 or '\x00' in raw:
@@ -708,6 +715,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.headers.get('X-Auth-User', '').strip().lower()
         return (bridge_token.verify(BRIDGE_KEY, bridge, config.BRIDGE_LOGINS) if BRIDGE_KEY and bridge else None) or ''
 
+    def ryzen_owner(self):
+        who = self.memoire_login()
+        return who == 'owner' or who in CAND_OWNERS
+
     def memoire_audit(self, who, action, zone, memory_id, outcome):
         """Journal sans contenu : qui, quoi, identifiant court, issue."""
         try:
@@ -984,12 +995,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -1044,6 +1055,8 @@ class Handler(BaseHTTPRequestHandler):
                 sid = q.get('id', [''])[0]
                 valid_session(sid)
                 return self.stream(sid)
+            if u.path == '/api/ryzen-audio':   # état des boutons « Lire sur Ryzen » (propriétaire seulement)
+                return self.send(200, dict(ryzen_audio.state(), enabled=ryzen_audio.enabled() and self.ryzen_owner()))
             if u.path == '/api/file':
                 path, ctype = download_file(q.get('path', [''])[0])
                 data = path.read_bytes()
@@ -1311,6 +1324,17 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Réponse invalide')
                     payload['answer'] = b['answer']
                 return self.send(200, live_op(payload, timeout=60))
+            if self.path in ('/api/ryzen-audio/play', '/api/ryzen-audio/stop'):
+                if not self.ryzen_owner():
+                    return self.send(403, {'error': 'Réservé à Thibaud'})
+                try:
+                    if self.path.endswith('/stop'):
+                        return self.send(200, ryzen_audio.stop())
+                    return self.send(200, ryzen_audio.play(str(b.get('path') or ''), download_file, PROFILE, kanban_dbs()))
+                except ryzen_audio.RyzenAudioError as e:
+                    return self.send(e.status, {'error': str(e)})
+                except (OSError, ValueError):
+                    return self.send(400, {'error': 'Fichier refusé'})
             if self.path == '/api/pilotage/cocher':
                 return self.send(200, PILOTAGE.cocher(b.get('id'), b.get('fait')))
             if self.path.startswith('/api/relances/'):

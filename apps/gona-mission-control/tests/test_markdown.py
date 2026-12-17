@@ -63,6 +63,15 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn('📎 a-b.wav', out)
         self.assertNotIn('MEDIA:', out)
 
+    def test_audio_boutons_ryzen_et_noms_clairs(self):
+        out = self.render('MEDIA:/home/x/reports/v/A_qwen3_tts.wav\n\nMEDIA:/home/x/reports/v/estelle_travaillee.wav')
+        self.assertEqual(out.count('data-ryzen="play"'), 2)
+        self.assertEqual(out.count('data-ryzen="stop"'), 2)
+        self.assertIn('Lire sur Ryzen', out)
+        self.assertIn('A — Qwen3-TTS', out)
+        self.assertIn('Estelle travaillée', out)
+        self.assertIn('<audio controls', out)   # lecteur local conservé
+
     def test_tableau_markdown_rendu_et_echappe(self):
         out = self.render('Avant\n| Pièce | Statut |\n|---|---|\n| CV | **prête** |\n| <b>x</b> | à voir |\n\nAprès')
         self.assertIn('<div class="md-table"><table><thead><tr><th>Pièce</th><th>Statut</th></tr></thead>', out)
