@@ -104,6 +104,9 @@ details.column[open]{opacity:.85}
 .attach-list .btn{font-size:12px;padding:4px 8px}
 
 .msg-audio{display:block;margin:6px 0;max-width:100%}.msg-audio-name{display:block;font-size:.85em;opacity:.8;word-break:break-all}.msg-audio audio{display:block;width:100%;max-width:420px;margin:4px 0}
+.msg-ryzen{display:none;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}.ryzen-ok .msg-ryzen{display:flex}
+.msg-ryzen button{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.msg-ryzen button:disabled{opacity:.45;cursor:default}.msg-ryzen .ryzen-msg{font-size:.85em;opacity:.85}
 .msg-file{display:inline-block;margin:4px 0;padding:6px 10px;border:1px solid #4cd7f6;border-radius:8px;color:#4cd7f6;text-decoration:none}
 
 /* Bulles plus tranchées (25/11) : moi = canard saturé, GONA = marine profond */

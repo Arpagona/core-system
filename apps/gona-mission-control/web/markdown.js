@@ -7,6 +7,13 @@
   const FILE = /MEDIA:((?:\/|~\/)[^\s<>"']+?\.(?:apk|pdf|zip|txt|md|csv|json|stl|3mf|step|stp|docx|xlsx|pptx|mp3|mp4|gcode|log|html|tsv|ya?ml|wav|m4a|ogg|gz|7z|svg|odt|ods))/gi;
   const esc = s => String(s).replace(/[&<>"']/g, c => ENTITIES[c]);
 
+  // Nom lisible d'un extrait : A, B, Estelle standard, Estelle travaillée ; autres fichiers : nom sans extension.
+  const AUDIO_NAMES = { "a_qwen3_tts": "A — Qwen3-TTS", "b_parler_tts": "B — Parler-TTS", "estelle_standard": "Estelle standard", "estelle_travaillee": "Estelle travaillée" };
+  function audioLabel(file) {
+    const base = String(file).replace(/\.[^.]+$/, "");
+    return AUDIO_NAMES[base.toLowerCase()] || base.replace(/[_-]+/g, " ");
+  }
+
   function inlineText(text) {
     const media = [];
     let s = String(text).replace(MEDIA, (_, p) => {
@@ -24,8 +31,11 @@
     });
     // Son : lecteur intégré (lecture directe sur téléphone) + lien de téléchargement de secours
     s = s.replace(/\u0000A(\d+)\u0000/g, (_, i) => {
-      const p = sounds[+i], q = encodeURIComponent(p), name = esc(p.split("/").pop());
-      return '<span class="msg-audio"><span class="msg-audio-name">🔊 ' + name + '</span><audio controls preload="metadata" src="/api/file?inline=1&path=' + q + '"></audio>' +
+      const p = sounds[+i], q = encodeURIComponent(p), file = p.split("/").pop(), name = esc(file);
+      // Boutons Ryzen : cachés tant que le serveur ne confirme pas (propriétaire, Ryzen) ; le lecteur local reste intact.
+      return '<span class="msg-audio" data-audio-path="' + esc(p) + '"><span class="msg-audio-name" title="' + name + '">🔊 ' + esc(audioLabel(file)) + '</span><audio controls preload="metadata" src="/api/file?inline=1&path=' + q + '"></audio>' +
+        '<span class="msg-ryzen"><button type="button" class="ryzen-play" data-ryzen="play">▶ Lire sur Ryzen</button>' +
+        '<button type="button" class="ryzen-stop" data-ryzen="stop" disabled>■ Arrêter</button><span class="ryzen-msg" role="status" aria-live="polite"></span></span>' +
         '<a class="msg-file" href="/api/file?path=' + q + '" download>📎 ' + name + '</a></span>';
     });
     s = s.replace(/\u0000M(\d+)\u0000/g, (_, i) =>
