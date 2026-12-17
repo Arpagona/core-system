@@ -1047,11 +1047,28 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/file':
                 path, ctype = download_file(q.get('path', [''])[0])
                 data = path.read_bytes()
-                self.send_response(200); self.send_header('Content-Type', ctype)
-                self.send_header('Content-Length', str(len(data)))
-                self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + urlencode({'': path.name})[1:])
+                inline = q.get('inline', [''])[0] == '1' and ctype.startswith('audio/')   # lecteur intégré : audio seulement
+                start, end, status = 0, len(data) - 1, 200
+                rng = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range', '')) if inline else None
+                if rng and (rng.group(1) or rng.group(2)):
+                    if rng.group(1):
+                        start = int(rng.group(1)); end = min(int(rng.group(2)), len(data) - 1) if rng.group(2) else len(data) - 1
+                    else:
+                        start = max(len(data) - int(rng.group(2)), 0)
+                    if start >= len(data) or start > end:
+                        self.send_response(416); self.send_header('Content-Type', 'text/plain'); self.send_header('Content-Range', 'bytes */%d' % len(data)); self.send_header('Content-Length', '0'); self.end_headers()
+                        return
+                    status = 206
+                body = data[start:end + 1]
+                self.send_response(status); self.send_header('Content-Type', ctype)
+                self.send_header('Content-Length', str(len(body)))
+                if status == 206:
+                    self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, len(data)))
+                if inline:
+                    self.send_header('Accept-Ranges', 'bytes')
+                self.send_header('Content-Disposition', ('inline' if inline else 'attachment') + "; filename*=UTF-8''" + urlencode({'': path.name})[1:])
                 self.send_header('X-Content-Type-Options', 'nosniff'); self.send_header('Cache-Control', 'no-store')
-                self.end_headers(); self.wfile.write(data)
+                self.end_headers(); self.wfile.write(body)
                 return
             if u.path == '/api/report-image':   # image d'une carte, par clé opaque : jamais un chemin libre
                 return self.report_image(q.get('task', [''])[0], q.get('k', [''])[0])

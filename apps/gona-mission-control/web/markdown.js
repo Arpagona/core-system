@@ -3,6 +3,7 @@
 (function (root) {
   const ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   const MEDIA = /MEDIA:((?:\/|~\/)[^\s<>"']+?\.(?:png|jpe?g|gif|webp|bmp))/gi;
+  const AUDIO = /MEDIA:((?:\/|~\/)[^\s<>"']+?\.(?:mp3|wav|m4a|ogg))/gi;
   const FILE = /MEDIA:((?:\/|~\/)[^\s<>"']+?\.(?:apk|pdf|zip|txt|md|csv|json|stl|3mf|step|stp|docx|xlsx|pptx|mp3|mp4|gcode|log|html|tsv|ya?ml|wav|m4a|ogg|gz|7z|svg|odt|ods))/gi;
   const esc = s => String(s).replace(/[&<>"']/g, c => ENTITIES[c]);
 
@@ -12,12 +13,20 @@
       media.push(p);
       return "\u0000M" + (media.length - 1) + "\u0000";
     });
+    const sounds = [];
+    s = s.replace(AUDIO, (_, p) => { sounds.push(p); return "\u0000A" + (sounds.length - 1) + "\u0000"; });
     const files = [];
     s = s.replace(FILE, (_, p) => { files.push(p); return "\u0000F" + (files.length - 1) + "\u0000"; });
     s = esc(s);
     s = s.replace(/\u0000F(\d+)\u0000/g, (_, i) => {
       const p = files[+i];
       return '<a class="msg-file" href="/api/file?path=' + encodeURIComponent(p) + '" download>📎 ' + esc(p.split("/").pop()) + '</a>';
+    });
+    // Son : lecteur intégré (lecture directe sur téléphone) + lien de téléchargement de secours
+    s = s.replace(/\u0000A(\d+)\u0000/g, (_, i) => {
+      const p = sounds[+i], q = encodeURIComponent(p), name = esc(p.split("/").pop());
+      return '<span class="msg-audio"><span class="msg-audio-name">🔊 ' + name + '</span><audio controls preload="metadata" src="/api/file?inline=1&path=' + q + '"></audio>' +
+        '<a class="msg-file" href="/api/file?path=' + q + '" download>📎 ' + name + '</a></span>';
     });
     s = s.replace(/\u0000M(\d+)\u0000/g, (_, i) =>
       '<img class="msg-media" src="/api/media?path=' + encodeURIComponent(media[+i]) + '" alt="' + esc(media[+i].split("/").pop()) + '" title="Agrandir" tabindex="0" role="button" loading="lazy">');
