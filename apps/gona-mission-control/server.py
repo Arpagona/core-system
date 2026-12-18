@@ -1252,7 +1252,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/file':
                 path, ctype = download_file(q.get('path', [''])[0])
                 data = path.read_bytes()
-                inline = q.get('inline', [''])[0] == '1' and ctype.startswith('audio/')   # lecteur intégré : audio seulement
+                inline = q.get('inline', [''])[0] == '1' and (ctype.startswith('audio/') or ctype == 'video/mp4')   # lecteur intégré : audio et aperçu MP4 (À toi)
                 start, end, status = 0, len(data) - 1, 200
                 rng = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range', '')) if inline else None
                 if rng and (rng.group(1) or rng.group(2)):

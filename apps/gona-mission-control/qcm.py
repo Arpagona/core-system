@@ -9,7 +9,7 @@ Un lot (« set ») est un fichier JSON posé par GONA dans `<profil>/refonte/qcm
                             {"id": "autre", "label": "Autre…", "other": true},
                             {"id": "prudent", "label": "Je ne sais pas : valeur prudente"}], …}]}
 
-Seuls `id`, `ordre`, `question`, `duree`, `aide` et les choix (`id`, `label`, `reco`, `other`, `hint`) sont exposés à l'interface.
+Seuls `id`, `ordre`, `question`, `duree`, `aide`, `apercu` (montage : vidéo/affiche sous cache/shorts-preview, canal, version, légende) et les choix (`id`, `label`, `reco`, `other`, `hint`) sont exposés à l'interface.
 Le reste de l'item (effets sur les documents) n'est lu que par le hook.
 
 Une réponse : (1) s'ajoute à `answers.jsonl` et à `refonte/loop/decisions.jsonl` (type `qcm`), (2) laisse un commentaire
@@ -88,6 +88,27 @@ def _public_choice(c):
     return {'id': c['id'], 'label': c['label'], 'reco': bool(c.get('reco')), 'other': bool(c.get('other')), 'hint': c.get('hint', '')}
 
 
+APERCU_ROOT = (PROFILE / 'cache' / 'shorts-preview')
+
+
+def _apercu(a):
+    """Aperçu d'un montage (vidéo + affiche + légende) : chemins limités à cache/shorts-preview, jamais un chemin libre."""
+    if not isinstance(a, dict):
+        return None
+    def chemin(v, ext):
+        try:
+            p = Path(str(v)).resolve(strict=True)
+            return str(p) if p.is_file() and p.suffix.lower() in ext and APERCU_ROOT.resolve() in p.parents else ''
+        except (OSError, ValueError):
+            return ''
+    video = chemin(a.get('video'), ('.mp4',))
+    if not video:
+        return None
+    return {'video': video, 'affiche': chemin(a.get('affiche'), ('.jpg', '.jpeg', '.png')),
+            'canal': str(a.get('canal', ''))[:40], 'version': str(a.get('version', ''))[:24],
+            'legende': str(a.get('legende', ''))[:1200], 'titre': str(a.get('titre', ''))[:200]}
+
+
 def _etat_hook(set_id):
     try:
         return json.loads((QCM_DIR / ('hook-%s.json' % set_id)).read_text(encoding='utf-8'))
@@ -110,6 +131,7 @@ def snapshot():
             items.append({'set': s['id'], 'id': i['id'], 'ordre': i.get('ordre', 0), 'titre': s.get('titre', s['id']),
                           'card': s.get('card'), 'question': i['question'], 'aide': i.get('aide', ''),
                           'duree': i.get('duree', '20 s'), 'num': i.get('num', ''),
+                          'apercu': _apercu(i.get('apercu')),
                           'choices': [_public_choice(c) for c in i['choices']],
                           'position': its.index(i) + 1, 'total': len(its)})
     return {'items': items, 'lots': lots}

@@ -46,6 +46,21 @@ class QcmTests(unittest.TestCase):
         self.assertTrue(s['items'][0]['choices'][0]['reco'])
         self.assertEqual(s['items'][1]['choices'][1]['hint'], '12')
 
+    def test_apercu_montage_limite_a_cache_shorts_preview(self):
+        base = self.root / 'cache' / 'shorts-preview'
+        (base / 'X-1').mkdir(parents=True)
+        mp4 = base / 'X-1' / 'short.mp4'; mp4.write_bytes(b'x')
+        jpg = base / 'X-1' / 'affiche.jpg'; jpg.write_bytes(b'x')
+        dehors = self.root / 'secret.mp4'; dehors.write_bytes(b'x')
+        with patch.object(qcm, 'APERCU_ROOT', base):
+            ok = qcm._apercu({'video': str(mp4), 'affiche': str(jpg), 'canal': 'youtube', 'version': 'abc', 'legende': 'L' * 5000, 'titre': 'T'})
+            self.assertEqual((ok['canal'], ok['version'], len(ok['legende'])), ('youtube', 'abc', 1200))
+            self.assertTrue(ok['affiche'].endswith('affiche.jpg'))
+            self.assertIsNone(qcm._apercu({'video': str(dehors)}))          # hors zone : refusé
+            self.assertIsNone(qcm._apercu({'video': str(base / 'X-1' / '..' / '..' / 'secret.mp4')}))
+            self.assertIsNone(qcm._apercu('x'))
+            self.assertEqual(qcm._apercu({'video': str(mp4), 'affiche': str(dehors)})['affiche'], '')
+
     def test_reponse_enregistree_commentee_et_item_disparait(self):
         with patch.object(qcm, '_cli') as cli:
             r = qcm.answer('demo', 'a-vite', 'oui')

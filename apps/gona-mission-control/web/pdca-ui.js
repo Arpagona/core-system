@@ -166,6 +166,18 @@ const PdcaUI = (() => {
       if (pos < cur.aide.length) aide.append(document.createTextNode(cur.aide.slice(pos)));
       carte.append(aide);
     }
+    if (cur.apercu && cur.apercu.video) {
+      // Aperçu du montage final : lecteur mobile (inline, sans plein écran forcé), canal et version exacts, légende en texte brut
+      const ap = el("div", null, "atoi-apercu");
+      ap.append(el("span", "Canal : " + (cur.apercu.canal || "?") + " · version " + (cur.apercu.version || "?"), "atoi-apercu-ver"));
+      const v = document.createElement("video"); v.controls = true; v.playsInline = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
+      v.src = "/api/file?inline=1&path=" + encodeURIComponent(cur.apercu.video);
+      if (cur.apercu.affiche) v.poster = "/api/media?path=" + encodeURIComponent(cur.apercu.affiche);
+      v.setAttribute("aria-label", "Aperçu : " + (cur.apercu.titre || "montage"));
+      ap.append(v);
+      if (cur.apercu.legende) { const l = el("pre", cur.apercu.legende, "atoi-apercu-legende"); ap.append(l); }
+      carte.append(ap);
+    }
     const choix = el("div", null, "atoi-qcm-choix"); choix.setAttribute("role", "group"); choix.setAttribute("aria-label", "Réponses");
     const msg = el("span", null, "atoi-erreur error"); msg.setAttribute("role", "alert");
     const envoyer = async (c, autre) => {
