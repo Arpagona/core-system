@@ -204,6 +204,14 @@ class Notifs:
             c.commit()
         return added
 
+    def unread_keys(self, user):
+        """Clés des comptes rendus non lus (même règle que la pastille), sans calculer les compteurs « à traiter »."""
+        if not _user_ok(user):
+            raise ValueError('Utilisateur invalide')
+        with closing(self._db()) as c:
+            watermark, _ = self._meta(c, user)
+            return [i['key'] for i in self._unread(c, user, watermark)][:MAX_KEYS]
+
     def _unread_view(self, user, wm):
         with closing(self._db()) as c:
             return self._unread(c, user, wm)

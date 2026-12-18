@@ -1032,6 +1032,34 @@ window.MCBack = function () {
   if ($("app-view").dataset.view !== "chat") { openView("chat", false); return true; }
   return false;
 };
+// Notification Android (appli ≥ v0.20) : le toucher ouvre directement la cible. window.MCOpen({view, key, task, item, id}) → true si pris en charge
+// (false : page pas prête, l'appli réessaie). Compte rendu = sa carte (lue) ou sa tuile ; À toi = lot, carte ou question ; chat = bas du fil.
+window.MCOpen = function (t) {
+  if (!t || typeof t !== "object" || $("app-view").hidden) return false;
+  const view = ["chat", "reports", "pdca"].includes(t.view) ? t.view : "chat";
+  document.querySelectorAll("dialog[open]").forEach(d => { try { d.close(); } catch (e) {} });
+  openView(view, false);
+  const cherche = (sel, fin) => {
+    let n = 0;
+    const iv = setInterval(() => {
+      const el = document.querySelector(sel);
+      if (el) { clearInterval(iv); el.scrollIntoView({ block: "center" }); el.classList.add("notif-cible"); setTimeout(() => el.classList.remove("notif-cible"), 3000); if (fin) fin(el); }
+      else if (++n > 24) clearInterval(iv);
+    }, 250);
+  };
+  const css = v => String(v || "").replace(/[^A-Za-z0-9_:.\-]/g, "");
+  if (view === "reports") {
+    if (/^t_[0-9a-f]{8,32}$/.test(t.task || "")) openCard(t.task);
+    else if (t.key) cherche('#reports-list article.report[data-key="' + css(t.key) + '"]');
+  } else if (view === "pdca") {
+    if (t.item === "qcm") cherche("#atoi-qcm");
+    else if (t.item === "carte" && t.id) cherche('#view-pdca [data-carte="' + css(t.id) + '"]');
+    else if (t.item === "ask" && t.id) cherche('#view-pdca [data-question="' + css(t.id) + '"]');
+  } else {
+    setTimeout(() => { const l = $("log"); if (l) l.scrollTop = l.scrollHeight; }, 400);
+  }
+  return true;
+};
 // Anciennes versions de l'appli (≤ v0.17) : leur retour fait « page précédente » et retombait sur l'écran « Connexion… ».
 // Une entrée de garde dans l'historique garde le retour dans la page : il revient à la conversation, jamais à l'écran de chargement.
 // Chrome ignore les entrées créées sans geste de l'utilisateur : la garde se pose au premier toucher, et se repose après chaque retour.

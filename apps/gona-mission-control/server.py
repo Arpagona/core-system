@@ -32,6 +32,7 @@ import report_images
 import report_net
 import ryzen_audio
 import proto
+import alerts
 import notifs
 import reports
 import tasks
@@ -689,6 +690,32 @@ if API and os.environ.get('GONA_MC_NOTIFS', '1') != '0':
             'relances': lambda: (API.relances.snapshot().get('a_traiter', 0) if API.relances else 0),
             'pdca': _n_a_toi, 'compta': _n_compta}
     NOTIFS = notifs.Notifs(Path(os.environ.get('GONA_MC_NOTIFS_FILE', str(config.DATA_DIR / 'lectures.db'))), API.report_index, _src)
+_ASK_CACHE = [0.0, []]
+
+
+def _questions_ask():
+    """Questions GONA ouvertes : [(numéro, texte)], relues au plus toutes les 15 s (sous-processus)."""
+    if time.time() - _ASK_CACHE[0] < 15:
+        return _ASK_CACHE[1]
+    out = []
+    for ligne in ask('list').splitlines():
+        m = re.match(r'^(\d+)\.\s+(.*)$', ligne)
+        if m:
+            out.append((m.group(1), m.group(2)))
+    _ASK_CACHE[0], _ASK_CACHE[1] = time.time(), out
+    return out
+
+
+# Alertes Android (notifications natives) : /api/alerts, propriétaire seul ; coupure : GONA_MC_ALERTS=0.
+ALERTS = None
+if API and NOTIFS and os.environ.get('GONA_MC_ALERTS', '1') != '0':
+    ALERTS = alerts.Alerts(
+        API.db_path,
+        lambda: {k: dict(v, empty=str(v.get('text') or '').startswith(reports.EMPTY_PREFIX)) for k, v in API._report_items().items()},
+        NOTIFS.unread_keys,
+        lambda: (qcm.snapshot().get('items') or []) if PDCA.enabled else [],
+        lambda: PDCA._gestes() if PDCA.enabled else {},
+        _questions_ask if PDCA.enabled else (lambda: []))
 NOTIFS_OWNER_VIEWS = {'pdca', 'compta'}   # espaces privés de Thibaud : jamais comptés pour un autre compte
 
 
@@ -1206,6 +1233,15 @@ class Handler(BaseHTTPRequestHandler):
                 if u.path.endswith('/stream'):
                     return self.notif_stream(user, self.notif_views())
                 return self.send(200, dict(NOTIFS.snapshot(user, self.notif_views()), enabled=True))
+            if u.path == '/api/alerts':   # notifications Android : trois catégories déjà filtrées (propriétaire seul)
+                user = self.notif_user()
+                if not ALERTS or not user:
+                    return self.send(200, {'enabled': False, 'items': [], 'partial': [], 'now': time.time()})
+                try:
+                    since = float(q.get('since', [''])[0] or 0)
+                except ValueError:
+                    since = 0.0
+                return self.send(200, ALERTS.snapshot(user, self.ryzen_owner() and not self.is_agent(), since or None))
             if u.path == '/api/proto':
                 if not (PROTO.enabled and self.ryzen_owner()):
                     return self.send(200, {'enabled': False})

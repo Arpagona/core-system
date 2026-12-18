@@ -31,6 +31,7 @@ st.commit()
 cr = sqlite3.connect(prof / 'cron/executions.db')
 cr.executescript("create table executions(id text primary key, job_id text, source text, status text, started_at text, finished_at text, error text, delivery_outcome text);"); cr.commit()
 (prof / 'cron/output').mkdir()
+(prof / 'scripts').mkdir(); (prof / 'scripts/ask.py').write_text('print("0 question(s) ouverte(s).")\n')   # questions GONA : aucune (jamais les vraies)
 os.environ.update(GONA_MC_BACKEND='api', GONA_MC_DATA_DIR=str(tmp), GONA_MC_TOKEN_FILE=str(tmp / 'token'), GONA_MC_PROFILE=str(prof),
                   GONA_MC_LEGACY_TOKEN_FILE=str(tmp / 'token'), GONA_MC_BRIDGE_KEY_FILE='', HERMES_KANBAN_DB=str(KDB), GONA_MC_LEGACY_URL='')
 
@@ -108,6 +109,23 @@ class Ctl(http.server.BaseHTTPRequestHandler):
             c = sqlite3.connect(prof / 'cron/executions.db')
             c.execute('insert into executions(id,job_id,source,status,started_at,finished_at,error,delivery_outcome) values(?,?,?,?,?,?,?,?)',
                       ('exec_%d' % (now * 1000), job, 'builtin', 'completed', iso, iso, None, 'suppressed' if d['op'] == 'cron_silent' else 'delivered')); c.commit(); c.close()
+        elif d['op'] == 'assistant':   # réponse de GONA déjà écrite dans le fil (alertes Android) : origin mc|tg, live 0|1, state done|failed|running
+            sub = 'sb_%d' % (now * 1000)
+            with server.API._db() as c:
+                cid = server.API.active_id()
+                c.execute('insert into submissions(submission,conv,text,created,state,origin,live) values(?,?,?,?,?,?,?)',
+                          (sub, cid, 'question du banc', now - 1, d.get('state', 'done'), d.get('origin', 'mc'), int(d.get('live', 0))))
+                c.execute('insert into messages(conv,role,text,ts,submission,source) values(?,?,?,?,?,?)', (cid, 'assistant', d['text'], now, sub, d.get('source')))
+        elif d['op'] == 'user':   # message de Thibaud (ne doit jamais alerter)
+            with server.API._db() as c:
+                c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)', (server.API.active_id(), 'user', d['text'], now, 'sbu_%d' % (now * 1000)))
+        elif d['op'] == 'qcm':    # nouveau lot « À toi » synthétique
+            qd = Path(os.environ['GONA_QCM_DIR']) / 'sets'; qd.mkdir(parents=True, exist_ok=True)
+            (qd / (d['id'] + '.json')).write_text(json.dumps({'id': d['id'], 'titre': d.get('titre', 'Lot du banc'), 'card': 't_aaaaaaaa', 'board': 'gona', 'items': [
+                {'id': 'q-%d' % i, 'ordre': i, 'question': 'Question synthétique %d ?' % i, 'duree': '5 s',
+                 'choices': [{'id': 'oui', 'label': 'Oui', 'reco': True}, {'id': 'non', 'label': 'Non'}]} for i in range(1, d.get('n', 2) + 1)]}))
+        elif d['op'] == 'cookie':
+            self.send_response(200); self.end_headers(); self.wfile.write(server.COOKIE.encode()); return
         self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
 
 

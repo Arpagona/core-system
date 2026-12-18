@@ -723,6 +723,9 @@ header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;bo
 @media (max-width:760px){.rd{padding:12px}.rd-actions .btn.rd-btn{flex:1 1 calc(50% - 8px)}.rd-actions .btn.rd-btn.ghost{flex:1 1 100%}.rd-send{align-self:stretch}}
 @media (prefers-reduced-motion:reduce){.btn.rd-btn{transition:background-color 160ms,border-color 160ms}.btn.rd-btn:active,.rd-send:active,.rd-mod:active{transform:none}}
 
+/* Cible d'une notification Android : repère discret 3 s, sans animation (respecte prefers-reduced-motion). */
+.notif-cible { outline: 2px solid #4cd7f6; outline-offset: 3px; border-radius: 8px; }
+
 /* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
    sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
    bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */
