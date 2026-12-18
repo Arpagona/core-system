@@ -124,6 +124,13 @@ function addMessage(role, text, status, extra, ts) {
   $("log").scrollTop = $("log").scrollHeight;
   return el;
 }
+// Arrivée d'une réponse (Sillage) : fondu + 6 px en 180 ms, texte lisible tout de suite (pas de machine à écrire).
+// Seulement pour un message vraiment nouveau, jamais pour l'historique rechargé ni après un flux déjà vu écrire.
+function arrive(el) {
+  if(!el || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+  el.classList.add("msg-arrive"); setTimeout(() => el.classList.remove("msg-arrive"), 400);
+}
+let renduCount = -1;
 
 
 // Compte rendu d'un travail de fond (carte Kanban, délégation, tâche planifiée) : carte distincte d'une réponse de GONA.
@@ -179,9 +186,12 @@ async function loadConversation(force) {
   if($("log").dataset.signature===sig) return;
   const bottom=$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<100;
   $("log").replaceChildren();
-  for(const m of data.messages || []) {
+  const fresh = renduCount >= 0 && Date.now() - lastStreamSign > 20000;   // 1er rendu = historique ; flux récent = déjà vu
+  const prevCount = renduCount; renduCount = (data.messages || []).length;
+  for(const [i, m] of (data.messages || []).entries()) {
     if(m.role==="notice") addNotice(m);
     else { const el = addMessage(m.role==="user"?"user":"assistant",m.text || m.content || "","",null,m.ts);
+      if(fresh && i >= prevCount && m.role !== "user") arrive(el);
       if(m.submission) el.dataset.submission = m.submission;
       if(m.origin === "telegram") el.append(node("small", "📱 envoyé depuis Telegram", "msg-note"));
       if(m.ref && m.ref.type === "reply") el.append(node("small", "↪ réponse à la tâche " + m.ref.task, "msg-note")); }
@@ -237,7 +247,9 @@ async function pollReply() {
 // (comme Telegram) ou le met en file. Seul un envoi déjà en vol bloque le bouton (anti double clic).
 let sending = false, lastFailed = null;
 function setBusy(on, label) {
+  const changed = busy !== !!on;
   busy = on;
+  if(changed && window.Tasks && Tasks.repaintSpirit) Tasks.repaintSpirit();
   $("send").disabled = sending || (!$("text").value.trim() && !attached.length);
   $("stop").hidden = !on;
   $("chat-status").textContent = label || "";
@@ -445,7 +457,7 @@ function handleStream(data) {
       if(data.status === "error") stream.bubble.classList.add("failed");
     } else if(stream.bubble) {
       stream.bubble.remove();
-    } else if(text) addMessage("assistant", text, data.status);
+    } else if(text) { const el = addMessage("assistant", text, data.status); if(Date.now() - lastStreamSign > 20000) arrive(el); }
     if(data.warning) addMessage("system", data.warning, "failed");
     // Haut-parleur : lecture immédiate de la réponse finale (anti-doublon avec autoSpeak côté voix).
     if(text && data.status !== "error" && window.MCVoice && window.MCVoice.enabled()) window.MCVoice.say(text);
@@ -967,8 +979,21 @@ $("reports-empty").addEventListener("change", ev => { reportsState.empty = ev.ta
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
 const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "engagements", "settings"];
+// Continuité spatiale (Sillage) : la rubrique entre du côté où se trouve son onglet dans le menu ; jamais bloquant.
+function glisseVue(from, to) {
+  if(!from || from === to || !$("app-view") || $("app-view").hidden) return;
+  if(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) { var calme = true; }
+  const order = Array.from(document.querySelectorAll(".tab")).map(t => t.dataset.view);
+  const dir = order.indexOf(to) >= order.indexOf(from) ? 1 : -1, el = $("view-" + to);
+  if(!el) return;
+  el.style.setProperty("--vue-dir", String(dir));
+  el.classList.remove("vue-entre", "vue-entre-calme"); void el.offsetWidth;
+  el.classList.add(calme ? "vue-entre-calme" : "vue-entre");
+  clearTimeout(el._vueT); el._vueT = setTimeout(() => el.classList.remove("vue-entre", "vue-entre-calme"), 500);
+}
 function openView(name, focus) {
   const view = GONA_VIEWS.includes(name) ? name : "chat";
+  const prevView = $("app-view").dataset.view;
   document.querySelectorAll(".tab").forEach(t => {
     const on = t.dataset.view === view;
     t.classList.toggle("on", on);
@@ -976,6 +1001,7 @@ function openView(name, focus) {
   });
   $("app-view").dataset.view = view;
   for (const v of GONA_VIEWS) $("view-" + v).hidden = v !== view;
+  glisseVue(prevView, view);
   document.body.classList.remove("nav-open");
   $("nav-toggle")?.setAttribute("aria-expanded", "false");
   Navigation.remember(localStorage, view);
@@ -1098,6 +1124,7 @@ function renderKanban() {
   const {tasks,mapping:map}=snapshot, tenant=$("tenant-filter").value;
   const entries=Object.entries(map.projects), known=new Set([...Object.values(map.umbrellas),...entries.map(([,p])=>p.card)]);
   const filtered=tasks.filter(t=>(!tenant || t.tenant===tenant) && t.status!=="archived");
+  const flip=TaskTracking.flipStart($("board"),".task[data-card-id]",n=>n.dataset.cardId);
   const group=$("mission-groups"); group.replaceChildren();
   renderGate();
   const filters=node("div","","mission-filters"), all=node("button","Toutes les missions","btn");
@@ -1127,6 +1154,7 @@ function renderKanban() {
       if(entry) b.title=entry[1].mission;col.append(b);
     } $("board").append(col);
   }
+  TaskTracking.flipEnd($("board"),flip);
   $("kanban-status").textContent=tasks.length+" cartes au total · "+tasks.filter(t=>t.status==="archived").length+" archivées · "+visible.length+" affichées · actualisation 10 s";
 }
 // Portail de décision : ce qui attend Thibaud, en Oui / Non. Préciser = texte dans le chat.
@@ -1376,9 +1404,11 @@ if(typeof module!=='undefined')module.exports=Pilotage;
   function paintSpirit(unknown) {
     const el = $("spirit"); if(!el) return;
     const p = Object.assign({}, NONE, unknown ? {} : data.presence || {});
-    const mode = unknown ? "unknown" : p.mode, n = unknown ? 0 : p.count;
+    // « Réfléchit » = un tour de chat est réellement en cours (busy) alors qu'aucune tâche ne travaille : signal réel, jamais simulé.
+    const thinking = !unknown && busy && ["rest", "queued", "stale"].includes(p.mode);
+    const mode = unknown ? "unknown" : thinking ? "thinking" : p.mode, n = unknown ? 0 : thinking ? 0 : p.count;
     const also = (mode !== "waiting" && p.waiting) ? "waiting" : "";
-    const sentence = spiritSentence(p, unknown), sig = mode + "|" + n + "|" + also + "|" + sentence;
+    const sentence = thinking ? "GONA réfléchit à ta demande" : spiritSentence(p, unknown), sig = mode + "|" + n + "|" + also + "|" + sentence;
     el.dataset.state = mode; el.dataset.n = String(Math.min(n, 3)); if(also) el.dataset.also = also; else delete el.dataset.also;
     const num = $("spirit-n"); num.hidden = !(n > 0 && mode !== "rest"); num.textContent = n > 99 ? "99+" : String(n);
     el.title = sentence; el.setAttribute("aria-label", sentence + ". " + (spiritOpen ? "Masquer" : "Afficher") + " les tâches.");
@@ -1455,7 +1485,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const t = await api("/api/task?id=" + encodeURIComponent(id));
     if(id !== ficheId || req !== requestNo) return;
     const signature = JSON.stringify(t.progress);
-    if(signature !== ficheSig) { ficheSig = signature; TaskTracking.detail($("task-plan"), t.progress); }
+    if(signature !== ficheSig) { ficheSig = signature; TaskTracking.detail($("task-plan"), t.progress, "fiche:" + t.task); }
     const decision = t.decision?.id || null;
     if(ficheDecision !== decision) {
       if(ficheDecision && decision && $("task-reply-text").value) $("task-error").textContent = "La question a changé. Vérifie la nouvelle demande.";
@@ -1537,7 +1567,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     try { const r = await api("/api/task/threshold", {value: $("task-threshold").value}); $("task-threshold-msg").textContent = "✓ Seuil : " + r.threshold + " $"; }
     catch(e) { $("task-threshold-msg").textContent = "⚠ " + e.message; }
   };
-  window.Tasks = {refresh, paint, noticeButtons, openFiche, target: () => targetTask, clearTarget, setTarget,
+  window.Tasks = {repaintSpirit: () => paintSpirit(spiritUnknown), refresh, paint, noticeButtons, openFiche, target: () => targetTask, clearTarget, setTarget,
                   state: () => data};
   setInterval(refresh, 4000); setTimeout(refresh, 600);
 })();

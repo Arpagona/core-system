@@ -52,6 +52,13 @@
 .spirit[data-state=working] .sp-n3{animation:sp-node 3.2s ease -2.1s infinite}
 @keyframes sp-node{0%,30%,64%,100%{opacity:.55}45%,52%{opacity:1}}
 
+/* réflexion : un tour de chat est réellement en cours, aucune tâche ne tourne. Halo qui bat plus vite que le repos (1,8 s), pistes calmes. */
+.spirit[data-state=thinking] .sp-halo{animation:sp-think 1.8s var(--ease-io) infinite}
+.spirit[data-state=thinking] .sp-heart{animation:sp-think-h 1.8s var(--ease-io) infinite}
+.spirit[data-state=thinking] .sp-trk,.spirit[data-state=thinking] .sp-hair{opacity:.55}
+@keyframes sp-think{0%,100%{opacity:.2;transform:scale(.92)}50%{opacity:.5;transform:scale(1.18)}}
+@keyframes sp-think-h{0%,100%{transform:scale(.92)}50%{transform:scale(1.12)}}
+
 /* attente d'une réponse : halo ambre lent, aucune étincelle (distinct du repos et du travail) */
 .spirit[data-state=waiting] .sp-trk,.spirit[data-state=waiting] .sp-hair{opacity:.35}
 .spirit[data-state=waiting] .sp-halo{animation:sp-wait 4.8s var(--ease-out) infinite}
@@ -82,5 +89,6 @@
   .spirit[data-state=working] .sp-nodes circle{opacity:1}
   .spirit[data-state=waiting] .sp-halo{opacity:.3;transform:scale(1.35)}
   .spirit[data-state=rest] .sp-halo{opacity:.26}
+  .spirit[data-state=thinking] .sp-halo{opacity:.4;transform:scale(1.15)}
 }
 @media (max-width:640px){.head-id{gap:8px}}
