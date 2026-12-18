@@ -126,6 +126,19 @@ class Messages(Base):
         self.assertEqual(r[0]['text'], 'Voici le résultat final. Voir (lien)')
         self.assertEqual(r[0]['target'], {'view': 'chat'})
 
+    def test_ancien_schema_sans_colonne_live_ni_origin(self):
+        """Base d'un serveur plus ancien : pas de `live` (ni `origin`) dans submissions ; ne doit pas casser la catégorie GONA."""
+        db = str(Path(self.tmp.name) / 'ancien.db')
+        with closing(sqlite3.connect(db)) as c:
+            c.executescript("create table submissions(submission text primary key, conv text, text text, created real, state text default 'queued', run_id text);"
+                            "create table messages(id integer primary key autoincrement, conv text, role text, text text, ts real, submission text, source text);")
+            c.execute("insert into submissions(submission,conv,text,created,state) values('s1','c1','q',?, 'done')", (NOW - 41,))
+            c.execute("insert into messages(conv,role,text,ts,submission,source) values('c1','assistant','Réponse ancienne base',?, 's1', NULL)", (NOW - 40,))
+            c.execute("insert into messages(conv,role,text,ts,submission,source) values('c1','assistant','Écho',?, NULL, 'rt:k:a')", (NOW - 39,))
+            c.commit()
+        a = alerts.Alerts(db, lambda: {}, lambda u: [], lambda: [], lambda: {}, lambda: [], clock=lambda: NOW)
+        self.assertEqual([i['text'] for i in a.messages(NOW - 100)], ['Réponse ancienne base'])
+
     def test_fenetre_et_recouvrement(self):
         self.msg('assistant', 'Trop vieux', NOW - 7 * 3600, 's1')
         r2 = self.msg('assistant', 'Récent', NOW - 20, 's2')

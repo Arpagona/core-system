@@ -135,8 +135,10 @@ class Alerts:
         floor = max(float(since) - OVERLAP, now - GONA_WINDOW)
         with closing(sqlite3.connect(self.db_path, timeout=10)) as c:
             c.row_factory = sqlite3.Row
+            cols = {r[1] for r in c.execute('pragma table_info(submissions)')}   # `live`/`origin` n'existent pas dans toutes les versions de la base
+            sel = ', '.join(('s.%s' % k) if k in cols else ("%s as %s" % (d, k)) for k, d in (('origin', "'mc'"), ('live', '0')))
             rows = c.execute(
-                "select m.id, m.ts, m.text, m.source, s.origin, s.live, s.state from messages m "
+                "select m.id, m.ts, m.text, m.source, " + sel + ", s.state from messages m "
                 "left join submissions s on s.submission=m.submission "
                 "where m.role='assistant' and m.ts>? order by m.id limit 60", (floor,)).fetchall()
         out = []
