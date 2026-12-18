@@ -17,3 +17,27 @@
 .tracking-tech summary { cursor:pointer; padding-block:.4rem; }
 #task-error:empty { display:none; }
 @media (max-width:520px) { .tracking-plan { grid-template-columns:1fr; } }
+
+/* ===== Sillage, suite (18/12) : continuité entre rubriques, cartes dépliables, progression réelle, arrivée des réponses.
+   Seuls transform, opacity et clip-path animent. Mouvement réduit : fondu court ou rien. */
+.tracking-card{display:grid;gap:.35rem}
+.tracking-toggle{justify-self:start;min-height:44px;padding-inline:.8rem;font-size:.875rem}
+.tracking-more{padding:.2rem .1rem .5rem}
+.tracking-native{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.tracking-meter{position:relative}
+.tracking-bar{height:6px;border-radius:999px;background:color-mix(in srgb,var(--ink,#fff) 14%,transparent);overflow:hidden}
+.tracking-bar i{display:block;height:100%;width:100%;border-radius:inherit;background:linear-gradient(90deg,#4cd7f6,#deff6e);transform-origin:left center}
+@media (prefers-reduced-motion:no-preference){
+  .tracking-bar i.tracking-gain{transition:transform 520ms var(--sillage-depart,cubic-bezier(.62,0,.08,1))}
+  .tracking-toggle,.tracking-tile{transition:transform 160ms cubic-bezier(.23,1,.32,1),border-color 200ms ease}
+  .tracking-toggle:active,.tracking-tile:active{transform:scale(.97)}
+  html body .workspace>section.vue-entre:not([hidden]){animation:vue-entre 220ms var(--sillage-arrivee,cubic-bezier(.23,1,.32,1)) both}
+  @keyframes vue-entre{from{opacity:0;transform:translate3d(calc(var(--vue-dir,1)*18px),0,0)}to{opacity:1;transform:none}}
+  .msg-arrive{animation:msg-arrive 180ms cubic-bezier(.23,1,.32,1) both}
+  @keyframes msg-arrive{from{opacity:.15;transform:translate3d(0,6px,0)}to{opacity:1;transform:none}}
+}
+@media (prefers-reduced-motion:reduce){
+  html body .workspace>section.vue-entre-calme:not([hidden]){animation:vue-calme 150ms ease both}
+  @keyframes vue-calme{from{opacity:0}to{opacity:1}}
+  .tracking-bar i{transition:none}
+}
