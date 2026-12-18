@@ -333,6 +333,8 @@ details.column summary span{color:#9eabc4}
 .app-call .live-bar #live-mute,.app-call .live-bar #live-end{margin:0}
 .app-call .live-bar #live-end{order:3;background:#e5484d;border-color:#e5484d;color:#fff}
 .app-call .live-bar #live-mute{order:2}
+.live-bar #live-route[hidden]{display:none}.live-bar #live-route.on{background:#7aa2ff22;border-color:#7aa2ff99}.live-bar #live-route:disabled{opacity:.6}
+.app-call .live-bar #live-route{order:1;margin:0}.app-call .live-bar #live-route-note{order:1}
 @keyframes livepulse{50%{transform:scale(1.35);opacity:.6}}
 @media (prefers-reduced-motion:reduce){.live-dot{animation:none!important}}
 

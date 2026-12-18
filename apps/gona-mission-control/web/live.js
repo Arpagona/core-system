@@ -81,7 +81,74 @@ function b64ToFloat(b64) {
   for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v & 0x8000) v -= 0x10000; out[i] = v / 32768; }
   return out;
 }
-if (typeof module !== "undefined") module.exports = { cleanForSpeech, splitSentences, encodeWav, Vad, b64ToFloat };
+
+// ---- Voix de GONA côté téléphone : niveau, intelligibilité, anti-écrêtage ----------------------------------------------
+// Estelle (Pocket TTS) sort à ≈ −19 dBFS RMS pour des crêtes à ≈ −8 dBFS : ≈ 7 dB de marge inutilisée. Sur un petit haut-parleur,
+// cela s'entend « faible » même volume à fond. Chaque phrase est donc : filtrée (coupe-bas 110 Hz : un haut-parleur de téléphone ne
+// rend rien dessous et ces graves mangent la marge ; léger renfort de présence 2,8 kHz pour les consonnes), amenée au niveau cible
+// (RMS des parties actives), puis plafonnée par un limiteur doux (jamais de coupure franche). Appli Android seulement :
+// le web et l'iMac gardent la voix telle quelle. Le volume système n'est jamais touché.
+//   rms/plafond en dBFS ; maxGain borne la hausse (on n'amplifie pas un souffle) ; écouteur : niveau bas, crête ≤ −8 dBFS.
+const VOICE_PROFILES = {
+  speaker: { rms: -13, ceil: -1, maxGain: 15, presence: 3 },
+  earpiece: { rms: -22, ceil: -8, maxGain: 10, presence: 1.5 },
+  media: { rms: -19, ceil: -3, maxGain: 8, presence: 1.5 },   // casque / Bluetooth : niveau modéré
+};
+function biquad(x, b0, b1, b2, a1, a2) {
+  const y = new Float32Array(x.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) { const v = x[i], o = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; y[i] = o; x2 = x1; x1 = v; y2 = y1; y1 = o; }
+  return y;
+}
+function highpass(x, sr, fc) {   // Butterworth 2e ordre (RBJ)
+  const w = 2 * Math.PI * fc / sr, c = Math.cos(w), al = Math.sin(w) / (2 * Math.SQRT1_2), a0 = 1 + al;
+  return biquad(x, (1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0);
+}
+function peaking(x, sr, fc, q, db) {   // cloche (RBJ)
+  const A = Math.pow(10, db / 40), w = 2 * Math.PI * fc / sr, c = Math.cos(w), al = Math.sin(w) / (2 * q), a0 = 1 + al / A;
+  return biquad(x, (1 + al * A) / a0, -2 * c / a0, (1 - al * A) / a0, -2 * c / a0, (1 - al / A) / a0);
+}
+const dB = v => 20 * Math.log10(Math.max(v, 1e-9));
+function levelOf(x) {   // crête et RMS des parties actives (> −45 dBFS : on ignore les silences)
+  let pk = 0, s = 0, n = 0; const gate = Math.pow(10, -45 / 20);
+  for (let i = 0; i < x.length; i++) { const a = Math.abs(x[i]); if (a > pk) pk = a; if (a > gate) { s += x[i] * x[i]; n++; } }
+  return { peak: dB(pk), rms: n ? dB(Math.sqrt(s / n)) : -120 };
+}
+function softLimit(v, knee, ceil) {   // identité sous le genou, puis tanh jusqu'au plafond : continu, monotone, jamais au-dessus
+  const a = Math.abs(v); if (a <= knee) return v;
+  const o = knee + (ceil - knee) * Math.tanh((a - knee) / (ceil - knee));
+  return v < 0 ? -o : o;
+}
+// x : Float32 mono [-1, 1] → { out, stats:{inRms,inPeak,outRms,outPeak,gainDb,limited} } (limited = part des échantillons touchés par le limiteur)
+function shapeVoice(x, sr, profile) {
+  const P = typeof profile === "string" ? VOICE_PROFILES[profile] : profile;
+  if (!P || !x.length) return { out: x, stats: null };
+  const before = levelOf(x);
+  let y = highpass(x, sr, 110);
+  if (P.presence) y = peaking(y, sr, 2800, 0.9, P.presence);
+  const mid = levelOf(y);
+  const gainDb = Math.max(-12, Math.min(P.maxGain, P.rms - mid.rms)), g = Math.pow(10, gainDb / 20);
+  const ceil = Math.pow(10, P.ceil / 20), knee = ceil * 0.72, fade = Math.min(Math.round(sr * 0.006), y.length >> 1);
+  let lim = 0; const out = new Float32Array(y.length);
+  for (let i = 0; i < y.length; i++) {
+    let v = y[i] * g; if (!Number.isFinite(v)) v = 0;
+    if (Math.abs(v) > knee) lim++;
+    v = softLimit(v, knee, ceil);
+    if (i < fade) v *= i / fade; else if (i >= y.length - fade) v *= (y.length - 1 - i) / fade;   // 6 ms : pas de claquement au début ni à la fin
+    out[i] = v;
+  }
+  const after = levelOf(out);
+  return { out, stats: { inRms: before.rms, inPeak: before.peak, outRms: after.rms, outPeak: after.peak, gainDb, limited: lim / y.length } };
+}
+// Float32 → PCM16 little-endian en base64 (pont AndroidLiveSpeaker.play).
+function floatToB64(x) {
+  const n = x.length, b = new Uint8Array(n * 2);
+  for (let i = 0; i < n; i++) { let v = Math.round(Math.max(-1, Math.min(1, x[i])) * 32767); b[2 * i] = v & 255; b[2 * i + 1] = (v >> 8) & 255; }
+  let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return typeof btoa === "function" ? btoa(s) : Buffer.from(b).toString("base64");
+}
+// Sortie audio (JSON de l'appli) → profil de niveau.
+const profileFor = mode => (mode === "earpiece" ? "earpiece" : mode === "speaker" ? "speaker" : "media");
+if (typeof module !== "undefined") module.exports = { cleanForSpeech, splitSentences, encodeWav, Vad, b64ToFloat, VOICE_PROFILES, shapeVoice, levelOf, floatToB64, profileFor, softLimit };
 
 // ---- Interface ---------------------------------------------------------------------------------------
 if (typeof document !== "undefined") (() => {
@@ -89,6 +156,7 @@ if (typeof document !== "undefined") (() => {
   const btn = $("livebtn"); if (!btn) return;
   const mute = $("live-mute"), call = window.AndroidLiveCall && typeof window.AndroidLiveCall.begin === "function" ? window.AndroidLiveCall : null;   // appli Android ≥ v0.15 : le Live est un appel
   if (call) document.documentElement.classList.add("app-call");
+  const routeBtn = $("live-route"), routeNote = $("live-route-note");
   const bar = $("live-bar"), dot = $("live-dot"), lab = $("live-state"), heard = $("live-heard"), said = $("live-said"), end = $("live-end"), meter = $("live-meter");
   const H = { "X-Arpagona": "1", "X-Gona": "1", "Content-Type": "application/json" };
   const RATE = 16000, MAX_UTT_MS = 40000;
@@ -98,6 +166,60 @@ if (typeof document !== "undefined") (() => {
   let vad = new Vad(), ring = [], utt = [], uttMs = 0, voicedMs = 0, gen = 0, turn = null, skip = 0, runActive = false;
   let nextAt = 0, sources = new Set(), queue = [], pumping = false, spoken = false, resid = 0, acc = 0, nacc = 0;
   const timings = [];
+  // --- sortie audio de l'appel (appli ≥ v0.19) : haut-parleur ⇄ écouteur ; l'état affiché est celui que l'appli relit auprès d'Android ---
+  const spk = window.AndroidLiveSpeaker && typeof window.AndroidLiveSpeaker.play === "function" ? window.AndroidLiveSpeaker : null;
+  const hasRoute = !!(call && spk && typeof call.route === "function" && typeof call.setEarpiece === "function");
+  let route = { actif: false, mode: "aucun", ecouteur: false, native: false, volume: -1, raison: "" };
+  let spkOk = false, spkRate = 0, spkId = 0; const spkEnd = new Map(), levels = [];
+  const parseRoute = j => { try { const r = typeof j === "string" ? JSON.parse(j) : j; return r && typeof r === "object" ? r : null; } catch (_) { return null; } };
+  const nativeVoice = () => !!(hasRoute && spkOk && route.native);
+  window.MCLiveSpk = { onEnd(id) { const s = spkEnd.get(id); if (!s) return; spkEnd.delete(id); sources.delete(s); if (s.onended) s.onended(); } };
+  function paintRoute() {
+    if (!routeBtn) return;
+    routeBtn.hidden = !(hasRoute && on);
+    if (routeBtn.hidden) { if (routeNote) routeNote.textContent = ""; return; }
+    const m = route.mode, ear = m === "earpiece", can = ear || (m === "speaker" && route.ecouteur && spkOk);
+    routeBtn.textContent = ear ? "📞 Écouteur" : m === "speaker" ? "🔊 Haut-parleur" : m === "bluetooth" ? "🎧 Bluetooth" : m === "wired" ? "🎧 Casque" : "🔊 Sortie audio…";
+    routeBtn.setAttribute("aria-pressed", ear ? "true" : "false");
+    routeBtn.disabled = !can;
+    routeBtn.classList.toggle("on", ear);
+    routeBtn.setAttribute("aria-label", ear ? "Sortie audio : écouteur. Revenir au haut-parleur" : m === "speaker" ? (can ? "Sortie audio : haut-parleur. Passer à l’écouteur" : "Sortie audio : haut-parleur. Écouteur indisponible") : "Sortie audio : " + (m === "bluetooth" ? "Bluetooth" : m === "wired" ? "casque" : "inconnue") + ", non modifiable");
+    let note = route.raison || "";
+    if (m === "speaker" && !spkOk && route.ecouteur) note = "Écouteur indisponible : lecture native de la voix non démarrée";
+    else if (route.volume >= 0 && route.volume < 40 && (m === "speaker" || ear)) note = "Volume d’appel bas (" + route.volume + " %) · monte-le avec les touches du téléphone";
+    if (routeNote) routeNote.textContent = note;
+  }
+  function setRoute(j) {
+    const r = parseRoute(j); if (!r) return;
+    const was = route.mode; route = { ...route, ...r };
+    if (was !== route.mode && on && was !== "aucun") { try { $("chat-status").textContent = route.mode === "earpiece" ? "Écouteur actif · colle le téléphone à l’oreille" : route.mode === "speaker" ? "Haut-parleur actif" : route.mode === "bluetooth" ? "Bluetooth connecté · le son suit l’appareil" : route.mode === "wired" ? "Casque branché · le son suit le casque" : $("chat-status").textContent; } catch (_) {} }
+    paintRoute();
+  }
+  // Au démarrage de l'appel le service Android démarre en différé : on relit la sortie jusqu'à ce qu'il réponde, puis on ouvre la lecture native.
+  function initRoute(tries = 0) {
+    if (!hasRoute || !on) return;
+    setRoute(call.route());
+    if (route.actif) {
+      if (route.native && !spkOk && ctx) {
+        let r = ""; try { r = String(spk.open(ctx.sampleRate)); } catch (e) { r = "error:js"; }
+        spkOk = r === "ok"; spkRate = spkOk ? ctx.sampleRate : 0;
+        if (!spkOk) { liveLevel("lecture native indisponible : " + r); if (tries < 8) { paintRoute(); setTimeout(() => initRoute(tries + 1), 250); return; } }
+      }
+      paintRoute(); return;
+    }
+    if (tries < 20) setTimeout(() => initRoute(tries + 1), 250);
+  }
+  const liveLevel = m => { levels.push(m); if (levels.length > 40) levels.shift(); };
+  function toggleRoute() {
+    if (!hasRoute || !on) return;
+    const want = route.mode !== "earpiece";
+    let res = null; try { res = parseRoute(call.setEarpiece(want)); } catch (_) {}
+    if (!res) { $("chat-status").textContent = "Sortie audio : l’appli n’a pas répondu · état inchangé"; return; }
+    if (spkOk && want) { try { spk.stop(); } catch (_) {} }   // la phrase en cours repart proprement sur la nouvelle sortie
+    setRoute(res);
+    if (want && route.mode !== "earpiece") $("chat-status").textContent = "Écouteur indisponible" + (route.raison ? " · " + route.raison : "") + " · le son reste sur " + (route.mode === "speaker" ? "le haut-parleur" : route.mode);
+    else if (!want && route.mode === "earpiece") $("chat-status").textContent = "Retour au haut-parleur impossible pour l’instant · le son reste sur l’écouteur";
+  }
 
   const now = () => performance.now();
   const clock = () => (window.__liveClock ? window.__liveClock() : now());
@@ -197,6 +319,7 @@ if (typeof document !== "undefined") (() => {
     gen++; queue = []; buf = ""; first = true;
     for (const s of sources) { try { s.onended = null; s.stop(); } catch (_) {} }
     sources.clear(); nextAt = 0;
+    if (spkEnd.size || spkOk) { spkEnd.clear(); try { spk && spk.stop(); } catch (_) {} }   // interruption volontaire : la lecture native se vide tout de suite
   }
 
   // --- flux de l'agent (même session que le chat) ---
@@ -237,8 +360,34 @@ if (typeof document !== "undefined") (() => {
     if (pumping) return; pumping = true;
     try {
       while (queue.length && on) {
-        const it = queue.shift(), buffer = await it.p;
+        const it = queue.shift(); let buffer = await it.p;
         if (it.g !== gen || !on || !buffer) continue;   // coupé par un barge-in, ou synthèse échouée
+        // Appli Android : niveau et anti-écrêtage propres à la sortie ; web et iMac : voix inchangée.
+        let shaped = null;
+        if (hasRoute) {
+          try {
+            const r = shapeVoice(buffer.getChannelData(0), buffer.sampleRate, profileFor(route.mode));
+            if (r.stats) {
+              shaped = r.out; liveLevel(route.mode + " : " + r.stats.inRms.toFixed(1) + " → " + r.stats.outRms.toFixed(1) + " dBFS RMS · crête " + r.stats.inPeak.toFixed(1) + " → " + r.stats.outPeak.toFixed(1) + " · limiteur " + (r.stats.limited * 100).toFixed(2) + " %");
+            }
+          } catch (_) { shaped = null; }
+        }
+        if (shaped && nativeVoice()) {
+          if (spkRate !== buffer.sampleRate) { let o = ""; try { o = String(spk.open(buffer.sampleRate)); } catch (_) { o = "error:js"; } if (o === "ok") spkRate = buffer.sampleRate; else { spkOk = false; paintRoute(); } }
+          if (spkOk) {
+            const id = ++spkId, s = { id, onended: null, stop() {} };
+            let r = ""; try { r = String(spk.play(id, floatToB64(shaped))); } catch (_) { r = "error:js"; }
+            if (r === "ok") {
+              sources.add(s); spkEnd.set(id, s);
+              if (turn && !turn.firstAudio) turn.firstAudio = clock();
+              if (st !== "hearing") setState("speaking");
+              s.onended = () => { checkDone(); };
+              continue;
+            }
+            spkOk = false; paintRoute();   // lecture native en échec : repli franc sur le son de la page, écouteur désactivé
+          }
+        }
+        if (shaped) { const nb = ctx.createBuffer(1, shaped.length, buffer.sampleRate); nb.getChannelData(0).set(shaped); buffer = nb; }   // son de la page (casque, Bluetooth, repli) : même niveau mesuré
         const s = ctx.createBufferSource(); s.buffer = buffer; s.connect(ctx.destination);
         const at = Math.max(ctx.currentTime + 0.03, nextAt); s.start(at); nextAt = at + buffer.duration;
         sources.add(s);
@@ -302,6 +451,7 @@ if (typeof document !== "undefined") (() => {
     if (call) { let r = ""; try { r = String(call.begin()); } catch (e) { r = "error:js"; } if (!r.startsWith("ok")) $("chat-status").textContent = "Appel en arrière-plan indisponible (" + r.replace(/^error:/, "") + ") · le Live s’arrête si tu quittes l’appli"; }
     vad = new Vad(); ring = []; utt = []; runActive = false; skip = 0; buf = ""; first = true; spoken = false; turn = null;
     openStream(MC.session(), false);
+    initRoute();
     heard.textContent = ""; said.textContent = ""; setState("listening");
     $("chat-status").textContent = "Mode Live actif · parle naturellement, interromps-moi quand tu veux";
   }
@@ -323,6 +473,7 @@ if (typeof document !== "undefined") (() => {
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch (_) {}
     if (native.on) { native.on = false; try { window.AndroidLiveMic.stop(); } catch (_) {} }
     muted = false; if (call) { try { call.end(); } catch (_) {} }
+    spkOk = false; spkRate = 0; spkEnd.clear(); route = { actif: false, mode: "aucun", ecouteur: false, native: false, volume: -1, raison: "" }; paintRoute();
     try { ctx && ctx.close(); } catch (_) {}
     ctx = stream = proc = src = null; utt = []; ring = []; queue = [];
     bar.hidden = true; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false");
@@ -357,6 +508,7 @@ if (typeof document !== "undefined") (() => {
   }
   function stopAll(msg) { if (rtOn) { MCLiveRT.stop(); rtDown(); setState("idle"); try { $("chat-status").textContent = msg || "Mode Live terminé · la conversation reste dans le fil"; MC.refresh().catch(() => {}); } catch (_) {} } else stop(msg); }
   if (mute) mute.addEventListener("click", () => { if (on) setMuted(!muted); });
+  if (routeBtn) routeBtn.addEventListener("click", toggleRoute);
   if (fastBtn) fastBtn.addEventListener("click", e => {
     e.preventDefault(); const want = !fast.enabled;
     fetch("/api/live/fast", { method: "POST", headers: H, body: JSON.stringify({ enabled: want }) }).then(r => r.json()).then(d => {
@@ -370,7 +522,7 @@ if (typeof document !== "undefined") (() => {
   document.addEventListener("keydown", e => { if ((on || rtOn) && e.key === "Escape") stopAll(); });
   window.addEventListener("pagehide", () => { if (on) teardown(); if (rtOn) { MCLiveRT.stop(); rtOn = false; } });
 
-  window.MCLive = { active: () => on || rtOn, mode: () => (rtOn ? "A" : on ? "B" : ""), fast: () => ({ ...fast }), nativeMic: () => native.on ? native.info : "", playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop: stopAll, start, mute: setMuted, muted: () => muted, appCall: () => !!call,
+  window.MCLive = { active: () => on || rtOn, mode: () => (rtOn ? "A" : on ? "B" : ""), fast: () => ({ ...fast }), nativeMic: () => native.on ? native.info : "", playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop: stopAll, start, mute: setMuted, muted: () => muted, appCall: () => !!call, route: setRoute, routeState: () => ({ ...route, voixNative: nativeVoice() }), levels: () => levels.slice(),
     _vad: () => ({ floor: vad.floor, thr: vad.threshold() }) };
 
   // Disponibilité : l'icône n'existe que si le serveur propose le Live.

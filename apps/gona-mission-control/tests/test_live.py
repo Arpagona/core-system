@@ -74,6 +74,58 @@ class PureClientTests(unittest.TestCase):
         r = self.run_js("process.stdout.write(JSON.stringify(Array.from(m.b64ToFloat(%s))))" % json.dumps(b64))
         self.assertEqual(r[:3], [0, 0.5, -0.5]); self.assertAlmostEqual(r[3], 32767 / 32768); self.assertEqual(r[4], -1)
 
+    # --- Voix côté téléphone (appli ≥ v0.19) : niveau, anti-écrêtage, sortie audio -------------------------------------------
+    SPEECH_JS = """const sr=24000,n=sr*2,x=new Float32Array(n);
+      // signal « parole » : fondamentale 140 Hz + harmoniques, enveloppe syllabique 4 Hz, 0,06 d'amplitude crête de base
+      for(let i=0;i<n;i++){const t=i/sr,env=Math.max(0,Math.sin(2*Math.PI*4*t))**2;let v=0;for(let h=1;h<=12;h++)v+=Math.sin(2*Math.PI*140*h*t)/h;x[i]=v*env*AMP;}"""
+
+    def shape(self, amp, profile):
+        code = self.SPEECH_JS.replace('AMP', str(amp)) + "const r=m.shapeVoice(x,sr,%s);let over=0,nan=0;for(const v of r.out){if(Math.abs(v)>1)over++;if(!Number.isFinite(v))nan++;}process.stdout.write(JSON.stringify({s:r.stats,over,nan,fadeIn:Math.abs(r.out[0]),fadeOut:Math.abs(r.out[r.out.length-1])}))" % json.dumps(profile)
+        return self.run_js(code)
+
+    def test_voice_levels_hit_target_without_clipping(self):
+        for amp in (0.02, 0.05, 0.12):                      # voix faible, normale, déjà forte
+            r = self.shape(amp, 'speaker'); s = r['s']
+            self.assertLessEqual(s['outPeak'], -0.99, (amp, s))   # jamais au-dessus du plafond −1 dBFS
+            self.assertEqual((r['over'], r['nan']), (0, 0))
+            self.assertLess(s['limited'], 0.05, (amp, s))         # le limiteur ne travaille que sur quelques crêtes
+            if s['inRms'] < -22: self.assertGreater(s['outRms'], s['inRms'] + 5)   # une voix faible est réellement remontée
+            self.assertAlmostEqual(r['fadeIn'], 0, places=6); self.assertAlmostEqual(r['fadeOut'], 0, places=6)   # pas de claquement
+
+    def test_earpiece_profile_is_quieter_and_capped(self):
+        spk = self.shape(0.05, 'speaker')['s']; ear = self.shape(0.05, 'earpiece')['s']
+        self.assertLessEqual(ear['outPeak'], -7.99)                 # écouteur : crête ≤ −8 dBFS
+        self.assertLess(ear['outRms'], spk['outRms'] - 5)           # et nettement plus bas que le haut-parleur
+        loud = self.shape(0.9, 'earpiece')['s']                      # même un signal très fort reste plafonné
+        self.assertLessEqual(loud['outPeak'], -7.99)
+
+    def test_voice_gain_is_bounded_and_silence_stays_silent(self):
+        r = self.run_js("const x=new Float32Array(24000).fill(0.0001);const r=m.shapeVoice(x,24000,'speaker');process.stdout.write(JSON.stringify({g:r.stats.gainDb,p:r.stats.outPeak}))")
+        self.assertLessEqual(r['g'], 15.0001); self.assertLess(r['p'], -40)   # un souffle n'est pas amplifié en bruit fort
+        r = self.run_js("const r=m.shapeVoice(new Float32Array(0),24000,'speaker');process.stdout.write(JSON.stringify({ok:r.stats===null}))")
+        self.assertTrue(r['ok'])
+
+    def test_profile_selection_follows_the_real_route(self):
+        r = self.run_js("process.stdout.write(JSON.stringify(['earpiece','speaker','bluetooth','wired','aucun'].map(m.profileFor)))")
+        self.assertEqual(r, ['earpiece', 'speaker', 'media', 'media', 'media'])
+
+    def test_pcm16_base64_roundtrip_for_native_speaker(self):
+        import base64, struct
+        r = self.run_js("process.stdout.write(JSON.stringify(m.floatToB64(new Float32Array([0,0.5,-0.5,1,-1,2]))))")
+        self.assertEqual(struct.unpack('<6h', base64.b64decode(r)), (0, 16384, -16383, 32767, -32767, 32767))   # borné, jamais de débordement
+
+    def test_route_contract_page_side(self):
+        # Contrat page ↔ appli v0.19 : état réel relu, refus visible, retour au haut-parleur, lecture native vidée à l'interruption.
+        js = (ROOT / 'web/live.js').read_text(encoding='utf-8'); html = (ROOT / 'web/index.html').read_text(encoding='utf-8'); css = (ROOT / 'web/alpha.css').read_text(encoding='utf-8')
+        for token in ('call.route()', 'call.setEarpiece(want)', 'AndroidLiveSpeaker', 'spk.open(', 'spk.play(id', 'spk.stop()', 'MCLiveSpk', 'MCLive.route', 'route: setRoute',
+                      'Écouteur indisponible', 'Volume d’appel bas', 'aria-pressed', 'hasRoute', 'shapeVoice(buffer.getChannelData(0)'):
+            self.assertIn(token.replace('MCLive.route', 'route: setRoute'), js, token)
+        self.assertIn('id="live-route"', html); self.assertIn('id="live-route-note"', html)
+        self.assertIn('#live-route', css)
+        # web et iMac : aucune mise en forme de la voix hors appli (hasRoute exige AndroidLiveCall + AndroidLiveSpeaker)
+        self.assertIn('const hasRoute = !!(call && spk &&', js)
+        self.assertNotIn('window.AndroidLiveSpeaker.play(', js)
+
     def test_final_flushes_and_cleans(self):
         r = self.run_js("process.stdout.write(JSON.stringify(m.splitSentences('**Fait** : voir [le lien](http://x.test/a) ```code``` ok', true, false)))")
         self.assertEqual(r['sentences'], ['Fait : voir le lien ok']); self.assertEqual(r['rest'], '')
