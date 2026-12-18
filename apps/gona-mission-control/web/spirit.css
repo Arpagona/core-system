@@ -1,0 +1,86 @@
+/* Esprit de GONA : présence dans l'en-tête du chat (puce près du nom, sans nouvelle rangée).
+   États (data-state) : rest (cœur qui respire) · working (étincelles sur les pistes, une par activité, 3 pistes max) ·
+   waiting (halo ambre lent, rien ne court) · queued (file : pistes tamisées, rien ne tourne) · stale (signal périmé : pointillé gris, statique) ·
+   unknown (actualisation impossible). Seuls transform, opacity et le tracé d'une étincelle de 34 px sont animés. */
+.head-id{display:flex;align-items:center;gap:10px;min-width:0}
+.head-id .eyebrow{margin:0}
+.spirit{--sp:var(--c,var(--accent));--sp-hi:color-mix(in srgb,var(--sp) 45%,#fff);--sp-wait:#ffc857;--sp-mute:var(--dim);
+  --ease-out:cubic-bezier(.23,1,.32,1);--ease-io:cubic-bezier(.77,0,.175,1);
+  position:relative;display:inline-flex;align-items:center;gap:3px;height:38px;min-width:36px;padding:0 9px 0 5px;margin:-5px 0;
+  border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--sp) 7%,transparent);color:var(--ink);
+  font:inherit;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer;
+  transition:transform 160ms var(--ease-out),border-color 200ms ease,background-color 200ms ease}
+.spirit::before{content:"";position:absolute;inset:-4px -2px}   /* zone tactile ≥ 44 px */
+.spirit:active{transform:scale(.97)}
+.spirit:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (hover:hover) and (pointer:fine){.spirit:hover{border-color:var(--sp)}}
+.spirit[aria-expanded=true]{border-color:var(--sp);background:color-mix(in srgb,var(--sp) 14%,transparent)}
+.spirit-svg{display:block;flex:0 0 auto;overflow:visible}
+.spirit-n{min-width:1ch;line-height:1}
+.spirit[data-state=rest] .spirit-n,.spirit[data-n="0"] .spirit-n{display:none}
+.spirit[data-state=waiting]{--sp:var(--sp-wait)}
+.spirit[data-state=stale],.spirit[data-state=unknown]{--sp:var(--sp-mute)}
+.spirit[data-also~=waiting]::after{content:"";position:absolute;right:-1px;top:-1px;width:9px;height:9px;border-radius:50%;
+  background:var(--sp-wait);border:2px solid var(--panel,#131b2e)}
+
+.sp-face,.sp-brow,.sp-eye{stroke:var(--ink);stroke-width:1.15}
+.sp-brow{stroke-width:.9;opacity:.75}
+.sp-iris{fill:var(--ink)}
+.sp-hair{stroke:var(--sp);stroke-width:.8;opacity:.5}
+.sp-trk{stroke:var(--sp);stroke-width:1;opacity:.85}
+.sp-nodes circle{fill:var(--sp);opacity:.9}
+.sp-halo{fill:var(--sp);opacity:.26;transform-box:fill-box;transform-origin:center}
+.sp-heart{fill:var(--sp-hi);transform-box:fill-box;transform-origin:center}
+.sp-sp{display:none;stroke:var(--sp-hi);stroke-width:1.9;stroke-dasharray:12 100;stroke-dashoffset:12}
+
+/* repos : le cœur respire (5,6 s) */
+.spirit[data-state=rest] .sp-halo{animation:sp-breathe 5.6s var(--ease-io) infinite}
+.spirit[data-state=rest] .sp-heart{animation:sp-breathe-h 5.6s var(--ease-io) infinite}
+@keyframes sp-breathe{0%,100%{opacity:.16;transform:scale(.9)}50%{opacity:.36;transform:scale(1.08)}}
+@keyframes sp-breathe-h{0%,100%{transform:scale(.94)}50%{transform:scale(1.06)}}
+
+/* travail : une étincelle par activité (1 à 3 pistes), aller au bout puis retour au cœur */
+.spirit[data-state=working] .sp-halo{opacity:.4}
+.spirit[data-state=working] .sp-p1{display:block}
+.spirit[data-state=working][data-n="2"] .sp-p2,.spirit[data-state=working][data-n="3"] .sp-p2,.spirit[data-state=working][data-n="3"] .sp-p3{display:block}
+.spirit[data-state=working] .sp-sp{animation:sp-run 3.2s var(--ease-io) infinite}
+.spirit[data-state=working] .sp-p2{animation-delay:-1.1s}
+.spirit[data-state=working] .sp-p3{animation-delay:-2.1s}
+@keyframes sp-run{0%{stroke-dashoffset:12}42%,52%{stroke-dashoffset:-100}100%{stroke-dashoffset:12}}
+.spirit[data-state=working] .sp-n1{animation:sp-node 3.2s ease infinite}
+.spirit[data-state=working] .sp-n2{animation:sp-node 3.2s ease -1.1s infinite}
+.spirit[data-state=working] .sp-n3{animation:sp-node 3.2s ease -2.1s infinite}
+@keyframes sp-node{0%,30%,64%,100%{opacity:.55}45%,52%{opacity:1}}
+
+/* attente d'une réponse : halo ambre lent, aucune étincelle (distinct du repos et du travail) */
+.spirit[data-state=waiting] .sp-trk,.spirit[data-state=waiting] .sp-hair{opacity:.35}
+.spirit[data-state=waiting] .sp-halo{animation:sp-wait 4.8s var(--ease-out) infinite}
+@keyframes sp-wait{0%{opacity:.5;transform:scale(.8)}70%,100%{opacity:0;transform:scale(1.7)}}
+
+/* file : rien ne tourne, pistes tamisées, un nœud allumé par tâche en file (3 max) */
+.spirit[data-state=queued] .sp-trk,.spirit[data-state=queued] .sp-hair{opacity:.4}
+.spirit[data-state=queued] .sp-nodes circle{opacity:.3}
+.spirit[data-state=queued][data-n="1"] .sp-n1,.spirit[data-state=queued][data-n="2"] .sp-n1,.spirit[data-state=queued][data-n="2"] .sp-n2,
+.spirit[data-state=queued][data-n="3"] .sp-nodes circle{opacity:1}
+.spirit[data-state=queued] .sp-halo{opacity:.14}
+
+/* signal périmé / inconnu : gris, pointillé, immobile */
+.spirit[data-state=stale] .sp-trk,.spirit[data-state=unknown] .sp-trk{stroke-dasharray:1.6 1.8;opacity:.7}
+.spirit[data-state=stale] .sp-halo,.spirit[data-state=unknown] .sp-halo{opacity:.08}
+.spirit[data-state=stale] .sp-heart,.spirit[data-state=unknown] .sp-heart{fill:var(--sp-mute)}
+.spirit[data-state=stale] .sp-nodes circle,.spirit[data-state=unknown] .sp-nodes circle{opacity:.45}
+.spirit[data-state=unknown]{opacity:.7}
+
+.spirit[data-paused] *{animation-play-state:paused!important}
+.tasks-line .task-pill.extra{cursor:default}
+.tasks-rest{margin:6px 0 0;color:var(--dim);font-size:.85rem}
+
+/* mouvement réduit : tout est statique, les états restent lisibles (étincelle figée à mi-piste, halo ambre fixe) */
+@media (prefers-reduced-motion:reduce){
+  .spirit,.spirit *{animation:none!important;transition:none!important}
+  .spirit[data-state=working] .sp-sp{stroke-dashoffset:-42}
+  .spirit[data-state=working] .sp-nodes circle{opacity:1}
+  .spirit[data-state=waiting] .sp-halo{opacity:.3;transform:scale(1.35)}
+  .spirit[data-state=rest] .sp-halo{opacity:.26}
+}
+@media (max-width:640px){.head-id{gap:8px}}
