@@ -310,10 +310,46 @@ class TaskBoard:
             item.update(steps=steps, comments=comments, cost=self.cost(link['board'], link['task']), threshold=self.threshold())
         return item
 
+    def _unlinked_running(self, linked):
+        """Cartes du board lues « en cours » avec un VRAI signal récent (run, PID, battement frais) mais sans lien avec le chat.
+        Même règle que `pill_state` : jamais déduites du statut seul ; jamais comptées deux fois (les cartes liées sont exclues)."""
+        path = self.kanban_path(BOARD)
+        if not path or not Path(path).is_file():
+            return []
+        out = []
+        try:
+            with _ro(path) as c:
+                c.row_factory = sqlite3.Row
+                for row in c.execute("select id,title,status,current_run_id,worker_pid,last_heartbeat_at from tasks "\
+                                     "where status='running' and tenant=? and assignee=?", (TENANT, ASSIGNEE)):
+                    if row['id'] in linked or pill_state(dict(row), None, False) != 'running':
+                        continue
+                    out.append({'task': row['id'], 'title': one_line(row['title'], 120), 'age': max(0, int(time.time() - row['last_heartbeat_at']))})
+        except sqlite3.Error:
+            return []
+        return out
+
+    @staticmethod
+    def presence_of(items, extra):
+        """Présence de GONA : UN état, des nombres exacts, sans doublon (clé = identifiant de carte).
+        working = signal récent ; waiting = une réponse t'est demandée ; stale = signal périmé (jamais « travail ») ;
+        queued = en file / en pause (rien ne tourne) ; rest = rien d'ouvert."""
+        by = {}
+        for i in items:
+            by.setdefault(i['state'], set()).add(i['task'])
+        working = by.get('running', set()) | {e['task'] for e in extra}
+        n = {'working': len(working), 'waiting': len(by.get('waiting', ())), 'stale': len(by.get('unconfirmed', ())),
+             'queued': len(by.get('queued', set()) | by.get('paused', set()))}
+        mode = next((k for k in ('working', 'waiting', 'stale', 'queued') if n[k]), 'rest')
+        return dict(n, mode=mode, count=n[mode] if mode != 'rest' else 0, tasks={k: sorted(v) for k, v in
+                    {'working': working, 'waiting': by.get('waiting', set()), 'stale': by.get('unconfirmed', set()),
+                     'queued': by.get('queued', set()) | by.get('paused', set())}.items()})
+
     def snapshot(self):
         with self.be._db() as c:
             links = self._links(c)
         items = [self.view(l) for l in links]
+        extra = self._unlinked_running({l['task'] for l in links})
         shown = ([i for i in items if i['state'] in OPEN_STATES] + [i for i in items if i['state'] == 'partial']
                  + [i for i in items if i['state'] not in OPEN_STATES and i['state'] != 'partial'][:20])
         return {'tasks': shown, 'running': sum(i['state'] == 'running' for i in items),
@@ -321,7 +357,8 @@ class TaskBoard:
                 'queued': sum(i['state'] == 'queued' for i in items),
                 'paused': sum(i['state'] == 'paused' for i in items),
                 'unconfirmed': sum(i['state'] == 'unconfirmed' for i in items),
-                'partial': sum(i['state'] == 'partial' for i in items), 'threshold': self.threshold()}
+                'partial': sum(i['state'] == 'partial' for i in items), 'threshold': self.threshold(),
+                'extra': extra, 'presence': self.presence_of(items, extra)}
 
     def get(self, task):
         link = self._link(task)

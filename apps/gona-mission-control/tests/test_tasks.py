@@ -103,6 +103,34 @@ class TasksTests(unittest.TestCase):
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", task, 'respawn_guarded', '{}', 13)
         self.assertEqual(self.tb.get(task)['state'], 'paused')
 
+    def test_presence_separates_work_wait_stale_queue_and_rest_without_duplicates(self):
+        now = int(time.time())
+        self.assertEqual(self.tb.snapshot()['presence']['mode'], 'rest')
+        a, b, c, d, e = [self.start(n, 's-p%d' % i) for i, n in enumerate('ABCDE')]
+        p = self.tb.snapshot()['presence']
+        self.assertEqual((p['mode'], p['count'], p['queued'], p['working']), ('queued', 5, 5, 0))   # une file n'est pas du travail
+        self.sql("update tasks set status='running', current_run_id=1, worker_pid=9, last_heartbeat_at=? where id=?", now - 900, c)
+        p = self.tb.snapshot()['presence']
+        self.assertEqual((p['mode'], p['stale'], p['working']), ('stale', 1, 0))   # signal périmé ≠ travail
+        self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", d)
+        p = self.tb.snapshot()['presence']
+        self.assertEqual((p['mode'], p['count'], p['waiting']), ('waiting', 1, 1))
+        self.sql("update tasks set last_heartbeat_at=? where id=?", now, c)
+        # une carte liée au chat ET lue « en cours » n'est comptée qu'une fois ; une carte non liée avec signal frais s'ajoute
+        self.sql("insert into tasks(id,title,status,assignee,tenant,current_run_id,worker_pid,last_heartbeat_at) values('t_aaaaaaaa','Cron GONA','running','gpt5','arpagona',5,7,?)", now)
+        self.sql("insert into tasks(id,title,status,assignee,tenant,current_run_id,worker_pid,last_heartbeat_at) values('t_bbbbbbbb','Signal perdu','running','gpt5','arpagona',5,7,?)", now - 900)
+        self.sql("insert into tasks(id,title,status,assignee,tenant) values('t_cccccccc','Sans run','running','gpt5','arpagona')")
+        self.sql("insert into tasks(id,title,status,assignee,tenant,current_run_id,worker_pid,last_heartbeat_at) values('t_dddddddd','Autre tenant','running','gpt5','lab3d',5,7,?)", now)
+        snap = self.tb.snapshot(); p = snap['presence']
+        self.assertEqual((p['mode'], p['count'], p['working'], p['waiting'], p['queued'], p['stale']), ('working', 2, 2, 1, 3, 0))
+        self.assertEqual(sorted(p['tasks']['working']), sorted([c, 't_aaaaaaaa']))
+        self.assertEqual([x['task'] for x in snap['extra']], ['t_aaaaaaaa'])
+        self.assertEqual(len(set(sum(p['tasks'].values(), []))), sum(len(v) for v in p['tasks'].values()))   # aucun doublon entre groupes
+        self.sql("update tasks set status='archived' where id in (?,?,?,?,?)", a, b, c, d, e)
+        self.sql("update tasks set status='done' where id='t_aaaaaaaa'")
+        p = self.tb.snapshot()['presence']
+        self.assertEqual((p['mode'], p['count'], p['working'] + p['waiting'] + p['queued'] + p['stale']), ('rest', 0, 0))   # archivée = plus rien sous le chat
+
     def test_explicit_plan_and_single_confirmation(self):
         task = self.start()
         self.assertIsNone(self.tb.get(task)['progress'])

@@ -1348,14 +1348,59 @@ if(typeof module!=='undefined')module.exports=Pilotage;
   let requestNo = 0, refreshing = false, trackingSig = null, ficheSig = null, submitting = false;
   const get = id => data.tasks.find(t => t.task === id);
   function pluralLine(d) {
-    const parts = [];
-    if(d.running) parts.push(d.running + (d.running > 1 ? " tâches en cours" : " tâche en cours"));
-    if(d.waiting) parts.push(d.waiting + (d.waiting > 1 ? " t’attendent" : " t’attend"));
-    if(d.queued) parts.push(d.queued + " en file");
-    if(d.paused) parts.push(d.paused + " en pause");
+    const parts = [], q = d.presence;   // mêmes nombres que la puce : une seule source (présence serveur, sans doublon)
+    const run = q ? q.working : d.running, wait = q ? q.waiting : d.waiting, que = q ? q.queued : (d.queued || 0) + (d.paused || 0),
+      stale = q ? q.stale : d.unconfirmed;
+    if(run) parts.push(run + (run > 1 ? " tâches en cours" : " tâche en cours"));
+    if(wait) parts.push(wait + (wait > 1 ? " t’attendent" : " t’attend"));
+    if(que) parts.push(que + " en file");
     if(d.partial) parts.push(d.partial + (d.partial > 1 ? " clôtures incomplètes" : " clôture incomplète"));
-    if(d.unconfirmed) parts.push(d.unconfirmed + (d.unconfirmed > 1 ? " activités non confirmées" : " activité non confirmée"));
+    if(stale) parts.push(stale + (stale > 1 ? " activités non confirmées" : " activité non confirmée"));
     return parts.join(" · ");
+  }
+  // Esprit de GONA (en-tête du chat) : UN état issu de data.presence (calculé côté serveur, sans doublon).
+  const NONE = {mode:"rest", count:0, working:0, waiting:0, queued:0, stale:0, tasks:{}};
+  let spiritOpen = false, spiritSig = "";
+  const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
+  function spiritSentence(p, unknown) {
+    if(unknown) return "GONA : état inconnu (actualisation indisponible)";
+    const parts = [];
+    if(p.working) parts.push(plural(p.working, "tâche en cours", "tâches en cours"));
+    if(p.waiting) parts.push(plural(p.waiting, "attend ta réponse", "attendent ta réponse"));
+    if(p.stale) parts.push(plural(p.stale, "signal perdu", "signaux perdus"));
+    if(p.queued) parts.push(plural(p.queued, "en file", "en file"));
+    const head = {rest:"GONA est au repos", working:"GONA travaille", waiting:"GONA attend ta réponse",
+                  stale:"Activité non confirmée (signal perdu)", queued:"GONA : rien ne tourne, des tâches sont en file"}[p.mode] || "GONA";
+    return parts.length ? head + " — " + parts.join(" · ") : head;
+  }
+  function paintSpirit(unknown) {
+    const el = $("spirit"); if(!el) return;
+    const p = Object.assign({}, NONE, unknown ? {} : data.presence || {});
+    const mode = unknown ? "unknown" : p.mode, n = unknown ? 0 : p.count;
+    const also = (mode !== "waiting" && p.waiting) ? "waiting" : "";
+    const sentence = spiritSentence(p, unknown), sig = mode + "|" + n + "|" + also + "|" + sentence;
+    el.dataset.state = mode; el.dataset.n = String(Math.min(n, 3)); if(also) el.dataset.also = also; else delete el.dataset.also;
+    const num = $("spirit-n"); num.hidden = !(n > 0 && mode !== "rest"); num.textContent = n > 99 ? "99+" : String(n);
+    el.title = sentence; el.setAttribute("aria-label", sentence + ". " + (spiritOpen ? "Masquer" : "Afficher") + " les tâches.");
+    if(sig !== spiritSig) { spiritSig = sig; $("spirit-live").textContent = sentence; }   // annoncé seulement quand il change
+  }
+  function setSpiritOpen(open) {
+    spiritOpen = open; const el = $("spirit"); el.setAttribute("aria-expanded", String(open));
+    paintSpirit(spiritUnknown); paintLine();
+    if(open) { const panel = $("tasks-panel"); panel.hidden = false; $("tasks-toggle").setAttribute("aria-expanded", "true"); }
+  }
+  let spiritUnknown = false;
+  function paintLine() {
+    const line = $("tasks-line"); if(!line) return;
+    const p = data.presence || NONE;
+    $("tasks-toggle").textContent = "⏳ " + (pluralLine(data) || "Rien en cours");
+    line.hidden = !spiritOpen;   // plus de ligne permanente sous le chat : la puce de l'en-tête la révèle
+    const panel = $("tasks-panel");
+    if(line.hidden) panel.hidden = true;
+    let rest = $("tasks-rest");
+    if(!rest) { rest = node("p", "", "tasks-rest"); rest.id = "tasks-rest"; panel.after(rest); }
+    rest.textContent = p.mode === "rest" ? "Aucune tâche ouverte : GONA est au repos." : "";
+    rest.hidden = p.mode !== "rest";
   }
   function pill(t) {
     const b = node("button", ICON[t.state] + " Tâche · " + t.title + " — " + LABEL[t.state], "task-pill " + t.state);
@@ -1365,11 +1410,12 @@ if(typeof module!=='undefined')module.exports=Pilotage;
   }
   function paint() {
     const line = $("tasks-line"); if(!line) return;
-    const txt = pluralLine(data);
-    line.hidden = !data.enabled || !txt; $("tasks-toggle").textContent = "⏳ " + txt;
     const panel = $("tasks-panel"); panel.replaceChildren();
     for(const t of data.tasks.filter(x => active(x.state))) panel.append(pill(t));
-    if(line.hidden) panel.hidden = true;
+    for(const e of data.extra || []) {   // signaux récents de GONA hors chat : lisibles, sans fiche
+      const b = node("span", ICON.running + " Carte · " + e.title + " — " + LABEL.running, "task-pill running extra"); b.dataset.task = e.task; panel.append(b);
+    }
+    paintLine(); paintSpirit(spiritUnknown);
     document.querySelectorAll("#log .task-pills").forEach(x => x.remove());
     const by = {};
     for(const t of data.tasks) if(t.origin) (by[t.origin] = by[t.origin] || []).push(t);
@@ -1389,12 +1435,13 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(!session || $("app-view").hidden || refreshing) return;
     refreshing = true;
     try { data = await api("/api/tasks"); }
-    catch(e) { $("tracking-status").textContent = "Actualisation indisponible."; return; }
+    catch(e) { $("tracking-status").textContent = "Actualisation indisponible."; spiritUnknown = true; paintSpirit(true); return; }
     finally { refreshing = false; }
+    spiritUnknown = false;
     if($("app-view").dataset.view === 'tasks') renderTracking();
-    const s = JSON.stringify(data.tasks.map(t => [t.task, t.state, t.title, t.origin]));
+    const s = JSON.stringify([data.tasks.map(t => [t.task, t.state, t.title, t.origin]), (data.extra || []).map(e => e.task)]);
     if(s !== sig || !document.querySelector("#log .task-pills") && data.tasks.some(t => t.origin)) { sig = s; paint(); }
-    else { const line = $("tasks-line"); if(line) { const txt = pluralLine(data); line.hidden = !data.enabled || !txt; $("tasks-toggle").textContent = "⏳ " + txt; } }
+    else { paintLine(); paintSpirit(false); }
     if(!$("task-threshold").matches(":focus") && data.threshold) $("task-threshold").value = data.threshold;
     if(ficheId && $("task-dialog").open) fillFiche(ficheId).catch(() => {});
   }
@@ -1459,6 +1506,9 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     }
     el.append(row);
   }
+  $("spirit").onclick = () => setSpiritOpen(!spiritOpen);
+  addEventListener("keydown", ev => { if(ev.key === "Escape" && spiritOpen && !document.querySelector("dialog[open]") && ($("tasks-line").contains(document.activeElement) || document.activeElement === $("spirit"))) { setSpiritOpen(false); $("spirit").focus(); } });
+  document.addEventListener("visibilitychange", () => { const el = $("spirit"); if(document.hidden) el.dataset.paused = "1"; else delete el.dataset.paused; });
   $("tasks-toggle").onclick = () => { const p = $("tasks-panel"); p.hidden = !p.hidden; $("tasks-toggle").setAttribute("aria-expanded", String(!p.hidden)); };
   $("tasks-view-shortcut").onclick = () => openView("tasks", false);
   $("reply-chip-x").onclick = clearTarget;
