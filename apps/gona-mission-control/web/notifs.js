@@ -192,6 +192,33 @@
     addEventListener("online", function () { if (state.on) { refresh(); flush(); openStream(); } });
     gate();
   }
+  // ---- réglages des notifications Android (seulement dans l'appli ≥ v0.20 : pont natif AndroidNotif) -------------------------------
+  function androidReglages() {
+    var N = window.AndroidNotif, host = $("view-settings");
+    if (!N || !host || $("android-notifs")) return;
+    var sec = document.createElement("section"); sec.id = "android-notifs";
+    function el(tag, txt, cls) { var e = document.createElement(tag); if (txt) e.textContent = txt; if (cls) e.className = cls; return e; }
+    function btn(txt, fn) { var b = el("button", txt, "btn ghost"); b.type = "button"; b.addEventListener("click", function () { try { fn(); } catch (x) {} setTimeout(paint, 600); }); return b; }
+    var etat = el("p", "", "hint"), ligne = el("div", "");
+    sec.append(el("h3", "Notifications Android"), etat, ligne,
+      el("p", "Trois catégories (comptes rendus, À toi, messages de GONA) : son, vibration et affichage se règlent séparément dans les réglages Android. Écran verrouillé : aucun contenu, seulement la catégorie.", "hint"));
+    function paint() {
+      var st; try { st = JSON.parse(N.status()); } catch (e) { st = null; }
+      if (!st) { etat.textContent = "État indisponible."; return; }
+      var morceaux = [st.permission ? "Autorisées" : "Refusées par Android", st.realtime ? "Temps réel (≈ 1 min)" : "Économie (≈ 15 à 30 min)"];
+      if (st.last) morceaux.push("dernière vérification " + new Date(st.last * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }));
+      if (st.err) morceaux.push("dernier problème : " + st.err);
+      etat.textContent = morceaux.join(" · ");
+      ligne.replaceChildren();
+      if (!st.permission) ligne.append(btn("Autoriser les notifications", function () { N.requestPermission(); }));
+      ligne.append(btn("Réglages par catégorie", function () { N.openSettings(); }),
+        btn(st.realtime ? "Passer en mode économie" : "Passer en temps réel", function () { N.setRealtime(!st.realtime); }),
+        btn("Vérifier maintenant", function () { N.checkNow(); }), btn("Notification d'essai", function () { N.test(); }));
+    }
+    host.append(sec); paint();
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") paint(); });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", androidReglages); else androidReglages();
   window.Notifs = { read: read, readTask: readTask, readAll: readAll, refresh: refresh, start: start, stop: stop, state: function () { return { rev: state.rev, snap: state.snap, streaming: !!(state.es && state.es.readyState === 1) }; } };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
