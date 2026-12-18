@@ -96,3 +96,27 @@ Voix Realtime d'OpenAI (WebRTC) payée par l'**abonnement** : le serveur utilise
   (Hermes ≈ 4,6 s). B, fin de parole → 1er son 5,3–7,0 s. A change la *réactivité perçue* (accusé immédiat, bavardage direct) ; le temps de la réponse
   d'Hermes reste le facteur dominant dans les deux voies.
 - **Tests** : `python3 -m unittest tests.test_live_rt` ; e2e `tests/e2e/live_rt_e2e.mjs <dossier> a|fallback` (banc isolé uniquement, voir plus haut).
+
+## Sortie audio de l'appel et niveau de la voix (appli Android ≥ v0.19, 18/12/2026)
+Problème : voix « faible » même volume à fond, et aucune façon de passer à l'écouteur. Cause : le son du WebView sort en `USAGE_MEDIA`
+(jamais vers l'écouteur, volume média) et Estelle sort à ≈ −19 dBFS RMS pour des crêtes à ≈ −8 dBFS (≈ 7 dB de marge inutilisée).
+- **Bouton de sortie** `#live-route` (écran d'appel, appli seulement) : « 🔊 Haut-parleur » ⇄ « 📞 Écouteur ». `aria-pressed` = écouteur actif.
+  L'état affiché est celui que l'appli **relit auprès d'Android** après chaque demande (`getCommunicationDevice`), jamais celui de la demande :
+  refus (pas d'écouteur, casque branché) = état inchangé + message « Écouteur indisponible · … », aucun faux succès.
+  Casque filaire/USB ou Bluetooth : le bouton est désactivé (« 🎧 Casque / Bluetooth »), le son suit le périphérique comme avant.
+  Débranchement ou changement de périphérique : retour franc au haut-parleur (jamais d'écouteur par surprise).
+  En mode écouteur : capteur de proximité (écran éteint contre l'oreille, évite les raccrochés par la joue). La notification d'appel a aussi l'action Écouteur/Haut-parleur.
+- **Contrat page ↔ appli** : `AndroidLiveCall.route()` → JSON `{actif, mode: speaker|earpiece|bluetooth|wired, ecouteur, native, volume, raison}` ·
+  `AndroidLiveCall.setEarpiece(bool)` → même JSON (état réel) · retour `window.MCLive.route(json)` à chaque changement.
+  `AndroidLiveSpeaker` : `open(hz)` · `play(id, pcm16Base64)` · `stop()` (vide tout de suite : interruption volontaire) · `close()` · `diag()`; retour `window.MCLiveSpk.onEnd(id)`
+  d'après la position de lecture réelle. La voix est jouée en `USAGE_VOICE_COMMUNICATION` : elle suit la sortie de communication choisie
+  et sert de référence à l'annulation d'écho du micro. Seulement sur route haut-parleur/écouteur ; casque et Bluetooth gardent le son de la page.
+  Si la lecture native échoue : repli sur le son de la page et écouteur désactivé (le routage ne serait pas fiable).
+- **Niveau** (`shapeVoice`, `live.js`, appli seulement ; web et iMac inchangés) : coupe-bas 110 Hz, renfort de présence 2,8 kHz, mise au niveau cible
+  sur les parties actives, limiteur doux (tanh) sous plafond. Profils : haut-parleur −13 dBFS RMS / crête ≤ −1 dBFS ; écouteur −22 dBFS / ≤ −8 dBFS (plafond dur natif 0,40) ;
+  casque et Bluetooth −19 dBFS / ≤ −3 dBFS. Mesures Estelle réelle : +5,6 à +8,3 dB au haut-parleur, 0 échantillon écrêté, limiteur sur < 1 % des échantillons.
+- **Volume système** : plus jamais forcé (v0.17 relevait média 60-80 % et appel 90 %). L'appli ne fait que **signaler** « Volume d'appel bas (NN %) »
+  sous 40 %. Pendant l'appel, les touches de volume règlent le volume d'appel.
+- Bancs : `tests/test_live.py` (niveaux, plafonds, profils, contrat) ; émulateur `tests/e2e/android_sortie_audio.mjs` (routage réel du service, lecteur natif
+  `USAGE_VOICE_COMMUNICATION`, interruption, restauration, volumes intacts) et `android_sortie_simule.mjs` (logique de la page avec écouteur/refus/Bluetooth simulés) ;
+  page de banc `sandbox_sortie.py`. L'émulateur n'a pas d'écouteur interne : le passage réel à l'écouteur ne se valide que sur un téléphone.
