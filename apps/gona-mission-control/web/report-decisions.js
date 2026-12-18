@@ -8,6 +8,29 @@
   const errs = {};
   let current = null;       // {task, sec}
 
+  // Le Sillage (Motion Lab, 18/12) : départ retenu, course nette, arrivée douce. Choix de Thibaud : flou ×1,2.
+  // Une carte validée part (transform + opacity, flou court), la suivante monte, la réponse s'écrit. Mouvement réduit : fondu seul.
+  const Sillage = window.Sillage || (window.Sillage = {
+    GAIN: 1.2, PART_MS: 240,
+    reduit() { return !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches); },
+    // Fait partir `el`, puis appelle `fin()` une seule fois (jamais bloquant : repli minuté).
+    valider(el, fin) {
+      let fait = false; const un = () => { if (fait) return; fait = true; el.classList.remove("sillage-part"); fin(); };
+      if (!el || !el.isConnected) { un(); return; }
+      el.classList.add("sillage-part");
+      setTimeout(un, this.reduit() ? 150 : this.PART_MS - 50);   // la suite arrive pendant que la traînée finit de s’effacer
+    },
+    // Fait monter / écrire les éléments passés (stagger 30-80 ms, non uniforme).
+    arriver(nodes, cls) {
+      const pas = [0, 40, 30, 70, 50, 80];
+      Array.from(nodes).filter(Boolean).forEach((n, i) => {
+        n.style.setProperty("--sillage-delai", (pas[i % pas.length] + (i > 5 ? 80 : 0)) + "ms");
+        n.classList.add(cls || "sillage-monte");
+        setTimeout(() => { n.classList.remove(cls || "sillage-monte"); n.style.removeProperty("--sillage-delai"); }, 700);
+      });
+    }
+  });
+
   const when = (ts) => {
     const d = ts ? new Date(ts) : null;
     return d && !isNaN(d) ? d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
@@ -37,7 +60,7 @@
       try {
         const r = await post({ task, key: d.key, choice, text: text || "" });
         acks[d.key] = r.ack || "Transmis.";
-        if (r.decisions) paint(sec, task, r.decisions);
+        if (r.decisions) Sillage.valider(el, () => { paint(sec, task, r.decisions); Sillage.arriver(sec.querySelectorAll('.rd-item[data-key="' + d.key + '"] .rd-status'), "sillage-ecrit"); });
       } catch (e) { errs[d.key] = e.message; st.textContent = ""; err.textContent = e.message; err.hidden = false; busy(false); }
     };
     const free = node("form", "", "rd-free"); free.hidden = true;

@@ -174,7 +174,8 @@ const PdcaUI = (() => {
       try {
         const r = await api("/api/qcm/answer", Object.assign({ set: cur.set, item: cur.id, choice: c.id }, autre ? { other: autre } : {}));
         qcmMsg = "Enregistré : « " + c.label + (autre ? " : " + autre : "") + " ». Les documents se mettent à jour." + (r && r.restant ? "" : " C'est tout pour ce lot.") + (r && r.reprise && r.reprise.msg ? " " + r.reprise.msg : "");
-        await lireQcm(); if (data) render();
+        const suite = async () => { await lireQcm(); if (data) { render(); if (window.Sillage) Sillage.arriver(document.querySelectorAll("#atoi-qcm .atoi-qcm-carte"), "sillage-monte"); } };
+        if (window.Sillage) Sillage.valider(carte, suite); else await suite();
       } catch (e) { msg.textContent = e.message; for (const x of carte.querySelectorAll("button,input")) x.disabled = false; }
     };
     for (const c of cur.choices) {

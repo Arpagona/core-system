@@ -410,6 +410,26 @@ details.column summary span{color:#9eabc4}
 .cp-prep-head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;font-size:1.1rem}.cp-prep-total{font-weight:700}.cp-prep-etat{margin-left:auto;font-size:.9rem;color:var(--dim)}
 .cp-prep-lines{margin:6px 0;padding-left:18px}.cp-prep-m{margin:4px 0;color:var(--dim);font-size:.92rem}.cp-prep-h{margin:4px 0;color:#ffb77a;font-size:.92rem}
 
+/* ===== Le Sillage (Motion Lab, 18/12) : signature de mouvement. Départ retenu, course nette, arrivée douce.
+   Choix de Thibaud : flou ×1,2 (--sillage-gain). Seuls transform, opacity et un flou court de 240 ms animent. */
+:root{--sillage-depart:cubic-bezier(.62,0,.08,1);--sillage-arrivee:cubic-bezier(.23,1,.32,1);--sillage-gain:1.2}
+.rd-item,.atoi-qcm-carte{position:relative}
+@media (prefers-reduced-motion:no-preference){
+  .rd-item,.atoi-qcm-carte{transition:transform 240ms var(--sillage-depart),opacity 240ms var(--sillage-depart),filter 240ms var(--sillage-depart)}
+  .sillage-part{transform:translate3d(36px,0,0);opacity:0;filter:blur(calc(var(--sillage-gain)*3px));pointer-events:none}
+  .sillage-part::after{content:"";position:absolute;inset:8% auto 8% -4px;width:calc(var(--sillage-gain)*72px);border-radius:999px;background:linear-gradient(90deg,transparent,#4cd7f6 55%,#deff6e);opacity:.55;transform:translateX(-100%);pointer-events:none}
+  .sillage-monte{animation:sillage-monte 280ms var(--sillage-arrivee) var(--sillage-delai,0ms) both}
+  .sillage-ecrit{animation:sillage-ecrit 280ms var(--sillage-arrivee) var(--sillage-delai,0ms) both}
+  @keyframes sillage-monte{from{opacity:0;transform:translate3d(0,10px,0) scale(.98)}to{opacity:1;transform:none}}
+  @keyframes sillage-ecrit{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+}
+@media (prefers-reduced-motion:reduce){
+  .rd-item,.atoi-qcm-carte{transition:opacity 150ms ease}
+  .sillage-part{opacity:0;pointer-events:none}
+  .sillage-monte,.sillage-ecrit{animation:sillage-fondu 150ms ease both}
+  @keyframes sillage-fondu{from{opacity:0}to{opacity:1}}
+}
+
 /* ===== Refonte interface (03/12), version sobre : bandeau en colonne à droite, menu Pilotage discret.
    Contraste AA : texte ≥ 9:1, étiquettes de groupe #aab6cb sur #131b2e ≈ 7:1. Monochrome + filet dégradé pastel de 1 px (choix de Thibaud, variante B). */
 :root{
