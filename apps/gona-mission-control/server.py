@@ -680,7 +680,7 @@ def _n_a_toi():
 def _n_compta():
     if not COMPTA.enabled:
         return 0
-    return sum(len([d for d in COMPTA.a_valider(e) if d.get('prep') == 'a_valider']) for e in compta.ENTITES)
+    return COMPTA.n_a_valider()
 
 
 # Pastilles (PR « pastilles et lecture synchronisée ») : état de lecture par utilisateur dans lectures.db ; coupure : GONA_MC_NOTIFS=0.

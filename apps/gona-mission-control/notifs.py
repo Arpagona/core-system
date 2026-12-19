@@ -42,6 +42,7 @@ class Notifs:
         self._lock = threading.Lock()
         self._conds = {}
         self._cache = {}                          # vue -> (échéance, valeur)
+        self._gen = 0                             # change à chaque invalidation : une lecture commencée avant n'écrase jamais le cache
         self._index = (0.0, [])
         self._init_db()
 
@@ -140,17 +141,25 @@ class Notifs:
         hit = self._cache.get(view)
         if hit and hit[0] > t:
             return hit[1]
+        gen = self._gen
         try:
             n = max(0, int(fn()))
         except Exception:
             return hit[1] if hit else None       # source en panne : on garde la dernière valeur connue, sinon la vue est omise
-        self._cache[view] = (t + SOURCE_TTL, n)
+        if gen == self._gen:                      # sinon une action est survenue pendant la lecture : valeur peut-être périmée, non mémorisée
+            self._cache[view] = (t + SOURCE_TTL, n)
         return n
 
     def invalidate(self):
         """Une action vient d'être faite (réponse, décision…) : les compteurs « à traiter » sont relus au prochain appel."""
+        self._gen += 1
         self._cache.clear()
         self._index = (0.0, [])
+        with self._lock:
+            conds = list(self._conds.values())
+        for cond in conds:                        # les flux SSE ouverts relisent aussitôt (sans attendre le filet de 4 s)
+            with cond:
+                cond.notify_all()
 
     def snapshot(self, user, views=None):
         if not _user_ok(user):

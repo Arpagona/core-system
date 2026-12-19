@@ -20,7 +20,7 @@ const Compta = (() => {
   let resume = null, etat = null, entity = null, demo = false, sub = "devis", message = "";
 
   const base = () => "/api/compta/" + entity;
-  const post = (op, body) => api(base() + "/" + op, Object.assign({ demo }, body || {}));
+  const post = (op, body) => api(base() + "/" + op, Object.assign({ demo }, body || {})).then((r) => { document.dispatchEvent(new Event("mc:notifs-refresh")); return r; });
   const chip = (u, texte) => { const c = el("span", "● " + (texte || URG[u]), "cp-chip"); c.dataset.urgence = u; return c; };
   const btn = (label, fn, cls) => { const b = el("button", label, "btn " + (cls || "ghost")); b.type = "button"; b.addEventListener("click", fn); return b; };
 

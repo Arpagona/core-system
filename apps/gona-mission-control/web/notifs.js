@@ -92,6 +92,8 @@
     return fetch(path, opt).then(function (r) { return r.status === 200 ? r.json() : Promise.reject(r.status); });
   }
   function refresh() { return jfetch("/api/notifs").then(apply).catch(function () {}); }
+  // Une action vient d'aboutir ailleurs dans l'interface (ex. devis validé) : on relit tout de suite l'état serveur.
+  document.addEventListener("mc:notifs-refresh", function () { if (state.on) refresh(); });
   function flush() {
     var p = pending(); if (!p.length) return Promise.resolve();
     var keys = p.filter(function (x) { return x.k; }).map(function (x) { return x.k; }), tasks = p.filter(function (x) { return x.t; }).map(function (x) { return x.t; });

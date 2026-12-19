@@ -752,6 +752,12 @@ class Compta:
                 out.append(r)
         return out
 
+    def n_a_valider(self, entity=None, demo=False):
+        """Devis réellement en attente de validation (prep = a_valider). Un devis déjà validé (prep = valide) reste visible
+        dans la liste `a_valider` (il attend l'envoi par Thibaud) mais n'est plus une action attendue : jamais compté ici."""
+        ents = [entity] if entity else list(ENTITES)
+        return sum(1 for e in ents for d in self.a_valider(e, demo) if d.get('prep') == 'a_valider')
+
     def _manques_devis(self, c, d, prof):
         m = []
         if not d['client_id']: m.append('client')
@@ -1164,7 +1170,7 @@ class Compta:
         for e in ENTITES:
             t = self.tableau(e, False)
             out.append({'id': e, 'nom': ENTITES[e], 'urgence': t['urgence'], 'impayes_n': t['impayes_n'], 'relances_n': len(t['relances']),
-                        'a_valider_n': len(self.a_valider(e, False))})
+                        'a_valider_n': self.n_a_valider(e, False)})
         return out
 
     def _a_demo(self, entity):
