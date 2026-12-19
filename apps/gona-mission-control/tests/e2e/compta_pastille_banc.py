@@ -27,6 +27,8 @@ try:
     for vp in VPS:
         # base neuve par fenêtre : on re-crée 3 devis en attente
         if vp != VPS[0]:
+            import sqlite3                                            # base neuve : sinon les 3 devis validés de la fenêtre précédente restent listés
+            db = sqlite3.connect(str(tmp / 'compta' / 'lab3d' / 'compta.db')); db.execute("DELETE FROM docs WHERE type='devis'"); db.commit(); db.close()
             for i in (1, 2, 3):
                 c.devis_vocal('lab3d', {'client': 'Client Test', 'montant': 10 * i, 'prestation': 'Prestation de test %d' % i})
         r = subprocess.run(['node', str(ROOT / 'tests/e2e/compta_pastille_e2e.mjs'), str(OUT)], capture_output=True, text=True, timeout=240,
