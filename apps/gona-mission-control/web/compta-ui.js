@@ -427,7 +427,21 @@ const Compta = (() => {
     const attente = liste.filter((x) => x.prep === "a_valider"), bloques = attente.filter((x) => (x.manquants_avant_validation || []).length);
     box.append(el("h3", "Devis préparés par GONA — à valider (" + attente.length + ")", "cp-prep-t"));
     if (attente.length) box.append(el("p", (attente.length - bloques.length) + " prêt" + (attente.length - bloques.length > 1 ? "s" : "") + " à valider, " + bloques.length + " bloqué" + (bloques.length > 1 ? "s" : "") + (bloques.length ? " : voir le motif sur chaque carte." : "."), "cp-prep-sum"));
-    for (const q of liste) {
+    // L'action attendue (celle que compte la pastille) est nommée en tête et ses cartes passent avant les devis déjà validés.
+    if (attente.length) {
+      const todo = el("div", null, "cp-prep-todo", { role: "status" });
+      todo.append(el("strong", attente.length + " action" + (attente.length > 1 ? "s" : "") + " attendue" + (attente.length > 1 ? "s" : "") + " (la pastille Compta) :"));
+      const ul = el("ul");
+      for (const q of attente) {
+        const m = q.manquants_avant_validation || [], li = el("li");
+        li.append(el("span", ((q.client && q.client.name) || "Client à choisir") + " · " + q.total + " — " + (m.length ? "à compléter : " + m.join(", ") : "prêt à valider") + " "));
+        li.append(btn("Aller au devis", () => { const c = box.querySelector('.cp-prep-card[data-id="' + q.id + '"]'); if (c) { c.scrollIntoView({ block: "center" }); c.classList.add("cp-prep-flash"); setTimeout(() => c.classList.remove("cp-prep-flash"), 2500); } }));
+        ul.append(li);
+      }
+      todo.append(ul); box.append(todo);
+    }
+    const ordre = (x) => (x.prep === "a_valider" ? 0 : 1);
+    for (const q of liste.slice().sort((a, b) => ordre(a) - ordre(b))) {
       const manq = q.manquants_avant_validation || [], bloque = q.prep === "a_valider" && manq.length > 0, sansEmetteur = manq.includes("émetteur non confirmé");
       const card = el("article", null, "cp-prep-card"); card.dataset.prep = q.prep; card.dataset.id = q.id; card.dataset.bloque = bloque ? "1" : "0";
       const tete = el("div", null, "cp-prep-head");
@@ -442,6 +456,7 @@ const Compta = (() => {
       if (manq.length) card.append(el("p", "À compléter avant validation : " + manq.join(", "), "cp-msg"));
       if (q.a_completer_client && q.a_completer_client.length) card.append(el("p", "Fiche client : " + q.a_completer_client.join(", ") + " (facultatif)", "cp-prep-h"));
       if (q.corrections && q.corrections.length) card.append(el("p", "Dernières corrections : " + q.corrections.slice(-3).join(" ; "), "cp-prep-m"));
+      if (bloque && manq.some((m) => /^délai/.test(m))) card.append(formDelai(q));
       const a = el("div", null, "cp-actions");
       a.append(btn("Aperçu PDF", () => window.open(base() + "/pdf/" + q.id, "_blank", "noopener")));
       a.append(btn("Corriger à la voix", () => corrigerVoix(q)));
@@ -458,6 +473,20 @@ const Compta = (() => {
       card.append(a); box.append(card);
     }
     return box;
+  }
+  // Délai manquant : champ sur la carte (plus besoin de passer par le chat). Enregistre la correction du brouillon ; ne valide rien, n'envoie rien.
+  function formDelai(q) {
+    const f = el("form", null, "cp-form cp-delai"), i = inp("", "text", "delai"); i.placeholder = "ex. 3 semaines après acceptation"; i.setAttribute("aria-label", "Délai du devis");
+    const msg = el("p", "", "cp-msg"); msg.hidden = true;
+    const ok = btn("Enregistrer le délai", async () => {
+      const v = i.value.trim(); if (!v) { msg.textContent = "Écris un délai (ou touche « À convenir à l'acceptation »)."; msg.hidden = false; return; }
+      try { await post("devis_corriger", { id: q.id, delai: v }); message = "Délai enregistré. Il reste à valider le devis."; await load(true); }
+      catch (e) { msg.textContent = e.message; msg.hidden = false; }
+    }, "primary");
+    const conv = btn("À convenir à l'acceptation", () => { i.value = "Délai à convenir avec le client à l'acceptation du devis"; i.focus(); });
+    f.addEventListener("submit", (e) => { e.preventDefault(); ok.click(); });
+    f.append(field("Délai à indiquer sur le devis", i), conv, ok, msg);
+    return f;
   }
   function corrigerVoix(q) {
     const input = document.getElementById("text"); if (!input) return;
