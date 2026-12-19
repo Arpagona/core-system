@@ -410,6 +410,9 @@ details.column summary span{color:#9eabc4}
 .cp-prep-card{padding:10px 0;border-top:1px solid #ffffff14}.cp-prep-card:first-of-type{border-top:0}
 .cp-prep-card[data-prep=valide]{opacity:.92}
 .cp-prep-head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;font-size:1.1rem}.cp-prep-total{font-weight:700}.cp-prep-etat{margin-left:auto;font-size:.9rem;color:var(--dim)}
+.cp-prep-todo{margin:0 0 10px;padding:10px 12px;border:2px solid #f59e51;border-radius:12px;background:#f59e5122}.cp-prep-todo ul{margin:6px 0 0;padding-left:18px}.cp-prep-todo li{margin:4px 0}
+.cp-prep-card[data-bloque="1"]{border-left:3px solid #f59e51;padding-left:10px}.cp-prep-flash{animation:cpflash 2.4s ease-out}@keyframes cpflash{0%,60%{background:#f59e5144}100%{background:transparent}}
+.cp-delai{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0}.cp-delai .cp-field{flex:1 1 220px}.cp-delai .cp-msg{flex-basis:100%;margin:0}
 .cp-prep-lines{margin:6px 0;padding-left:18px}.cp-prep-m{margin:4px 0;color:var(--dim);font-size:.92rem}.cp-prep-h{margin:4px 0;color:#ffb77a;font-size:.92rem}
 
 /* ===== Le Sillage (Motion Lab, 18/12) : signature de mouvement. Départ retenu, course nette, arrivée douce.
@@ -745,3 +748,4 @@ body header.bar #who-name{color:#0f172a;border-bottom-color:#d3d7e0}
   header.bar{background:#fff}
   body.user-open header.bar .bar-right{background:#fff;border-color:#d3d7e0;box-shadow:0 18px 50px #0f172a59}
 }
+@media (prefers-reduced-motion:reduce){.cp-prep-flash{animation:none;background:#f59e5144}}
