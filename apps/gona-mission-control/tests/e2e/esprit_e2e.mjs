@@ -32,10 +32,14 @@ const MOCK = `(()=>{ if(window.__mockT) return 1; window.__mockT=1; window.__pay
     return new Response(JSON.stringify(Object.assign({tasks:[],running:0,waiting:0,queued:0,paused:0,unconfirmed:0,partial:0,threshold:5,enabled:true},window.__pay)),{status:200,headers:{"Content-Type":"application/json"}}); }
     return of(u,o); }; return 1; })()`;
 const SET = async (p, pay) => { await p.eval(`window.__pay=${JSON.stringify(pay)}; Tasks.refresh()`); await sleep(350); };
-const SPIRIT = `(()=>{const e=document.getElementById("spirit"); const cs=s=>getComputedStyle(document.querySelector(s));
-  const sp=[...document.querySelectorAll(".sp-sp")].filter(x=>getComputedStyle(x).display!=="none").length;
+const SPIRIT = `(()=>{const e=document.getElementById("spirit"); const op=s=>+getComputedStyle(document.querySelector(s)).opacity;
+  const chains=[...document.querySelectorAll(".sp-network .sp-chain")].filter(x=>+getComputedStyle(x).opacity>0).length;
+  const queue=[...document.querySelectorAll(".sp-queue use")].filter(x=>+getComputedStyle(x).opacity>0).length;
+  const cs=s=>getComputedStyle(document.querySelector(s));
   return {state:e.dataset.state, n:document.getElementById("spirit-n").hidden?"":document.getElementById("spirit-n").textContent, also:e.dataset.also||"",
-    label:e.getAttribute("aria-label"), title:e.title, sparks:sp, haloAnim:cs(".sp-halo").animationName, sparkAnim:cs(".sp-p1").animationName,
+    label:e.getAttribute("aria-label"), title:e.title, sparks:chains, queue, halo:op(".sp-halo"), amber:op(".sp-amber"), logoOp:op(".sp-logo"),
+    breathAnim:cs(".sp-halo .sp-breath").animationName, breathPlay:cs(".sp-halo .sp-breath").animationPlayState, pathAnim:cs(".sp-tc path").animationName, pathPlay:cs(".sp-tc path").animationPlayState,
+    amberAnim:cs(".sp-amber ellipse").animationName, amberPlay:cs(".sp-amber ellipse").animationPlayState,
     expanded:e.getAttribute("aria-expanded"), live:document.getElementById("spirit-live").textContent}})()`;
 const HEAD = `(()=>{const h=document.querySelector("#view-chat .section-head"), e=document.getElementById("spirit").getBoundingClientRect(), r=h.getBoundingClientRect();
   return {headH:Math.round(r.height), chip:[Math.round(e.left),Math.round(e.top),Math.round(e.width),Math.round(e.height)], right:Math.round(e.right), vw:innerWidth,
@@ -67,9 +71,13 @@ try {
       const want = { rest: "", working1: "1", working2: "2", working3: "3", working5: "5", working_waiting: "2", waiting: "1", queued: "2", stale: "1" }[name];
       check(vname + " · " + name + " : nombre exact lisible « " + (want || "—") + " »", s.n === want, s.n);
       const sparksWant = mode === "working" ? Math.min(Number(want), 3) : 0;
-      check(vname + " · " + name + " : " + sparksWant + " impulsion(s)", s.sparks === sparksWant, String(s.sparks));
-      check(vname + " · " + name + " : animation " + (mode === "working" ? "étincelles" : mode === "rest" ? "respiration" : mode === "waiting" ? "halo lent" : "aucune"),
-        mode === "working" ? s.sparkAnim === "sp-run" : mode === "rest" ? s.haloAnim === "sp-breathe" : mode === "waiting" ? s.haloAnim === "sp-wait" : s.haloAnim === "none" && s.sparkAnim === "none", s.haloAnim + "/" + s.sparkAnim);
+      // chaînes d'impulsions visibles : 1 (T→C→R), 2 (+ L→C), 3 (+ T→R) ; la liaison T–L ne s'ajoute qu'en réflexion (4 groupes)
+      const chainsWant = mode === "working" ? ({ 1: 1, 2: 2, 3: 3 })[Math.min(Number(want), 3)] : 0;
+      check(vname + " · " + name + " : " + chainsWant + " groupe(s) d'impulsions visibles", s.sparks === chainsWant, String(s.sparks));
+      const run = s.pathPlay === "running" && s.pathAnim === "sp-run", breath = s.breathPlay === "running" && s.breathAnim === "sp-breathe";
+      check(vname + " · " + name + " : animation " + (mode === "working" ? "réseau" : mode === "rest" ? "respiration" : mode === "waiting" ? "halo ambre lent" : "aucune"),
+        mode === "working" ? run && s.halo === 0 : mode === "rest" ? breath && s.halo === 1 && !run && s.sparks === 0 : mode === "waiting" ? s.amber === 1 && s.amberPlay === "running" && !run : !run && s.halo === 0 && s.amber === 0, JSON.stringify([s.pathPlay, s.breathPlay, s.halo, s.amber]));
+      if (name === "queued") check(vname + " : file = " + want + " point(s) allumé(s), logo tamisé", s.queue === Number(want) && s.logoOp < 0.6, s.queue + "/" + s.logoOp);
       check(vname + " · " + name + " : nom accessible complet", s.label.includes(s.title) && /Afficher les tâches/.test(s.label) && s.live === s.title, s.label);
       check(vname + " · " + name + " : en-tête inchangé (hauteur, puce dans l'écran)", h.headH === base.headH && h.right <= h.vw && !h.overflow, JSON.stringify(h));
       if (name === "working_waiting") check(vname + " : attente signalée à part (point ambre) sans masquer le travail", s.also === "waiting");
@@ -78,6 +86,22 @@ try {
       if (name === "queued") check(vname + " : file jamais « travail »", /rien ne tourne/.test(s.label) && s.sparks === 0);
       await clip(p, `${OUT}/${vname}-${name}.png`, vname === "mobile" ? 3 : 4);
     }
+    // cycle RÉEL : un vrai message au chat du banc (faux moteur, 5 appels d'outils ≈ 3 s) → réflexion réelle → retour fluide au repos
+    await p.eval(`window.__pay=null; 1`); await SET(p, Object.assign({}, STATES[0][1], { tasks: [] })); await p.eval(`window.__pay=null; Tasks.refresh()`); await sleep(500);
+    await p.eval(`(()=>{const t=document.getElementById("text"); t.value="cinq étapes pour le test visuel"; t.dispatchEvent(new Event("input",{bubbles:true})); document.getElementById("chat-form").requestSubmit(); return 1})()`);
+    const seq = []; let shots = 0;
+    for (let i = 0; i < 70; i++) {
+      const s = await p.eval(SPIRIT); seq.push([i * 150, s.state, s.sparks, +s.halo.toFixed(2)]);
+      if (s.state === "thinking" && shots < 6 && i % 4 === 0) await clip(p, `${OUT}/${vname}-reel-reflexion-${shots++}.png`, vname === "mobile" ? 3 : 4);
+      await sleep(150);
+    }
+    const think = seq.filter(x => x[1] === "thinking"), last = seq[seq.length - 1];
+    check(vname + " : réflexion RÉELLE (tour de chat en cours) → état « thinking » observé", think.length >= 5, think.length + " échantillons");
+    check(vname + " : pendant la réflexion, 4 groupes d'impulsions, halo de veille éteint", think.some(x => x[2] === 4 && x[3] === 0), JSON.stringify(think.slice(-3)));
+    check(vname + " : retour au repos après la réponse, halo de veille revenu", last[1] === "rest" && last[2] === 0 && last[3] > 0, JSON.stringify(last));
+    const back = seq.slice(seq.findIndex(x => x[1] === "rest" && think.length && x[0] > think[0][0]));
+    check(vname + " : retour fluide (halo passe par des valeurs intermédiaires, pas de saut)", back.some(x => x[3] > 0 && x[3] < 1), JSON.stringify(back.slice(0, 5)));
+    await p.eval(`document.getElementById("spirit").dataset.paused="1"; delete document.getElementById("spirit").dataset.paused; 1`);
     // aucune ligne permanente sous le chat ; la puce la révèle
     await SET(p, Object.assign({}, STATES[2][1], { tasks: STATES[2][2] }));
     check(vname + " : rien sous le chat tant que la puce est fermée", await p.eval(`document.getElementById("tasks-line").hidden`));
@@ -110,15 +134,16 @@ try {
     // actualisation impossible : état inconnu, jamais « repos » ni « travail »
     await p.eval(`window.__pay="fail"; Tasks.refresh()`); await sleep(400);
     const u = await p.eval(SPIRIT);
-    check(vname + " : échec d'actualisation → « état inconnu » (ni repos ni travail)", u.state === "unknown" && u.sparks === 0 && /inconnu/.test(u.label), JSON.stringify(u));
+    check(vname + " : échec d'actualisation → « état inconnu » (ni repos ni travail)", u.state === "unknown" && u.sparks === 0 && u.logoOp < 0.5 && /inconnu/.test(u.label), JSON.stringify(u));
     await clip(p, `${OUT}/${vname}-inconnu.png`, vname === "mobile" ? 3 : 4);
     // mouvement réduit : tout est statique mais lisible
     await p.cmd("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     for (const [name, pay, tasks] of [STATES[0], STATES[2], STATES[6]]) {
       await SET(p, Object.assign({}, pay, { tasks }));
-      const r = await p.eval(`(()=>{const g=s=>getComputedStyle(document.querySelector(s)); return {halo:g(".sp-halo").animationName, spark:g(".sp-p1").animationName, off:g(".sp-p1").strokeDashoffset, n:document.getElementById("spirit-n").textContent, st:document.getElementById("spirit").dataset.state}})()`);
-      check(vname + " · mouvement réduit · " + name + " : aucune animation, état lisible", r.halo === "none" && r.spark === "none" && r.st === name.replace(/\d+$/, ""), JSON.stringify(r));
-      if (name === "working2") check(vname + " · mouvement réduit : étincelle figée à mi-piste, nombre présent", /^-4\d/.test(r.off) && r.n === "2", r.off);
+      const r = await p.eval(`(()=>{const g=s=>getComputedStyle(document.querySelector(s)); return {breath:g(".sp-halo .sp-breath").animationName, path:g(".sp-tc path").animationName, use:g(".sp-tc use").animationName, amber:g(".sp-amber ellipse").animationName, bo:g(".sp-halo .sp-breath").opacity, po:g(".sp-tc path").opacity, n:document.getElementById("spirit-n").textContent, st:document.getElementById("spirit").dataset.state}})()`);
+      check(vname + " · mouvement réduit · " + name + " : aucune animation, état lisible", r.breath === "none" && r.path === "none" && r.use === "none" && r.amber === "none" && r.st === name.replace(/\d+$/, ""), JSON.stringify(r));
+      if (name === "working2") check(vname + " · mouvement réduit : arêtes et points allumés fixes, nombre présent", +r.po > 0.5 && r.n === "2", r.po);
+      if (name === "rest") check(vname + " · mouvement réduit : halo de veille fixe, visible", +r.bo >= 0.25 && +r.bo < 0.7, r.bo);
       await clip(p, `${OUT}/${vname}-reduit-${name}.png`, vname === "mobile" ? 3 : 4);
     }
     await p.cmd("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
