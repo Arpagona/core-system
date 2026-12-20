@@ -114,6 +114,19 @@ class AlphaTests(unittest.TestCase):
         with patch.dict(os.environ, {'GONA_MC_QUOTAS': ''}):   # désactivé (Atlas) : 403, aucune lecture fournisseur
             self.assertEqual(self.request('/api/quotas')[0], 403); self.assertFalse(self.request('/api/me')[2]['quotas'])
 
+    def test_quotas_identites_access_et_visiteur(self):
+        import quotas
+        env = {'GONA_MC_QUOTAS': '1', 'GONA_MC_QUOTAS_PYTHON': sys.executable, 'GONA_MC_QUOTAS_AGENT_DIR': str(self.root),
+               'GONA_MC_QUOTAS_CACHE': str(self.root / 'quotas-acces.json')}
+        ok = {'ok': True, 'windows': [], 'fetched_at': '2026-12-20T00:00:00+00:00'}
+        def acces(mail): return {'X-Gona-Access': 'secret-access', 'X-Auth-User': mail}
+        with patch.dict(os.environ, env), patch.object(quotas, 'snapshot', return_value=ok), \
+                patch.object(server, 'ACCESS_SECRET', 'secret-access'), patch.object(server, 'CAND_OWNERS', {'thibaud', 'contact@arpagona.com'}):
+            self.assertEqual(self.request('/api/quotas', auth=False, extra=acces('contact@arpagona.com'))[0], 200)   # chemin Cloudflare Access du propriétaire
+            self.assertEqual(self.request('/api/quotas', auth=False, extra=acces('visiteur@example.com'))[0], 403)    # autre identité : refus
+            self.assertEqual(self.request('/api/quotas', auth=False, extra={'X-Auth-User': 'contact@arpagona.com'})[0], 401)   # en-tête sans secret : rien
+            self.assertFalse(self.request('/api/me', auth=False, extra=acces('visiteur@example.com'))[2]['quotas'])
+
     def test_auth_and_brand(self):
         self.assertEqual(self.request('/api/kanban/list',auth=False)[0],401)
         code,h,raw=self.request('/?t=fixture-token',auth=False)
