@@ -126,6 +126,10 @@
 #pdca-root .atoi-qcm-autre input{flex:1 1 auto;min-width:0;min-height:44px;font-size:16px;padding:0 10px}
 #pdca-root .atoi-passer{align-self:flex-start;min-height:40px;font-size:.85rem}
 #pdca-root .atoi-qok{color:var(--ok,#7bd88f)}
+#pdca-root .atoi-lances{list-style:none;margin:.4rem 0;padding:0;display:flex;flex-direction:column;gap:.3rem;font-size:.9rem}
+#pdca-root .atoi-lance{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem}
+#pdca-root .atoi-lance-etat{font-weight:600;color:var(--ok,#7bd88f)}
+#pdca-root .atoi-lance.error .atoi-lance-etat{color:var(--err,#ff8a80)}
 
 #pdca-root .atoi-apercu{display:flex;flex-direction:column;gap:.4rem;margin:.4rem 0}
 #pdca-root .atoi-apercu video{width:100%;max-width:320px;aspect-ratio:9/16;max-height:60vh;background:#000;border-radius:10px;align-self:center}

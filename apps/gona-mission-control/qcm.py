@@ -17,6 +17,11 @@ sur la carte Kanban d'origine, (3) lance le hook en arrière-plan (sérialisé p
 donc plusieurs lancements rapprochés restent corrects), (4) si cette réponse complète le lot, reprend la carte qui l'attend
 (après la fin du hook : les pièces sont à jour avant que l'agent relise). Aucun envoi à un tiers. Bibliothèque standard seulement.
 
+Déclenchement (20/12/2026, `declencheur.py`) : chaque réponse démarre aussi, une seule fois, la tâche précise validée :
+mission bornée gpt5 déclarée dans l'item (`declenchement: {choix: {mode, titre, objectif, livrable, garde, …}}`), ou action
+directe du lot (hook), ou reprise de la carte qui attend, ou mission générique pour un « oui » sans autre effet. Refus,
+report : rien. Un lot dont un choix démarre une mission n'accepte la réponse que d'une session humaine (`humain=True`).
+
 Reprise (une fois par attente) : seulement une carte `blocked`+`needs_input`, ou en `triage` à cause de `block_loop_detected`
 needs_input, avec un responsable et sans événement d'état ensuite (voir `kanban_attente.py`). Pause, arrêt, autre sécurité,
 dépendances non terminées, autre triage : rien n'est repris. Le signal de reprise est mémorisé dans `resume-<lot>.json`
@@ -33,6 +38,7 @@ import time
 from pathlib import Path
 
 import config
+import declencheur
 import kanban_attente
 
 PROFILE = Path(os.environ.get('GONA_PROFILE', str(config.PROFILE)))
@@ -116,6 +122,13 @@ def _etat_hook(set_id):
         return None
 
 
+def _vue_declenche(set_id):
+    try:
+        return declencheur.vue(set_id, 6)
+    except Exception:   # noqa: BLE001 — le suivi ne doit jamais casser l'écran
+        return []
+
+
 def snapshot():
     """Questions en attente (ordre du lot, puis `ordre`) et compteurs par lot."""
     done = _answers()
@@ -126,7 +139,7 @@ def snapshot():
         reste = [i for i in its if (s['id'], i['id']) not in done]
         lots.append({'id': s['id'], 'titre': s.get('titre', s['id']), 'card': s.get('card'),
                      'total': len(its), 'repondues': len(its) - len(reste), 'maj': _etat_hook(s['id']),
-                     'reprise': _vue_reprise(s['id'])})
+                     'reprise': _vue_reprise(s['id']), 'declenche': _vue_declenche(s['id'])})
         for i in reste:
             items.append({'set': s['id'], 'id': i['id'], 'ordre': i.get('ordre', 0), 'titre': s.get('titre', s['id']),
                           'card': s.get('card'), 'question': i['question'], 'aide': i.get('aide', ''),
@@ -134,7 +147,11 @@ def snapshot():
                           'apercu': _apercu(i.get('apercu')),
                           'choices': [_public_choice(c) for c in i['choices']],
                           'position': its.index(i) + 1, 'total': len(its)})
-    return {'items': items, 'lots': lots}
+    try:
+        suivi = declencheur.vue(None, 8)
+    except Exception:   # noqa: BLE001
+        suivi = []
+    return {'items': items, 'lots': lots, 'declenchements': suivi}
 
 
 def _cli(*args):
@@ -325,7 +342,7 @@ def reprendre(set_id):
         return {'ok': True, 'set': set_id, 'reprise': _finaliser(s, _lancer_hook(s))}
 
 
-def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True):
+def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True, humain=True):
     if not (ID_RE.fullmatch(str(set_id)) and ID_RE.fullmatch(str(item_id)) and ID_RE.fullmatch(str(choice_id))):
         raise QcmError('Réponse invalide')
     reprise = None
@@ -346,6 +363,13 @@ def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, 
                 raise QcmError('Réponse trop longue ou avec crochets')
             if it.get('other_re') and not re.fullmatch(it['other_re'], txt):
                 raise QcmError(str(it.get('other_err') or 'Format de réponse invalide')[:120])
+        card = s.get('card')
+        hook = s.get('hook')
+        carte_attend = False
+        if not (isinstance(hook, list) and hook) and CARD_RE.fullmatch(str(card or '')) and BOARD_RE.fullmatch(str(s.get('board') or 'default')):
+            carte_attend = _diag(s.get('board') or 'default', card)['mode'] is not None
+        if not humain and declencheur.spec_qcm(s, it, choice_id, carte_attend).get('mode') == 'mission':
+            raise QcmError('Cette validation lance une tâche : elle est réservée à Thibaud (session humaine).')
         prev = _answers().get((set_id, item_id))
         rec = {'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'set': set_id, 'item': item_id, 'choice': choice_id,
                'other': txt, 'source': 'mission-control'}
@@ -369,10 +393,14 @@ def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, 
                 note = 'commentaire non posé : %s' % str(e)[:120]
         proc = _lancer_hook(s) if run_hook else None
         lance = proc is not None
+        try:
+            decl = declencheur.apres_reponse_qcm(s, it, ch, txt or '', proc, carte_attend)
+        except Exception as e:   # noqa: BLE001 — la réponse est enregistrée ; le balayage reprend le lancement
+            decl = {'etat': 'echec', 'msg': 'Lancement non fait (repris automatiquement) : %s' % str(e)[:120]}
         if resume and _complet(s):
             try:
                 reprise = _finaliser(s, proc)
             except Exception as e:   # noqa: BLE001 — la réponse est déjà enregistrée
                 reprise = {'etat': 'echec', 'msg': 'Reprise non faite : %s' % str(e)[:160]}
     return {'ok': True, 'set': set_id, 'item': item_id, 'choice': choice_id, 'replaced': bool(prev),
-            'hook': lance, 'note': note, 'reprise': reprise, 'restant': sum(1 for x in snapshot()['items'] if x['set'] == set_id)}
+            'hook': lance, 'note': note, 'reprise': reprise, 'declenchement': decl, 'restant': sum(1 for x in snapshot()['items'] if x['set'] == set_id)}

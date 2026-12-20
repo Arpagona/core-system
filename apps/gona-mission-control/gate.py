@@ -10,6 +10,7 @@ import json
 import os
 import config, importlib
 config = importlib.reload(config)
+import declencheur
 import re
 import sqlite3
 import subprocess
@@ -118,4 +119,8 @@ def decide(kind, ident, answer):
                'source': 'mission-control'}
         with DECISIONS.open('a') as f:
             f.write(json.dumps(rec, ensure_ascii=False) + '\n'); f.flush(); os.fsync(f.fileno())
+        try:    # suivi visible : la carte vient d'être relancée (unblock) ou clôturée ; aucune seconde carte
+            declencheur.noter_gate(ident, g['question'], answer, eff['effect'], dossier=str(LOOP.parent / 'declenchements'))
+        except Exception:   # noqa: BLE001 — la décision est déjà appliquée
+            pass
         return rec

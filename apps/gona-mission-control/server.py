@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit, urlencode
 import bridge
 import gate
 import qcm
+import declencheur
 import config
 import backend_api
 import live_voice
@@ -337,6 +338,21 @@ def _rd_journal(rec):
         os.fsync(f.fileno())
 
 
+def _rd_declencher(task, board, content, b, res):
+    """Décision d'un compte rendu : « oui » ou réponse libre = mission de suite (une seule fois) ; « non » = rien.
+    Réponse routée vers un lot À toi : c'est le lot qui déclenche (aucun double lancement)."""
+    if res.get('duplicate') or res.get('routed'):
+        return
+    try:
+        item = next((d for d in report_decisions.parse(content) if d['key'] == str(b.get('key') or '')), None)
+        if not item:
+            return
+        res['declenchement'] = declencheur.decision_compte_rendu(task, board, item['question'], str(b.get('choice') or ''),
+                                                                  ' '.join(str(b.get('text') or '').split()), item['key'])
+    except Exception as e:   # noqa: BLE001 — la réponse est déjà notée sur la carte
+        res['declenchement'] = {'etat': 'echec', 'msg': 'Suite non lancée : %s' % str(e)[:120]}
+
+
 def report_answer(b):
     """Réponse donnée DANS la fiche d'un compte rendu : carte terminée, jamais relancée."""
     task = b.get('task')
@@ -361,6 +377,7 @@ def report_answer(b):
             res = report_decisions.answer(task, board, content, str(b.get('key') or ''), str(b.get('choice') or ''),
                                           b.get('text'), RD_STORE, _kanban_comment, _rd_journal, pending=pending,
                                           qcm_answer=lambda s, i, ch, other: qcm.answer(s, i, ch, other), title=row[1])
+            _rd_declencher(task, board, content, b, res)
             what = res.get('label') or ''
     if API and not res.get('duplicate'):   # accusé dans le fil (et Telegram), une seule fois par réponse
         try:
@@ -881,6 +898,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.via_access():
             return self.headers.get('X-Auth-User', '').strip().lower()
         return (bridge_token.verify(BRIDGE_KEY, bridge, config.BRIDGE_LOGINS) if BRIDGE_KEY and bridge else None) or ''
+
+    def humain(self):
+        """Session humaine de Thibaud : propriétaire ET navigateur (jeton de service seul = agent, qui prépare sans valider)."""
+        return bool(self.ryzen_owner() and not self.is_agent())
 
     def ryzen_owner(self):
         who = self.memoire_login()
@@ -1627,11 +1648,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/gate/decide':
                 if set(b) != {'kind','id','answer'} or not all(isinstance(b[k],str) for k in b):
                     raise ValueError('Décision invalide')
+                if not self.humain():
+                    return self.send(403, {'error': 'Validation réservée à Thibaud (session humaine)'})
                 return self.send(200, gate.decide(b['kind'], b['id'], b['answer']))
             if self.path == '/api/qcm/answer':
                 if not set(b) <= {'set','item','choice','other'} or not {'set','item','choice'} <= set(b) or not all(isinstance(v,str) for v in b.values()):
                     raise ValueError('Réponse invalide')
-                return self.send(200, qcm.answer(b['set'], b['item'], b['choice'], b.get('other')))
+                return self.send(200, qcm.answer(b['set'], b['item'], b['choice'], b.get('other'), humain=self.humain()))
             if self.path == '/api/report/answer':
                 if not self.ryzen_owner():
                     return self.send(403, {'error': 'Réservé au propriétaire'})
@@ -1641,10 +1664,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/qcm/reprendre':
                 if set(b) != {'set'} or not isinstance(b['set'], str):
                     raise ValueError('Lot invalide')
-                return self.send(200, qcm.reprendre(b['set']))
+                declencheur_rep = declencheur.relancer_lot(b['set'])
+                res = qcm.reprendre(b['set'])
+                res['declenchements_repris'] = len(declencheur_rep)
+                return self.send(200, res)
             if self.path == '/api/decisions/decide':
                 if set(b) != {'target','action'} or not isinstance(b['target'],str) or not re.fullmatch(r'[1-9][0-9]{0,5}', b['target']) or b['action'] not in ('accept','refuse','defer','seen'):
                     raise ValueError('Décision invalide')
+                if b['action'] == 'accept' and not self.humain():
+                    return self.send(403, {'error': 'Validation réservée à Thibaud (session humaine)'})
                 return self.send(200, json.loads(ask('decide', b['target'], b['action'])))
             return self.send(404, {'error':'Opération interdite'})
         except (qcm.QcmError, report_decisions.DecisionError) as e:
@@ -1676,4 +1704,5 @@ if __name__ == '__main__':
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(cert, key)
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    declencheur.demarrer()
     server.serve_forever()
