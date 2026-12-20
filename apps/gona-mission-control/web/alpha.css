@@ -435,6 +435,26 @@ details.column summary span{color:#9eabc4}
   @keyframes sillage-fondu{from{opacity:0}to{opacity:1}}
 }
 
+/* ===== Quotas OpenAI Codex (menu) : deux jauges compactes, % restant ===== */
+.quota-box{margin:14px 6px 4px;padding:10px 8px 6px;border-top:1px solid #ffffff14;display:flex;flex-direction:column;gap:8px}
+.quota-box{order:90;grid-column:1/-1}
+.quota-title{margin:0 4px 2px;font-family:'Space Grotesk',Inter,system-ui,sans-serif;font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#aab6cb}
+.quota-g{display:flex;flex-direction:column;gap:3px;padding:0 4px}
+.quota-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;color:#f3f5fc}
+.quota-lab{font-weight:700;letter-spacing:.04em}
+.quota-val{font-variant-numeric:tabular-nums;color:#dfe6f3}
+.quota-bar{height:6px;border-radius:3px;background:#ffffff1a;overflow:hidden}
+.quota-fill{display:block;height:100%;border-radius:3px;background:#4cd7f6;transition:width .4s cubic-bezier(.23,1,.32,1)}
+.quota-fill.moyen{background:#f2b84b}
+.quota-fill.bas{background:#ff6b6b}
+.quota-sub{font-size:11px;color:#aab6cb;line-height:1.35}
+.quota-g.indispo .quota-val{color:#f2b84b}
+.quota-fresh{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11px;color:#aab6cb;padding:0 4px}
+.quota-fresh.stale{color:#f2b84b}
+.quota-refresh{min-width:32px;min-height:32px;border:1px solid #ffffff26;border-radius:6px;background:transparent;color:#dfe6f3;font-size:14px;cursor:pointer}
+.quota-refresh:hover{background:#ffffff14}
+@media (prefers-reduced-motion:reduce){.quota-fill{transition:none}}
+
 /* ===== Refonte interface (03/12), version sobre : bandeau en colonne à droite, menu Pilotage discret.
    Contraste AA : texte ≥ 9:1, étiquettes de groupe #aab6cb sur #131b2e ≈ 7:1. Monochrome + filet dégradé pastel de 1 px (choix de Thibaud, variante B). */
 :root{

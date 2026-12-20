@@ -93,6 +93,27 @@ class AlphaTests(unittest.TestCase):
             code, h, _ = self.request('/api/file?inline=1&path=' + str(t))
             self.assertTrue(h['Content-Disposition'].startswith('attachment'))
 
+    def test_quotas_proprietaire_seul_sans_secret(self):
+        import quotas
+        from datetime import datetime, timezone, timedelta
+        now = datetime.now(timezone.utc)
+        raw = {'raw': {'plan_type': 'plus', 'account_id': 'SECRET-ACC', 'rate_limit': {
+            'primary_window': {'used_percent': 2, 'limit_window_seconds': 18000, 'reset_at': int((now + timedelta(hours=1)).timestamp())},
+            'secondary_window': {'used_percent': 3, 'limit_window_seconds': 604800, 'reset_at': int((now + timedelta(days=5)).timestamp())}}}, 'plan': 'Plus'}
+        env = {'GONA_MC_QUOTAS': '1', 'GONA_MC_QUOTAS_PYTHON': sys.executable, 'GONA_MC_QUOTAS_AGENT_DIR': str(self.root),
+               'GONA_MC_QUOTAS_CACHE': str(self.root / 'quotas-http.json')}
+        with patch.dict(os.environ, env), patch.object(quotas, '_fetch_raw', return_value=raw):
+            code, _, d = self.request('/api/quotas')
+            self.assertEqual(code, 200); self.assertEqual([w['remaining_pct'] for w in d['windows']], [98, 97])
+            self.assertNotIn('SECRET-ACC', json.dumps(d)); self.assertNotIn('token', json.dumps(d).lower())
+            self.assertEqual(self.request('/api/quotas', auth=False)[0], 401)
+            with patch.object(server.Handler, 'ryzen_owner', return_value=False):
+                self.assertEqual(self.request('/api/quotas')[0], 403)
+                self.assertFalse(self.request('/api/me')[2]['quotas'])
+            self.assertTrue(self.request('/api/me')[2]['quotas'])
+        with patch.dict(os.environ, {'GONA_MC_QUOTAS': ''}):   # désactivé (Atlas) : 403, aucune lecture fournisseur
+            self.assertEqual(self.request('/api/quotas')[0], 403); self.assertFalse(self.request('/api/me')[2]['quotas'])
+
     def test_auth_and_brand(self):
         self.assertEqual(self.request('/api/kanban/list',auth=False)[0],401)
         code,h,raw=self.request('/?t=fixture-token',auth=False)
