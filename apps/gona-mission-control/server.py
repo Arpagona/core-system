@@ -32,6 +32,7 @@ import report_decisions
 import report_images
 import report_net
 import ryzen_audio
+import quotas
 import proto
 import alerts
 import notifs
@@ -1217,7 +1218,7 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if re.fullmatch(r'/proto-img/(menu|fermer|couleur|mouvement|relief)-(avant|apres)\.png', u.path):   # aperçus avant/après (images synthétiques, aucune donnée privée)
@@ -1228,7 +1229,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {'error': 'Aperçu absent'})
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -1243,6 +1244,7 @@ class Handler(BaseHTTPRequestHandler):
                       'freelance': FREE is not None and self.cand_owner_quiet('free'),
                       'marche': MARCHE is not None and self.cand_owner_quiet('marche'),
                       'proto': PROTO.enabled and self.ryzen_owner(),
+                      'quotas': quotas.enabled() and self.ryzen_owner(),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
@@ -1304,6 +1306,10 @@ class Handler(BaseHTTPRequestHandler):
                 sid = q.get('id', [''])[0]
                 valid_session(sid)
                 return self.stream(sid)
+            if u.path == '/api/quotas':   # quotas OpenAI 5 h / semaine du menu (propriétaire seulement ; aucun secret)
+                if not (quotas.enabled() and self.ryzen_owner()):
+                    return self.send(403, {'error': 'Réservé au propriétaire'})
+                return self.send(200, quotas.snapshot(force=q.get('refresh', [''])[0] == '1'))
             if u.path == '/api/ryzen-audio':   # état des boutons « Lire sur Ryzen » (propriétaire seulement)
                 return self.send(200, dict(ryzen_audio.state(), enabled=ryzen_audio.enabled() and self.ryzen_owner()))
             if u.path == '/api/file':
