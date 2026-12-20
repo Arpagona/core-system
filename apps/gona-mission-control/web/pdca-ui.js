@@ -119,10 +119,41 @@ const PdcaUI = (() => {
       qcm = await r.json();
     } catch (e) { qcm = { items: [], lots: [], erreur: "Questions à compléter indisponibles pour le moment." }; }
   }
+  // Suivi des lancements : chaque validation démarre sa tâche (declencheur.py) ; on montre ce qui est parti, sur 24 h.
+  const STATUTS = { ready: "en file", todo: "en attente", running: "en cours", done: "terminée", blocked: "bloquée", archived: "archivée" };
+  function lancements() {
+    const lim = Date.now() - 24 * 3600 * 1000;
+    return ((qcm && qcm.declenchements) || []).filter((d) => ["lance", "planifie", "attente_lancement", "echec", "carte", "direct"].includes(d.etat)
+      && (!d.ts || new Date(d.ts).getTime() >= lim)).slice(0, 4);
+  }
+  function ligneLancement(d) {
+    const echec = d.etat === "echec";
+    const li = el("li", null, "atoi-lance" + (echec ? " error" : ""));
+    li.dataset.etat = d.etat; if (d.card) li.dataset.carte = d.card;
+    const quoi = (d.titre || d.question || d.msg || "").slice(0, 90);
+    const etat = d.etat === "lance" ? "▶ Lancé" + (d.statut ? " · " + (STATUTS[d.statut] || d.statut) : "")
+      : d.etat === "echec" ? "⚠ Non lancé" : d.etat === "direct" ? "✓ Action directe" : d.etat === "carte" ? "↪ La carte repart" : "… En préparation";
+    li.append(el("span", etat, "atoi-lance-etat"), " " + quoi + " ");
+    if (d.card) { const b = el("button", d.card, "atoi-lien"); b.type = "button"; b.title = "Ouvrir la carte"; b.addEventListener("click", () => ouvrir({ id: d.card })); li.append(b); }
+    if (echec) {
+      li.append(" " + (d.msg || ""));
+      const r = el("button", "Relancer", "btn ghost atoi-act"); r.type = "button"; r.dataset.relancer = d.ref || "";
+      r.addEventListener("click", async () => {
+        r.disabled = true;
+        try { const x = await api("/api/qcm/reprendre", { set: d.ref }); qcmMsg = "Relance faite" + (x && x.declenchements_repris ? " (" + x.declenchements_repris + ")" : "") + "."; }
+        catch (e) { qcmMsg = "Relance refusée : " + e.message; }
+        await lireQcm(); if (data) render();
+      });
+      li.append(" ", r);
+    }
+    return li;
+  }
+
   function aCompleter() {
     const items = (qcm && qcm.items) || [];
     const suivis = ((qcm && qcm.lots) || []).filter((l) => l.reprise && (l.reprise.etat === "echec" || l.reprise.etat === "planifiee"));
-    if (!items.length && !(qcm && qcm.erreur) && !qcmMsg && !suivis.length) return null;
+    const lances = lancements();
+    if (!items.length && !(qcm && qcm.erreur) && !qcmMsg && !suivis.length && !lances.length) return null;
     const sec = el("section", null, "atoi atoi-qcm"); sec.id = "atoi-qcm"; sec.setAttribute("aria-labelledby", "atoi-q");
     const rest = items.filter((x) => !passes.has(x.set + "/" + x.id));
     const cur = rest[0] || items[0];
@@ -147,6 +178,7 @@ const PdcaUI = (() => {
       sec.append(p);
     }
     if (qcmMsg) { const m = el("p", qcmMsg, "hint atoi-qok"); m.setAttribute("role", "status"); sec.append(m); }
+    if (lances.length) { const ul = el("ul", null, "atoi-lances"); ul.setAttribute("aria-label", "Tâches lancées par tes validations"); for (const d of lances) ul.append(ligneLancement(d)); sec.append(ul); }
     if (!cur) return sec;
     const carte = el("div", null, "atoi-qcm-carte"); carte.dataset.item = cur.id;
     carte.append(el("span", cur.titre + " · " + cur.position + "/" + cur.total + " · ⏱ " + cur.duree, "atoi-quoi"), el("span", cur.question, "atoi-qtexte"));
@@ -185,7 +217,10 @@ const PdcaUI = (() => {
       msg.textContent = "";
       try {
         const r = await api("/api/qcm/answer", Object.assign({ set: cur.set, item: cur.id, choice: c.id }, autre ? { other: autre } : {}));
-        qcmMsg = "Enregistré : « " + c.label + (autre ? " : " + autre : "") + " ». Les documents se mettent à jour." + (r && r.restant ? "" : " C'est tout pour ce lot.") + (r && r.reprise && r.reprise.msg ? " " + r.reprise.msg : "");
+        qcmMsg = "Enregistré : « " + c.label + (autre ? " : " + autre : "") + " ». Les documents se mettent à jour." + (r && r.restant ? "" : " C'est tout pour ce lot.") + (r && r.reprise && r.reprise.msg ? " " + r.reprise.msg : "")
+          + (r && r.declenchement && r.declenchement.etat === "lance" ? " Tâche lancée" + (r.declenchement.card ? " (" + r.declenchement.card + ")" : "") + "."
+            : r && r.declenchement && r.declenchement.etat === "planifie" ? " La tâche démarre dès que le lot est à jour."
+            : r && r.declenchement && r.declenchement.etat === "echec" ? " Tâche non lancée : " + (r.declenchement.msg || "reprise automatique") : "");
         const suite = async () => { await lireQcm(); if (data) { render(); if (window.Sillage) Sillage.arriver(document.querySelectorAll("#atoi-qcm .atoi-qcm-carte"), "sillage-monte"); } };
         if (window.Sillage) Sillage.valider(carte, suite); else await suite();
       } catch (e) { msg.textContent = e.message; for (const x of carte.querySelectorAll("button,input")) x.disabled = false; }
