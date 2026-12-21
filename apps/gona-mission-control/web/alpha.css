@@ -302,6 +302,13 @@ details.column summary span{color:#9eabc4}
 .cap-horizon summary{cursor:pointer;font-weight:600}
 .cap-histo li,.cap-echeances li,.cap-opps li{font-size:14px;color:var(--dim)}
 .cap-missions li{border-left:3px solid var(--accent);padding-left:10px}
+.cap-axes{display:grid;gap:10px;margin:10px 0}
+.cap-axe{border:1px solid var(--line);border-radius:12px;padding:10px 12px;border-left:4px solid #3ecf8e}
+.cap-axe-changer{border-left-color:#ffd28a}
+.cap-axe-arreter{border-left-color:#ff8a65}
+.cap-axe summary{cursor:pointer}
+.cap-axe-l{margin:6px 0 0;font-size:14px;overflow-wrap:anywhere}
+#cap-revue h4{margin:14px 0 6px}
 .cap-horizons{display:grid;gap:8px;width:100%}
 .cap-horizon{display:block;width:100%;max-width:none;box-sizing:border-box}
 

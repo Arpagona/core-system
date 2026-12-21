@@ -63,6 +63,39 @@ const Cap = (() => {
     }
     return section("Par projet", ul);
   }
+  // Revue quotidienne (21/12/2026) : lit state.revue_quotidienne ; texte seulement (textContent), liens https uniquement.
+  const hms = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("fr-FR") + " " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }); };
+  const lien = (u, txt) => { try { const x = new URL(u); if (x.protocol !== "https:") throw 0; const a = el("a", txt || u); a.href = x.href; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; } catch { return el("span", txt || String(u)); } };
+  const VERDICT = { maintenir: "On maintient", changer: "On change", "arrêter": "On arrête" };
+  function axeCarte(a) {
+    const d = el("details", null, "cap-axe cap-axe-" + ({ maintenir: "maintenir", changer: "changer", "arrêter": "arreter" }[a.verdict] || "maintenir")); d.open = a.verdict !== "maintenir";
+    const s = el("summary"); s.append(el("strong", a.nom), " ", el("span", VERDICT[a.verdict] || a.verdict, "tag"));
+    d.append(s);
+    for (const [k, v] of [["Objectif", a.objectif], ["Signal nouveau", a.signal], [(VERDICT[a.verdict] || "Décision") + ", pourquoi", a.pourquoi], ["Prochaine action", a.action], ["Indicateur", a.indicateur], ["Prochaine revue", a.revue ? jour(a.revue) : ""]]) {
+      if (!v) continue;
+      const p = el("p", null, "cap-axe-l"); p.append(el("b", k + " : "), v); d.append(p);
+    }
+    return d;
+  }
+  function revueBloc(rq) {
+    if (!rq || !rq.derniere) return null;
+    const d = rq.derniere, v = rq.verification || {};
+    const b = section("Revue du jour · " + jour(d.date));
+    b.id = "cap-revue";
+    b.append(el("p", "Revue réelle du " + hms(d.ts) + (v.ts && v.ts !== d.ts ? " · dernière vérification " + hms(v.ts) + " : " + (v.statut === "sans_changement" ? "aucun fait nouveau, stratégies inchangées" : v.statut === "degradee" ? "données manquantes, dernier état fiable conservé" : "revue réelle") : "") + ". Revue automatique chaque jour avant le brief de 07:30.", "meta"));
+    b.append(el("p", d.resume));
+    const manq = (v.manquantes && v.manquantes.length ? v.manquantes : d.manquantes) || [];
+    if (manq.length) b.append(el("p", "Données manquantes ce jour : " + manq.join(", ") + ". Le dernier état fiable est conservé.", "error"));
+    const axes = el("div", null, "cap-axes");
+    for (const a of d.axes || []) axes.append(axeCarte(a));
+    b.append(axes);
+    if ((d.decisions || []).length) { const u = el("ul", null, "cap-actions"); for (const x of d.decisions) u.append(el("li", x.question + " (recommandation : " + x.reco + ")")); b.append(el("h4", "Décisions utiles"), u); }
+    const det = (titre, kids) => { if (!kids.length) return; const x = el("details", null, "cap-horizon"); x.append(el("summary", titre + " (" + kids.length + ")")); const u = el("ul", null, "cap-histo"); for (const k of kids) u.append(k); x.append(u); b.append(x); };
+    det("Actualité vérifiée", (d.actualite || []).map(n => { const li = el("li"); li.append(lien(n.url, n.titre), " — " + n.source + ", " + jour(n.date) + ". " + n.pertinence); return li; }));
+    det("Ajustements faits au suivi", (d.ajustements || []).filter(x => x.applique).map(x => el("li", x.cible.replace(/^[a-z_]+:/, "") + " — " + x.raison)));
+    det("Limites et données manquantes", (d.limites || []).map(x => el("li", x)));
+    return b;
+  }
   function reglageConfetti() {
     const l = el("label", null, "cap-reglage"), c = el("input"); c.type = "checkbox"; c.id = "cap-confetti"; c.checked = confettiOn();
     c.addEventListener("change", () => { try { localStorage.setItem("cap.confetti", c.checked ? "on" : "off"); } catch {} });
@@ -120,11 +153,12 @@ const Cap = (() => {
     const pj = projetsBloc(c.projets); if (pj) { pj.id = "cap-projets"; bandeau.append(pj); }
     bandeau.append(reglageConfetti());
     root.append(bandeau);
+    const rv = revueBloc(s.revue_quotidienne); if (rv) root.append(rv);
     if (c.prochaines.length) { const p = el("ul", null, "cap-actions"); for (const a of c.prochaines) p.append(actionRow(a, today, s.bareme || {})); root.append(section("Les 3 prochains jours", p)); }
     root.append(section("Vision · " + s.vision.horizon, el("p", s.vision.texte), ...s.vision.paliers.map(p => el("p", p.nom + " : " + p.jours_mois + " j/mois ≈ " + p.ca_ht + " € HT ≈ " + p.net_hyp + " € net (hypothèse) · " + p.regle, "meta"))));
     root.append(section("Objectifs par horizon", objectifs(s.objectifs)));
     const ms = el("ul", null, "cap-missions");
-    for (const m of s.semaine.missions) { const li = el("li"); li.append(el("strong", m.titre), el("span", " — " + m.statut, "tag"), el("p", m.pourquoi + " Fini quand : " + m.fini_quand + ".", "hint")); ms.append(li); }
+    for (const m of s.semaine.missions) { const li = el("li"); li.append(el("strong", m.titre), el("span", " — " + m.statut, "tag"), el("p", (m.pourquoi ? m.pourquoi + " " : "") + (m.prochaine_action ? "Prochaine action : " + m.prochaine_action + " " : "") + (m.fini_quand ? "Fini quand : " + m.fini_quand : ""), "hint")); ms.append(li); }
     root.append(section("Missions de la semaine du " + jour(s.semaine.debut), ms));
     const dernier = (s.bilans || [])[s.bilans.length - 1];
     const bl = section("Dernier bilan hebdo");
