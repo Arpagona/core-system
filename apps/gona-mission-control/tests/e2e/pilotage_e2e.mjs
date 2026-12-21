@@ -22,6 +22,11 @@ try {
   const txt = await p.eval(`document.getElementById("pilotage-root").textContent`);
   for (const k of ["Amorçage", "Vision", "Objectifs par horizon", "Missions de la semaine", "Dernier bilan hebdo", "Échéances", "Opportunités", "Historique des points"])
     check(name + " : contient « " + k + " »", txt.includes(k));
+  if (disk().revue_quotidienne?.derniere) {   // revue quotidienne : bloc, cartes d'axes, liens https, pas de débordement horizontal
+    check(name + " : bloc « Revue du jour »", txt.includes("Revue du jour") && await p.eval(`document.querySelectorAll("#cap-revue .cap-axe").length >= 1`));
+    check(name + " : liens d'actualité https", await p.eval(`[...document.querySelectorAll("#cap-revue a")].every(a => a.href.startsWith("https://"))`));
+    check(name + " : pas de débordement horizontal", await p.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`));
+  }
   const n0 = await p.eval(`document.querySelectorAll("#pilotage-aujourdhui input[type=checkbox]").length`);
   check(name + " : 3 cases du jour au plus", n0 >= 1 && n0 <= 3, String(n0));
   await p.cmd("Emulation.setDeviceMetricsOverride", { width: vp.width, height: vp.mobile ? 5200 : 3300, deviceScaleFactor: vp.mobile ? 2 : 1, mobile: !!vp.mobile });
