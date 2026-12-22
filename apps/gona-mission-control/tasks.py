@@ -474,6 +474,32 @@ class TaskBoard:
                     return ref['board']
         raise TaskError('Cette carte n’appartient pas à ce fil.')
 
+    def _atomic_stop(self, board, task, reason):
+        """Arrêt humain atomique : bloque d'abord (une transaction), puis tue et vérifie l'arbre worker.
+
+        Remplace l'ancienne paire `reclaim` puis `block` (fenêtre où un tick du dispatcher
+        pouvait relancer la carte, et `block` ne tuait pas le worker). Le script vit à côté de
+        ce module ; GONA_HUMAN_STOP_SCRIPT / GONA_HUMAN_STOP_PYTHON permettent de le surcharger.
+        """
+        import os
+        import sys
+        from pathlib import Path
+        script = Path(os.environ.get('GONA_HUMAN_STOP_SCRIPT') or Path(__file__).with_name('gona_human_stop.py'))
+        default_py = Path.home() / '.openclaw/workspace/hermes-agent/venv/bin/python'
+        py = os.environ.get('GONA_HUMAN_STOP_PYTHON') or (str(default_py) if default_py.is_file() else sys.executable)
+        r = self.runner([py, str(script), '--board', board, '--task', task, '--reason', reason,
+                         '--by', 'thibaud', '--json'], capture_output=True, text=True, timeout=40,
+                        check=False, env=_hermes_env())
+        try:
+            data = json.loads((r.stdout or '').strip().splitlines()[-1]) if (r.stdout or '').strip() else {}
+        except (ValueError, IndexError):
+            data = {}
+        if r.returncode == 10 or data.get('code') == 'already_done':
+            raise TaskError('Tâche déjà terminée.')
+        if r.returncode != 0 or not data.get('ok'):
+            raise TaskError('Arrêt refusé (%s)' % one_line(r.stderr or r.stdout or data.get('error') or 'sans message', 160))
+        return data
+
     def stop(self, task):
         link = self._link(task)
         card, _, _ = self._card(link['board'], task)
@@ -484,14 +510,15 @@ class TaskBoard:
         with self.be._lock, self.be._db() as c:
             c.execute('update bg_tasks set stopped=1 where task=?', (task,))
         try:
-            if card['status'] == 'running':
-                self._cli('reclaim', task, '--reason', 'Stop demandé depuis le chat')
-            self._cli('block', task, 'Arrêtée par Thibaud depuis le chat', '--kind', 'capability')
+            res = self._atomic_stop(link['board'], task, 'Arrêtée par Thibaud depuis le chat')
         except TaskError:
             with self.be._lock, self.be._db() as c:
                 c.execute('update bg_tasks set stopped=0 where task=?', (task,))
             raise
-        return {'ok': True, 'task': task, 'state': 'stopped'}
+        killed = res.get('killed') or {}
+        return {'ok': True, 'task': task, 'state': 'stopped',
+                'worker_pids_killed': killed.get('targets', []), 'verified_dead': bool(res.get('verified_dead')),
+                'status': res.get('status')}
 
     # -- contexte de l'agent ------------------------------------------------
     def instructions(self, script):

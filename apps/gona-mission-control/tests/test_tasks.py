@@ -26,6 +26,10 @@ class TasksTests(unittest.TestCase):
         c = sqlite3.connect(self.kb); c.executescript(K); c.commit(); c.close()
         s = sqlite3.connect(self.st); s.executescript('create table sessions(id text primary key, parent_session_id text, estimated_cost_usd real, actual_cost_usd real)'); s.commit(); s.close()
         os.environ['FAKE_KDB'] = str(self.kb)
+        self._env_old = {k: os.environ.get(k) for k in ('GONA_HUMAN_STOP_SCRIPT', 'GONA_HUMAN_STOP_PYTHON', 'FAKE_STOP_FAIL')}
+        os.environ['GONA_HUMAN_STOP_SCRIPT'] = str(ROOT / 'tests/e2e/fake_human_stop.py')
+        os.environ['GONA_HUMAN_STOP_PYTHON'] = sys.executable
+        os.environ.pop('FAKE_STOP_FAIL', None)
         self.stub = Stub(); self.boot()
 
     def boot(self):
@@ -33,7 +37,12 @@ class TasksTests(unittest.TestCase):
         self.tb = tasks.TaskBoard(self.be, lambda b: self.kb if b == 'gona' else None, self.st, str(ROOT / 'tests/e2e/fake_hermes.py'))
         self.be.tasks = self.tb; self.be.script = '/x/mc_task.py'
 
-    def tearDown(self): time.sleep(0.4); self.tmp.cleanup()
+    def tearDown(self):
+        time.sleep(0.4)
+        for k, v in self._env_old.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+        self.tmp.cleanup()
 
     def sql(self, q, *a):
         c = sqlite3.connect(self.kb); r = c.execute(q, a).fetchall(); c.commit(); c.close(); return r
@@ -187,10 +196,22 @@ class TasksTests(unittest.TestCase):
 
     def test_stop_blocks_and_marks_stopped(self):
         a = self.start(); self.sql("update tasks set status='running' where id=?", a)
-        self.tb.stop(a)
-        self.assertEqual(self.sql('select status from tasks where id=?', a)[0][0], 'blocked')
+        res = self.tb.stop(a)
+        self.assertEqual(res['state'], 'stopped'); self.assertTrue(res['verified_dead'])
+        self.assertEqual(res['worker_pids_killed'], [4242]); self.assertEqual(res['status'], 'blocked')
+        self.assertEqual(self.sql('select status, block_kind from tasks where id=?', a)[0], ('blocked', 'capability'))
         self.assertEqual(self.tb.snapshot()['tasks'][0]['state'], 'stopped')
         self.boot(); self.assertEqual(self.tb.snapshot()['tasks'][0]['state'], 'stopped')   # tient après redémarrage
+
+    def test_stop_refused_keeps_task_open_and_reports_error(self):
+        a = self.start(); self.sql("update tasks set status='running' where id=?", a)
+        os.environ['FAKE_STOP_FAIL'] = '1'
+        with self.assertRaises(tasks.TaskError): self.tb.stop(a)
+        self.assertEqual(self.sql('select status from tasks where id=?', a)[0][0], 'running')
+        c = sqlite3.connect(self.chat)
+        self.assertEqual(c.execute('select stopped from bg_tasks where task=?', (a,)).fetchone()[0], 0)
+        c.close()
+        self.assertNotEqual(self.tb.snapshot()['tasks'][0]['state'], 'stopped')
 
     def test_open_cap_and_validation(self):
         for i in range(tasks.OPEN_CAP): self.start('T%d' % i, 's-%d' % i)
