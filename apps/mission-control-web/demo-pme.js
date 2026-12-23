@@ -79,7 +79,8 @@ const DemoPme = (() => {
       <div><p class="pme-eyebrow">[DÉMO] PME industrielle fictive</p><h1>${esc(etat.entreprise.nom)}</h1>
         <p class="pme-sub">${esc(etat.entreprise.forme)} · ${esc(etat.entreprise.secteur)}</p></div>
       <div class="pme-day"><span class="pme-daynum">Jour ${esc(j.numero)}</span><span>${esc(j.date_longue)}</span>
-        <span class="pme-mode">dernier ajout : ${esc(j.mode_dernier || "—")}</span></div>
+        <span class="pme-mode">dernier ajout : ${esc(j.mode_dernier || "—")}</span>
+        <button class="pme-btn" data-act="quitter" title="Fermer la session de démonstration">Quitter</button></div>
     </header>
     <div class="pme-warn">${esc(etat.entreprise.avertissement)}</div>`;
   }
@@ -172,6 +173,10 @@ const DemoPme = (() => {
         const r = await api("agent/executer", {});
         message = r.fait ? ("Agent réel : " + r.statut + (r.run_id ? " (run " + r.run_id + ")" : "")) : "Aucune note en attente.";
         await rafraichir(); return;
+      }
+      if (act === "quitter") {
+        try { await fetch("/api/logout", { method: "POST", headers: { "X-Arpagona": "1" } }); } catch (e) { /* rien */ }
+        actif = false; location.reload(); return;
       }
       if (act === "valider") {
         const r = await api("validation", { id: Number(el.dataset.id), decision: el.dataset.decision });
