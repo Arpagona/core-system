@@ -22,7 +22,7 @@ périphérie Hermès) déployé sur une **instance dédiée** de la VM `agentcor
 | Élément | Instance réelle (préservée) | Démo PME (dédiée) |
 | --- | --- | --- |
 | Utilisateur Unix | `arpagona-api`, `hermes-arpagona`, `agent-*` | `arpagona-demo` |
-| Service API | `arpagona-api` (127.0.0.1:8700) | `arpagona-demo-api` (127.0.0.1:8701) |
+| Service API | `arpagona-api` (127.0.0.1:8700) | `arpagona-demo-api` (127.0.0.1:8751) |
 | Base applicative | `/var/lib/arpagona-api/arpagona.db` | `/var/lib/arpagona-demo/arpagona.db` |
 | Base PME | — | `/var/lib/arpagona-demo/demo/demo-pme.db` |
 | Agent Hermès | `hermes-arpagona-gateway` / `arpagona-agent@*` | `arpagona-demo-agent` (127.0.0.1:8645, `HOME=/srv/arpagona-demo`) |
@@ -73,12 +73,12 @@ La page cliente refuse, pendant la démo, tout appel réseau hors `/api/demo/pme
 
 ## Accès privé (strictement interne)
 
-- URL depuis l'iMac de Thibaud (192.168.68.67) : `https://192.168.68.240:8701/` ; via WireGuard (pair de Thibaud, 10.68.100.3) : `https://10.68.100.1:8701/`.
+- URL depuis l'iMac de Thibaud (192.168.68.67) : `https://192.168.68.240:8751/` ; via WireGuard (pair de Thibaud, 10.68.100.3) : `https://10.68.100.1:8751/`.
 - Le poste GONA (192.168.68.58) n'est **pas** autorisé : la démo n'est pas joignable depuis la machine personnelle.
 - Compte unique : `thibaud`. Le mot de passe est tiré à l'installation et conservé **uniquement** dans
   `/etc/arpagona-demo/identifiants.txt` (root, `0600`). Pour l'afficher :
   `ssh agentcore 'sudo cat /etc/arpagona-demo/identifiants.txt'`.
-- Aucun vhost Cloudflare, aucun tunnel, aucune redirection : le pare-feu nftables et nginx n'acceptent 8701 que
+- Aucun vhost Cloudflare, aucun tunnel, aucune redirection : le pare-feu nftables et nginx n'acceptent 8751 que
   depuis l'iMac `192.168.68.67`, la VM elle-même `192.168.68.240` et le pair WireGuard `10.68.100.3` ; tout le reste est refusé.
 
 ## Installation, sauvegarde, retour arrière
@@ -118,7 +118,7 @@ Même procédure, avec les valeurs propres au client :
 
 - L'exemple vidéo est un montage simple de captures réelles (sans voix) ; la voix Estelle et le
   brief Astra ne sont pas intégrés ici.
-- Les captures sont prises sur `http://127.0.0.1:8701` (interne VM) ; le TLS LAN est vérifié
+- Les captures sont prises sur `http://127.0.0.1:8751` (interne VM) ; le TLS LAN est vérifié
   séparément par `curl -k` avec session.
 - Le modèle de la démo dépend du relais LLM du banc (192.168.68.20:8899) ; s'il est arrêté,
   l'agent échoue proprement (`echec`, erreur conservée) sans bloquer le cycle des journées.

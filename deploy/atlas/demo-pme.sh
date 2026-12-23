@@ -21,15 +21,15 @@ BACKUPS=/var/backups/arpagona-demo
 LEGACY_HH=/srv/hermes-arpagona/.hermes
 CLI=$LEGACY_HH/hermes-agent/.hermes/bin/hermes
 PROXY_URL=${PROXY_URL:-http://192.168.68.20:8899/v1}
-API_PORT=8701
+API_PORT=8750
 HERMES_PORT=8645
 TLS_CONF=/etc/arpagona-tls/nginx.conf
 NFT_LAN=/etc/nftables.d/arpagona-lan.nft
 NFT_WG=/etc/nftables.d/arpagona-wg.nft
 NGINX_BLOCK='    # demo-pme : instance de démonstration dédiée (iMac de Thibaud et son pair WireGuard seulement)
     server {
-        listen 192.168.68.240:8701 ssl;
-        listen 10.68.100.1:8701 ssl;
+        listen 192.168.68.240:8751 ssl;
+        listen 10.68.100.1:8751 ssl;
         server_name _;
         allow 192.168.68.67;
         allow 192.168.68.240;
@@ -37,7 +37,7 @@ NGINX_BLOCK='    # demo-pme : instance de démonstration dédiée (iMac de Thiba
         deny all;
         error_page 497 =308 https://$http_host$request_uri;
         add_header Strict-Transport-Security "max-age=3600" always;
-        location / { proxy_pass http://127.0.0.1:8701; }
+        location / { proxy_pass http://127.0.0.1:8750; }
     }'
 
 as_demo() { sudo -u "$DEMO_USER" env HOME="$DEMO_HOME" HERMES_HOME="$HH" PYTHONDONTWRITEBYTECODE=1 "$@"; }
@@ -153,7 +153,7 @@ Termine toujours ta note par « Simulation uniquement. ».
 SOUL
     chown "$DEMO_USER":"$DEMO_USER" "$HH/SOUL.md"; chmod 600 "$HH/SOUL.md"
   fi
-  as_demo "$CLI" pm repair >/dev/null 2>&1 || as_demo "$CLI" pm repair
+  as_demo env HERMES_RUNTIME_DIR="$HH/tools" "$CLI" pm repair >/dev/null 2>&1 || true   # environnement propre à la démo
 
   # Unités, pare-feu, proxy TLS.
   install -m 644 "$CURRENT/deploy/atlas/demo-pme-api.service" /etc/systemd/system/arpagona-demo-api.service
@@ -162,16 +162,19 @@ SOUL
   install -m 644 "$CURRENT/deploy/atlas/arpagona-wg.nft" "$NFT_WG"
   nft -f "$NFT_LAN"
   nft -f "$NFT_WG"
-  if ! grep -q '# demo-pme' "$TLS_CONF"; then
-    python3 - "$TLS_CONF" <<PY
+  python3 - "$TLS_CONF" <<PY
 import sys
 p = sys.argv[1]
 lines = open(p, encoding="utf-8").read().splitlines()
-idx = max(i for i, l in enumerate(lines) if l.strip() == "}")
+# retire un éventuel ancien bloc demo-pme (idempotence)
+if any("# demo-pme" in l for l in lines):
+    a = next(k for k, l in enumerate(lines) if "# demo-pme" in l)
+    b = next(k for k in range(a + 1, len(lines)) if lines[k] == "    }")
+    del lines[a:b + 1]
+idx = max(k for k, l in enumerate(lines) if l.strip() == "}")
 lines[idx:idx] = '''$NGINX_BLOCK'''.splitlines()
 open(p, "w", encoding="utf-8").write("\\n".join(lines) + "\\n")
 PY
-  fi
   nginx -t -c "$TLS_CONF"
   systemctl daemon-reload
   systemctl enable arpagona-demo-agent.service arpagona-demo-api.service >/dev/null
