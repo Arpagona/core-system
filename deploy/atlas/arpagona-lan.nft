@@ -7,9 +7,10 @@ table inet arpagona_lan {
   ip saddr 192.168.68.0/24 tcp dport 8700 accept
   iifname "wg0" ip saddr 10.68.100.0/24 tcp dport 8700 accept
   tcp dport 8700 drop
-  # démo PME (instance dédiée) : réseau local et pair WireGuard de Thibaud seulement
+  # démo PME (instance dédiée) : iMac de Thibaud, VM elle-même et pair WireGuard de Thibaud seulement
   iifname "lo" tcp dport 8701 accept
-  ip saddr 192.168.68.0/24 tcp dport 8701 accept
+  ip saddr 192.168.68.67 tcp dport 8701 accept
+  ip saddr 192.168.68.240 tcp dport 8701 accept
   iifname "wg0" ip saddr 10.68.100.3 tcp dport 8701 accept
   tcp dport 8701 drop
  }

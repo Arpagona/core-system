@@ -26,13 +26,14 @@ HERMES_PORT=8645
 TLS_CONF=/etc/arpagona-tls/nginx.conf
 NFT_LAN=/etc/nftables.d/arpagona-lan.nft
 NFT_WG=/etc/nftables.d/arpagona-wg.nft
-NGINX_BLOCK='    # demo-pme : instance de démonstration dédiée (réseau local et tunnel de Thibaud seulement)
+NGINX_BLOCK='    # demo-pme : instance de démonstration dédiée (iMac de Thibaud et son pair WireGuard seulement)
     server {
         listen 192.168.68.240:8701 ssl;
         listen 10.68.100.1:8701 ssl;
         server_name _;
-        allow 192.168.68.0/24;
-        allow 10.68.100.0/24;
+        allow 192.168.68.67;
+        allow 192.168.68.240;
+        allow 10.68.100.3;
         deny all;
         error_page 497 =308 https://$http_host$request_uri;
         add_header Strict-Transport-Security "max-age=3600" always;

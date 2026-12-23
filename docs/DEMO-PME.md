@@ -73,12 +73,13 @@ La page cliente refuse, pendant la démo, tout appel réseau hors `/api/demo/pme
 
 ## Accès privé (strictement interne)
 
-- URL LAN : `https://192.168.68.240:8701/` ; via WireGuard (pair de Thibaud) : `https://10.68.100.1:8701/`.
+- URL depuis l'iMac de Thibaud (192.168.68.67) : `https://192.168.68.240:8701/` ; via WireGuard (pair de Thibaud, 10.68.100.3) : `https://10.68.100.1:8701/`.
+- Le poste GONA (192.168.68.58) n'est **pas** autorisé : la démo n'est pas joignable depuis la machine personnelle.
 - Compte unique : `thibaud`. Le mot de passe est tiré à l'installation et conservé **uniquement** dans
   `/etc/arpagona-demo/identifiants.txt` (root, `0600`). Pour l'afficher :
   `ssh agentcore 'sudo cat /etc/arpagona-demo/identifiants.txt'`.
-- Aucun vhost Cloudflare, aucun tunnel, aucune redirection : le pare-feu nftables n'accepte 8701 que
-  depuis `192.168.68.0/24` et le pair WireGuard `10.68.100.3` ; tout le reste est refusé.
+- Aucun vhost Cloudflare, aucun tunnel, aucune redirection : le pare-feu nftables et nginx n'acceptent 8701 que
+  depuis l'iMac `192.168.68.67`, la VM elle-même `192.168.68.240` et le pair WireGuard `10.68.100.3` ; tout le reste est refusé.
 
 ## Installation, sauvegarde, retour arrière
 
