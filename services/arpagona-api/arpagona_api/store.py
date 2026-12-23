@@ -205,6 +205,7 @@ class Store:
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._lock = threading.Lock()
+        self._closers: list = []  # appliqués avant la fermeture (ex. arrêt des surveillants)
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA foreign_keys=ON")
@@ -268,7 +269,17 @@ class Store:
         finally:
             self._db.execute("PRAGMA foreign_keys=ON")
 
+    def add_closer(self, closer) -> None:
+        """Enregistre une fonction appelée avant la fermeture de la base (arrêt ordonné des surveillants)."""
+        self._closers.append(closer)
+
     def close(self) -> None:
+        closers, self._closers = self._closers, []
+        for closer in closers:
+            try:
+                closer()
+            except Exception:  # la fermeture de la base ne doit jamais être bloquée par un closer
+                pass
         with self._lock:
             self._db.close()
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import threading
 import hmac
 import time
@@ -105,6 +106,9 @@ class App:
         self.watch_interval_s = watch_interval_s
         self.reply_max_age_s = max(60.0, float(reply_max_age_s))  # au-delà, une source ne prouve plus rien
         self._watched: set[tuple[int, str]] = set()
+        self._watchers: dict[tuple[int, str], threading.Thread] = {}
+        self._watch_stop = threading.Event()
+        store.add_closer(self.stop_watchers)  # fermer SQLite arrête d'abord les surveillants
         # Prise à modules (docs/MODULES.md) : None = aucun module, Agent Core identique.
         self.modules_dir = Path(modules_dir) if modules_dir else None
         self.module_key = ""  # secret partagé avec les services des modules (ARPAGONA_MODULES_KEY_FILE)
@@ -287,19 +291,41 @@ class App:
         mission = self.store.mission(mission_id)
         if mission is None or not mission["run_id"] or self.watch_interval_s <= 0:
             return
+        if self._watch_stop.is_set():  # arrêt en cours : aucun nouveau surveillant
+            return
         key = (mission_id, mission["run_id"])
         with self._watch_lock:
             if key in self._watched:
                 return
             self._watched.add(key)
-        threading.Thread(target=self._watch, args=(key, hermes), name=f"cout-{mission_id}", daemon=True).start()
+            thread = threading.Thread(target=self._watch, args=(key, hermes),
+                                      name=f"cout-{mission_id}", daemon=True)
+            self._watchers[key] = thread
+        thread.start()
+
+    def stop_watchers(self, timeout_s: float = 5.0) -> int:
+        """Arrête les surveillants et attend leur fin bornée ; renvoie le nombre de threads encore vivants (0 = tous arrêtés).
+
+        Enregistré comme closer sur le Store : `store.close()` l'appelle avant de fermer SQLite.
+        """
+        self._watch_stop.set()
+        with self._watch_lock:
+            threads = list(self._watchers.values())
+        deadline = time.time() + max(0.0, timeout_s)
+        for thread in threads:
+            if thread is not threading.current_thread():
+                thread.join(max(0.0, deadline - time.time()))
+        return sum(1 for thread in threads if thread.is_alive())
 
     def _watch(self, key: tuple[int, str], hermes: HermesClient) -> None:
         mission_id, run_id = key
         deadline = time.time() + 6 * 3600
         try:
-            while time.time() < deadline:
-                mission = self.store.mission(mission_id)
+            while time.time() < deadline and not self._watch_stop.is_set():
+                try:
+                    mission = self.store.mission(mission_id)
+                except sqlite3.ProgrammingError:  # base déjà fermée : plus rien à surveiller
+                    return
                 if mission is None or mission["status"] != "en_cours" or mission["run_id"] != run_id:
                     return
                 try:
@@ -315,10 +341,12 @@ class App:
                     pass
                 except Exception:  # la surveillance ne doit jamais mourir sur une erreur isolée
                     pass
-                time.sleep(self.watch_interval_s)
+                if self._watch_stop.wait(self.watch_interval_s):  # réveil immédiat à l'arrêt
+                    return
         finally:
             with self._watch_lock:
                 self._watched.discard(key)
+                self._watchers.pop(key, None)
 
     def resume_watchers(self) -> int:
         """Au démarrage : reprend la surveillance des missions encore en cours."""
@@ -2089,6 +2117,10 @@ def main() -> None:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        server.server_close()
+        app.stop_watchers()   # arrêt borné des surveillants avant la fermeture de SQLite
+        app.store.close()
 
 
 if __name__ == "__main__":
