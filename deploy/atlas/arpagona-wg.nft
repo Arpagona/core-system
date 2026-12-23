@@ -1,6 +1,6 @@
 table inet arpagona_wg
 delete table inet arpagona_wg
-# Accès distant par WireGuard (wg0, 10.68.100.0/24) : seuls Mission Control et SSH de la VM.
+# Accès distant par WireGuard (wg0, 10.68.100.0/24) : seuls Mission Control, la démo PME de Thibaud et SSH de la VM.
 # Priorité -20 : évaluée avant arpagona_lan. Aucun routage depuis ou vers le tunnel.
 table inet arpagona_wg {
  chain input {
@@ -9,7 +9,8 @@ table inet arpagona_wg {
   iifname "wg0" ip saddr 10.68.100.0/24 tcp dport { 22, 8700 } accept
   # 8710 = relais vers le Mission Control personnel GONA : le téléphone de Thibaud seulement (jamais Maël).
   # GONA (relais 8710) : le pair de Thibaud seulement (10.68.100.3). Le pair de Maël (10.68.100.2) n'y accède pas.
-  iifname "wg0" ip saddr 10.68.100.3 tcp dport 8710 accept
+  # 8701 = démo PME : pair de Thibaud seulement (10.68.100.3).
+  iifname "wg0" ip saddr 10.68.100.3 tcp dport { 8710, 8701 } accept
   iifname "wg0" ip saddr 10.68.100.0/24 icmp type echo-request accept
   iifname "wg0" drop
  }

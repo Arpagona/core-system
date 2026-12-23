@@ -242,6 +242,7 @@ async function start() {
   meUser = await res.json();
   // Mode démo Laura : bouton réservé aux comptes autorisés ; une démo déjà ouverte reprend avant tout appel aux données réelles.
   if (typeof DemoLaura !== "undefined" && await DemoLaura.sync(meUser)) { show("app"); return; }
+  if (typeof DemoPme !== "undefined" && await DemoPme.sync(meUser)) { show("app"); return; }
   resetKanban();
   $("who-name").textContent = meUser.name;
   document.querySelector('.tab[data-view="memoire"]').hidden = !meUser.memoire;  // pas de mémoire branchée pour ce compte : pas d'onglet
@@ -649,7 +650,7 @@ async function refreshBadge() {
   updateBadge(data.drafts);
   if (!$("view-drafts").hidden) loadDrafts();
 }
-setInterval(() => { if (!(typeof DemoLaura !== "undefined" && DemoLaura.active())) refreshBadge(); }, 10000);   // en démo : aucun appel réel
+setInterval(() => { if (!(typeof DemoLaura !== "undefined" && DemoLaura.active()) && !(typeof DemoPme !== "undefined" && DemoPme.active())) refreshBadge(); }, 10000);   // en démo : aucun appel réel
 
 function duree(a, b) {
   if (!b) return "";
@@ -1086,7 +1087,7 @@ $("comment-form").addEventListener("submit", async ev => {
   catch(err) { $("card-error").textContent = err.message; }
   finally { btn.disabled = false; }
 });
-setInterval(() => { if (!(typeof DemoLaura !== "undefined" && DemoLaura.active())) loadKanban(); }, 10000);
+setInterval(() => { if (!(typeof DemoLaura !== "undefined" && DemoLaura.active()) && !(typeof DemoPme !== "undefined" && DemoPme.active())) loadKanban(); }, 10000);
 start();
 checkUiVersion();
 
