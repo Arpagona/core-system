@@ -1,4 +1,4 @@
-"""Banc isolé « essai d'interface » : sandbox_feed.py + fichier À toi (PDCA) synthétique. Aucune donnée réelle.
+"""Banc isolé « interface unique » : sandbox_feed.py + fichier À toi (PDCA) synthétique. Aucune donnée réelle.
 Usage : python3 sandbox_proto.py 8741 8742   (port MC, port de contrôle). Le jeton du banc est « sandbox-token »."""
 import json, os, runpy, sys, tempfile
 from pathlib import Path

@@ -33,7 +33,6 @@ import report_images
 import report_net
 import ryzen_audio
 import quotas
-import proto
 import alerts
 import notifs
 import reports
@@ -135,8 +134,6 @@ def _pdca_pilotage():
     except pilotage.PilotageError:
         return None
 PDCA = pdca.Pdca(card=lambda ident: read_kanban(ident)['task'], cards=lambda: read_kanban()['tasks'], pilotage=_pdca_pilotage)   # PDCA par projet, domaines lus dans le fichier : lecture seule sur les cartes ; fichier absent = onglet caché
-PROTO = proto.Proto(Path(os.environ.get('GONA_MC_PROTO_FILE', str(config.DATA_DIR / 'proto-interface.json'))), Path(os.environ.get('GONA_MC_PROTO_LOG', str(config.DATA_DIR / 'proto-interface.jsonl'))),
-                    enabled=os.environ.get('GONA_MC_PROTO', '1') != '0')   # essai d'interface réversible (propriétaire seul) ; GONA_MC_PROTO=0 le coupe
 COMPTA = compta.Compta()   # onglet Compta : devis/factures LAB3D et ARPAGONA (bases séparées) ; GONA_MC_COMPTA=0 le coupe
 if API and COMPTA.enabled and os.environ.get('GONA_MC_COMPTA_VOCAL', '1') != '0':   # consigne « devis à la voix » donnée à l'agent (coupure : GONA_MC_COMPTA_VOCAL=0)
     API.compta_script = str(ROOT / 'mc_compta.py')
@@ -1239,12 +1236,6 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
-        if re.fullmatch(r'/proto-img/(menu|fermer|couleur|mouvement|relief)-(avant|apres)\.png', u.path):   # aperçus avant/après (images synthétiques, aucune donnée privée)
-            f = ROOT / 'web' / u.path[1:]
-            try:
-                return self.send(200, f.read_bytes(), 'image/png')
-            except OSError:
-                return self.send(404, {'error': 'Aperçu absent'})
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
             for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js'):
@@ -1261,7 +1252,6 @@ class Handler(BaseHTTPRequestHandler):
                       'candidatures': CANDS is not None and self.cand_owner_quiet(),
                       'freelance': FREE is not None and self.cand_owner_quiet('free'),
                       'marche': MARCHE is not None and self.cand_owner_quiet('marche'),
-                      'proto': PROTO.enabled and self.ryzen_owner(),
                       'quotas': quotas.enabled() and self.ryzen_owner(),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
@@ -1283,10 +1273,6 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     since = 0.0
                 return self.send(200, ALERTS.snapshot(user, self.ryzen_owner() and not self.is_agent(), since or None))
-            if u.path == '/api/proto':
-                if not (PROTO.enabled and self.ryzen_owner()):
-                    return self.send(200, {'enabled': False})
-                return self.send(200, PROTO.state())
             if u.path == '/api/candidatures' or u.path.startswith('/api/candidatures/'):
                 return self.cand_get(u, q)
             if u.path == '/api/freelance' or u.path.startswith('/api/freelance/'):
@@ -1324,10 +1310,14 @@ class Handler(BaseHTTPRequestHandler):
                 sid = q.get('id', [''])[0]
                 valid_session(sid)
                 return self.stream(sid)
-            if u.path == '/api/quotas':   # quotas OpenAI 5 h / semaine du menu (propriétaire seulement ; aucun secret)
+            if u.path == '/api/quotas':   # quotas OpenAI Codex et OpenCode Go du menu (propriétaire seulement ; aucun secret)
                 if not (quotas.enabled() and self.ryzen_owner()):
                     return self.send(403, {'error': 'Réservé au propriétaire'})
-                return self.send(200, quotas.snapshot(force=q.get('refresh', [''])[0] == '1'))
+                force = q.get('refresh', [''])[0] == '1'
+                d = quotas.snapshot(force=force)
+                if isinstance(d, dict):
+                    d['opencode'] = quotas.opencode_snapshot(force=force)
+                return self.send(200, d)
             if u.path == '/api/ryzen-audio':   # état des boutons « Lire sur Ryzen » (propriétaire seulement)
                 return self.send(200, dict(ryzen_audio.state(), enabled=ryzen_audio.enabled() and self.ryzen_owner()))
             if u.path == '/api/file':
@@ -1629,13 +1619,6 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     return self.send(400, {'error': 'Requête invalide'})
                 return self.send(200, dict(NOTIFS.snapshot(user, self.notif_views()), enabled=True))
-            if self.path == '/api/proto':
-                if not (PROTO.enabled and self.ryzen_owner()):
-                    return self.send(403, {'error': 'Réservé à Thibaud'})
-                try:
-                    return self.send(200, PROTO.update(b.get('on'), b.get('verdict'), self.memoire_login() or 'owner', str(b.get('source') or '')))
-                except proto.ProtoError as e:
-                    return self.send(400, {'error': str(e)})
             if self.path in ('/api/ryzen-audio/play', '/api/ryzen-audio/stop'):
                 if not self.ryzen_owner():
                     return self.send(403, {'error': 'Réservé à Thibaud'})

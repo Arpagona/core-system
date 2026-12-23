@@ -114,6 +114,37 @@ class AlphaTests(unittest.TestCase):
         with patch.dict(os.environ, {'GONA_MC_QUOTAS': ''}):   # désactivé (Atlas) : 403, aucune lecture fournisseur
             self.assertEqual(self.request('/api/quotas')[0], 403); self.assertFalse(self.request('/api/me')[2]['quotas'])
 
+    def test_quotas_opencode_expose_trois_fenetres_sans_secret(self):
+        import quotas
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        iso = lambda d: (now + d).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+        envf = self.root / 'oc.env'
+        envf.write_text('OPENCODE_GO_API_KEY=sk-tes...9999\n')
+        raw = {'raw': {'plan_type': 'plus', 'account_id': 'SECRET-ACC', 'rate_limit': {
+            'primary_window': {'used_percent': 2, 'limit_window_seconds': 18000, 'reset_at': int((now + timedelta(hours=1)).timestamp())},
+            'secondary_window': {'used_percent': 3, 'limit_window_seconds': 604800, 'reset_at': int((now + timedelta(days=5)).timestamp())}}}, 'plan': 'Plus'}
+        oc = {'usage': {'rolling': {'status': 'ok', 'percent': 0, 'resetsAt': iso(timedelta(hours=3))},
+                        'weekly': {'status': 'ok', 'percent': 11, 'resetsAt': iso(timedelta(days=5))},
+                        'monthly': {'status': 'ok', 'percent': 6, 'resetsAt': iso(timedelta(days=8))}}}
+        env = {'GONA_MC_QUOTAS': '1', 'GONA_MC_QUOTAS_PYTHON': sys.executable, 'GONA_MC_QUOTAS_AGENT_DIR': str(self.root),
+               'GONA_MC_QUOTAS_CACHE': str(self.root / 'quotas-oc-http.json'),
+               'GONA_MC_OPENCODE': '1', 'GONA_MC_OPENCODE_ENV_FILE': str(envf),
+               'GONA_MC_OPENCODE_CACHE': str(self.root / 'quotas-oc-cache.json')}
+        with patch.dict(os.environ, env), patch.object(quotas, '_fetch_raw', return_value=raw), \
+                patch.object(quotas, '_fetch_opencode_raw', return_value=oc):
+            code, _, d = self.request('/api/quotas')
+            self.assertEqual(code, 200)
+            self.assertEqual([w['remaining_pct'] for w in d['windows']], [98, 97])
+            self.assertEqual([w['key'] for w in d['opencode']['windows']], ['rolling', 'weekly', 'monthly'])
+            self.assertEqual([w['remaining_pct'] for w in d['opencode']['windows']], [100, 89, 94])
+            self.assertNotIn('sk-tes...9999', json.dumps(d))
+            self.assertNotIn('SECRET-ACC', json.dumps(d))
+        with patch.dict(os.environ, dict(env, GONA_MC_OPENCODE='')), patch.object(quotas, '_fetch_raw', return_value=raw):
+            code, _, d = self.request('/api/quotas')
+            self.assertEqual(code, 200)
+            self.assertFalse(d['opencode']['ok']); self.assertIn('non activé', d['opencode']['reason'])
+
     def test_quotas_identites_access_et_visiteur(self):
         import quotas
         env = {'GONA_MC_QUOTAS': '1', 'GONA_MC_QUOTAS_PYTHON': sys.executable, 'GONA_MC_QUOTAS_AGENT_DIR': str(self.root),

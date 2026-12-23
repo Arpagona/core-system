@@ -1,7 +1,7 @@
 /* Pastilles du menu et lecture synchronisée.
    Deux signaux : « à traiter » (action : reste jusqu'à résolution) et « non lu » (comptes rendus : s'efface à la lecture réelle).
    L'état vient du serveur (/api/notifs, flux SSE) : une lecture faite sur un appareil se voit sur les autres sans rechargement.
-   Ce fichier est le seul à écrire les pastilles ; il ne touche ni au design du prototype ni à proto.js. */
+   Ce fichier est le seul à écrire les pastilles ; il ne touche ni au design de l'interface ni à proto.js. */
 (function () {
   "use strict";
   var BADGES = { pdca: "atoi-badge", tasks: "tasks-badge", relances: "relances-badge", compta: "compta-badge", reports: "reports-badge" };
