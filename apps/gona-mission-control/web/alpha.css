@@ -460,6 +460,7 @@ details.column summary span{color:#9eabc4}
 .quota-fresh.stale{color:#f2b84b}
 .quota-refresh{min-width:32px;min-height:32px;border:1px solid #ffffff26;border-radius:6px;background:transparent;color:#dfe6f3;font-size:14px;cursor:pointer}
 .quota-refresh:hover{background:#ffffff14}
+.quota-sep{height:1px;background:#ffffff14;margin:2px 4px}
 @media (prefers-reduced-motion:reduce){.quota-fill{transition:none}}
 
 /* ===== Refonte interface (03/12), version sobre : bandeau en colonne à droite, menu Pilotage discret.

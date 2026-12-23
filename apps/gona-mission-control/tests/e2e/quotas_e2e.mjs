@@ -1,5 +1,5 @@
-// Jauges de quotas OpenAI dans le menu : bureau 1440×900, mobile 390×844 (menu ☰). Compare l'affichage à la VÉRITÉ lue
-// indépendamment chez le fournisseur (fichier TRUTH = used_percent/reset_at bruts), vérifie fraîcheur, panne explicite, accès.
+// Jauges de quotas OpenAI et OpenCode dans le menu : bureau 1440×900, mobile 390×844 (menu ☰). Compare l'affichage à la VÉRITÉ lue
+// indépendamment chez les fournisseurs (fichier TRUTH = used_percent/reset_at OpenAI + usage OpenCode), vérifie fraîcheur, panne explicite, accès.
 // Usage : BASE=http://127.0.0.1:8771 TOKEN=sandbox-token TRUTH=/chemin/truth.json [PANNE=1] node quotas_e2e.mjs <dossier captures> [prefixe]
 import { launch, newPage, sleep } from "./cdp.mjs";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -19,7 +19,9 @@ const parisLabel = (epoch) => {   // libellé attendu, calculé ici avec Intl (i
 const READ = `(()=>{const box=document.getElementById("quota-box"); if(!box||box.hidden) return null;
   const g=k=>{const e=box.querySelector('.quota-g[data-key="'+k+'"]'); if(!e) return null; const m=e.querySelector('[role=meter]');
     return {text:e.innerText, now:m?+m.getAttribute("aria-valuenow"):null, w:m?e.querySelector(".quota-fill").style.width:null, indispo:e.classList.contains("indispo")};};
-  return {all:box.innerText, h5:g("5h"), h7:g("7j"), fresh:(box.querySelector(".quota-fresh")||{}).innerText||null, rect:box.getBoundingClientRect().toJSON()};})()`;
+  const fr=i=>{const f=box.querySelectorAll(".quota-fresh")[i]; return f?f.innerText:null;};
+  return {all:box.innerText, h5:g("5h"), h7:g("7j"), fresh:fr(0), ocRolling:g("rolling"), ocWeekly:g("weekly"),
+    ocMonthly:g("monthly"), ocFresh:fr(1), rect:box.getBoundingClientRect().toJSON()};})()`;
 try {
   // accès : non authentifié = aucune zone, aucune donnée
   { const p = await newPage(b.port, { width: 1440, height: 900 }); await p.goto(BASE + "/", 1500);
@@ -42,6 +44,15 @@ try {
       check(name + " : échéance 5 h Paris = " + l5.hm, r.h5.text.includes(l5.hm) && r.h5.text.includes("Paris"), r.h5.text.replace(/\n/g, " | "));
       check(name + " : échéance semaine Paris = " + l7.hm + " (" + l7.wd + ")", r.h7.text.includes(l7.hm) && (l7.day || r.h7.text.toLowerCase().includes(String(new Date(T.secondary.reset_at * 1000).toLocaleString("fr-FR", { timeZone: "Europe/Paris", day: "numeric" })))), r.h7.text.replace(/\n/g, " | "));
       check(name + " : fraîcheur affichée", /Mesuré (à l’instant|il y a)/.test(r.fresh || ""), r.fresh);
+      if (T.opencode) {
+        for (const [k, src, txt] of [["ocRolling", T.opencode.rolling, "5 h"], ["ocWeekly", T.opencode.weekly, "semaine"], ["ocMonthly", T.opencode.monthly, "mois"]]) {
+          const want = 100 - Math.round(src.percent), g = r[k];
+          check(name + " : OpenCode " + txt + " = " + want + " % restant (source)", g && g.now === want && g.text.includes(want + " % restant") && g.w === want + "%", JSON.stringify(g));
+        }
+        const ocl = parisLabel(Date.parse(T.opencode.rolling.resetsAt) / 1000);
+        check(name + " : OpenCode échéance 5 h Paris = " + ocl.hm, r.ocRolling.text.includes(ocl.hm) && r.ocRolling.text.includes("Paris"), r.ocRolling.text.replace(/\n/g, " | "));
+        check(name + " : OpenCode fraîcheur affichée", /Mesuré (à l’instant|il y a)/.test(r.ocFresh || ""), r.ocFresh);
+      }
     }
     check(name + " : aucun secret affiché", !/eyJ|Bearer|sk-|@/.test(r.all));
     const rc = r.rect; check(name + " : jauges dans l'écran (largeur)", rc.left >= 0 && rc.right <= w, JSON.stringify([rc.left, rc.right]));
@@ -52,7 +63,7 @@ try {
       const rb = await p.eval(`(()=>{const e=document.querySelector(".quota-refresh").getBoundingClientRect();return [e.width,e.height]})()`);
       check(name + " : bouton ↻ ≥ 32 px", rb[0] >= 32 && rb[1] >= 32, JSON.stringify(rb));
       await p.eval(`document.querySelector(".quota-refresh").click()`); await sleep(1500);
-      const r2 = await p.eval(READ); check(name + " : ↻ relit sans perdre les jauges", r2 && r2.h5 && r2.h7 && !r2.h5.indispo);
+      const r2 = await p.eval(READ); check(name + " : ↻ relit sans perdre les jauges", r2 && r2.h5 && r2.h7 && !r2.h5.indispo && (!T.opencode || (r2.ocRolling && r2.ocWeekly && r2.ocMonthly)));
     }
     p.close();
   }

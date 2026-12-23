@@ -1,9 +1,8 @@
-/* Essai d'interface (prototype réversible). Rien ici ne s'applique sans jeton dans <html data-px="…">.
-   Cinq blocs indépendants : MENU · FERMER · COULEUR · MOUVEMENT · RELIEF. Supprimer un bloc ne casse pas les autres.
-   Le bandeau blanc (header.bar) n'est touché par aucun bloc. Références : Emil Kowalski (skill emil-design-eng),
-   Material 3 Expressive (ressorts, couleurs par rôle), Apple HIG (barres latérales : ≤ 2 niveaux, groupes repliables,
-   cibles ≥ 44 pt), WCAG 2.2 critère 2.5.8 (cible ≥ 24 px), Linear 2024 (bruit visuel réduit, hiérarchie claire). */
-
+/* Interface de Mission Control — une seule interface, toujours active (jetons posés dans <html data-px="…">).
+   Cinq blocs : MENU · FERMER · COULEUR · MOUVEMENT · RELIEF. Aucun réglage, aucun retour arrière : chaque règle
+   ci-dessous s'applique toujours. Le bandeau blanc (header.bar) n'est touché par aucun bloc. Références : Emil Kowalski
+   (skill emil-design-eng), Material 3 Expressive (ressorts, couleurs par rôle), Apple HIG (barres latérales : ≤ 2 niveaux,
+   groupes repliables, cibles ≥ 44 pt), WCAG 2.2 critère 2.5.8 (cible ≥ 24 px), Linear 2024 (bruit visuel réduit). */
 :root{
   --px-ease-out:cubic-bezier(.23,1,.32,1);
   --px-ease-io:cubic-bezier(.77,0,.175,1);
@@ -11,49 +10,9 @@
   --px-c-chat:#4cd7f6; --px-c-atoi:#ffc857; --px-c-travail:#b69cff; --px-c-argent:#4ade9b; --px-c-carriere:#ff7f9a; --px-c-systeme:#8fb4ff;
 }
 
-/* ============ Éléments communs : visibles pour le propriétaire, quel que soit l'état ============ */
+/* ============ Éléments communs : masqués tant que proto.js ne les a pas construits ============ */
 .px-gt{display:none}
 .px-x{display:none}
-.px-foot{display:none}
-html[data-px-owner="1"] .px-foot{order:99;grid-column:1/-1;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:2px 6px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
-.px-foot-b{flex:1 1 160px;min-width:0;font:inherit;font-weight:700;min-height:44px;border-radius:10px;border:1px solid var(--line);background:#ffffff0d;color:var(--ink);cursor:pointer;padding:8px 12px;text-align:left}
-.px-foot-b.px-foot-off{border-color:var(--accent);color:var(--accent)}
-.px-foot-p{flex:0 0 auto;font:inherit;font-size:12.5px;min-height:44px;border:0;background:transparent;color:var(--dim);cursor:pointer;text-align:left;padding:4px 12px;text-decoration:underline;text-underline-offset:3px}
-.px-foot-b:focus-visible,.px-foot-p:focus-visible{outline:3px solid #4cd7f6;outline-offset:2px}
-
-.px-bloc{margin:14px 0 8px}
-.px-h{margin:0 0 4px}
-.px-liste{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
-@media (min-width:1100px){.px-atoi .px-liste{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.px-row{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:#ffffff08;display:grid;gap:10px;align-content:start}
-.px-row-on{border-color:#4cd7f655}
-.px-row-t{display:flex;gap:12px;align-items:flex-start}
-.px-row-x{display:grid;gap:2px;min-width:0}
-.px-row-d{color:var(--dim);font-size:13px}
-.px-sw{flex:0 0 auto;position:relative;width:52px;height:32px;border-radius:999px;border:1px solid #ffffff40;background:#ffffff1a;cursor:pointer;padding:0;transition:background-color .18s var(--px-ease-out),border-color .18s var(--px-ease-out)}
-.px-sw::before{content:"";position:absolute;inset:-8px -2px}   /* zone tactile 48 px sans agrandir le dessin */
-.px-sw-k{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0007;transition:transform .22s var(--px-ease-out)}
-.px-sw[aria-checked="true"]{background:#2bb673;border-color:#2bb673}
-.px-sw[aria-checked="true"] .px-sw-k{transform:translateX(20px)}
-.px-sw:focus-visible{outline:3px solid #4cd7f6;outline-offset:3px}
-.px-ap{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.px-fig{margin:0;min-width:0}
-.px-fig img{display:block;width:100%;height:auto;aspect-ratio:8/5;object-fit:cover;object-position:top left;border-radius:8px;border:1px solid #ffffff24;background:#0b1222}
-.px-fig figcaption{font-size:12px;color:var(--dim);margin-top:3px}
-.px-vd{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.px-chip{font:inherit;font-weight:600;font-size:13.5px;min-height:44px;padding:6px 16px;border-radius:999px;border:1px solid var(--line);background:#ffffff0b;color:var(--ink);cursor:pointer}
-.px-chip[aria-pressed="true"][data-v="garde"]{background:#1f9d55;border-color:#1f9d55;color:#fff}
-.px-chip[aria-pressed="true"][data-v="retire"]{background:#c62828;border-color:#c62828;color:#fff}
-.px-chip:focus-visible{outline:3px solid #4cd7f6;outline-offset:2px}
-.px-etat{margin-left:auto;font-size:12.5px;color:var(--dim)}
-.px-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.px-actions .btn{min-height:44px}
-.px-btn-back{background:#fff!important;color:#0f172a!important;border-color:#fff!important}
-.px-atoi{width:100%;margin:10px 0 18px;border:1px solid var(--line);border-radius:16px;background:#ffffff06}
-.px-atoi>summary{cursor:pointer;min-height:48px;display:flex;align-items:center;padding:10px 16px;font-weight:700;font-family:'Space Grotesk',Inter,system-ui,sans-serif;font-size:16px}
-.px-atoi>.px-bloc{margin:0;padding:4px 16px 16px}
-.px-reglages{margin-top:24px}
-.px-statut{min-height:20px}
 
 /* ============ MENU : groupes lisibles, accès directs, état actif net ============ */
 html[data-px~="menu"] .rail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 6px;align-content:start;padding:14px 10px 12px}
@@ -158,13 +117,11 @@ html[data-px~="couleur"] dialog{border-top:3px solid #b69cff}
 html[data-px~="couleur"] #card-dialog,html[data-px~="couleur"] #task-dialog{border-top-color:#b69cff}
 html[data-px~="couleur"] .cp-dialog{border-top-color:#4ade9b}
 html[data-px~="couleur"] #memoire-dialog{border-top-color:#8fb4ff}
-html[data-px~="couleur"] .px-atoi{border-color:color-mix(in srgb,var(--px-c-atoi) 45%,transparent)}
-html[data-px~="couleur"] .px-atoi>summary{color:var(--px-c-atoi)}
 
 /* ============ RELIEF : ombres en couches, reflet en haut, enfoncement à l'appui ============ */
 html[data-px~="relief"] .panel{box-shadow:inset 0 1px 0 #ffffff1a,0 1px 2px #0008,0 10px 24px -10px #000c,0 28px 60px -30px #000c;background-image:linear-gradient(180deg,#ffffff0a,transparent 140px)}
 html[data-px~="relief"] .rail{box-shadow:inset 0 1px 0 #ffffff1f,0 1px 2px #0008,0 14px 32px -12px #000d}
-html[data-px~="relief"] .btn:not(.ghost):not(.px-btn-back){box-shadow:inset 0 1px 0 #ffffff33,inset 0 -2px 0 #0000004d,0 2px 4px #0006,0 6px 12px -6px #0008}
+html[data-px~="relief"] .btn:not(.ghost){box-shadow:inset 0 1px 0 #ffffff33,inset 0 -2px 0 #0000004d,0 2px 4px #0006,0 6px 12px -6px #0008}
 html[data-px~="relief"] .btn.primary,html[data-px~="relief"] .primary{box-shadow:inset 0 1px 0 #ffffffa6,inset 0 -3px 0 #0000003d,0 2px 4px #0006,0 8px 18px -6px #4cd7f680}
 html[data-px~="relief"] .btn:active:not(:disabled){box-shadow:inset 0 2px 6px #0009}
 html[data-px~="relief"] .card{box-shadow:inset 0 1px 0 #ffffff14,0 1px 2px #0008,0 8px 18px -10px #000c}
@@ -173,7 +130,6 @@ html[data-px~="relief"] .rail .tab.px-direct.on{box-shadow:inset 0 2px 8px #0009
 html[data-px~="relief"] .rail .tab.on:not(.px-direct){box-shadow:inset 0 1px 0 #ffffff2e,0 2px 6px #0006}
 html[data-px~="relief"] dialog{box-shadow:inset 0 1px 0 #ffffff26,0 2px 4px #0009,0 24px 48px -12px #000d,0 60px 120px -40px #000}
 html[data-px~="relief"] dialog>.px-x{box-shadow:inset 0 1px 0 #ffffff40,0 2px 4px #0009,0 8px 16px -4px #000c}
-html[data-px~="relief"] .px-row{box-shadow:inset 0 1px 0 #ffffff14,0 6px 14px -8px #000c}
 html[data-px~="relief"] .composer textarea,html[data-px~="relief"] input:not([type=checkbox]):not([type=radio]),html[data-px~="relief"] select{box-shadow:inset 0 2px 5px #0007}
 html[data-px~="relief"] .card .report-img,html[data-px~="relief"] .report-img{box-shadow:0 2px 4px #0008,0 12px 24px -10px #000c}
 @media (hover:hover) and (pointer:fine){
@@ -184,8 +140,8 @@ html[data-px~="relief"] .card .report-img,html[data-px~="relief"] .report-img{bo
 
 /* ============ MOUVEMENT : entrées courtes, appui des boutons, ressort léger. Jamais sur les gestes répétés ============ */
 @media (prefers-reduced-motion:no-preference){
-  html[data-px~="mouvement"] .btn,html[data-px~="mouvement"] .tab,html[data-px~="mouvement"] .px-chip,html[data-px~="mouvement"] .px-foot-b,html[data-px~="mouvement"] .px-gt{transition:transform .16s var(--px-ease-out),background-color .16s ease,border-color .16s ease,color .16s ease}
-  html[data-px~="mouvement"] .btn:active:not(:disabled),html[data-px~="mouvement"] .px-chip:active,html[data-px~="mouvement"] .px-foot-b:active,html[data-px~="mouvement"] .rail .tab:active{transform:scale(.97)}
+  html[data-px~="mouvement"] .btn,html[data-px~="mouvement"] .tab,html[data-px~="mouvement"] .px-gt{transition:transform .16s var(--px-ease-out),background-color .16s ease,border-color .16s ease,color .16s ease}
+  html[data-px~="mouvement"] .btn:active:not(:disabled),html[data-px~="mouvement"] .rail .tab:active{transform:scale(.97)}
   /* changement de page : fondu + 6 px, 180 ms (une action quotidienne : volontairement discret) */
   html[data-px~="mouvement"] .workspace>section:not([hidden]){animation:px-page .18s var(--px-ease-out) both}
   @keyframes px-page{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
@@ -221,9 +177,4 @@ html[data-px~="relief"] .card .report-img,html[data-px~="relief"] .report-img{bo
   html[data-px] *,html[data-px] *::before,html[data-px] *::after{scroll-behavior:auto!important}
   html[data-px~="mouvement"] dialog[open],html[data-px~="mouvement"] .workspace>section:not([hidden]){animation:px-fade-only .12s linear both}
   @keyframes px-fade-only{from{opacity:0}to{opacity:1}}
-  .px-sw,.px-sw-k{transition:none}
 }
-
-/* aperçus : le menu est une colonne haute, les autres des vues larges */
-.px-fig-menu img{aspect-ratio:5/9;object-fit:contain;background:#0b1222;max-height:320px;width:auto;max-width:100%;margin:0 auto}
-.px-fig a{display:block}
