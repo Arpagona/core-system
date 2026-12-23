@@ -47,6 +47,10 @@ ACTIF = 'actif-depuis.json'
 BOARD_DEFAUT = os.environ.get('GONA_DECLENCHEMENT_BOARD', 'gona')
 ASSIGNEE = 'gpt5'
 TENANT = 'arpagona'
+# Toute mission de fond créée par le déclencheur est exécutée par DeepSeek. Astra 6.3 garde le pilotage,
+# les décisions et la vérification finale du livrable ; Qwen3.8 local reste le secours.
+WORKER_MODEL = 'deepseek-v4.1-flash'
+WORKER_PROVIDER = 'opencode-go'
 MAX_ESSAIS = 3
 HOOK_WAIT_S = 300
 SCRIPT = Path(__file__).resolve()
@@ -212,6 +216,20 @@ def _kanban(*args, entree=None, timeout=40):
     return r.stdout
 
 
+def carte_args(titre, cle, assignee, tenant, priorite, parent=None):
+    """Arguments CLI d'une carte de mission (hors board) : exécutant DeepSeek épinglé."""
+    args = ['create', '--idempotency-key', cle, '--created-by', 'mission-control', '--tenant', tenant,
+            '--priority', str(priorite), '--body-file', '-', '--json']
+    if assignee:
+        args += ['--assignee', assignee]
+        if assignee == ASSIGNEE:
+            args += ['--model', WORKER_MODEL, '--provider', WORKER_PROVIDER]
+    if parent and CARD_RE.fullmatch(parent):
+        args += ['--parent', parent]
+    args.append(titre)
+    return args
+
+
 def creer_carte(board, titre, corps, cle, assignee=ASSIGNEE, tenant=TENANT, priorite=5, parent=None):
     """Crée (ou retrouve, par clé d'idempotence) la carte de mission. Renvoie l'identifiant `t_…`."""
     if factice():
@@ -220,13 +238,7 @@ def creer_carte(board, titre, corps, cle, assignee=ASSIGNEE, tenant=TENANT, prio
             f.write(json.dumps({'ts': maintenant(), 'id': cid, 'cle': cle, 'board': board, 'titre': titre, 'assignee': assignee,
                                 'corps': corps}, ensure_ascii=False) + '\n')
         return cid
-    args = ['--board', board, 'create', '--idempotency-key', cle, '--created-by', 'mission-control', '--tenant', tenant,
-            '--priority', str(priorite), '--body-file', '-', '--json']
-    if assignee:
-        args += ['--assignee', assignee]
-    if parent and CARD_RE.fullmatch(parent):
-        args += ['--parent', parent]
-    args.append(titre)
+    args = ['--board', board] + carte_args(titre, cle, assignee, tenant, priorite, parent)
     out = _kanban(*args, entree=corps)
     try:
         d = json.loads(out)
