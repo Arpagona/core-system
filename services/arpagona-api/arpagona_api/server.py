@@ -27,6 +27,7 @@ from .perso import Perso, parse_grants
 from .agents import AgentRegistry
 from . import compta as compta_lib
 from .demo_laura import DemoInactive, DemoLaura
+from .demo_pme import DemoPme, DemoPmeErreur, HEURE_DEFAUT as PME_HEURE, SEED_DEFAUT as PME_SEED
 from . import bridge_token
 from . import costguard
 from . import modules as modules_lib
@@ -48,7 +49,7 @@ LOGIN_LOCK_S = 60
 # Fichiers d'interface dont l'empreinte décide du rechargement des clients déjà ouverts.
 UI_FILES = ("index.html", "app.js", "kanban-view.js", "navigation.js", "pilotage.js", "memoire-view.js", "memoire-ui.js", "style.css",
             "theme.css", "socle.css", "theme.js", "markdown.js", "bandeau.js", "composer-menu.js", "send.svg",
-            "perso.css", "compta-ui.js", "pdca-ui.js", "pilotage-ui.js", "comptes-rendus.js", "demo-laura.js", "demo-laura.css", "task-tracking.js", "task-tracking.css")
+            "perso.css", "compta-ui.js", "pdca-ui.js", "pilotage-ui.js", "comptes-rendus.js", "demo-laura.js", "demo-laura.css", "demo-pme.js", "demo-pme.css", "task-tracking.js", "task-tracking.css")
 _UI_STAMP: dict[str, object] = {"key": None, "value": ""}
 
 
@@ -114,6 +115,9 @@ class App:
         self.bridge_logins: set[str] = set()
         self.demo: DemoLaura | None = None      # mode démo Laura (données fictives) ; None = route absente
         self.demo_logins: set[str] = set()      # seuls comptes autorisés (ARPAGONA_DEMO_LOGINS)
+        self.demo_pme: DemoPme | None = None    # PME industrielle fictive (instance dédiée) ; None = route absente
+        self.demo_pme_agent_auto = False
+        self.demo_pme_agent_lock = threading.Lock()
         self.access_secret = ""                    # secret partagé nginx -> API (Cloudflare Access)
         self.access_logins: dict[str, str] = {}    # adresse Access -> compte du banc
         self.chat_lock = threading.RLock()
@@ -633,6 +637,8 @@ def make_handler(app: App):
                       "perso": app.perso.modules(user["login"]) if app.perso else []}
                 if app.demo is not None and user["login"] in app.demo_logins:
                     me["demo_laura"] = True  # bouton « Mode démo Laura » : jamais pour les autres comptes
+                if app.demo_pme is not None:
+                    me["demo_pme"] = True    # instance démo dédiée : PME industrielle fictive
                 if app.bridge_key and user["login"] in app.bridge_logins:
                     me["gona"] = True  # bouton de bascule vers GONA : jamais pour les autres comptes
                 return self._json(200, me)
@@ -640,6 +646,8 @@ def make_handler(app: App):
                 return self._kanban(path, False)
             if path.startswith("/api/demo/laura/"):
                 return self._demo("GET")
+            if path.startswith("/api/demo/pme/"):
+                return self._demo_pme("GET")
             if self._is_perso(path):
                 return self._perso("GET")
             if path == "/api/conversation":
@@ -700,6 +708,8 @@ def make_handler(app: App):
                 return self._kanban(path, True)
             if path.startswith("/api/demo/laura/"):
                 return self._demo("POST")
+            if path.startswith("/api/demo/pme/"):
+                return self._demo_pme("POST")
             if self._is_perso(path):
                 return self._perso("POST")
             if path == "/api/chat":
@@ -1013,6 +1023,58 @@ def make_handler(app: App):
             except DemoInactive:
                 return self._json(409, {"error": "La démo n'est pas active.", "actif": False})
             except (KeyError, ValueError):
+                return self._json(404, {"error": "inconnu"})
+            return self._json(404, {"error": "inconnu"})
+
+        # --- PME industrielle fictive : instance dédiée uniquement, aucun effet réel ---------------
+        def _demo_pme(self, method: str) -> None:
+            user = self._user()
+            if not user:
+                return self._json(401, {"error": "non connecté"})
+            pme = app.demo_pme
+            if pme is None:   # route absente de toute autre instance : un vrais compte n'a rien ici
+                return self._json(404, {"error": "inconnu"})
+            action = urlsplit(self.path).path[len("/api/demo/pme/"):].strip("/")
+            body = {}
+            if method == "POST":
+                body = self._body()
+                if body is None:
+                    return self._json(400, {"error": "requête invalide"})
+            try:
+                if method == "GET":
+                    if action == "etat":
+                        return self._json(200, pme.etat())
+                    if action == "sante":
+                        return self._json(200, {"ok": True, "moteur": app.hermes.healthy() if app.hermes else False,
+                                                "agent_auto": app.demo_pme_agent_auto})
+                    if action.startswith("section/"):
+                        return self._json(200, pme.section(action.split("/", 1)[1]))
+                if method == "POST":
+                    if action == "avancer":
+                        jours = body.get("jours", 1)
+                        etat = pme.avancer(jours, "accelere")
+                        app.store.audit(user["id"], "demo_pme_avancer", f"accelere {jours} j")
+                        return self._json(200, etat)
+                    if action == "evenement":
+                        type_ = str(body.get("type", ""))
+                        r = pme.evenement(type_)
+                        app.store.audit(user["id"], "demo_pme_evenement", type_[:40])
+                        return self._json(200, r)
+                    if action == "validation":
+                        r = pme.valider(body.get("id"), str(body.get("decision", "")), par=user["login"],
+                                        note=str(body.get("note", ""))[:200])
+                        app.store.audit(user["id"], "demo_pme_validation", f"{body.get('id')} {body.get('decision')}"[:60])
+                        return self._json(200, r)
+                    if action == "instantane":
+                        return self._json(200, pme.instantane(str(body.get("nom", ""))))
+                    if action == "rejouer":
+                        return self._json(200, pme.rejouer(str(body.get("nom", "")), body.get("jours", 3)))
+                    if action == "agent/executer":
+                        r = pme.agent_executer(app.hermes, body.get("id"))
+                        return self._json(200, r)
+            except DemoPmeErreur as exc:
+                return self._json(400, {"error": str(exc)})
+            except (KeyError, ValueError, TypeError):
                 return self._json(404, {"error": "inconnu"})
             return self._json(404, {"error": "inconnu"})
 
@@ -1907,6 +1969,34 @@ def make_handler(app: App):
     return Handler
 
 
+def start_demo_pme(app: App, interval_s: float = 20.0) -> threading.Thread:
+    """Cycle quotidien persistant de la PME fictive + exécution des notes par l'agent réel.
+
+    Le déclencheur quotidien ne tourne que si `app.demo_pme` est chargé (instance dédiée).
+    Les erreurs sont silencieuses pour ne jamais tuer le fil.
+    """
+    def loop() -> None:
+        while True:
+            try:
+                if app.demo_pme is not None:
+                    app.demo_pme.cycle_quotidien()
+            except Exception:
+                pass
+            try:
+                if app.demo_pme is not None and app.demo_pme_agent_auto and app.demo_pme_agent_lock.acquire(blocking=False):
+                    try:
+                        app.demo_pme.agent_executer(app.hermes)
+                    finally:
+                        app.demo_pme_agent_lock.release()
+            except Exception:
+                pass
+            time.sleep(interval_s)
+
+    thread = threading.Thread(target=loop, name="demo-pme-quotidien", daemon=True)
+    thread.start()
+    return thread
+
+
 def trigger_pass(app: App) -> dict:
     """Un passage de détection des relances de devis, pour chaque compte, chacun avec ses seules données."""
     totals: dict[str, int] = {}
@@ -2061,6 +2151,17 @@ def main() -> None:
             app.demo, app.demo_logins = DemoLaura(demo_dir / "demo-laura.db"), demo_logins   # fichier SQLite dédié, jamais celui d'Atlas
         except (OSError, ValueError) as exc:   # la démo est accessoire : jamais de panne d'Atlas à cause d'elle
             print(f"mode démo Laura indisponible : {exc}", flush=True)
+    if os.environ.get("ARPAGONA_DEMO_PME", "0") == "1":
+        try:
+            demo_dir = Path(os.environ.get("ARPAGONA_DEMO_DIR", str(Path(db_path).parent / "demo")))
+            demo_dir.mkdir(parents=True, exist_ok=True)
+            app.demo_pme = DemoPme(demo_dir / "demo-pme.db",
+                                   graine=int(os.environ.get("ARPAGONA_DEMO_PME_SEED", str(PME_SEED))),
+                                   heure=os.environ.get("ARPAGONA_DEMO_PME_HEURE", PME_HEURE))
+            app.demo_pme_agent_auto = os.environ.get("ARPAGONA_DEMO_PME_AGENT_AUTO", "1") == "1"
+            start_demo_pme(app, float(os.environ.get("ARPAGONA_DEMO_PME_INTERVAL", "20")))
+        except (OSError, ValueError) as exc:   # la démo ne doit jamais empêcher le service de démarrer
+            print(f"demo PME indisponible : {exc}", flush=True)
     # Émetteurs Compta de CETTE installation : fichier de configuration propre, jamais déduit du code ni copié d'ailleurs.
     # Absent = Compta vide (aucun émetteur, aucune donnée).
     compta_lib.charger_entites(os.environ.get("ARPAGONA_COMPTA_ENTITIES_FILE", ""))

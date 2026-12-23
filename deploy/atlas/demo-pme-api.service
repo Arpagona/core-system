@@ -1,0 +1,50 @@
+[Unit]
+Description=API ARPAGONA démo PME fictive (instance dédiée Atlas, aucun accès réel)
+After=network-online.target arpagona-demo-agent.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arpagona-demo
+Group=arpagona-demo
+WorkingDirectory=/opt/arpagona/demo-current/services/arpagona-api
+Environment=ARPAGONA_BIND=127.0.0.1
+Environment=ARPAGONA_PORT=8701
+Environment=ARPAGONA_COOKIE_SECURE=0
+Environment=ARPAGONA_TZ=Europe/Paris
+Environment=ARPAGONA_DB=/var/lib/arpagona-demo/arpagona.db
+Environment=ARPAGONA_DEMO_DIR=/var/lib/arpagona-demo/demo
+Environment=ARPAGONA_DEMO_PME=1
+Environment=ARPAGONA_DEMO_PME_HEURE=06:30
+Environment=ARPAGONA_DEMO_PME_AGENT_AUTO=1
+# Aucune autre brique : ni démo Laura, ni pont GONA, ni courrier, ni Kanban, ni modules, ni Compta.
+Environment=ARPAGONA_DEMO_LAURA=0
+Environment=ARPAGONA_DEMO_LOGINS=
+Environment=ARPAGONA_HERMES_URL=http://127.0.0.1:8645
+Environment=ARPAGONA_HERMES_KEY_FILE=/etc/arpagona-demo/hermes_key
+Environment=ARPAGONA_STATIC_DIR=/opt/arpagona/demo-current/apps/mission-control-web
+Environment=ARPAGONA_MAX_MISSION_USD=0.20
+Environment=ARPAGONA_MAX_DAY_USD=1.00
+ExecStart=/usr/bin/python3 -m arpagona_api.server
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/arpagona-demo
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+InaccessiblePaths=/etc/arpagona-api /etc/arpagona-agents /etc/hindsight-gate /etc/hindsight-arpagona /etc/arpagona-tls /srv/hermes-arpagona /srv/agents /srv/arpagona /srv/hindsight-arpagona /var/lib/arpagona-api /var/backups/agentcore /var/backups/arpagona-deux-zones /root
+MemoryMax=512M
+CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target

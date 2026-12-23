@@ -1,0 +1,33 @@
+[Unit]
+Description=Agent Hermès de la démo PME (profil isolé, modèle via relais du banc)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arpagona-demo
+Group=arpagona-demo
+WorkingDirectory=/srv/arpagona-demo
+Environment=HOME=/srv/arpagona-demo
+Environment=HERMES_HOME=/srv/arpagona-demo/.hermes
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Le code d'Hermès est partagé en LECTURE SEULE ; l'état, les sessions et les secrets sont propres à la démo.
+ExecStart=/srv/hermes-arpagona/.hermes/hermes-agent/.hermes/bin/hermes gateway run
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/arpagona-demo
+# L'Hermès réel disparaît de la vue, sauf son code, ses outils et ses dépendances.
+TemporaryFileSystem=/srv/hermes-arpagona:ro
+BindReadOnlyPaths=/srv/hermes-arpagona/.hermes/hermes-agent /srv/hermes-arpagona/.hermes/tools /srv/hermes-arpagona/.hermes/installs
+InaccessiblePaths=/etc/agentcore /var/lib/agentcore /var/backups/agentcore /etc/arpagona-api /var/lib/arpagona-api /etc/arpagona-agents /etc/hindsight-gate /etc/hindsight-arpagona /srv/hindsight-arpagona /srv/agents /var/lib/arpagona-demo /root
+MemoryMax=1G
+CPUQuota=100%
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target
