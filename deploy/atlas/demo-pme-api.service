@@ -9,7 +9,7 @@ User=arpagona-demo
 Group=arpagona-demo
 WorkingDirectory=/opt/arpagona/demo-current/services/arpagona-api
 Environment=ARPAGONA_BIND=127.0.0.1
-Environment=ARPAGONA_PORT=8701
+Environment=ARPAGONA_PORT=8750
 Environment=ARPAGONA_COOKIE_SECURE=0
 Environment=ARPAGONA_TZ=Europe/Paris
 Environment=ARPAGONA_DB=/var/lib/arpagona-demo/arpagona.db

@@ -80,6 +80,14 @@ class DemoPmeTest(unittest.TestCase):
         self.assertEqual(factures["FAC-2026-093"]["montant_ht_cents"], 864000)
         self.assertEqual(self.pme.etat()["jour"]["numero"], 6)
 
+    def test_premier_jour_par_defaut_est_la_veille(self):
+        autre = DemoPme(Path(self.tmp.name) / "c.db", maintenant=maintenant(LUNDI, 9))
+        self.assertEqual(autre.etat()["jour"]["date"], (LUNDI - timedelta(days=1)).isoformat())
+        # le premier déclencheur réel du jour ajoute bien la journée datée d'aujourd'hui
+        r = autre.cycle_quotidien(maintenant=maintenant(LUNDI, 9, 30))
+        self.assertTrue(r["declenche"])
+        self.assertEqual(r["jour_simule"], LUNDI.isoformat())
+
     def test_determinisme_meme_graine_meme_jour(self):
         self.assertEqual(generer_jour(9, "2026-12-22"), generer_jour(9, "2026-12-22"))
         autre = DemoPme(Path(self.tmp.name) / "b.db", date_debut=LUNDI, maintenant=maintenant(LUNDI, 9))

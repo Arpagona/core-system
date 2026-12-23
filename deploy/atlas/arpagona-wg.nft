@@ -9,8 +9,8 @@ table inet arpagona_wg {
   iifname "wg0" ip saddr 10.68.100.0/24 tcp dport { 22, 8700 } accept
   # 8710 = relais vers le Mission Control personnel GONA : le téléphone de Thibaud seulement (jamais Maël).
   # GONA (relais 8710) : le pair de Thibaud seulement (10.68.100.3). Le pair de Maël (10.68.100.2) n'y accède pas.
-  # 8701 = démo PME : pair de Thibaud seulement (10.68.100.3).
-  iifname "wg0" ip saddr 10.68.100.3 tcp dport { 8710, 8701 } accept
+  # 8751 = démo PME : pair de Thibaud seulement (10.68.100.3).
+  iifname "wg0" ip saddr 10.68.100.3 tcp dport { 8710, 8751 } accept
   iifname "wg0" ip saddr 10.68.100.0/24 icmp type echo-request accept
   iifname "wg0" drop
  }

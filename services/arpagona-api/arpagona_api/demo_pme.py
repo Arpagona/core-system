@@ -481,7 +481,7 @@ class DemoPme:
                     _set_meta(db, "cree_le", _horodatage(_maintenant(maintenant)))
                     _set_meta(db, "numero", 0)
                     _set_meta(db, "jour_courant", "")
-                    debut = date_debut or _maintenant(maintenant).date()
+                    debut = date_debut or (_maintenant(maintenant).date() - timedelta(days=1))
                     self._appliquer_jour(db, 1, debut, "initial", _maintenant(maintenant))
                 db.execute("COMMIT")
             except Exception:

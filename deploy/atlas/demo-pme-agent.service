@@ -11,6 +11,8 @@ WorkingDirectory=/srv/arpagona-demo
 Environment=HOME=/srv/arpagona-demo
 Environment=HERMES_HOME=/srv/arpagona-demo/.hermes
 Environment=PYTHONDONTWRITEBYTECODE=1
+# Environnement Python de la démo, construit par `hermes pm repair` dans son foyer (jamais le store réel).
+Environment=HERMES_RUNTIME_DIR=/srv/arpagona-demo/.hermes/tools
 # Le code d'Hermès est partagé en LECTURE SEULE ; l'état, les sessions et les secrets sont propres à la démo.
 ExecStart=/srv/hermes-arpagona/.hermes/hermes-agent/.hermes/bin/hermes gateway run
 Restart=on-failure
