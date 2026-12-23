@@ -214,9 +214,94 @@ class ReportsTests(unittest.TestCase):
 
     def test_secrets_are_redacted_in_report_and_brief(self):
         self.feed.poll_once()
-        self.card('t_66666666', result='Clé sk-abcdefghijklmnopqrstuvwxyz0123456789 ok', body='token sk-abcdefghijklmnopqrstuvwxyz0123456789')
+        self.card('t_66666666', result='Clé sk-abc...6789 ok', body='token sk-abc...6789')
         r = self.report_of('t_66666666')['report']
         self.assertNotIn('abcdefghijklmnopqrstuvwxyz0123456789', r['content'] + r['brief'])
+
+    # -- pagination limitée à la source (23/12/2026) : 10 par page, 20 au plus ----------------
+    def many_cards(self, n=25):
+        k = sqlite3.connect(self.kb)
+        k.execute('drop table if exists tasks'); k.execute('create table tasks(id text primary key, title text, result text, block_kind text, status text, body text)')
+        k.execute('create table if not exists task_runs(id integer primary key, task_id text, summary text)')
+        k.commit(); k.close()
+        self.feed.poll_once()
+        for i in range(n):
+            tid = 't_%08x' % (0x10000000 + i)
+            k = sqlite3.connect(self.kb)
+            k.execute('insert into tasks values(?,?,?,?,?,?)', (tid, 'Carte ' + tid, 'Rapport complet numéro %d. ' % i + 'détail ' * 20, None, 'done', 'BRIEF-SECRET'))
+            k.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (tid, 'completed', '{}', int(time.time())))
+            k.commit(); k.close()
+        self.feed.poll_once()
+
+    def test_first_page_is_ten_from_source_even_if_limit_asks_more(self):
+        self.many_cards(25)
+        calls = []
+        read = self.be.card_reader
+        self.be.card_reader = lambda board, task: calls.append(task) or read(board, task)
+        r = self.be.reports_list(limit=40)
+        self.assertEqual(len(r['items']), 10)
+        self.assertEqual(r['page'], 1); self.assertEqual(r['page_size'], 10); self.assertEqual(r['max_pages'], 2)
+        self.assertTrue(r['more']); self.assertIsNotNone(r['next_cursor']); self.assertIsNotNone(r['next_before'])
+        self.assertEqual(len(calls), 10)                 # seules les cartes de la page sont relues, pas les 25
+        self.assertEqual(r['total'], 25)
+        # texte complet de la page (jamais tronqué à l'index)
+        self.assertTrue(all(len(i['text']) > 48 for i in r['items']))
+        self.assertTrue(all(i['report']['state'] == 'result' for i in r['items']))
+
+    def test_second_page_on_demand_ten_items_then_never_a_third(self):
+        self.many_cards(25)
+        calls = []
+        read = self.be.card_reader
+        self.be.card_reader = lambda board, task: calls.append(task) or read(board, task)
+        r1 = self.be.reports_list(limit=40)
+        r2 = self.be.reports_list(limit=40, cursor=r1['next_cursor'])
+        self.assertEqual(len(r2['items']), 10)
+        self.assertEqual(r2['page'], 2)
+        self.assertEqual(len(calls), 20)                 # 10 pour la page 1, 10 pour la page 2
+        k1 = [i['key'] for i in r1['items']]; k2 = [i['key'] for i in r2['items']]
+        self.assertEqual(len(set(k1 + k2)), 20)          # aucune clé en double entre les pages
+        self.assertFalse(r2['more']); self.assertIsNone(r2['next_cursor'])
+        order = [(-i['ts'], i['key']) for i in r1['items'] + r2['items']]
+        self.assertEqual(order, sorted(order))           # ordre stable (date puis clé)
+        # curseur bricolé vers une 3e page : rien, jamais de troisième page
+        r3 = self.be.reports_list(limit=10, cursor=backend_api._report_cursor_encode(r2['items'][-1]['ts'], r2['items'][-1]['key'], page=3))
+        self.assertEqual((r3['items'], r3['more'], r3['next_cursor']), ([], False, None))
+        # curseur illisible : rien non plus, aucune donnée devinée
+        r4 = self.be.reports_list(cursor='!!!pas-un-curseur')
+        self.assertEqual((r4['items'], r4['more']), ([], False))
+
+    def test_legacy_before_still_opens_second_page_without_third(self):
+        self.many_cards(25)
+        r1 = self.be.reports_list(limit=10)
+        r2 = self.be.reports_list(limit=10, before=r1['next_before'])
+        self.assertEqual(len(r2['items']), 10)
+        self.assertFalse(r2['more']); self.assertIsNone(r2['next_cursor'])
+        self.assertTrue(set(i['key'] for i in r1['items']).isdisjoint(i['key'] for i in r2['items']))
+
+    def test_direct_link_by_key_serves_one_old_entry_with_full_text(self):
+        self.many_cards(25)
+        r1 = self.be.reports_list(limit=10)
+        r2 = self.be.reports_list(limit=10, cursor=r1['next_cursor'])
+        oldest_key = r2['items'][-1]['key']
+        target = self.be.reports_list(key=oldest_key)
+        self.assertEqual(len(target['items']), 1)
+        self.assertEqual(target['items'][0]['key'], oldest_key)
+        self.assertIn('Rapport complet', target['items'][0]['report']['content'])
+        self.assertEqual(target['items'][0]['report']['state'], 'result')
+        self.assertGreater(len(target['items'][0]['text']), 48)
+        self.assertEqual(self.be.reports_list(key='inconnue')['items'], [])
+
+    def test_light_index_never_reads_full_text_or_cards(self):
+        self.many_cards(15)
+        calls = []
+        self.be.card_reader = lambda board, task: calls.append(task) or {'state': 'absent', 'content': ''}
+        items = self.be._report_items(light=True)
+        self.assertEqual(calls, [])                      # l'index léger ne relit aucune carte
+        self.assertTrue(all(len(i['text']) <= backend_api.REPORT_TEXT_PREFIX for i in items.values()))
+        page = self.be.reports_list(limit=10)
+        self.assertEqual(len(calls), 10)                 # une seule page complétée
+        self.assertTrue(all(len(i['text']) > 48 for i in page['items']))
+        self.assertEqual(len(self.be.report_index()), 15)   # pastilles : rapides, sans contenu complet
 
 
 if __name__ == '__main__':

@@ -88,9 +88,45 @@ try {
   check(name + " : après reprise réseau, le nouveau rapport apparaît (une fois)", await p.waitFor(`[...document.querySelectorAll("#reports-list .card.report")].filter(e=>/Brief de reprise/.test(e.textContent)).length===1`, 90000));
   const dup = await api(p, "/api/reports?limit=100");
   check(name + " : API : 6 entrées, clés uniques", dup.items.length === 6 && new Set(dup.items.map(i => i.key)).size === 6, String(dup.items.length));
+  // Pagination limitée à la source (23/12/2026) : 25 cartes de plus -> 31 comptes rendus, 10 par page, 20 au plus.
+  for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24])
+    await ctl({ op: "card", id: "t_0001" + String(i).padStart(4, "0"), title: "Carte pagination " + i, body: "Brief de pagination", result: "Résultat de pagination " + i });
+  check(name + " : page 1 limitée à 10 cartes sur 31", await p.waitFor(`document.querySelectorAll("#reports-list .card.report").length===10 && !document.getElementById("reports-next").hidden`, 25000),
+    await p.eval(`document.querySelectorAll("#reports-list .card.report").length + "/" + document.getElementById("reports-page").textContent`));
+  const p1 = await p.eval(`[...document.querySelectorAll("#reports-list .card.report")].map(e=>e.dataset.key)`);
+  check(name + " : page 1 = 10 clés uniques, Précédent caché, libellé page 1 sur 2", p1.length === 10 && new Set(p1).size === 10
+    && await p.eval(`document.getElementById("reports-prev").hidden && /Page 1 sur 2/.test(document.getElementById("reports-page").textContent)`), await p.eval(`document.getElementById("reports-page").textContent`));
+  const cap = JSON.parse(await p.eval(`fetch("/api/reports?limit=100",{headers:{"X-MC-Token":"sandbox-token"}}).then(r=>r.json()).then(d=>JSON.stringify({n:d.items.length,more:d.more,cur:!!d.next_cursor,total:d.total}))`));
+  check(name + " : API plafonne à 10 même avec limit=100", cap.n === 10 && cap.more === true && cap.cur === true && cap.total === 31, JSON.stringify(cap));
+  await p.shot(`${OUT}/${name}-25-page1-limitee.png`);
+  await p.eval(`document.getElementById("reports-next").click()`);
+  check(name + " : page 2 = 10 cartes à la demande", await p.waitFor(`document.querySelectorAll("#reports-list .card.report").length===10 && /Page 2 sur 2/.test(document.getElementById("reports-page").textContent)`, 8000));
+  const p2 = await p.eval(`[...document.querySelectorAll("#reports-list .card.report")].map(e=>e.dataset.key)`);
+  check(name + " : page 2 distincte (20 clés uniques sans doublon)", new Set(p1.concat(p2)).size === 20 && p2.length === 10, String(new Set(p1.concat(p2)).size));
+  check(name + " : pas de troisième page (Suivant caché, Précédent visible)", await p.eval(`document.getElementById("reports-next").hidden && !document.getElementById("reports-prev").hidden`));
+  // Précédent instantané : page 1 gardée en mémoire, aucune requête
+  await p.eval(`(()=>{window.__mcFetch=0;const of=window.fetch.bind(window);window.fetch=(...a)=>{const u=String((a[0]&&a[0].url)||a[0]||"");if(u.indexOf("/api/reports")>=0)window.__mcFetch++;return of(...a)}})()`);
+  await p.eval(`document.getElementById("reports-prev").click()`);
+  check(name + " : Précédent réaffiche la page 1 sans requête", await p.waitFor(`document.querySelectorAll("#reports-list .card.report").length===10 && /Page 1 sur 2/.test(document.getElementById("reports-page").textContent)`, 4000) && (await p.eval(`window.__mcFetch`)) === 0, "fetch=" + await p.eval(`window.__mcFetch`));
+  const p1b = await p.eval(`[...document.querySelectorAll("#reports-list .card.report")].map(e=>e.dataset.key)`);
+  check(name + " : page 1 revenue identique (mêmes clés)", JSON.stringify(p1b) === JSON.stringify(p1));
+  // API : curseur forgé vers une 3e page -> rien ; lien direct par clé -> une seule entrée ancienne
+  const forged = JSON.parse(await p.eval(`fetch("/api/reports?limit=10&cursor=" + encodeURIComponent(btoa(JSON.stringify({p:3,t:1,k:"zzz"})).replace(/=+$/, "")),{headers:{"X-MC-Token":"sandbox-token"}}).then(r=>r.json()).then(d=>JSON.stringify({n:(d.items||[]).length,more:d.more,cur:!!d.next_cursor}))`));
+  check(name + " : API refuse une troisième page (curseur forgé)", forged.n === 0 && forged.more === false && forged.cur === false, JSON.stringify(forged));
+  const oldKey = "kanban:default:3";
+  const byKey = await api(p, "/api/reports?key=" + encodeURIComponent(oldKey));
+  check(name + " : lien direct par clé : une entrée ancienne hors des 20", byKey.items.length === 1 && byKey.items[0].key === oldKey
+    && !p1.includes(oldKey) && !p2.includes(oldKey) && /Résultat de pagination 0/.test((byKey.items[0].report || {}).content || ""), byKey.items.length + "/" + (byKey.items[0] && byKey.items[0].key));
+  await p.eval(`window.MCOpen({view:"reports", key:${JSON.stringify(oldKey)}})`);
+  check(name + " : ouverture par notification d'un compte rendu ancien (carte ciblée servie seule)", await p.waitFor(`!!document.querySelector('#reports-list article.report[data-key="${oldKey}"].report-cible')`, 8000));
+  check(name + " : la liste garde ses 10 cartes + la ciblée (aucune page élargie)", await p.eval(`document.querySelectorAll("#reports-list .card.report").length===11`), String(await p.eval(`document.querySelectorAll("#reports-list .card.report").length`)));
+  await p.shot(`${OUT}/${name}-26-lien-direct.png`);
   // mise en page
   check(name + " : aucun débordement horizontal", (await p.eval(`document.documentElement.scrollWidth-innerWidth`)) <= 0);
-  if (vp.mobile) check(name + " : boutons ≥ 40 px", await p.eval(`[...document.querySelectorAll("#reports-list .btn")].every(x=>x.getBoundingClientRect().height>=36)`));
+  if (vp.mobile) {
+    check(name + " : boutons ≥ 40 px", await p.eval(`[...document.querySelectorAll("#reports-list .btn")].every(x=>x.getBoundingClientRect().height>=36)`));
+    check(name + " : boutons de pagination ≥ 36 px", await p.eval(`[...document.querySelectorAll("#reports-prev, #reports-next")].filter(x=>!x.hidden).every(x=>x.getBoundingClientRect().height>=36)`));
+  }
   await p.shot(`${OUT}/${name}-24-apres-reprise.png`);
   const errs = p.consoleErrors().filter(e => !/Failed to fetch|net::ERR/.test(e));
   check(name + " : aucune erreur JavaScript", errs.length === 0, errs.join(" | ").slice(0, 200));

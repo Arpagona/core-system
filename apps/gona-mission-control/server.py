@@ -729,7 +729,7 @@ ALERTS = None
 if API and NOTIFS and os.environ.get('GONA_MC_ALERTS', '1') != '0':
     ALERTS = alerts.Alerts(
         API.db_path,
-        lambda: {k: dict(v, empty=str(v.get('text') or '').startswith(reports.EMPTY_PREFIX)) for k, v in API._report_items().items()},
+        lambda: {k: dict(v, empty=str(v.get('text') or '').startswith(reports.EMPTY_PREFIX)) for k, v in API._report_items(light=True).items()},
         NOTIFS.unread_keys,
         lambda: (qcm.snapshot().get('items') or []) if PDCA.enabled else [],
         lambda: PDCA._gestes() if PDCA.enabled else {},
@@ -1354,7 +1354,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/reports':   # onglet Comptes rendus : briefs, rapports et alertes automatiques (jamais le dialogue)
                 if not API:
                     return self.send(200, {'items': [], 'counts': {}, 'total': 0, 'more': False})
-                return self.send(200, API.reports_list(q.get('limit', ['60'])[0], q.get('before', [''])[0], q.get('kind', [''])[0], q.get('empty', [''])[0] == '1'))
+                return self.send(200, API.reports_list(q.get('limit', [str(backend_api.REPORT_PAGE_SIZE)])[0], q.get('before', [''])[0],
+                                                       q.get('kind', [''])[0], q.get('empty', [''])[0] == '1',
+                                                       q.get('cursor', [''])[0], q.get('key', [''])[0]))
             if u.path == '/api/telegram/status':
                 return self.send(200, TG.status() if TG else {'enabled': False})
             if u.path == '/api/tasks':
