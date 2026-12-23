@@ -69,15 +69,16 @@ MAPPING = PROFILE / 'refonte/loop/kanban_map.json'
 HERMES = config.HERMES_SRC
 HERMES_PY = HERMES / 'venv/bin/python'
 LIVE = ROOT / 'gateway_live.py'
+# Alias /model du chat GONA : uniquement la hiérarchie active — Astra 6.3 orchestre et vérifie,
+# DeepSeek V4.1 Flash exécute, Qwen3.8 local reste le secours.
+MODEL_ALIASES = {'astra': ('gpt-6.3-astra', 'openai-codex'),
+                 'deepseek': ('deepseek-v4.1-flash', 'opencode-go'),
+                 'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3')}
 API = None
 if config.BACKEND == 'api':
     API = backend_api.ApiBackend(config.DATA_DIR / 'chat.db',
                                  backend_api.HermesClient(config.HERMES_URL, config.HERMES_KEY_FILE), config.PROFILE_NAME)
-    ALIAS_MODELS = {'terra': ('gpt-6.1-terra', 'openai-codex'), 'sol': ('gpt-6.1-sol', 'openai-codex'),
-                    'luna': ('gpt-5.6-luna', 'openai-codex'), 'opus': ('claude-opus-5-5', 'anthropic'),
-                    'fable': ('claude-fable-5.1', 'anthropic'), 'sonnet': ('claude-sonnet-5-5', 'anthropic'),
-                    'deepseek': ('deepseek-v4.1-flash', 'opencode-go'), 'kimi': ('kimi-k3', 'kimi-coding')}
-    API.resolver = lambda name, prov: ALIAS_MODELS.get(name.lower(), (name, prov)) if not prov else (name, prov)
+    API.resolver = lambda name, prov: MODEL_ALIASES.get(name.lower(), (name, prov)) if not prov else (name, prov)
 
     def _model_list(sid, text):
         # liste des fournisseurs/modèles : lue sur la passerelle (catalogue), le réglage reste local à Agent Core
@@ -89,7 +90,7 @@ if config.BACKEND == 'api':
                 out = dict(out, model=cfg['model'], model_label=cfg['model'], provider=cfg.get('provider') or out.get('provider'))
             return out
         except Exception:
-            return {'ok': True, 'kind': 'info', 'text': 'Catalogue indisponible. Utilise /model <alias> (terra, sol, opus, sonnet, deepseek, kimi) ou /model reset.'}
+            return {'ok': True, 'kind': 'info', 'text': 'Catalogue indisponible. Utilise /model <alias> (%s) ou /model reset.' % ', '.join(MODEL_ALIASES)}
     API.lister = _model_list
 
     def _boards():

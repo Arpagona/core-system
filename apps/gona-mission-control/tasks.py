@@ -26,6 +26,10 @@ from closure import closure as closure_of
 BOARD = 'gona'
 TENANT = 'arpagona'
 ASSIGNEE = 'gpt5'
+# Exécution des tâches de fond (Kanban) : DeepSeek par défaut. Astra 6.3 garde le pilotage, les décisions
+# et la vérification finale du livrable ; Qwen3.8 local reste le secours (et les traitements privés locaux).
+TASK_WORKER_MODEL = 'deepseek-v4.1-flash'
+TASK_WORKER_PROVIDER = 'opencode-go'
 DEFAULT_THRESHOLD = 5.0       # dollars par tâche avant un point d'étape
 OPEN_CAP = 8                  # tâches ouvertes lancées depuis le chat, au plus
 ID_RE = re.compile(r't_[0-9a-f]{8,32}')
@@ -58,6 +62,14 @@ AGENT_INSTRUCTIONS = (
     "sa réponse avec : python3 {script} reply <t_id> --text \"<réponse>\". Si la cible est ambiguë, demande laquelle avant de transmettre. "
     "Autres commandes : list (état des tâches), stop <t_id>. Ne relance jamais deux fois la même tâche."
 )
+
+
+def create_args(title, key):
+    """Arguments CLI de création d'une carte de fond, exécutée par DeepSeek (openCode Go)."""
+    return ('create', '--body-file', '-', '--assignee', ASSIGNEE, '--tenant', TENANT,
+            '--created-by', 'gona-chat', '--idempotency-key', key,
+            '--model', TASK_WORKER_MODEL, '--provider', TASK_WORKER_PROVIDER,
+            '--json', '--', title)
 
 
 def _hermes_env():
@@ -402,8 +414,7 @@ class TaskBoard:
                 'RAPPORT COMPLET : Thibaud lit les cartes sur son téléphone, sans accès aux fichiers. Mets donc le rapport complet '
                 '(constats, preuves, chemins, décisions, limites) dans le résultat de clôture, kanban_complete(result=…), '
                 'et pas seulement dans un fichier : un fichier sous reports/ reste une annexe, jamais l’unique copie.' % (brief, done_when, origin or 'inconnu'))
-        out = self._cli('create', '--body-file', '-', '--assignee', ASSIGNEE, '--tenant', TENANT,
-                        '--created-by', 'gona-chat', '--idempotency-key', key, '--json', '--', title, stdin=body)
+        out = self._cli(*create_args(title, key), stdin=body)
         try:
             data = json.loads(out)
             task = data.get('id') or data.get('task_id') or (data.get('task') or {}).get('id')
