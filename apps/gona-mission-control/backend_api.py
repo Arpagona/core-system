@@ -3,6 +3,7 @@
 Le fichier de clé n'est lu qu'au moment d'une requête. Aucune URL contenant un
 secret, corps de réponse d'erreur ou exception réseau n'est exposée à l'UI.
 """
+import base64
 import json
 import re
 import urllib.error
@@ -158,6 +159,24 @@ MAX_NOTICES_TO_AGENT = 12
 MAX_REPORTS_TO_AGENT = 3
 REPORT_KINDS = ('kanban', 'delegation', 'cron')   # provenance des notices rangées dans l'onglet Comptes rendus
 REPORT_TYPES = ('brief', 'cron', 'cron_alert', 'kanban', 'delegation')
+REPORT_PAGE_SIZE = 10        # Comptes rendus : 10 entrées par page, limitation dès la source
+REPORT_MAX_PAGES = 2         # deux pages au plus (20 entrées) : jamais de troisième page
+REPORT_TEXT_PREFIX = 48      # début du texte conservé dans l'index léger : assez pour reconnaître EMPTY_PREFIX
+
+
+def _report_cursor_encode(ts, key, page=2):
+    raw = json.dumps({'p': page, 't': ts, 'k': key}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+
+
+def _report_cursor_decode(value):
+    """Curseur de la seconde page : {'p', 't', 'k'} ou None si illisible (aucune donnée devinée)."""
+    try:
+        raw = base64.urlsafe_b64decode(str(value) + '=' * (-len(str(value)) % 4))
+        obj = json.loads(raw.decode('utf-8'))
+        return {'p': int(obj['p']), 't': float(obj['t']), 'k': str(obj['k'])}
+    except Exception:
+        return None
 
 
 def is_report_notice(kind, ref):
@@ -404,11 +423,14 @@ class ApiBackend:
         except Exception:
             pass
 
-    def _report_items(self):
-        """Entrées de Comptes rendus par clé stable (sans le contenu des cartes) : sert à la liste et aux pastilles."""
+    def _report_items(self, light=False):
+        """Entrées de Comptes rendus par clé stable (sans le contenu des cartes) : sert à la liste et aux pastilles.
+        light=True : métadonnées et début du texte seulement (assez pour reconnaître un historique vide), sans le
+        texte complet ni aucune lecture de carte ; l'appelant complète ensuite les seules entrées de sa page."""
         items = {}
+        text_col = 'substr(text,1,%d) as text' % REPORT_TEXT_PREFIX if light else 'text'
         with self._db() as c:
-            for r in c.execute("select id,ts,text,source,kind,ref from messages where role='notice' and kind in ('kanban','delegation','cron')"):
+            for r in c.execute("select id,ts,%s,source,kind,ref from messages where role='notice' and kind in ('kanban','delegation','cron')" % text_col):
                 if not is_report_notice(r['kind'], r['ref']):
                     continue
                 try:
@@ -419,49 +441,115 @@ class ApiBackend:
                 text = self._notice_text(r['kind'], r['source'], ref, r['text'])
                 if text is None:
                     continue
-                items[key] = {'key': key, 'ts': r['ts'], 'type': 'cron_alert' if r['kind'] == 'cron' else r['kind'],
-                              'state': ref.get('state') or 'done', 'text': text, 'ref': ref,
-                              'source': {'kanban': 'Carte Kanban', 'delegation': 'Délégation', 'cron': 'Tâche planifiée'}[r['kind']],
-                              'task': ref.get('task'), 'board': ref.get('board'), 'title': ref.get('title')}
-            for r in c.execute("select key,ts,kind,job,name,state,channel,text,ref from reports where kind!='ignored'"):
+                if light:
+                    text = text[:REPORT_TEXT_PREFIX]
+                it = {'key': key, 'ts': r['ts'], 'type': 'cron_alert' if r['kind'] == 'cron' else r['kind'],
+                      'state': ref.get('state') or 'done', 'text': text, 'ref': ref,
+                      'source': {'kanban': 'Carte Kanban', 'delegation': 'Délégation', 'cron': 'Tâche planifiée'}[r['kind']],
+                      'task': ref.get('task'), 'board': ref.get('board'), 'title': ref.get('title')}
+                if light:
+                    it['_msg_id'], it['_msg_kind'], it['_msg_source'] = r['id'], r['kind'], r['source']
+                items[key] = it
+            for r in c.execute("select key,ts,kind,job,name,state,channel,%s,ref from reports where kind!='ignored'" % text_col):
                 it = items.get(r['key'])
-                items[r['key']] = {'key': r['key'], 'ts': it['ts'] if it else r['ts'], 'type': r['kind'], 'state': r['state'],
-                                   'text': r['text'], 'ref': json.loads(r['ref'] or '{}'), 'source': r['name'] or r['job'],
-                                   'channel': r['channel'], 'job': r['job']}
+                row = {'key': r['key'], 'ts': it['ts'] if it else r['ts'], 'type': r['kind'], 'state': r['state'],
+                       'text': r['text'], 'ref': json.loads(r['ref'] or '{}'), 'source': r['name'] or r['job'],
+                       'channel': r['channel'], 'job': r['job']}
+                if light:
+                    row['_report_key'] = r['key']
+                items[r['key']] = row
         return items
 
-    def report_index(self):
-        """Pastilles : [(clé, ts, tâche, vide)] des comptes rendus, sans lire le contenu des cartes (appel fréquent)."""
-        out = []
-        for k, it in self._report_items().items():
-            out.append({'key': k, 'ts': it['ts'], 'task': it.get('task') or (it.get('ref') or {}).get('task'), 'empty': it['text'].startswith(reports.EMPTY_PREFIX)})
-        return out
-
-    def reports_list(self, limit=60, before=None, kind=None, empty=False):
-        """Onglet « Comptes rendus » : notices du fil vivant (cartes terminées/échouées, délégations, alertes cron)
-        + exécutions cron livrées (briefs, rapports). Une seule entrée par clé de source ; les messages humains et les
-        réponses de GONA n'y figurent jamais (classement par rôle et provenance, pas par le texte)."""
-        limit = max(1, min(int(limit or 60), 200))
-        before = float(before) if before not in (None, '') else None
-        items, counts = self._report_items(), {t: 0 for t in REPORT_TYPES}
-        for it in items.values():   # carte terminée : contenu lu en direct, pas le texte figé à l'événement
+    def _hydrate_reports(self, page):
+        """Texte complet et compte rendu vivant des cartes UNIQUEMENT pour les entrées de la page (jamais tout
+        l'historique) ; les autres entrées gardent leurs seules métadonnées."""
+        if not page:
+            return page
+        msg_ids = [i['_msg_id'] for i in page if i.get('_msg_id') is not None and i.get('_report_key') is None]
+        rep_keys = [i['_report_key'] for i in page if i.get('_report_key') is not None]
+        texts = {}
+        with self._db() as c:
+            if msg_ids:
+                for r in c.execute("select id,text from messages where id in (%s)" % ','.join('?' * len(msg_ids)), msg_ids):
+                    texts[('m', r['id'])] = r['text']
+            if rep_keys:
+                for r in c.execute("select key,text from reports where key in (%s)" % ','.join('?' * len(rep_keys)), rep_keys):
+                    texts[('r', r['key'])] = r['text']
+        for it in page:
+            rep_from = it.pop('_report_key', None)
+            msg_id = it.pop('_msg_id', None)
+            kind, source = it.pop('_msg_kind', None), it.pop('_msg_source', None)
+            src = ('r', rep_from) if rep_from is not None else ('m', msg_id)
+            if src in texts:
+                full = texts[src] or ''
+                if rep_from is None and kind is not None:
+                    full = self._notice_text(kind, source, it.get('ref') or {}, full) or full
+                it['text'] = full
             if it.get('type') == 'kanban' and it.get('state') == 'done' and it.get('task') and self.card_reader:
                 try:
                     it['report'] = self.card_reader(it.get('board'), it['task'])
                 except Exception:
                     it['report'] = None
-        allitems = sorted(items.values(), key=lambda i: -i['ts'])
+        return page
+
+    def report_index(self):
+        """Pastilles : [(clé, ts, tâche, vide)] des comptes rendus, sans lire le contenu des cartes (appel fréquent)."""
+        out = []
+        for k, it in self._report_items(light=True).items():
+            out.append({'key': k, 'ts': it['ts'], 'task': it.get('task') or (it.get('ref') or {}).get('task'), 'empty': it['text'].startswith(reports.EMPTY_PREFIX)})
+        return out
+
+    def reports_list(self, limit=REPORT_PAGE_SIZE, before=None, kind=None, empty=False, cursor=None, key=None):
+        """Onglet « Comptes rendus » : notices du fil vivant (cartes terminées/échouées, délégations, alertes cron)
+        + exécutions cron livrées (briefs, rapports). Une seule entrée par clé de source ; les messages humains et les
+        réponses de GONA n'y figurent jamais (classement par rôle et provenance, pas par le texte).
+
+        Limitation à la source : 10 entrées par page, deux pages au plus (20 entrées), jamais de troisième. Seule la
+        page demandée est complétée (texte complet, compte rendu vivant des cartes) : le reste de l'historique n'est
+        ni lu en entier ni relu. `next_cursor` ouvre la seconde page ; `before` (anciens appelants) aussi. `key`
+        sert un lien direct (notification) : une seule entrée, même ancienne, sans élargir la pagination."""
+        limit = max(1, min(int(limit or REPORT_PAGE_SIZE), REPORT_PAGE_SIZE))
+        before = float(before) if before not in (None, '') else None
+        cur = _report_cursor_decode(cursor) if cursor else None
+        empty_counts = {t: 0 for t in REPORT_TYPES}
+        if cursor and cur is None:
+            return {'items': [], 'counts': empty_counts, 'total': 0, 'empty': 0, 'more': False,
+                    'next_before': None, 'next_cursor': None, 'page': 2, 'page_size': limit, 'max_pages': REPORT_MAX_PAGES}
+        page_no = cur['p'] if cur else (2 if before is not None else 1)
+        items = self._report_items(light=True)
+        if key not in (None, ''):
+            it = items.get(key)
+            if it is None:
+                return {'items': [], 'counts': empty_counts, 'total': 0, 'empty': 0, 'more': False,
+                        'next_before': None, 'next_cursor': None, 'page': 1, 'page_size': 1, 'max_pages': REPORT_MAX_PAGES}
+            it['empty'] = it['text'].startswith(reports.EMPTY_PREFIX)
+            self._hydrate_reports([it])
+            return {'items': [it], 'counts': empty_counts, 'total': 1, 'empty': 0, 'more': False,
+                    'next_before': None, 'next_cursor': None, 'page': 1, 'page_size': 1, 'max_pages': REPORT_MAX_PAGES}
+        allitems = sorted(items.values(), key=lambda i: (-i['ts'], i['key']))   # ordre stable : date, puis clé
         for i in allitems:
             i['empty'] = i['text'].startswith(reports.EMPTY_PREFIX)   # historique sans contenu conservé : identifié, masqué par défaut
         n_empty = sum(1 for i in allitems if i['empty'])
         if not empty:
             allitems = [i for i in allitems if not i['empty']]
+        counts = {t: 0 for t in REPORT_TYPES}
         for i in allitems:
             counts[i['type']] = counts.get(i['type'], 0) + 1
-        shown = [i for i in allitems if (kind in (None, '', 'all') or i['type'] == kind) and (before is None or i['ts'] < before)]
+        total = len(allitems)
+        if page_no < 1 or page_no > REPORT_MAX_PAGES:   # aucune troisième page, même avec un curseur bricolé
+            return {'items': [], 'counts': counts, 'total': total, 'empty': n_empty, 'more': False,
+                    'next_before': None, 'next_cursor': None, 'page': page_no, 'page_size': limit, 'max_pages': REPORT_MAX_PAGES}
+        shown = [i for i in allitems if (kind in (None, '', 'all') or i['type'] == kind)]
+        if cur:
+            shown = [i for i in shown if i['ts'] < cur['t'] or (i['ts'] == cur['t'] and i['key'] > cur['k'])]
+        elif before is not None:
+            shown = [i for i in shown if i['ts'] < before]
         page = shown[:limit]
-        return {'items': page, 'counts': counts, 'total': len(allitems), 'empty': n_empty,
-                'more': len(shown) > limit, 'next_before': page[-1]['ts'] if len(shown) > limit and page else None}
+        next_cursor = _report_cursor_encode(page[-1]['ts'], page[-1]['key']) if page_no == 1 and len(shown) > limit and page else None
+        self._hydrate_reports(page)
+        return {'items': page, 'counts': counts, 'total': total, 'empty': n_empty,
+                'more': bool(next_cursor), 'next_before': page[-1]['ts'] if next_cursor else None,
+                'next_cursor': next_cursor, 'page': page_no, 'page_size': limit, 'max_pages': REPORT_MAX_PAGES}
 
     def _notice_text(self, kind, source, ref, text):
         if kind == 'kanban' and self.kanban_failure_reader and isinstance(ref, dict):
