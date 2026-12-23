@@ -194,7 +194,8 @@ async function loadConversation(force) {
       if(fresh && i >= prevCount && m.role !== "user") arrive(el);
       if(m.submission) el.dataset.submission = m.submission;
       if(m.origin === "telegram") el.append(node("small", "📱 envoyé depuis Telegram", "msg-note"));
-      if(m.ref && m.ref.type === "reply") el.append(node("small", "↪ réponse à la tâche " + m.ref.task, "msg-note")); }
+      if(m.ref && m.ref.type === "reply") el.append(node("small", "↪ réponse à la tâche " + m.ref.task, "msg-note"));
+      if(m.reply_report && m.reply_report.title) el.append(node("small", "↪ Réponse au compte rendu « " + m.reply_report.title + " »" + (m.reply_report.date ? " · " + m.reply_report.date : ""), "msg-note")); }
   }
   for(const b of cmdBubbles) $("log").append(b);
   $("log").dataset.signature=sig;
@@ -577,12 +578,15 @@ $("chat-form").addEventListener("submit",async ev=>{
   if(attached.length) text = ((text || "Voir la pièce jointe.") + "\n\n" + attached.map(x => x.ref).join("\n")).slice(0, 16000);
   // Renvoi du même texte après un échec : même clé, le serveur ne crée jamais de doublon.
   const sid_ = lastFailed && lastFailed.text === text ? lastFailed.submission_id : "imac-mc-"+crypto.randomUUID();
+  const rrPending = reportReply && reportReply.key ? reportReply : null;
   const p={id:session,text,submission_id:sid_,t:Date.now()};
   const tgt = window.Tasks && Tasks.target(); if(tgt) p.reply_task = tgt.task;   // reply ciblé : le message va à la carte
+  if(!tgt && rrPending) p.reply_report = {key: rrPending.key};   // réponse à un compte rendu : clé vérifiée côté serveur
   const wasBusy = busy;
   sending = true; sessionStorage.setItem(PENDING,JSON.stringify(p)); setBusy(true,"Envoi…");
   window.__mcTypedReply = Date.now(); try { window.MCVoice && window.MCVoice.unlock(); } catch(e) {}
   const echo = addMessage("user", text); echo.dataset.submission = sid_;
+  if(rrPending) echo.append(node("small", "↪ Réponse au compte rendu « " + rrPending.title + " »", "msg-note"));
   try { let r; try { r = await api("/api/chat",p); } catch(e) {
           if(!/Session (Telegram )?active/.test(e.message) || !(await syncSession())) throw e;
           p.id=session; sessionStorage.setItem(PENDING,JSON.stringify(p)); r = await api("/api/chat",p); }
@@ -601,6 +605,7 @@ $("chat-form").addEventListener("submit",async ev=>{
           return;
         }
         $("text").value=""; attached.length = 0; paintAttached(); $("send").disabled = true; if(!stream || !stream.es) startStream();
+        if(rrPending && reportReply && reportReply.key === rrPending.key) clearReportReply();   // envoi accepté : référence consommée
         // Confirmation visible sous la bulle (la ligne d'état est réécrite par le flux en direct).
         const note = r && r.state === "steered" ? "✓ transmis à GONA pendant son travail" : wasBusy ? "✓ en file : traité juste après" : "";
         if(note) { echo.dataset.note = note; echo.append(node("small", note, "msg-note")); setBusy(true, (stream && stream.active) ? "GONA travaille…" : note); }
@@ -858,6 +863,62 @@ function conclusionBlock(label, text) {
   const box = node("section", "", "report-conclusion"); box.append(node("p", label, "report-label"));
   const t = node("div", "", "report-conclusion-text"); t.innerHTML = fmt(text); box.append(t); return box;
 }
+// « À retenir » (règle Thibaud 23/12/2026) : résumé serveur (section explicite ou extrait fidèle du rapport),
+// phrases courtes espacées ; le compte rendu complet reste accessible intégralement.
+function aRetenirPoints(it, rp) {
+  const ar = (rp && rp.a_retenir) || (it && it.a_retenir) || null;
+  if(ar && Array.isArray(ar.points) && ar.points.length) {
+    return ar.points.filter(p => p && String(p.text || "").trim()).slice(0, 4)
+      .map(p => ({label: String(p.label || ""), text: String(p.text || "")}));
+  }
+  const clean = s => String(s || "").replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
+  let source = "";
+  if(rp) { const parts = reportParts(rp); source = parts.conclusion || parts.lead || ""; }
+  else source = (it && it.text) || "";
+  const sents = clean(source).split(/(?<=[.!?…])\s+/).filter(x => x.length >= 12).slice(0, 2);
+  return sents.map((t, i) => ({label: i === 0 ? (rp ? "Résultat" : "") : (rp ? "Impact" : ""), text: t}));
+}
+function aRetenirBlock(points) {
+  const box = node("section", "", "report-a-retenir report-conclusion");
+  box.setAttribute("aria-label", "À retenir");
+  box.append(node("p", "À retenir", "report-a-retenir-title"));
+  const list = node("div", "", "report-points");
+  for(const p of points) {
+    const row = node("p", "", "report-point" + (p.label ? " has-label" : ""));
+    if(p.label) row.append(node("span", p.label, "report-point-label"));
+    row.append(node("span", p.text, "report-point-text"));
+    list.append(row);
+  }
+  box.append(list);
+  return box;
+}
+let reportReply = null;
+function when(ts) {
+  if(!ts) return "";
+  const d = new Date(ts * 1000);
+  return d.toLocaleDateString("fr-FR", {day:"2-digit", month:"2-digit", year:"numeric"}) + " · "
+    + d.toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
+}
+function paintReportReply() {
+  const chip = $("report-reply-chip"), lab = $("report-reply-text");
+  if(!chip || !lab) return;
+  if(!reportReply) { chip.hidden = true; lab.textContent = ""; return; }
+  lab.textContent = "↪ Compte rendu : « " + reportReply.title + " » · " + reportReply.stamp;
+  chip.hidden = false;
+}
+function replyToReport(ref) {
+  if(!ref || !ref.key) return;
+  reportReply = {key: ref.key, title: ref.title || "Compte rendu", stamp: ref.stamp || when(ref.ts)};
+  document.querySelectorAll("dialog[open]").forEach(d => { try { d.close(); } catch(e) {} });
+  openView("chat", false);
+  paintReportReply();
+  const ta = $("text");   // jamais le brouillon modifié : on ouvre le chat et on place le curseur
+  if(ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch(e) {} }
+}
+function clearReportReply() {
+  reportReply = null; paintReportReply();
+  const ta = $("text"); if(ta) ta.focus();
+}
 function reportImages(rp, where) {   // images portées par la carte, montrées DANS le compte rendu (aucun clic, aucun chemin)
   const list = rp && Array.isArray(rp.images) ? rp.images : [];
   if(!list.length) return null;
@@ -887,20 +948,28 @@ function renderReportCard(it) {
   el.append(node("h3", title, "report-title report-source"));
   const row = node("div", "", "notice-actions report-actions");
   const rep = it.report;
+  const ref = {key: it.key, title: it.title || it.source || REPORT_LABELS[it.type] || "Compte rendu", ts: it.ts, stamp: when(it.ts)};
   if(rep && it.task) {
     const parts = reportParts(rep);
     if(parts.state === "absent") el.append(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
     else {
       if(parts.state === "summary") el.append(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
-      el.append(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : parts.conclusion ? "Conclusion" : (parts.body || parts.cut) ? "Début du compte rendu" : "Compte rendu", parts.conclusion || parts.lead));
+      const pts = aRetenirPoints(it, rep);
+      if(pts.length) el.append(aRetenirBlock(pts));
+      else el.append(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : parts.conclusion ? "Conclusion" : (parts.body || parts.cut) ? "Début du compte rendu" : "Compte rendu", parts.conclusion || parts.lead));
       const pics = reportImages(rep, "tile"); if(pics) el.append(pics);
+      const reply = node("button", "💬 Répondre", "btn primary report-reply"); reply.type = "button";
+      reply.title = "Répondre à ce compte rendu dans le chat (brouillon conservé)";
+      reply.onclick = () => replyToReport(ref);
+      row.append(reply);
       const rdChip = window.ReportDecisions && ReportDecisions.chip(rep);
       if(rdChip) {
-        const ans = node("button", rdChip, "btn report-decide" + (rep.decisions.open ? " primary" : " ghost")); ans.type = "button";
+        const ans = node("button", rdChip, "btn ghost report-decide"); ans.type = "button";
         ans.onclick = () => openCard(it.task, true); row.append(ans);
       }
-      if(parts.body || parts.cut) {
-        const go = node("button", "", "btn primary report-cta"); go.type = "button";
+      const shownLen = pts.reduce((n, p) => n + (p.label || '').length + (p.text || '').length, 0);
+      if(parts.size > Math.max(110, shownLen + 50)) {   // un rapport déjà lu en entier ne porte pas de bouton inutile
+        const go = node("button", "", "btn ghost report-cta"); go.type = "button";
         go.append(node("span", "📖 Lire le compte rendu complet", "report-cta-label"), node("span", parts.size.toLocaleString("fr-FR") + " caractères · environ " + readMinutes(parts.size) + " min", "report-cta-size"));
         go.onclick = () => openCard(it.task);
         row.append(go);
@@ -909,39 +978,35 @@ function renderReportCard(it) {
     const sec = node("div", "", "report-secondary");
     if(!row.children.length) { const open = node("button", "Ouvrir la carte", "btn ghost notice-open"); open.type = "button"; open.onclick = () => openCard(it.task); sec.append(open); }
     if(window.Tasks) { const f = node("button", "Fiche de la tâche", "btn ghost"); f.type = "button"; f.onclick = () => Tasks.openFiche(it.task); sec.append(f); }
-    const talk = node("button", "↪ En parler dans la conversation", "btn ghost report-talk"); talk.type = "button";
-    talk.onclick = () => talkAbout(it); sec.append(talk);
     if(row.children.length) el.append(row); else el.dataset.inline = "1";   // tout est déjà lisible dans la tuile : lu quand elle reste affichée
     el.append(sec);
     if(rep.brief) el.append(briefDetails(rep.brief));
     return el;
   }
-  // brief, rapport planifié, délégation : texte du message, aperçu replié + UN bouton pour tout lire
+  // brief, rapport planifié, délégation : « À retenir », puis le texte du message, aperçu replié + bouton pour tout lire
   const shown = reportTextAll(it);
+  const pts = aRetenirPoints(it, null);
+  if(pts.length) el.append(aRetenirBlock(pts));
   const body = node("div", "", "report-body"); body.innerHTML = fmt(shown);
   const long = shown.length > 700 || shown.split("\n").length > 10;
   if(long) body.classList.add("clamped");
   el.append(body);
-  if(long) { const more = node("button", "Lire le compte rendu complet", "btn primary report-cta"); more.type = "button";
+  const reply = node("button", "💬 Répondre", "btn primary report-reply"); reply.type = "button";
+  reply.title = "Répondre à ce compte rendu dans le chat (brouillon conservé)";
+  reply.onclick = () => replyToReport(ref);
+  row.append(reply);
+  if(long) { const more = node("button", "Lire le compte rendu complet", "btn ghost report-cta"); more.type = "button";
     more.onclick = () => { const c = body.classList.toggle("clamped"); more.textContent = c ? "Lire le compte rendu complet" : "Réduire"; }; row.append(more); }
   const sec = node("div", "", "report-secondary");
   if(it.task) {
     const open = node("button", "Ouvrir la carte", "btn ghost notice-open"); open.type = "button"; open.onclick = () => openCard(it.task); sec.append(open);
     if(window.Tasks) { const f = node("button", "Fiche de la tâche", "btn ghost"); f.type = "button"; f.onclick = () => Tasks.openFiche(it.task); sec.append(f); }
   }
-  const talk = node("button", "↪ En parler dans la conversation", "btn ghost report-talk"); talk.type = "button";
-  talk.onclick = () => talkAbout(it); sec.append(talk);
   if(/^\s*❓|\n\s*❓/.test(it.text || "")) { const dec = node("button", "Voir ce qui t'attend", "btn ghost"); dec.type = "button"; dec.onclick = () => openView("pdca"); sec.append(dec); }
-  if(row.children.length) el.append(row);
+  el.append(row);
   if(!long) el.dataset.inline = "1";
   el.append(sec);
   return el;
-}
-function talkAbout(it) {
-  const input = $("text"); openView("chat", false);
-  const head1 = "[À propos du compte rendu « " + (it.title || it.source || it.type) + " » du " + stamp(it.ts) + (it.task ? " · carte " + it.task : "") + "] ";
-  if(!input.value.startsWith(head1)) { input.value = head1 + input.value; input.dispatchEvent(new Event("input", {bubbles: true})); }
-  input.focus();
 }
 function renderReportFilters() {
   const box = $("reports-filters"); box.replaceChildren();
@@ -1326,13 +1391,31 @@ function layoutCard(task, rp) {
   if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
   else {
     if(parts.state === "summary") nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
-    const more = parts.body || parts.cut || parts.h1;   // aperçu seulement si le texte intégral a une suite
-    if(more && parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
+    const pts = aRetenirPoints(rp, rp);
+    if(pts.length) nodes.push(aRetenirBlock(pts));
+    else if(parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
+    const rr = (rp.key || ((reportsState.items.find(x => x.task === task.id) || {}).key)) ? {
+      key: rp.key || (reportsState.items.find(x => x.task === task.id) || {}).key,
+      title: task.title || "Compte rendu",
+      ts: task.completed_at || task.created_at || Math.floor(Date.now() / 1000)
+    } : null;
+    if(rr) {
+      const actions = node("div", "", "notice-actions report-actions report-actions-main");
+      const reply = node("button", "💬 Répondre au compte rendu", "btn primary report-reply report-reply-big"); reply.type = "button";
+      reply.title = "Ouvrir le chat sur ce compte rendu (brouillon conservé)";
+      reply.onclick = () => replyToReport(rr);
+      actions.append(reply); nodes.push(actions);
+    }
     const pics = reportImages(rp, "full"); if(pics) nodes.push(pics);
     const rd = window.ReportDecisions && ReportDecisions.block(task.id, rp); if(rd) nodes.push(rd);   // réponses Oui/Non + texte libre, dans la fiche
-    const txt = node("div", "", "report-full"); txt.innerHTML = fmt(rp.content);
-    if(more) nodes.push(node("h3", "Compte rendu complet", "report-full-title"));
-    nodes.push(txt); // même un rapport court conserve son texte exact, sans dupliquer sa conclusion
+    if(rp.content) {   // texte intégral replié : rien n'est perdu, l'essentiel reste lisible sans dérouler
+      const det = node("details", "", "report-full-details"); det.id = "report-full-details";
+      const sm = node("summary", "", "report-full-summary");
+      sm.append(node("span", "📖 Lire le compte rendu complet", "report-full-label"),
+                node("span", parts.size.toLocaleString("fr-FR") + " caractères · environ " + readMinutes(parts.size) + " min", "report-full-size"));
+      const txt = node("div", "", "report-full"); txt.innerHTML = fmt(rp.content);
+      det.append(sm, txt); nodes.push(det);
+    }
   }
   main.replaceChildren(...nodes);
   const brief = rp.brief || task.body; if(brief) tech.after(briefDetails(brief));
@@ -1639,6 +1722,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
   $("tasks-toggle").onclick = () => { const p = $("tasks-panel"); p.hidden = !p.hidden; $("tasks-toggle").setAttribute("aria-expanded", String(!p.hidden)); };
   $("tasks-view-shortcut").onclick = () => openView("tasks", false);
   $("reply-chip-x").onclick = clearTarget;
+  $("report-reply-x").onclick = clearReportReply;
   $("task-close").onclick = () => $("task-dialog").close();
   $("task-dialog").addEventListener('close', () => { if(!$("task-dialog").open) { ficheId = null; ++requestNo; } });
   $("task-stop").onclick = () => ficheId && stopTask(ficheId, $("task-stop"));

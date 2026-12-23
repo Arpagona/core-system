@@ -303,6 +303,106 @@ class ReportsTests(unittest.TestCase):
         self.assertTrue(all(len(i['text']) > 48 for i in page['items']))
         self.assertEqual(len(self.be.report_index()), 15)   # pastilles : rapides, sans contenu complet
 
+    def mark_sources_seen(self):
+        with self.be._db() as c:
+            c.execute("update messages set seen=1 where role='notice'")
+            c.execute("update reports set seen=1")
+
+    def two_marked_reports(self):
+        self.many_cards(2)
+        k = sqlite3.connect(self.kb)
+        k.execute("update tasks set result=? where id='t_10000000'", (
+            "## À retenir\n- Résultat : ALPHA-UNIQUE fait.\n- Impact : rien d'autre.\n\n## Détails\nBODY-ALPHA.\n",))
+        k.execute("update tasks set result=? where id='t_10000001'", (
+            "## À retenir\n- Résultat : BETA-UNIQUE constaté.\n- Impact : à savoir.\n\n## Détails\nBODY-BETA.\n",))
+        k.commit(); k.close()
+        by_task = {i['task']: i for i in self.be.reports_list()['items']}
+        return by_task['t_10000000']['key'], by_task['t_10000001']['key']
+
+    def test_a_retenir_present_for_cards_and_cron_reports(self):
+        self.many_cards(2)
+        k = sqlite3.connect(self.kb)
+        k.execute("update tasks set result=? where id='t_10000000'", (
+            "## À retenir\n- Résultat : ALPHA-UNIQUE fait.\n- Impact : rien d'autre.\n\n## Détails\nDétail complet ALPHA.\n",))
+        k.execute("update tasks set result=? where id='t_10000001'", (
+            "## Bilan — carte t_10000001 (23/12/2026)\n\nBETA-UNIQUE : 118 paquets en retard, sauvegarde absente.\n",))
+        k.commit(); k.close()
+        items = self.be.reports_list()['items']
+        by_task = {i['task']: i for i in items}
+        a = by_task['t_10000000']; b = by_task['t_10000001']
+        self.assertEqual(a['report']['a_retenir']['source'], 'explicit')
+        self.assertIn('ALPHA-UNIQUE', a['a_retenir']['points'][0]['text'])
+        self.assertEqual(a['a_retenir'], a['report']['a_retenir'])
+        self.assertEqual(b['report']['a_retenir']['source'], 'derive')
+        btexts = ' '.join(p['text'] for p in b['a_retenir']['points'])
+        self.assertIn('BETA-UNIQUE', btexts)
+        self.assertNotIn('23/12/2026', btexts)
+        self.rep.poll(); self.run_cron('jb', 'Brief test : 3 actions à suivre.'); self.rep.poll()
+        cr = [i for i in self.be.reports_list()['items'] if i['type'] == 'brief']
+        self.assertTrue(cr)
+        self.assertTrue(cr[0].get('a_retenir'))
+
+    def test_report_reply_context_is_single_report_validated_and_bounded(self):
+        ka, kb = self.two_marked_reports()
+        ctx = self.be.report_reply_context(ka)
+        self.assertEqual(ctx['key'], ka)
+        self.assertIn('Carte t_10000000', ctx['title'])
+        self.assertIn('[Réponse de Thibaud au compte rendu « Carte t_10000000 »', ctx['context'])
+        self.assertIn('ALPHA-UNIQUE', ctx['context'])
+        self.assertNotIn('BETA-UNIQUE', ctx['context'])
+        self.assertNotIn('BODY-BETA', ctx['context'])
+        self.assertLess(len(ctx['context']), 2600)
+        for bad in ('inconnu', '', 'a b', 'x\n', None, 123, 'x' * 201):
+            with self.assertRaises(ValueError):
+                self.be.report_reply_context(bad)
+
+    def test_reply_to_report_gives_agent_the_right_context_without_cross_leak(self):
+        ka, kb = self.two_marked_reports()
+        self.mark_sources_seen()
+        sid = self.be.active_id()
+        r = self.be.send(sid, 'Peux-tu préciser l’impact ?', 's1', reply_report={'key': ka})
+        self.assertTrue(r['ok'])
+        deadline = time.time() + 5
+        while not self.stub.inputs and time.time() < deadline:
+            time.sleep(0.02)
+        inp = self.stub.inputs[0]
+        self.assertIn('ALPHA-UNIQUE', inp)
+        self.assertIn('[Réponse de Thibaud au compte rendu', inp)
+        self.assertIn("[Message de l'utilisateur]\nPeux-tu préciser l’impact ?", inp)
+        self.assertNotIn('BETA-UNIQUE', inp)
+        self.assertNotIn('BODY-BETA', inp)
+        msgs = [m for m in self.chat() if m.get('submission') == 's1' and m.get('role') == 'user']
+        self.assertEqual(msgs[0]['text'], 'Peux-tu préciser l’impact ?')     # bulle = texte de Thibaud seul
+        self.assertEqual(msgs[0]['reply_report']['key'], ka)
+        self.assertIn('Carte t_10000000', msgs[0]['reply_report']['title'])
+        # référence inconnue : refus avant tout message ou lancement
+        n = len(self.chat()); runs = len(self.stub.inputs)
+        with self.assertRaises(ValueError):
+            self.be.send(sid, 'texte', 's2', reply_report={'key': 'inconnu'})
+        self.assertEqual(len(self.chat()), n)
+        self.assertEqual(len(self.stub.inputs), runs)
+
+    def test_reply_to_report_steered_carries_same_bounded_context(self):
+        ka, kb = self.two_marked_reports()
+        self.mark_sources_seen()
+        sid = self.be.active_id()
+        self.be._live[sid] = {'running': True, 'text': '', 'run_id': 'run_encours', 'sub': 'sbu_old'}
+        seen = []
+        def steer(rid, text):
+            seen.append((rid, text)); return {'accepted': True}
+        self.stub.steer = steer
+        r = self.be.send(sid, 'Et pour le web ?', 's_steer', reply_report={'key': ka})
+        self.assertEqual(r.get('state'), 'steered')
+        self.assertEqual(seen[0][0], 'run_encours')
+        msg = seen[0][1]
+        self.assertIn('[Réponse de Thibaud au compte rendu « Carte t_10000000 »', msg)
+        self.assertIn('ALPHA-UNIQUE', msg)
+        self.assertNotIn('BETA-UNIQUE', msg)
+        self.assertIn("[Message de l'utilisateur]\nEt pour le web ?", msg)
+        msgs = [m for m in self.chat() if m.get('submission') == 's_steer' and m.get('role') == 'user']
+        self.assertEqual(msgs[0]['text'], 'Et pour le web ?')
+        self.assertEqual(msgs[0]['reply_report']['key'], ka)
+
 
 if __name__ == '__main__':
     unittest.main()

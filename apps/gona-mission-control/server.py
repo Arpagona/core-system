@@ -407,6 +407,19 @@ def _card_db(ident):
     return None
 
 
+def _report_key_for_task(ident):
+    """Clé du compte rendu de cette carte dans l'index léger (pour le bouton Répondre de la fiche)."""
+    try:
+        best = None
+        for k, it in API._report_items(light=True).items():
+            if it.get('task') == ident and it.get('type') == 'kanban':
+                if best is None or it['ts'] > best[1]:
+                    best = (k, it['ts'])
+        return best[0] if best else None
+    except Exception:
+        return None
+
+
 def read_kanban(ident=None):
     # Default board = kanban.db ; les autres boards ont un fichier distinct.
     with closing(sqlite3.connect(KANBAN_DB.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
@@ -421,6 +434,10 @@ def read_kanban(ident=None):
                 raise ValueError('Carte inconnue')
             task = add_activity(dict(row))
             task['report'] = with_decisions(feed.card_report(_card_db(ident), ident, media=media_file), ident)   # résultat d'abord ; le brief (body) reste secondaire
+            if isinstance(task['report'], dict):
+                rk = _report_key_for_task(ident)
+                if rk:
+                    task['report']['key'] = rk
             return {'task':task}
         tasks = [add_activity(dict(r)) for r in c.execute('select * from tasks order by created_at desc, id')]
     return {'tasks':tasks, 'mapping':json.loads(MAPPING.read_text()), 'total':len(tasks), 'board':'default'}
@@ -1505,15 +1522,31 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(submission,str) or not re.fullmatch(r'imac-mc-[a-zA-Z0-9_-]{8,80}', submission):
                     raise UserError('Clé d’envoi invalide : recharge la page')
                 if b.get('reply_task') is not None:   # reply ciblé : le message va à la carte, pas à l'agent du chat
+                    if b.get('reply_report') is not None:
+                        raise UserError('Réponse ambiguë : carte ou compte rendu')
                     if not (API and API.tasks):
                         raise UserError('Tâches de fond indisponibles')
                     return self.send(200, API.reply_to_task(sid, text, submission, b['reply_task']))
+                rr_send = None
+                if b.get('reply_report') is not None:   # réponse à un compte rendu : référence vérifiée côté serveur
+                    if not self.ryzen_owner():
+                        return self.send(403, {'error': 'Répondre à un compte rendu est réservé au propriétaire'})
+                    if not API:
+                        raise UserError('Comptes rendus indisponibles')
+                    rr = b['reply_report']
+                    if not isinstance(rr, dict) or set(rr) != {'key'} or not isinstance(rr['key'], str):
+                        raise UserError('Référence de compte rendu invalide')
+                    try:
+                        ctx = API.report_reply_context(rr['key'])
+                    except ValueError as e:
+                        raise UserError(str(e))
+                    rr_send = {'key': ctx['key']}
                 rotated = None
                 if not API:
                     sid, rotated = rotate_if_due(sid)
                 for attempt in range(4 if rotated else 1):
                     try:
-                        r = API.send(sid, text, submission, live=bool(b.get('live'))) if API else old_api('/api/channel/send', {'id':sid, 'profile':config.PROFILE_NAME, 'text':text, 'submission_id':submission})
+                        r = API.send(sid, text, submission, live=bool(b.get('live')), reply_report=rr_send) if API else old_api('/api/channel/send', {'id':sid, 'profile':config.PROFILE_NAME, 'text':text, 'submission_id':submission})
                         break
                     except RuntimeError as e:  # nouvelle session pas encore visible côté lecture
                         if attempt == 3 or 'active' not in str(e):

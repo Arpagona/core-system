@@ -331,5 +331,30 @@ class AlphaTests(unittest.TestCase):
         self.assertIn(b'"type":"ready"',raw)
         self.assertIn(b'"text":"bonjour"',raw)
 
+    def test_chat_reply_report_reserved_to_owner_and_validated(self):
+        body = {'id': SID, 'text': 'Bonjour', 'submission_id': 'imac-mc-report-12345678', 'reply_report': {'key': 'kanban:gona:1'}}
+        with patch.object(server.Handler, 'ryzen_owner', return_value=False):
+            code, _, d = self.request('/api/chat', body)
+        self.assertEqual(code, 403)                       # autre compte : aucune référence de compte rendu
+        class FakeAPI:
+            def __init__(self): self.sent = []
+            def channels(self): return [{'profile': 'gpt5', 'session': SID}]
+            def report_reply_context(self, key):
+                if key == 'kanban:gona:1':
+                    return {'key': key, 'title': 'T', 'date': '23/12/2026 11:00', 'context': 'CTX'}
+                raise ValueError('Compte rendu introuvable')
+            def send(self, sid, text, submission, live=False, reply_report=None):
+                self.sent.append((sid, text, submission, reply_report))
+                return {'ok': True, 'session': sid, 'state': 'queued'}
+        fake = FakeAPI()
+        with patch.object(server, 'API', fake), patch.object(server.Handler, 'ryzen_owner', return_value=True):
+            code, _, d = self.request('/api/chat', body)
+            self.assertEqual(code, 200)
+            self.assertEqual(fake.sent[-1][3], {'key': 'kanban:gona:1'})
+            self.assertEqual(self.request('/api/chat', dict(body, reply_report={'key': 'inconnue'}))[0], 400)
+            self.assertEqual(self.request('/api/chat', dict(body, reply_report={'key': 'kanban:gona:1', 'title': 'faux'}))[0], 400)
+            self.assertEqual(self.request('/api/chat', dict(body, reply_task='t_12345678'))[0], 400)
+            self.assertEqual(len(fake.sent), 1)           # aucun envoi pour les requêtes refusées
+
 
 if __name__=='__main__':unittest.main()
