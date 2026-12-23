@@ -756,6 +756,53 @@ header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;bo
 /* Cible d'une notification Android : repère discret 3 s, sans animation (respecte prefers-reduced-motion). */
 .notif-cible { outline: 2px solid #4cd7f6; outline-offset: 3px; border-radius: 8px; }
 
+/* ---- Comptes rendus : « À retenir » au premier plan, aération, détails repliés, gros bouton Répondre (23/12/2026) ---- */
+/* Placées après les règles comptes rendus du 01/12 et 06/12, avant le bandeau blanc (qui ne doit contenir que des couleurs). */
+#reports-list{gap:16px}
+#reports-list .card.report{padding:22px 22px 20px;margin-bottom:0;border-radius:14px}
+.card.report .report-head{gap:6px 12px}
+.card.report .report-title{margin:12px 0 6px;font-size:1.35rem;line-height:1.3}
+.card.report .report-a-retenir,.report-main .report-a-retenir{margin:14px 0 12px;padding:14px 16px 14px 18px;border-left:5px solid var(--accent);background:#4cd7f61c;border-radius:0 12px 12px 0}
+.report-a-retenir-title{margin:0 0 10px;font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#9fe9fb}
+.report-points{display:grid;gap:12px}
+.report-point{margin:0;font-size:1.06rem;line-height:1.5;color:#fff;overflow-wrap:anywhere}
+.report-point + .report-point{padding-top:12px;border-top:1px solid #4cd7f62e}
+.report-point.has-label{display:grid;grid-template-columns:7.6rem minmax(0,1fr);gap:12px;align-items:start}
+.report-point-label{font-size:11.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#9fe9fb;line-height:1.55}
+.report-point-text{min-width:0}
+.report-main .report-point{font-size:1.12rem}
+.report-main .report-a-retenir{margin-top:8px}
+.btn.report-reply{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:56px;padding:12px 20px;font-size:1.08rem;font-weight:800;border-radius:14px;line-height:1.2}
+.btn.report-reply.report-reply-big{min-height:58px;font-size:1.12rem}
+.card.report .report-actions,.report-main .report-actions{display:grid;gap:10px;margin:12px 0 8px}
+.report-actions .report-cta{flex:initial;width:100%}
+.report-actions .report-decide{width:100%;min-height:44px}
+#reports-list .report-secondary{margin-top:12px;padding-top:10px;border-top:1px solid #ffffff1a}
+.card.report .report-brief{margin-top:12px}
+.report-full-details{margin:14px 0 8px;border:1px solid var(--line);border-radius:12px;background:#ffffff08;overflow:hidden}
+.report-full-summary{cursor:pointer;min-height:52px;padding:13px 16px;font-size:1.02rem;font-weight:700;color:#fff;list-style-position:inside}
+.report-full-summary .report-full-label{display:inline-block;margin-right:8px}
+.report-full-size{display:block;margin-top:2px;font-size:12.5px;font-weight:600;color:var(--dim)}
+.report-full-details[open] .report-full-summary{border-bottom:1px solid var(--line)}
+.report-full-details > .report-full{padding:8px 18px 16px;margin:0}
+.report-reply-chip{border-left-color:var(--accent);background:#4cd7f61a}
+.report-reply-chip > span{min-width:0;overflow-wrap:anywhere}
+@media (hover:hover) and (pointer:fine){.btn.report-reply:hover{filter:brightness(1.06)}}
+@media (prefers-reduced-motion:no-preference){
+  .btn.report-reply{transition:transform 160ms cubic-bezier(.23,1,.32,1),filter 160ms cubic-bezier(.23,1,.32,1)}
+  .btn.report-reply:active{transform:scale(.97)}
+}
+@media (prefers-reduced-motion:reduce){.btn.report-reply{transition:none}.btn.report-reply:active{transform:none}}
+@media (max-width:760px){
+  #reports-list .card.report{padding:18px 16px}
+  .report-points{gap:14px}
+  .report-point.has-label{grid-template-columns:minmax(0,1fr);gap:3px}
+  .report-point-label{padding:0}
+  .report-point + .report-point{padding-top:14px}
+  .card.report .report-title{font-size:1.25rem}
+  .report-main .report-point{font-size:1.06rem}
+}
+
 /* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
    sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
    bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */

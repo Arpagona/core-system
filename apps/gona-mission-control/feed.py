@@ -19,6 +19,7 @@ from pathlib import Path
 from closure import closure as closure_of
 import report_images
 import report_net
+import report_summary
 from gateway_live import redact
 
 KANBAN_KINDS = ('completed', 'blocked', 'gave_up', 'crashed', 'timed_out')
@@ -122,6 +123,7 @@ def card_report(path, task_id, home=None, media=None):
             out['conclusion'] = redact(summary)[:600]
     elif summary:
         out.update(state='summary', content=redact(summary)[:CONTENT_MAX], **{'from': origin})
+    out['a_retenir'] = report_summary.a_retenir(out['content'], out['conclusion'])
     return out
 
 def failure_cause(payload):

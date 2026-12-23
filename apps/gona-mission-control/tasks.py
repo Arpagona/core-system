@@ -395,6 +395,10 @@ class TaskBoard:
                 '{"steps":[{"label":"Lire la source","done":false}],"next":"Lire la source"}. '
                 'Envoie toujours tout le plan (y compris les étapes déjà validées), ne coche qu’après vérification. '
                 'Au terme : résumé court, livrables (chemins) et preuve de la condition de fin. '
+                'Pour le résultat (kanban_complete(result=…)) : commence par « ## À retenir » avec 2 à 4 phrases courtes '
+                'et espacées, une idée par ligne — « Résultat : … », « Impact : … », puis « Décision : … » ou '
+                '« Recommandation : … » s’il y en a une — jamais le titre ou la date comme synthèse. Puis « ## Détails » '
+                'avec tout le technique, complet (chiffres, commandes, chemins, preuves). '
                 'RAPPORT COMPLET : Thibaud lit les cartes sur son téléphone, sans accès aux fichiers. Mets donc le rapport complet '
                 '(constats, preuves, chemins, décisions, limites) dans le résultat de clôture, kanban_complete(result=…), '
                 'et pas seulement dans un fichier : un fichier sous reports/ reste une annexe, jamais l’unique copie.' % (brief, done_when, origin or 'inconnu'))

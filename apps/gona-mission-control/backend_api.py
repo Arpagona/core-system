@@ -11,6 +11,8 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
+import report_summary
+
 
 COMPTA_VOCAL_INSTRUCTIONS = (
     "Devis à la voix (onglet Compta). Si Thibaud demande un devis (« prépare-moi un devis de 300 euros pour <prestation> chez <client> »), "
@@ -154,7 +156,7 @@ create table if not exists feed_cursors(k text primary key, v text not null);
 # kind/ref = nature et rattachement (carte, délégation, tâche planifiée), seen = déjà montré à l'agent.
 MESSAGE_COLUMNS = (('source', 'text'), ('kind', 'text'), ('ref', 'text'), ('seen', 'integer default 1'))
 # origin = interface d'où vient le message (mc = Mission Control, tg = DM Telegram synchronisé) ; le fil reste unique.
-SUBMISSION_COLUMNS = (('origin', "text default 'mc'"), ('live', 'integer not null default 0'))
+SUBMISSION_COLUMNS = (('origin', "text default 'mc'"), ('live', 'integer not null default 0'), ('reply_report', 'text'))
 MAX_NOTICES_TO_AGENT = 12
 MAX_REPORTS_TO_AGENT = 3
 REPORT_KINDS = ('kanban', 'delegation', 'cron')   # provenance des notices rangées dans l'onglet Comptes rendus
@@ -298,7 +300,7 @@ class ApiBackend:
             cid, seen = sid, set()
             while cid and cid not in seen and len(out) < 200:
                 seen.add(cid)
-                rows = c.execute('select m.role,m.text,m.ts,m.kind,m.ref,m.submission,s.origin from messages m left join submissions s on s.submission=m.submission where m.conv=? order by m.id', (cid,)).fetchall()
+                rows = c.execute('select m.role,m.text,m.ts,m.kind,m.ref,m.submission,s.origin,s.reply_report from messages m left join submissions s on s.submission=m.submission where m.conv=? order by m.id', (cid,)).fetchall()
                 out = [self._public(r, cid) for r in rows if not (r['role'] == 'notice' and is_report_notice(r['kind'], r['ref']))] + out
                 link = c.execute('select parent from rotations where conv=?', (cid,)).fetchone()
                 cid = link['parent'] if link else None
@@ -316,6 +318,14 @@ class ApiBackend:
                     item['ref'] = json.loads(r['ref'])
                 except ValueError:
                     pass
+            if r['reply_report']:   # réponse à un compte rendu : référence visible dans le fil
+                try:
+                    rr = json.loads(r['reply_report'])
+                except ValueError:
+                    rr = None
+                if isinstance(rr, dict) and rr.get('key'):
+                    item['reply_report'] = {'key': rr.get('key'), 'title': rr.get('title') or '',
+                                            'date': rr.get('date') or ''}
         if r['role'] == 'notice':
             try:
                 item['ref'] = json.loads(r['ref'] or '{}')
@@ -490,7 +500,34 @@ class ApiBackend:
                     it['report'] = self.card_reader(it.get('board'), it['task'])
                 except Exception:
                     it['report'] = None
+            rep = it.get('report') if isinstance(it.get('report'), dict) else None
+            if rep:
+                it['a_retenir'] = rep.get('a_retenir') or report_summary.a_retenir(rep.get('content') or '', rep.get('conclusion') or '')
+            else:
+                it['a_retenir'] = report_summary.a_retenir(it.get('text') or '')
         return page
+
+    def report_reply_context(self, key):
+        """Contexte vérifié du compte rendu désigné par `key` : titre, date, « À retenir » et extrait borné.
+        Le client n'envoie qu'une clé ; le contenu vient toujours du serveur et d'un compte rendu existant."""
+        if not isinstance(key, str) or not (0 < len(key) <= 200) or re.search(r'[\x00-\x1f\x7f\s]', key):
+            raise ValueError('Référence de compte rendu invalide')
+        items = self._report_items(light=True)
+        it = items.get(key)
+        if it is None:
+            raise ValueError('Compte rendu introuvable')
+        page = [it]
+        self._hydrate_reports(page)
+        it = page[0]
+        rep = it.get('report') if isinstance(it.get('report'), dict) else {}
+        content = str(rep.get('content') or '') if rep else ''
+        text = str(it.get('text') or '')
+        if not (content.strip() or str(rep.get('conclusion') or '').strip() or text.strip()):
+            raise ValueError('Compte rendu vide')
+        title = (it.get('title') or rep.get('title') or it.get('source') or 'Compte rendu').strip()
+        date = time.strftime('%d/%m/%Y %H:%M', time.localtime(it['ts']))
+        ctx = report_summary.context_from_report(key, title, date, rep, text)
+        return {'key': key, 'title': title, 'date': date, 'context': ctx}
 
     def report_index(self):
         """Pastilles : [(clé, ts, tâche, vide)] des comptes rendus, sans lire le contenu des cartes (appel fréquent)."""
@@ -588,8 +625,13 @@ class ApiBackend:
         return out + '\n[Message de l\'utilisateur]\n', [r['id'] for r in rows] + [r['key'] for r in reps]
 
     # -- envoi idempotent ----------------------------------------------------
-    def send(self, sid, text, submission, origin='mc', live=False):
+    def send(self, sid, text, submission, origin='mc', live=False, reply_report=None):
         self._conv(sid)
+        rr_meta = None
+        if reply_report is not None:
+            key = reply_report.get('key') if isinstance(reply_report, dict) else reply_report
+            rr_meta = self.report_reply_context(key)   # ValueError si la référence n'existe pas
+        rr_store = json.dumps({'key': rr_meta['key'], 'title': rr_meta['title'], 'date': rr_meta['date']}, ensure_ascii=False) if rr_meta else None
         with self._lock, self._db() as c:
             if c.execute('select 1 from submissions where submission=?', (submission,)).fetchone():
                 return {'ok': True, 'session': sid, 'state': 'duplicate'}
@@ -606,12 +648,13 @@ class ApiBackend:
                     run_id = None
             steered = False
             if run_id:
+                steer_text = rr_meta['context'] + '\n' + "[Message de l'utilisateur]\n" + text if rr_meta else text
                 try:
-                    steered = bool(self.client.steer(run_id, text).get('accepted'))
+                    steered = bool(self.client.steer(run_id, steer_text).get('accepted'))
                 except HermesError:
                     steered = False
-            c.execute('insert into submissions(submission,conv,text,created,state,run_id,origin,live) values(?,?,?,?,?,?,?,?)',
-                      (submission, sid, text, now, 'steered' if steered else 'queued', run_id if steered else None, origin, int(bool(live))))
+            c.execute('insert into submissions(submission,conv,text,created,state,run_id,origin,live,reply_report) values(?,?,?,?,?,?,?,?,?)',
+                      (submission, sid, text, now, 'steered' if steered else 'queued', run_id if steered else None, origin, int(bool(live)), rr_store))
             c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)', (sid, 'user', text, now, submission))
             if origin != 'mc':   # message venu d'une autre interface (Telegram) : les écrans ouverts relisent le fil
                 self._publish(sid, {'type': 'refresh'})
@@ -701,7 +744,7 @@ class ApiBackend:
 
     def _run_turn(self, sid, submission):
         with self._db() as c:
-            row = c.execute('select text,live from submissions where submission=?', (submission,)).fetchone()
+            row = c.execute('select text,live,reply_report from submissions where submission=?', (submission,)).fetchone()
             text, vocal = row['text'], bool(row['live'])
             session = c.execute('select hermes_session from conversations where id=?', (sid,)).fetchone()['hermes_session']
             link = c.execute('select handoff from rotations where conv=? and sent=0', (sid,)).fetchone()
@@ -732,6 +775,13 @@ class ApiBackend:
         if self.compta_script:
             guide = COMPTA_VOCAL_INSTRUCTIONS.format(script=self.compta_script)
             instructions = (instructions + '\n\n' + guide) if instructions else guide
+        if row['reply_report']:   # contexte serveur du compte rendu visé (clé vérifiée ; rien n'est pris du client)
+            try:
+                ctx = self.report_reply_context((json.loads(row['reply_report']) or {}).get('key'))['context']
+            except Exception:
+                ctx = ''
+            if ctx:
+                prefix = ctx + '\n' + (prefix or "[Message de l'utilisateur]\n")
         self._live[sid] = {'running': True, 'text': '', 'run_id': None, 'sub': submission}
         self._publish(sid, {'type': 'writing'})
         try:
