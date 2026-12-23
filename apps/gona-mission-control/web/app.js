@@ -964,21 +964,25 @@ function paintReportsPage(d) {
   list.replaceChildren(...reportsState.items.map(renderReportCard));
   renderReportFilters();
   const n = reportsState.items.length, next = page === 1 && !!d.next_cursor;
-  $("reports-prev").hidden = page <= 1;
-  $("reports-next").hidden = !next;
   let label = "";
   if(n) {
     if(page === 2) label = "Page 2 sur 2 · du " + (REPORT_PAGE_SIZE + 1) + " au " + (REPORT_PAGE_SIZE + n) + " sur " + reportsState.total;
     else if(next) label = "Page 1 sur 2 · les " + n + " plus récents sur " + reportsState.total;
     else label = n + (n > 1 ? " plus récents" : " plus récent") + " sur " + reportsState.total;
   }
-  $("reports-page").textContent = label;
+  for(const box of document.querySelectorAll(".reports-pager")) {
+    const pb = box.querySelector("[data-pager-prev]"), nb = box.querySelector("[data-pager-next]"), lb = box.querySelector("[data-pager-label]");
+    if(pb) pb.hidden = !(page > 1);
+    if(nb) nb.hidden = !next;
+    if(lb) lb.textContent = label;
+  }
   $("reports-empty-n").textContent = d.empty ? " (" + d.empty + ")" : "";
   $("reports-status").textContent = n ? "" : "Aucun compte rendu pour ce filtre.";
   if(window.Notifs) Notifs.refresh();   // ouvrir la liste ne marque rien : un compte rendu est lu quand il est réellement ouvert
 }
 function reportsListTop(p) {
-  const go = () => { try { $("reports-list").scrollIntoView({ block: "start" }); } catch(e) {} };
+  const el = $("reports-pager-top") || $("reports-list");
+  const go = () => { try { el.scrollIntoView({ block: "start" }); } catch(e) {} };
   if(p && p.then) p.then(go, go); else go();
 }
 async function loadReports(reset) {
@@ -1007,12 +1011,12 @@ async function loadReports(reset) {
   })();
   return reportsState.pending;
 }
-$("reports-next").addEventListener("click", () => {
+for(const b of document.querySelectorAll("[data-pager-next]")) b.addEventListener("click", () => {
   if(reportsState.page !== 1 || !reportsState.cur) return;
   reportsState.page = 2;
   reportsListTop(loadReports(false));
 });
-$("reports-prev").addEventListener("click", () => {
+for(const b of document.querySelectorAll("[data-pager-prev]")) b.addEventListener("click", () => {
   if(reportsState.page === 1) return;
   reportsState.page = 1;
   const cached = reportsState.pages[1];
