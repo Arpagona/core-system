@@ -7,7 +7,7 @@
 | Élément | Valeur |
 | --- | --- |
 | Machine | VM `agentcore-dev` (VMID 100) sur l'hôte Proxmox Atlas |
-| Hermès | v0.23.1, commit `3b421578588243f920886e6fe79a6faa87ea026e`, installé par le script officiel `scripts/install.sh --commit`, arbre Git sans modification |
+| Hermès | v1.0.0, commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`, installé par le script officiel `scripts/install.sh --commit`, arbre Git sans modification |
 | Composants | CLI et gateway. Ni navigateur, ni computer-use, ni application desktop |
 | Compte | `hermes-arpagona`, compte système sans sudo, mot de passe verrouillé, répertoire `/srv/hermes-arpagona` en `0750` |
 | Service | `hermes-arpagona-gateway.service` (systemd), démarrage automatique |
@@ -31,7 +31,7 @@ Essais faits sur la VM, par l'API en boucle locale, avec des données fictives.
 
 | Essai | Résultat |
 | --- | --- |
-| Version exécutée | `hermes --version` : v0.23.1 ; `git rev-parse HEAD` : `3b42157…` ; `git status` : 0 fichier modifié |
+| Version exécutée | `hermes --version` : v1.0.0 ; `git rev-parse HEAD` : `2e0157d…` ; `git status` : 0 fichier modifié |
 | API sans clé | `/v1/health` 200 ; `POST /v1/runs` 401 |
 | Exécution réelle | `POST /v1/runs` puis `GET /v1/runs/{id}` : statut `completed`, réponse du modèle, 12 800 jetons |
 | Rejeu idempotent | Même `Idempotency-Key` : 202 avec `Idempotency-Replayed: true`, pas de nouvelle exécution |
@@ -62,6 +62,10 @@ Essais faits sur la VM, par l'API en boucle locale, avec des données fictives.
 ## Mise à niveau d'Hermès
 
 Non encore exercée. Procédure prévue : snapshot Proxmox, relance de `install-hermes.sh` avec `HERMES_COMMIT=<nouveau commit>`, recette rejouée, retour au snapshot en cas de régression.
+
+## Agents personnels par utilisateur
+
+Deux zones. Chaque utilisateur (`mael`, `thibaud`) a son agent, sa mémoire personnelle, ses préférences et sa boîte mail fictive, privés (comptes Unix). L'entreprise partage sa mémoire d'équipe, ses dossiers clients et un Kanban unique avec un responsable par carte : voir [AGENTS-PERSO.md](AGENTS-PERSO.md).
 
 ## Déploiement reproductible et recette du banc
 
@@ -96,6 +100,24 @@ Options utiles :
 
 C'est aussi le test de compatibilité à rejouer après toute mise à niveau d'Hermès.
 
+## Terminal et fichiers pour les agents du banc (`outils-banc.sh`)
+
+Le chat Mission Control passe par le canal `api_server` de **l'agent personnel de chaque compte**
+(`/srv/agents/<login>/.hermes/config.yaml`, `platform_toolsets.api_server`). `politique-outils.sh` ne gère que le
+moteur commun de repli. Sur le banc de test seulement (le CDC N-10 garde « pas de terminal » pour la beta client) :
+
+```bash
+sudo bash deploy/atlas/outils-banc.sh apply      # sauvegarde SHA-256 + terminal + file + cwd = /srv/agents/<login>/workspace
+sudo bash deploy/atlas/outils-banc.sh status
+sudo bash deploy/atlas/outils-banc.sh rollback   # retour arrière en une commande (dernière sauvegarde)
+```
+
+Le terminal est en backend `local`, **dans le bac à sable systemd du service** `arpagona-agent@<login>` : compte Unix
+propre, `NoNewPrivileges` (sudo inopérant), home 0700, secrets d'Atlas en `InaccessiblePaths`, écriture limitée au
+home de l'agent et à `/srv/arpagona/clients`. Approbation des commandes dangereuses et plafonds de coût : inchangés.
+Risque résiduel : le terminal d'un agent lit les secrets de **son propre** `HERMES_HOME`. La recherche web utilise le
+repli sans clé d'Hermès (aucun coût, aucune clé).
+
 ## Mémoire en graphe : Hindsight, en service séparé
 
 Décision de Thibaud du 12/11/2026 (à confirmer par Maël et Stéphane) : **une instance Hermès par client**, avec Hindsight comme mémoire en graphe.
@@ -124,3 +146,20 @@ sudo bash /opt/arpagona/current/deploy/atlas/rollback-hindsight.sh   # débranch
 - **Aucun outil de mémoire n'est donné à l'agent** (`memory_mode: context`) : la liste permise d'outils ne change pas.
 - **Coût** : chaque échange retenu déclenche des appels au modèle pour l'extraction puis la consolidation, en plus de la réponse.
 - **Si la mémoire tombe, le chat continue** ; il ne rappelle simplement rien.
+
+## Libre-service « brancher ses outils » (`deploy/atlas/libre-service/`)
+Les agents personnels (mael, thibaud) redémarrent eux-mêmes leur agent via `arpagona-outil redemarrer`, sans sudo.
+- `sudo bash libre-service.sh apply` : Node LTS, uv, unité path par compte, garde des réglages imposés au démarrage, skill « brancher-un-outil ».
+- `sudo bash libre-service.sh rollback` : retire les unités et scripts (config des agents conservée).
+- `sudo arpagona-agent-restart rollback <login>` : restaure la dernière config saine.
+- Journal : `~/.hermes/restart-log` (lisible par l'agent). Sauvegardes : `/var/lib/arpagona-restart/<login>/`.
+- Réglages : `/etc/arpagona/libre-service.conf` (MAX_PER_HOUR, HEALTH_TIMEOUT, IDLE_TIMEOUT).
+
+## Modules personnels par compte (Compta, PDCA, Stratégie)
+
+- `ARPAGONA_PERSONAL_MODULES` : `login=module,module;login=…`. Défaut : `thibaud=pdca,pilotage` (Compta n'est JAMAIS accordée par défaut). Valeur vide : aucun module.
+- `ARPAGONA_PERSONAL_DIR` : racine des données (défaut : `perso/` à côté de la base). Un dossier 0700 par compte : `<login>/compta/<entité>/compta.db`, `<login>/pdca/pdca.json`, `<login>/pilotage/state.json`.
+- Compte non autorisé : pas d'onglet (`/api/me` ne liste rien) et 404 sur `/api/compta`, `/api/pdca`, `/api/pilotage`.
+- Aucun import automatique. Les routes `…/importer` sont un geste volontaire du titulaire ; rien n'est lu depuis un autre poste.
+- **Compta : émetteurs propres à l'installation (décision Thibaud 06/12/2026).** `ARPAGONA_COMPTA_ENTITIES_FILE` pointe vers un JSON `{"<id>": {"nom": "…", "code": "ABC", "logo": "x.png"}}`. Absent, vide ou illisible : **Compta vide**, aucun émetteur, aucune base créée. Le code est commun ; les émetteurs, comptes et données ne le sont jamais. Interdit : copier une base `compta.db`, un export ou une configuration d'émetteur d'une installation à l'autre (GONA personnelle → Atlas notamment). Un émetteur d'Atlas se crée sur Atlas, avec des données propres ; la démo Laura reste un module séparé et fictif.
+- Retour arrière : remettre la release précédente (`rollback-arpagona.sh`) ; le dossier `perso/` n'est pas touché.

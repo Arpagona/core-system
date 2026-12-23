@@ -12,8 +12,24 @@ jobs:
       - name: Tests API
         working-directory: services/arpagona-api
         run: /usr/bin/python3 -m unittest discover -s tests
-      - name: Compiler le plugin
-        run: /usr/bin/python3 -m py_compile plugins/arpagona-core/__init__.py
+      - name: Tests passerelle Kanban
+        run: /usr/bin/python3 -m unittest discover -s services/kanban-bridge/tests
+      - name: Tests portier Hindsight (banque personnelle + banque d'équipe)
+        working-directory: services/hindsight-gate
+        run: PYTHONPATH=. /usr/bin/python3 -m unittest discover -s tests
+      - name: Tests contrôle Cloudflare Access (jeton, origine, chaîne nginx si disponible)
+        working-directory: services/cf-access
+        run: /usr/bin/python3 -m unittest discover -s tests
+      - name: Tests plugin session-lifecycle (rotation + passation)
+        run: /usr/bin/python3 -m unittest discover -s plugins/session-lifecycle/tests -v
+      - name: Garde de clôture des missions planifiées
+        run: /usr/bin/python3 -m unittest discover -s plugins/arpagona-closure-gate/tests -v
+      - name: Compiler les plugins, la recette d'isolation et les outils de développement
+        run: /usr/bin/python3 -m py_compile plugins/arpagona-core/__init__.py plugins/arpagona-mail/__init__.py plugins/arpagona-equipe/__init__.py deploy/atlas/migrate_kanban_equipe.py deploy/atlas/libre-service/guard.py services/cf-access/cf_access.py services/cf-access/verify_server.py tests/e2e/isolation_agents.py dev/*.py
+      - name: Syntaxe des scripts de déploiement des agents personnels
+        run: bash -n deploy/atlas/agents-perso.sh && bash -n deploy/atlas/memoire-console.sh && bash -n deploy/atlas/rollback-agents-perso.sh && bash -n deploy/atlas/outils-banc.sh && bash -n deploy/atlas/cloudflare/retour-arriere.sh && bash -n deploy/atlas/libre-service/libre-service.sh && bash -n deploy/atlas/libre-service/arpagona-agent-restart && bash -n deploy/atlas/libre-service/arpagona-outil
+      - name: Parcours complet sur poste local (moteur et Kanban simulés)
+        run: /usr/bin/python3 -m unittest discover -s tests/dev -v
       - name: Contrôles de sécurité ciblés
         run: /usr/bin/python3 scripts/security_checks.py
       - name: Tests GONA Mission Control (alpha)
@@ -22,6 +38,10 @@ jobs:
       - name: Vérifier JavaScript
         run: |
           node --check apps/mission-control-web/app.js
+          node --check apps/mission-control-web/memoire-view.js
+          node --check apps/mission-control-web/memoire-ui.js
+          for f in markdown theme bandeau composer-menu compta-ui pdca-ui pilotage-ui comptes-rendus demo-laura; do node --check apps/mission-control-web/$f.js; done
+          node --test tests/ui/pilotage.test.cjs tests/ui/conversation-scroll.test.cjs tests/ui/memoire.test.cjs tests/ui/navigation.test.cjs tests/ui/modules.test.cjs tests/ui/socle.test.cjs tests/ui/perso.test.cjs tests/ui/comptes-rendus.test.cjs tests/ui/demo-laura.test.cjs
           node --check apps/gona-mission-control/web/app.js
           node --check apps/gona-mission-control/web/pilotage-ui.js
           node --check apps/gona-mission-control/web/pdca-ui.js

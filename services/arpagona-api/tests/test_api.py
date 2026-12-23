@@ -7,6 +7,7 @@ import http.client
 import json
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,6 +27,15 @@ class FakeEngine:
         self.runs = {}
         self.sessions = []
         self.keys = []
+        self.instructions = []
+        self.costs = {}
+        self.status = {}
+        self.stopped = []
+        self.fail_next = False
+        self.tools = []
+        self.next_status = None
+        self.steered = []
+        self.steer_accept = True
         engine = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -43,23 +53,45 @@ class FakeEngine:
             def do_POST(self):
                 if self.headers.get("Authorization") != "Bearer cle-de-test":
                     return self._send(401, {})
+                if self.path.endswith("/stop"):
+                    run_id = self.path.split("/")[3]
+                    engine.stopped.append(run_id)
+                    engine.status[run_id] = "cancelled"
+                    return self._send(200, {"run_id": run_id, "status": "stopping"})
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path.endswith("/steer"):
+                    if not engine.steer_accept:
+                        return self._send(409, {"error": {"code": "steer_not_accepted"}})
+                    engine.steered.append((self.path.split("/")[3], data["input"]))
+                    return self._send(200, {"object": "hermes.run.steer", "accepted": True})
+                if engine.fail_next:
+                    engine.fail_next = False
+                    return self._send(503, {})
                 run_id = f"run_{len(engine.runs) + 1}"
                 engine.runs[run_id] = "écho : " + data["input"]
+                engine.status[run_id] = engine.next_status or "completed"
+                engine.costs[run_id] = 0.0025
                 engine.sessions.append(data["session_id"])
                 engine.keys.append(self.headers.get("Idempotency-Key"))
+                engine.instructions.append(data.get("instructions"))
                 self._send(202, {"run_id": run_id, "status": "started"})
 
             def do_GET(self):
+                if self.path == "/v1/health":
+                    return self._send(200, {"status": "ok"})
                 run_id = self.path.split("/")[3]
                 if self.path.endswith("/events"):
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
+                    for tool in engine.tools:
+                        self.wfile.write(("data: " + json.dumps({"event": "tool.started", "tool": tool}) + "\n\n").encode())
                     for part in ("écho", " : …"):
                         self.wfile.write(("data: " + json.dumps({"event": "message.delta", "delta": part}) + "\n\n").encode())
                     return
-                self._send(200, {"run_id": run_id, "status": "completed", "output": engine.runs[run_id]})
+                self._send(200, {"run_id": run_id, "status": engine.status.get(run_id, "completed"),
+                                 "output": engine.runs.get(run_id, ""),
+                                 "usage": {"cost_usd": engine.costs.get(run_id, 0.0)}})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
@@ -190,6 +222,58 @@ class ApiTest(unittest.TestCase):
         messages = json.loads(alice.call("GET", "/api/conversation")[1])["messages"]
         self.assertEqual((messages[-1]["status"], messages[-1]["text"]), ("done", "réponse arrivée pendant l'absence"))
 
+    def _events(self, raw):
+        return [json.loads(b[6:]) for b in raw.split("\n\n") if b.startswith("data: ")]
+
+    def test_new_ouvre_une_conversation_neuve(self):
+        alice = Client(self.port)
+        alice.login("alice", PASSWORD_A)
+        alice.call("POST", "/api/chat", {"text": "premier fil"})
+        status, raw, _ = alice.call("POST", "/api/chat", {"text": "/new"})
+        end = self._events(raw)[-1]
+        self.assertEqual((status, end["command"], end["reset"]), (200, "/new", True))
+        self.assertEqual(len(self.engine.sessions), 1, "/new ne doit jamais partir au moteur")
+        messages = json.loads(alice.call("GET", "/api/conversation")[1])["messages"]
+        self.assertEqual(messages, [])
+        self.assertNotIn("premier fil", json.dumps(messages, ensure_ascii=False))
+        alice.call("POST", "/api/chat", {"text": "second fil"})
+        self.assertEqual(len(set(self.engine.sessions)), 2, "le fil neuf doit avoir sa propre session moteur")
+
+    def test_new_garde_les_autres_comptes_et_l_archive(self):
+        alice, bob = Client(self.port), Client(self.port)
+        alice.login("alice", PASSWORD_A)
+        bob.login("bruno", PASSWORD_B)
+        bob.call("POST", "/api/chat", {"text": "fil de bob"})
+        alice.call("POST", "/api/chat", {"text": "/new"})
+        bob_msgs = json.loads(bob.call("GET", "/api/conversation")[1])["messages"]
+        self.assertIn("fil de bob", json.dumps(bob_msgs, ensure_ascii=False))
+        uid = self.store.check_password("alice", PASSWORD_A)["id"]
+        self.assertEqual(self.store.conversation_count(uid), 2)
+
+    def test_status_et_commande_inconnue(self):
+        alice = Client(self.port)
+        alice.login("alice", PASSWORD_A)
+        end = self._events(alice.call("POST", "/api/chat", {"text": "/status"})[1])[-1]
+        self.assertIn("Moteur Hermès : joignable", end["text"])
+        self.assertIn("Engagements actifs : 0", end["text"])
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        uid = self.store.check_password("alice", PASSWORD_A)["id"]
+        opened = datetime.fromtimestamp(self.store.conversation_for(uid)["created_at"], ZoneInfo("Europe/Paris"))
+        self.assertIn(opened.strftime("%d/%m/%Y %H:%M"), end["text"], "heure de Paris, pas celle du serveur")
+        end = self._events(alice.call("POST", "/api/chat", {"text": "/inconnue"})[1])[-1]
+        self.assertIn("Commande inconnue", end["text"])
+        self.assertEqual(self.engine.sessions, [], "aucune commande ne part au moteur")
+
+    def test_new_refuse_si_reponse_en_cours(self):
+        alice = Client(self.port)
+        alice.login("alice", PASSWORD_A)
+        uid = self.store.check_password("alice", PASSWORD_A)["id"]
+        conv = self.store.conversation_for(uid)
+        self.store.add_message(conv["id"], "assistant", "", "pending", "run_zz")
+        self.engine.runs["run_zz"] = "x"
+        self.assertEqual(alice.call("POST", "/api/chat", {"text": "/new"})[0], 409)
+
     def test_moteur_arrete(self):
         alice = Client(self.port)
         alice.login("alice", PASSWORD_A)
@@ -214,6 +298,16 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(anon.call("GET", "/%2e%2e/secret.html")[0], 404)
         self.assertEqual(anon.call("GET", "/test.db")[0], 404)
 
+    def test_manifeste_application_installable(self):
+        (self.app.static_dir / "manifest.webmanifest").write_text('{"name": "ARPAGONA"}', encoding="utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", "/manifest.webmanifest")
+        resp = conn.getresponse()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.getheader("Content-Type"), "application/manifest+json")
+        self.assertIn(b"ARPAGONA", resp.read())
+        conn.close()
+
     def test_suppression_de_compte(self):
         alice = Client(self.port)
         alice.login("alice", PASSWORD_A)
@@ -223,6 +317,30 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(alice.call("GET", "/api/me")[0], 401)
         self.assertIsNone(self.store.check_password("alice", PASSWORD_A))
         self.assertIsNotNone(self.store.check_password("bruno", PASSWORD_B))
+
+    def test_suppression_de_compte_complete_relances_taches_file(self):
+        """Un compte avec devis, relance, avis, flux, tâche de fond et message en file se supprime sans erreur FK."""
+        alice = Client(self.port)
+        alice.login("alice", PASSWORD_A)
+        alice.call("POST", "/api/chat", {"text": "bonjour"})
+        uid = self.store.check_password("alice", PASSWORD_A)["id"]
+        bruno = self.store.check_password("bruno", PASSWORD_B)["id"]
+        now = time.time()
+        conv = self.store.conversation_for(uid)
+        qid = self.store.add_quote(uid, "D-1", "Client", "Sujet", now, now, [("Chef", "c@example.test")])
+        self.store.add_reply(qid, now, "c@example.test", "test")
+        self.store.set_feed(uid, "test", now)
+        self.store.ensure_followup(qid, uid, "proposee", now)
+        self.store.notify_followup(self.store.followup_for_quote(qid), "Relance proposée", now)
+        self.store.add_task(uid, conv["id"], None, "T", "fini", "brief")
+        self.store.queue_message(conv["id"], uid, "en file", now)
+        qb = self.store.add_quote(bruno, "D-1", "Autre", "Sujet", now, now, [("X", None)])
+        self.assertTrue(self.store.delete_user("alice"))
+        for table in ("quotes", "quote_contacts", "quote_replies", "followups", "followup_notices",
+                      "reply_feeds", "chat_tasks", "queued_messages"):
+            n = self.store._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            self.assertEqual(n, {"quotes": 1, "quote_contacts": 1}.get(table, 0), table)
+        self.assertIsNotNone(self.store.quote(qb))
 
     def test_cle_d_idempotence_unique_apres_suppression(self):
         """Un compte supprimé puis un nouveau compte réutilisent les mêmes numéros de ligne : la clé doit différer."""
@@ -237,6 +355,57 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(carla.call("POST", "/api/chat", {"text": "deux"})[0], 200)
         self.assertEqual(len(self.engine.keys), 2)
         self.assertEqual(len(set(self.engine.keys)), 2)
+
+    def test_kanban_sans_session(self):
+        anon = Client(self.port)
+        for method, path, body in [('GET', '/api/kanban/list', None),
+                                   ('GET', '/api/kanban/show?id=t_16192f3a', None),
+                                   ('POST', '/api/kanban/create', {'title': 'Mission'})]:
+            self.assertEqual(anon.call(method, path, body)[0], 401)
+
+    def test_kanban_non_configure_chat_preserve(self):
+        alice = Client(self.port)
+        alice.login('alice', PASSWORD_A)
+        self.assertEqual(alice.call('GET', '/api/kanban/list')[0], 503)
+        self.assertEqual(alice.call('POST', '/api/kanban/create', {'title': 'Mission'})[0], 503)
+        self.assertEqual(alice.call('GET', '/api/conversation')[0], 200)
+        self.assertEqual(alice.call('POST', '/api/chat', {'text': 'bonjour'})[0], 200)
+
+    def test_kanban_relais_et_audit(self):
+        from unittest.mock import Mock
+        self.app.kanban = Mock()
+        self.app.kanban.call.return_value = (200, {'status': 'ok'})
+        alice = Client(self.port)
+        alice.login('alice', PASSWORD_A)
+        for path, op, data in [('/api/kanban/list', 'list', {}),
+                               ('/api/kanban/show?id=t_16192f3a', 'show', {'id': 't_16192f3a'})]:
+            self.assertEqual(alice.call('GET', path)[0], 200)
+            self.app.kanban.call.assert_called_with(op, data)
+        for op in ('create', 'comment', 'complete', 'block', 'unblock', 'archive'):
+            data = {'title': 'Mission'} if op == 'create' else {'id': 't_16192f3a'}
+            sent = dict(data, author='Intrus') if op == 'comment' else data
+            status, raw, _ = alice.call('POST', '/api/kanban/' + op, sent)
+            self.assertEqual((status, json.loads(raw)), (200, {'status': 'ok'}))
+            # L'auteur d'un commentaire est imposé par le compte connecté.
+            expected = dict(data, author='Alice Fictive') if op == 'comment' else data
+            self.app.kanban.call.assert_called_with(op, expected)
+        actions = [row['action'] for row in self.store.audit_rows()]
+        self.assertEqual(actions, ['connexion', 'kanban_list', 'kanban_show'] + ['kanban_' + op for op in
+                         ('create', 'comment', 'complete', 'block', 'unblock', 'archive')])
+        self.assertEqual(alice.call('POST', '/api/kanban/dispatch', {})[0], 400)
+        self.assertEqual(alice.call('POST', '/api/kanban/create', {'title': 'x'}, marker=False)[0], 400)
+
+    def test_kanban_erreurs_controlees(self):
+        from unittest.mock import Mock
+        self.app.kanban = Mock()
+        alice = Client(self.port)
+        alice.login('alice', PASSWORD_A)
+        for status in (400, 502, 503):
+            self.app.kanban.call.return_value = (status, {'error': 'indisponible'})
+            self.assertEqual(alice.call('GET', '/api/kanban/list')[0], status)
+            self.assertEqual(alice.call('POST', '/api/kanban/create', {'title': 'Mission'})[0], status)
+        self.assertEqual([row['action'] for row in self.store.audit_rows()],
+                         ['connexion'] + ['kanban_list', 'kanban_create'] * 3)
 
     def test_journal(self):
         alice = Client(self.port)

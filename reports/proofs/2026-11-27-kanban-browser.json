@@ -1,0 +1,152 @@
+{
+  "recorded_at": "2026-11-27T14:54:06.954265+00:00",
+  "issue": "https://github.com/Arpagona/core-system/issues/78",
+  "browser": {
+    "principale": {
+      "checks": 21,
+      "passed": true,
+      "names": [
+        "vue dédiée desktop, six cartes actives",
+        "mes cartes",
+        "sans responsable",
+        "recherche sans accents",
+        "état vide et effacement",
+        "terminées sur demande",
+        "mode liste",
+        "carte d’un collègue en lecture seule, API protectrice",
+        "prise en charge explicite d’une carte non affectée",
+        "responsables issus de l’équipe configurée",
+        "création et responsable relus via API",
+        "commentaire rendu comme texte, sans injection HTML",
+        "motif de blocage requis, aucun blocage vide",
+        "blocage avec cause persistée et affichée",
+        "déblocage",
+        "terminer puis disparition de la vue active",
+        "focus et filtres préservés à l’actualisation",
+        "erreur réseau visible, dernières cartes conservées",
+        "mobile : liste par défaut et aucun débordement horizontal",
+        "mobile : carte accessible au toucher et détail lisible",
+        "déconnexion : filtres et brouillons effacés"
+      ]
+    },
+    "adversariale": {
+      "checks": 12,
+      "passed": true,
+      "names": [
+        "statut inconnu visible et honnête, sans casser la vue",
+        "jeton très long : pas de débordement horizontal de page",
+        "petit écran 320×568 : détail long défilable, fin atteignable",
+        "aide honnête quand tout est terminé (aucune carte active)",
+        "touche Entrée dans le formulaire crée la carte",
+        "réponse lente ne réécrit pas une carte ouverte plus tard",
+        "double clic sur Terminer : une seule clôture",
+        "brouillon de commentaire conservé pendant une actualisation",
+        "motif de blocage fait uniquement d’espaces refusé",
+        "blocage refusé par le noyau sur une carte à faire",
+        "session expirée : retour à l’écran de connexion",
+        "un client déjà ouvert se recharge après un déploiement"
+      ]
+    }
+  },
+  "mutation": {
+    "total": 9,
+    "detected": 9,
+    "survivors": [],
+    "restore_verified": true,
+    "detail": [
+      {
+        "mutation": "recherche : un seul terme suffirait",
+        "fichier": "kanban-view.js",
+        "detectee": true
+      },
+      {
+        "mutation": "recherche : accents et casse non ignorés",
+        "fichier": "kanban-view.js",
+        "detectee": true
+      },
+      {
+        "mutation": "archives réaffichées comme du travail actif",
+        "fichier": "kanban-view.js",
+        "detectee": true
+      },
+      {
+        "mutation": "filtre « mes cartes » inopérant",
+        "fichier": "kanban-view.js",
+        "detectee": true
+      },
+      {
+        "mutation": "priorité la plus haute reléguée en fin de liste",
+        "fichier": "kanban-view.js",
+        "detectee": true
+      },
+      {
+        "mutation": "réponse tardive réécrit la carte ouverte",
+        "fichier": "app.js",
+        "detectee": true
+      },
+      {
+        "mutation": "session expirée laisse un tableau mort",
+        "fichier": "app.js",
+        "detectee": true
+      },
+      {
+        "mutation": "client ouvert jamais rechargé après un déploiement",
+        "fichier": "app.js",
+        "detectee": true
+      },
+      {
+        "mutation": "état vide muet sur des cartes toutes terminées",
+        "fichier": "app.js",
+        "detectee": true
+      }
+    ]
+  },
+  "unit": {
+    "api": "103 OK (79 s)",
+    "dev": "31 OK (4,2 s)",
+    "javascript": "14 OK"
+  },
+  "bugs_found_and_fixed": [
+    "fermeture hors écran sur détail long en 320×568",
+    "message d’état vide trompeur quand toutes les cartes sont terminées",
+    "session expirée sans retour à l’écran de connexion",
+    "application Android ouverte servant l’ancienne interface après un déploiement"
+  ],
+  "scope": "API et passerelle réelles ; CLI Kanban simulée fidèle au noyau ; moteur simulé ; données synthétiques ; contextes navigateur isolés",
+  "devices": {
+    "atlas_https": "200, interface exécutée dans la page déployée",
+    "rollback": "testé dans les deux sens",
+    "imac": "CA du banc présent (système et profil Firefox), HTTPS 200, mêmes octets servis, page ouverte ; rendu visuel non capturé (capture d’écran refusée sur session GNOME Wayland)",
+    "android": "émulateur API 35, application 0.11-TLS connectée via WireGuard ; empreinte ui mémorisée 83a71b2697be ; rechargement automatique déclenché et observé dans la page réelle"
+  },
+  "not_proven": [
+    "téléphone physique hors émulateur",
+    "moteur Hermès réel sur le banc local",
+    "isolation entre instances réelles",
+    "rendu visuel sur l’iMac (capture d’écran indisponible)"
+  ],
+  "screenshots": [
+    "2026-11-27-kanban-desktop.png",
+    "2026-11-27-kanban-mobile.png",
+    "2026-11-27-kanban-320x568.png",
+    "2026-11-27-kanban-android.png",
+    "2026-11-27-kanban-atlas.png"
+  ],
+  "source_sha256": {
+    "apps/mission-control-web/app.js": "27c5bbc7249014320aed7027235cabad43c1296e3d74da87f494e5da17f37ff2",
+    "apps/mission-control-web/kanban-view.js": "25f838ec1ec4d835e4600aca8bdd0362b7f17e4ac75396c35b930080dbca752b",
+    "apps/mission-control-web/index.html": "807ebc8111f6a1a6e4ce97302157c9aef34e239dbcb152fe86cb2add6a73bdce",
+    "apps/mission-control-web/style.css": "143742e25c5e33bbdcc327079f12b0c5260803596baeecdf24f11f19ef71850b",
+    "apps/mission-control-web/sw.js": "79e0bd4ba6c6ed81b9d362e06563304504d062a4444eeacbd9f0f82193f75e88",
+    "services/arpagona-api/arpagona_api/server.py": "ac14d3b47ac2ba84d379cf184bf69f0078b99a501555a4fec5771db99bf94a80",
+    "services/arpagona-api/tests/test_agents_isolation.py": "c7fe187fbcddcb62faa13786734d50c0c6aaeec421eef79d603b23b505362fd1",
+    "services/arpagona-api/tests/test_ui_version.py": "45439a3bb11645a71315053b498c80a88c895f49cfd49b1eb85d6f2e34526d1d",
+    "dev/kanban_simule.py": "085d77543f45d92f3d1651b405754b0b1a137657e4fcaea0d54ffca996569eec",
+    "dev/kanban_ergonomie_fixture.py": "a6af00204b1d3c5e1a7eab11832077e5157ef36b4732bf90290c3272d7444003",
+    "tests/dev/test_kanban_presentation.py": "8804b25818b29f67e114c4d35034c86a92078b79078fb318868cb1926e32cd29",
+    "tests/ui/kanban-browser.cjs": "bc786378ff5a9f6d10dca0dac02a30ef9da352f60cb2142759b44a54d637d947",
+    "tests/ui/kanban-adversarial.cjs": "9508d32cf9a427e74aeebb2b67e17bc24ebd0b0616a96e8d8beabb56b88e5603",
+    "tests/ui/kanban-view.test.cjs": "dd659272b8fef543195ea407a7e1c6f50b6db9d5974c1f3c3e33f934b658c3e1",
+    "tests/ui/mutation-check.py": "0263bf5b47fd30b4ea209e7fe805945b8b778113a2357ec29a73028dadf12b8f"
+  }
+}

@@ -1,5 +1,5 @@
 [Unit]
-Description=Hermes Agent (officiel, v0.23.1 epingle) - instance de test ARPAGONA, API en boucle locale
+Description=Hermes Agent (officiel, v1.0.0 epingle) - instance de test ARPAGONA, API en boucle locale
 After=network-online.target
 Wants=network-online.target
 

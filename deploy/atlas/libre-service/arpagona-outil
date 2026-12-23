@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Commande de l'AGENT (sans sudo) pour brancher un outil :
+#   arpagona-outil verifier        contrôle config.yaml + .env avant de redémarrer (ne change rien)
+#   arpagona-outil redemarrer ["motif"]   demande le redémarrage de TON agent (réponds d'abord, il redémarre après le tour)
+#   arpagona-outil journal [n]     lit le journal des redémarrages / restaurations
+#   arpagona-outil etat            santé de ton agent, dernière config saine
+set -uo pipefail
+HH="${HERMES_HOME:-$HOME/.hermes}"
+login="$(basename "$(dirname "$HH")")"; [ -d "/srv/agents/$login" ] || login="$(id -un | sed 's/^agent-//')"
+case "${1:-}" in
+  verifier) /usr/bin/python3 /usr/local/lib/arpagona-libre-service/guard.py "$login" --check ;;
+  redemarrer)
+    shift; r="$(/usr/bin/python3 /usr/local/lib/arpagona-libre-service/guard.py "$login" --check)" || { echo "$r"; echo "Corrige d'abord ces points (le redémarrage n'est pas demandé)."; exit 1; }
+    printf '%s %s\n' "$(date -Is)" "${*:-sans motif}" > "$HH/restart-request"
+    echo "Redémarrage demandé. Termine ta réponse à l'utilisateur : l'agent redémarre quand le tour est fini (≈ 10 à 60 s). Journal : arpagona-outil journal" ;;
+  journal) tail -n "${2:-20}" "$HH/restart-log" 2>/dev/null || echo "(journal vide)" ;;
+  etat)
+    p="$(grep -E '^API_SERVER_PORT=' "$HH/.env" | tail -1 | cut -d= -f2- | tr -d ' "')"
+    curl -s -m 5 "http://127.0.0.1:$p/health"; echo
+    ls -l "/var/lib/arpagona-restart/$login/good" 2>/dev/null | tail -n +2 ;;
+  *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -1,0 +1,151 @@
+diff --git a/server.py b/server.py
+index fc100680..93edc69e 100644
+--- a/server.py
++++ b/server.py
+@@ -118,6 +118,16 @@ def store_upload(data, filename):
+     return {'ok': True, 'kind': kind, 'name': safe + ext, 'ref': label % path}
+ 
+ 
++def add_activity(task):
++    ident=task.get('id','')
++    if re.fullmatch(r't_[0-9a-f]{8,32}',ident):
++        try:
++            activity=json.loads((config.DATA_DIR/'project-activity'/(ident+'.json')).read_text())
++            if activity.get('task')==ident: task['activity']=activity
++        except (OSError, ValueError, AttributeError): pass
++    return task
++
++
+ def read_kanban(ident=None):
+     # Default board = kanban.db ; les autres boards ont un fichier distinct.
+     with closing(sqlite3.connect(KANBAN_DB.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
+@@ -128,8 +138,8 @@ def read_kanban(ident=None):
+             row = c.execute('select * from tasks where id=?', (ident,)).fetchone()
+             if row is None:
+                 raise ValueError('Carte inconnue')
+-            return {'task':dict(row)}
+-        tasks = [dict(r) for r in c.execute('select * from tasks order by created_at desc, id')]
++            return {'task':add_activity(dict(row))}
++        tasks = [add_activity(dict(r)) for r in c.execute('select * from tasks order by created_at desc, id')]
+     return {'tasks':tasks, 'mapping':json.loads(MAPPING.read_text()), 'total':len(tasks), 'board':'default'}
+ 
+ 
+diff --git a/web/alpha.css b/web/alpha.css
+index 9a395225..b6a2b487 100644
+--- a/web/alpha.css
++++ b/web/alpha.css
+@@ -216,3 +216,8 @@ details.column summary span{color:#9eabc4}
+ }
+ 
+ @media(max-width:1000px){.layout .kanban{height:calc(100dvh - 160px);min-height:420px;overflow:auto}}
++
++/* Pilotage : hiérarchie commune, texte lisible sans dépendre des couleurs. */
++#board .project-tile{display:flex;flex-direction:column;gap:.55rem;text-align:left;width:100%;background:#1a2b40;border:1px solid #415773;border-radius:14px;padding:14px;color:#eff6ff;overflow-wrap:anywhere}#board .project-tile:hover,#board .project-tile:focus-visible{border-color:#79dccc;background:#20374e}#board .project-tile strong{font-size:1.05rem;line-height:1.3}#board .project-next{color:#d9e5ef;font-size:.88rem;line-height:1.45}#board .project-signal{border-top:1px solid #415773;padding-top:.55rem;font-size:.76rem;color:#b5c1d3}#board .project-signal[data-kind=run]{color:#83e7d7}#board .project-signal[data-kind=stale]{color:#ffd197}.project-log{padding:12px;border-left:3px solid #74dccb;background:#172639;margin:12px 0}.project-log div{font-size:.85rem}
++
++@media(min-width:1001px){#view-kanban .board{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;align-items:start}} #board .column[data-status=review]{border-top:3px solid #ffd18d}#board .column[data-status=focus]{border-top:3px solid #74e4d1}#board .column[data-status=wait]{border-top:3px solid #acbefb}
+diff --git a/web/app.js b/web/app.js
+index e481bcdb..7f1d01f6 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -753,11 +753,34 @@ function unowned(t) {
+   return !String(t.assignee||"").trim() && !waiting(t) && t.block_kind!=="needs_input" && !["done","archived"].includes(t.status) && !umbrellas.includes(t.id);
+ }
+ function taskButton(t) {
+-  const b=node("button",t.title,"task"+(waiting(t)?" needs-input":"")+(unowned(t)?" unowned":""));
+-  if(unowned(t)) b.append(node("span","Sans responsable","badge-unowned"));
+-  b.append(node("small",(t.tenant || "Sans tenant")+" · "+(waiting(t)?"Attend ta décision":t.assignee || "Non affectée")));
++  const b=node('button','','task'); b.append(node('strong',t.title));
++  b.append(node('span',waiting(t)||t.status==='review'?'À toi':t.block_kind==='dependency'?'Attend une dépendance':t.assignee?'En charge : '+t.assignee:'Non affecté','task-state')); decorateProject(b,t);
+   b.onclick=()=>openCard(t.id); return b;
+ }
++
++// Never equate assignment with live execution. Signal timestamps are Unix seconds.
++function projectSignal(t, now=Date.now()/1000) {
++  const native=t.status==='running' && t.current_run_id && Number(t.last_heartbeat_at)>0 ? {at:Number(t.last_heartbeat_at),state:'run',label:'Exécution du dossier confirmée'} : null;
++  const check=t.activity?.task===t.id ? t.activity : null;
++  const s=native && (!check || native.at>=check.at) ? native : check;
++  if(!s) return {text:'Aucune activité confirmée',kind:'quiet'};
++  const age=now-s.at, time=new Date(s.at*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
++  const stale=s.state==='run' && (age<0 || age>60);
++  return {text:(stale?'Signal perdu · dernier signal':s.state==='run'?'En cours':s.state==='done'?'Terminé':'Interrompu')+' · '+s.label+' · '+time,kind:stale?'stale':s.state};
++}
++function decorateProject(b,t) {
++  const d=Pilotage.dossier(t), s=projectSignal(t);
++  b.classList.add('project-tile'); b.dataset.cardId=t.id;
++  const next=d.decision!=='Aucune demande de décision explicite.'?d.decision:d.next;
++  b.append(node('span',next,'project-next'));
++  const flag=node('small',s.text,'project-signal');flag.dataset.kind=s.kind;b.append(flag);
++}
++function activityDetail(t){
++  let box=document.getElementById('project-log');if(!box){box=node('section','','project-log');box.id='project-log';document.getElementById('detail-body').before(box)}
++  box.replaceChildren(node('strong','Activité de ce dossier'),node('p',projectSignal(t).text));
++  for(const e of (t.activity?.events||[]).slice(-5).reverse())box.append(node('div',new Date(e.at*1000).toLocaleTimeString('fr-FR')+' · '+e.label));
++}
++
+ function renderKanban() {
+   if(!snapshot) return;
+   const {tasks,mapping:map}=snapshot, tenant=$("tenant-filter").value;
+@@ -776,14 +799,14 @@ function renderKanban() {
+     b.onclick=()=>{missionFilter=missionFilter===mission?"":mission;renderKanban();}; filters.append(b);
+   } group.append(filters);
+   const ids=missionFilter?new Set([map.umbrellas[missionFilter],...entries.filter(([k,p])=>missionFor(k,p,map)===missionFilter).map(([,p])=>p.card)]):null;
+-  const visible=filtered.filter(t=>(!ids || ids.has(t.id)) && ($("history-filter").checked || known.has(t.id)));
++  const visible=filtered.filter(t=>(!$("mine-projects").checked || waiting(t) || t.status==="review") && (!ids || ids.has(t.id)) && ($("history-filter").checked || known.has(t.id)));
+   $("board").replaceChildren();
+-  for(const [key,title,states] of COLUMNS) {
++  for(const [key,title,states] of [COLUMNS[1],COLUMNS[0],...COLUMNS.slice(2)]) {
+     const umb=new Set(Object.values(map.umbrellas));
+-    let cards=visible.filter(t=>states(t) && !waiting(t) && !umb.has(t.id));
++    let cards=visible.filter(t=>(key==="review" ? (states(t)||waiting(t)) : states(t) && !waiting(t)) && !umb.has(t.id));
+     if(key==="done") cards=cards.sort((a,b)=>(b.completed_at||0)-(a.completed_at||0));
+-    const col=node(key==="done"?"details":"section","","column"); col.dataset.status=key;
+-    const h=node(key==="done"?"summary":"h3",title);h.append(node("span",String(cards.length)));col.append(h);
++    const fold=["background","ideas","done"].includes(key);const col=node(fold?"details":"section","","column"); if(fold){col.open=sessionStorage.getItem("pilot.fold."+key)==="1";col.ontoggle=()=>sessionStorage.setItem("pilot.fold."+key,col.open?"1":"0");} col.dataset.status=key;
++    const h=node(fold?"summary":"h3",title);h.append(node("span",String(cards.length)));col.append(h);
+     if(key==="done") cards=cards.slice(0,15);
+     for(const t of cards) {
+       const entry=entries.find(([,p])=>p.card===t.id);
+@@ -831,17 +854,18 @@ async function gateDecide(it,answer,el) {
+   } catch(e) { el.querySelectorAll("button").forEach(b=>b.disabled=false); el.append(node("p",e.message,"error")); }
+ }
+ async function loadKanban() {
+-  if($("app-view").hidden) return;
++  if($("app-view").hidden || $("view-kanban").hidden) return;
+   try {
+     try { const r=await fetch("/api/gate"); if(r.ok) gateItems=(await r.json()).items||[]; } catch(e) {}
+     snapshot=await kanban("list");const current=$("tenant-filter").value;
+     const all=node("option","Tous");all.value="";$("tenant-filter").replaceChildren(all);
+     for(const tenant of [...new Set(snapshot.tasks.map(t=>t.tenant).filter(Boolean))].sort()) {
+       const o=node("option",tenant);o.value=tenant;$("tenant-filter").append(o);
+-    } $("tenant-filter").value=current;renderKanban();
+-  } catch(e) { $("kanban-status").textContent=e.message; }
++    } $("tenant-filter").value=current;renderKanban(); if($("card-dialog").open && selectedCard){const t=snapshot.tasks.find(x=>x.id===selectedCard);if(t) activityDetail(t)}
++  } catch(e) { document.querySelectorAll(".project-signal").forEach(x=>{x.dataset.kind="stale";x.textContent="Actualisation interrompue · activité inconnue"});$("kanban-status").textContent=e.message; }
+ }
+ $("tenant-filter").onchange=()=>{missionFilter="";renderKanban();};
++$("mine-projects").onchange=renderKanban;
+ $("history-filter").onchange=renderKanban;
+ async function openCard(id) {
+   try {
+@@ -851,7 +875,7 @@ async function openCard(id) {
+     $("create-card").hidden = true; $("card-detail").hidden = false;
+     $("card-title").textContent = task.title;
+     $("detail-body").textContent = task.body || "Sans description.";
+-    Pilotage.show(task);
++    Pilotage.show(task); activityDetail(task);
+     $("detail-meta").textContent = (COLUMNS.find(c => c[2](task)) || [null,task.status])[1] + " · " + (task.assignee || "Non affectée");
+     $("comments").replaceChildren(...(result.comments || task.comments || []).map(c => node("p", (c.author || "Équipe") + " · " + (c.body || c.text || c.content || ""))));
+     $("card-actions").replaceChildren();
+diff --git a/web/index.html b/web/index.html
+index 826075af..0908a62e 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -51,7 +51,7 @@
+  </section>
+  <section id="view-kanban" class="kanban panel" hidden>
+   <div class="section-head"><div><p class="eyebrow">Du cap à l'action</p><h2>Kanban</h2></div><button id="new-card" class="btn">+ Nouvelle carte</button></div>
+-  <label for="tenant-filter">Tenant</label><select id="tenant-filter"><option value="">Tous</option></select> <label><input id="history-filter" type="checkbox"> Historique hors projets</label><section id="gate" class="gate"></section><div id="mission-groups"></div><p id="kanban-status" role="status" class="status"></p><div id="board" class="board"></div>
++  <label><input type="checkbox" id="mine-projects"> À moi · décisions</label> <label for="tenant-filter">Domaine</label><select id="tenant-filter"><option value="">Tous</option></select> <label><input id="history-filter" type="checkbox"> Historique hors projets</label><section id="gate" class="gate"></section><div id="mission-groups"></div><p id="kanban-status" role="status" class="status"></p><div id="board" class="board"></div>
+  </section>
+  </div>
+ </main>

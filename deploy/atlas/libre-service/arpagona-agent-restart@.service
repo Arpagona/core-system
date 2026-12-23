@@ -1,0 +1,7 @@
+[Unit]
+Description=Redémarrage sûr de l'agent ARPAGONA de %i (sauvegarde, santé, restauration auto)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/arpagona-agent-restart run %i
+TimeoutStartSec=900

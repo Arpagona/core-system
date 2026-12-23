@@ -1,0 +1,4 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),{dossier,context}=require('../../apps/mission-control-web/pilotage.js');
+test('blocage technique sans décision inventée',()=>{const d=dossier({status:'blocked',body:'État réel : Livré sur le banc\nProchaine action : vérifier la clôture'});assert.equal(d.result,'Livré sur le banc');assert.equal(d.next,'vérifier la clôture');assert.equal(d.decision,'Aucune demande de décision explicite.');});
+test('preuve absente et attente ne signifient pas validation',()=>{const d=dossier({body:'Qui attend qui : cote du client'});assert.equal(d.wait,'cote du client');assert.equal(d.result,'Aucun résultat renseigné.');});
+test('le brouillon utilisateur est conservé',()=>{assert.match(context({title:'Devis',id:'t_12345678'},'mon appel'),/mon appel$/);});

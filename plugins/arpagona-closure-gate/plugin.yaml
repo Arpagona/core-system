@@ -1,0 +1,11 @@
+name: arpagona-closure-gate
+label: Garde de clôture des missions planifiées
+kind: standalone
+version: 0.1.0
+description: >
+  Refuse kanban_complete tant que le dernier plan MC_PLAN_V1 du run courant n'est pas complet et que chaque étape
+  n'a pas sa preuve vérifiable (metadata.proofs). La carte reste en cours, le refus est tracé
+  (completion_blocked_plan), aucun événement completed ni notification de succès. Cartes sans plan : inchangées.
+author: ARPAGONA
+provides_hooks:
+  - pre_tool_call

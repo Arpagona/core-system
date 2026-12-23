@@ -1,0 +1,3 @@
+# Copier en /etc/arpagona-tls/atlas-access-header.conf (et gona-access-header.conf avec X-Gona-Access), root 640.
+# Secret partagé nginx -> application : prouve que l'identité vient de la vérification Access. Jamais dans Git.
+proxy_set_header X-Arpagona-Access "<SECRET_ALEATOIRE_32_OCTETS>";

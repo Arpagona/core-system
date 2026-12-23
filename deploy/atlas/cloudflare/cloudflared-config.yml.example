@@ -1,0 +1,18 @@
+# Modèle de configuration cloudflared (tunnel géré localement). AUCUN secret ici.
+# Installé sous /etc/cloudflared/config.yml ; le fichier d'identifiants <UUID>.json (secret du tunnel,
+# créé par le script du runbook) reste dans /etc/cloudflared/, root:root 600, hors de Git.
+tunnel: <UUID_DU_TUNNEL>
+credentials-file: /etc/cloudflared/<UUID_DU_TUNNEL>.json
+no-autoupdate: true
+metrics: 127.0.0.1:20241          # métriques locales seulement
+ingress:
+  # Chaque nom public arrive sur un bloc nginx en boucle locale qui vérifie le jeton Access (auth_request).
+  - hostname: atlas.arpagona.com
+    service: http://127.0.0.1:8720
+    originRequest:
+      httpHostHeader: atlas.arpagona.com
+  - hostname: gona.arpagona.com
+    service: http://127.0.0.1:8721
+    originRequest:
+      httpHostHeader: gona.arpagona.com
+  - service: http_status:404       # tout autre nom : refusé

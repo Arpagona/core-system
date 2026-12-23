@@ -10,7 +10,9 @@ TERMINAL = {"completed", "failed", "cancelled"}
 
 
 class HermesError(Exception):
-    pass
+    def __init__(self, message: str = "", status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class HermesClient:
@@ -32,7 +34,7 @@ class HermesClient:
         try:
             return urllib.request.urlopen(req, timeout=timeout or self._timeout)
         except urllib.error.HTTPError as exc:
-            raise HermesError(f"moteur : HTTP {exc.code}") from exc
+            raise HermesError(f"moteur : HTTP {exc.code}", exc.code) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise HermesError("moteur injoignable") from exc
 
@@ -43,9 +45,63 @@ class HermesClient:
         with self._request("POST", "/v1/runs", body, {"Idempotency-Key": idempotency_key}) as resp:
             return json.loads(resp.read())["run_id"]
 
+    def healthy(self) -> bool:
+        """Le moteur répond-il ? (contrôle court, pour /status)"""
+        try:
+            with self._request("GET", "/v1/health", timeout=5) as resp:
+                return 200 <= resp.status < 300
+        except Exception:
+            return False
+
     def run_status(self, run_id: str) -> dict:
         with self._request("GET", f"/v1/runs/{run_id}") as resp:
             return json.loads(resp.read())
+
+    def session_counters(self, session_id: str) -> dict | None:
+        """Compteurs de jetons de la session, mis à jour par le moteur à chaque appel au modèle.
+
+        ``{"input": n, "output": n}`` ; session inconnue du moteur (404) = zéros ;
+        ``None`` si le moteur ne répond pas ou renvoie une forme inattendue.
+        """
+        try:
+            with self._request("GET", f"/api/sessions/{session_id}") as resp:
+                data = json.loads(resp.read())
+        except HermesError as exc:
+            return {"input": 0, "output": 0} if exc.status == 404 else None
+        except (ValueError, OSError):
+            return None
+        session = data.get("session") if isinstance(data, dict) else None
+        if not isinstance(session, dict):
+            return None
+        out = {}
+        for key, field in (("input", "input_tokens"), ("output", "output_tokens")):
+            value = session.get(field, 0)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                return None
+            out[key] = int(value)
+        return out
+
+    def steer(self, run_id: str, text: str) -> bool:
+        """Injecte un message dans l'exécution en cours. Vrai seulement si le moteur l'accepte ;
+        tout refus ou toute panne renvoie faux (l'appelant met alors le message en file)."""
+        try:
+            with self._request("POST", f"/v1/runs/{run_id}/steer", {"input": text}) as resp:
+                if not 200 <= resp.status < 300:
+                    return False
+                try:
+                    return bool(json.loads(resp.read()).get("accepted"))
+                except (ValueError, AttributeError):
+                    return False
+        except HermesError:
+            return False
+
+    def stop(self, run_id: str) -> bool:
+        """Demande l'arrêt d'une exécution. Vrai si le moteur a accepté la demande."""
+        try:
+            with self._request("POST", f"/v1/runs/{run_id}/stop", {}) as resp:
+                return 200 <= resp.status < 300
+        except HermesError:
+            return False
 
     def events(self, run_id: str) -> Iterator[dict]:
         """Événements SSE d'une exécution, jusqu'à la fermeture du flux par le moteur."""
