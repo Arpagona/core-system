@@ -331,34 +331,49 @@ class App:
                 count += 1
         return count
 
+    def alert_notice(self, mission) -> str | None:
+        """Avertissement de seuil dû pour une mission, relu dans son état enregistré (jamais perdu par une course)."""
+        if mission is None:
+            return None
+        alert = self.limits_for(mission["user_id"])[0]
+        cost = mission["cost_usd"]
+        if not alert or (mission["checkin"] != "alerte" and (cost is None or cost < alert)):
+            return None
+        return costguard.alert_text(cost if cost is not None else alert, alert, self.max_mission_usd)
+
     def close_run(self, mission, state: str, output: str, cost: float | None, source: str | None,
                   hermes: HermesClient) -> str | None:
-        """Clôture la mission d'une exécution terminée. Renvoie l'avertissement de seuil à afficher, s'il y a lieu."""
-        if mission is None or mission["status"] != "en_cours":
+        """Clôture la mission d'une exécution terminée. Renvoie l'avertissement de seuil à afficher, s'il y a lieu.
+
+        Une seule clôture l'emporte (`finish_mission` est conditionnel) et journalise. Une clôture perdante
+        relit la mission : elle renvoie quand même l'avertissement dû, pour que la réponse enregistrée ne le perde pas.
+        """
+        if mission is None:
             return None
+        current = self.store.mission(mission["id"])
+        if current is None:
+            return None
+        if current["status"] != "en_cours":
+            return self.alert_notice(current)
         if cost is None:
-            cost = self.session_cost(hermes, mission)
+            cost = self.session_cost(hermes, current)
             source = "estimé" if cost is not None else None
         final = "terminee" if state == "completed" else ("arretee" if state == "cancelled" else "echouee")
         reason = None
-        notice = None
-        alert = self.limits_for(mission["user_id"])[0]
-        limit, which = self.hard_limit(mission)
-        if cost is not None:
-            if limit is not None and cost > limit:
-                reason = which
-                self.store.audit(mission["user_id"], "mission_plafond_depasse",
-                                 f"mission {mission['id']} coût {cost:.4f} USD")
-            if alert and cost >= alert and mission["checkin"] is None:
-                self.store.mission_flag(mission["id"], None, "alerte")
-                self.store.audit(mission["user_id"], "mission_seuil_franchi",
-                                 f"mission {mission['id']} {cost:.4f} USD >= {alert:.4f}")
-                notice = costguard.alert_text(cost, alert, self.max_mission_usd)
-        if notice is None and mission["checkin"] == "alerte":
-            notice = costguard.alert_text(cost if cost is not None else alert, alert, self.max_mission_usd)
-        self.store.finish_mission(mission["id"], final, output, cost, reason, source)
-        self.store.audit(mission["user_id"], "mission_fin", f"{mission['id']} {final}")
-        return notice
+        alert = self.limits_for(current["user_id"])[0]
+        limit, which = self.hard_limit(current)
+        if cost is not None and limit is not None and cost > limit:
+            reason = which
+        if cost is not None and alert and cost >= alert and current["checkin"] is None:
+            if self.store.mission_flag(current["id"], None, "alerte"):
+                self.store.audit(current["user_id"], "mission_seuil_franchi",
+                                 f"mission {current['id']} {cost:.4f} USD >= {alert:.4f}")
+        if self.store.finish_mission(current["id"], final, output, cost, reason, source):
+            if reason is not None:
+                self.store.audit(current["user_id"], "mission_plafond_depasse",
+                                 f"mission {current['id']} coût {cost:.4f} USD")
+            self.store.audit(current["user_id"], "mission_fin", f"{current['id']} {final}")
+        return self.alert_notice(self.store.mission(current["id"]) or current)
 
     def usage_status(self, hermes: HermesClient, run_id: str) -> tuple[str, dict, str, float | None, str | None]:
         status = hermes.run_status(run_id)
