@@ -5,6 +5,7 @@ média vidéo (clé opaque, Range, 206, 416, 304), absence de chemin exposé, or
 """
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -60,6 +61,11 @@ class EnClair(unittest.TestCase):
                                   'Le Reel est prêt pour la demande de prix.')
         self.assertNotIn('jury', s.lower()); self.assertNotIn('t_75b69652', s); self.assertNotIn('sha', s)
         self.assertIn('Le Reel est prêt', s)
+
+    def test_chemins_quelconques_retires_date_gardee(self):
+        s = report_plain.dejargon('Le Reel est là : /tmp/abc123/Bureau/Reel/ENT-P1.mp4. Il a été fait le 24/12/2026.')
+        self.assertNotIn('/tmp/abc123', s); self.assertNotIn('ENT-P1.mp4', s)
+        self.assertIn('Le Reel est là', s); self.assertIn('24/12/2026', s)
 
 
 class Question(unittest.TestCase):
@@ -190,7 +196,9 @@ class Route(unittest.TestCase):
         self.patches = [patch.object(server, 'TOKEN', 'fixture-token'), patch.object(server, 'COOKIE', 'fixture-cookie'),
                         patch.object(server, 'MEDIA_ROOTS', (root,)),
                         patch.object(server, 'report_media_roots', lambda: (root,)),
-                        patch.object(server, '_card_db', lambda ident: db_path)]
+                        patch.object(server, '_card_db', lambda ident: db_path),
+                        # banc hermétique : jamais la vraie fiche de présentation du profil
+                        patch.dict(os.environ, {'GONA_MC_EN_CLAIR_FILE': str(root / 'absent.json')})]
         for p in self.patches:
             p.start()
         self.httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)

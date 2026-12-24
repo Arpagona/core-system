@@ -22,11 +22,11 @@ _HEADING = re.compile(r'^\s{0,3}(?:#{1,6}\s+\S|\*\*[^*]{2,80}\*\*\s*$|__[^_]{2,8
 _CODE = re.compile(r'`([^`]*)`')
 _TECH_MARKERS = re.compile(
     r'(sha(?:256)?\s*[:=]?\s*[0-9a-f]{4,}|t_[0-9a-f]{8,}|PR\s*#?\d+|#\d{1,5}\b|https?://\S+'
-    r'|(?:~|/home/[A-Za-z0-9_.-]+)/[^\s,;)]+|MEDIA:\S+)', re.I)
+    r'|(?<![\w])(?:~|/(?:[A-Za-z0-9_.-]+/))[^\s,;)]+|MEDIA:\S+)', re.I)
 _PAREN = re.compile(r'\(([^()]*)\)')
 _TECH_IN_PAREN = re.compile(
-    r'(sha|MHz|\bHz\b|°C|\bpx\b|→|=|t_[0-9a-f]|\d+\s*[×x]\s*\d+|(?:~|/home/)|/\s*10\b|\bv\d+\b|'
-    r'\b\d+[,.]?\d*\s*(?:s|min|Mo|Go|o|%)\b)', re.I)
+    r'(sha|MHz|\bHz\b|°C|\bpx\b|→|=|t_[0-9a-f]|\d+\s*[×x]\s*\d+|(?:~|/home/)|/(?:[A-Za-z0-9_.-]+/)+|'
+    r'/\s*10\b|\bv\d+\b|\b\d+[,.]?\d*\s*(?:s|min|Mo|Go|o|%)\b)', re.I)
 _JURY = re.compile(
     r'(\bjury\b|\bverdict\b|\bDA\s*\d|r[ée]tention\s*\d|grand public\s*\d|\b\d+[,.]\d+\s*/\s*10\b|'
     r'\bnote\s*(?:≥|>=|:)?\s*\d)', re.I)
