@@ -44,7 +44,7 @@ import kanban_attente
 PROFILE = Path(os.environ.get('GONA_PROFILE', str(config.PROFILE)))
 QCM_DIR = Path(os.environ.get('GONA_QCM_DIR', str(PROFILE / 'refonte/qcm')))
 DECISIONS = Path(os.environ.get('GONA_QCM_DECISIONS', str(PROFILE / 'refonte/loop/decisions.jsonl')))
-MAX_AUTRE = 120
+MAX_AUTRE = 600
 HERMES_PY = config.HERMES_SRC / 'venv/bin/python'
 RESUME_HELPER = Path(__file__).with_name('qcm_reprise_triage.py')
 HOOK_WAIT_S = 300            # attente maximale du hook avant la reprise
@@ -98,7 +98,8 @@ APERCU_ROOT = (PROFILE / 'cache' / 'shorts-preview')
 
 
 def _apercu(a):
-    """Aperçu d'un montage (vidéo + affiche + légende) : chemins limités à cache/shorts-preview, jamais un chemin libre."""
+    """Aperçu d'une fiche « À toi » : montage (vidéo + affiche + légendes par canal) ou texte autonome (LinkedIn, sans vidéo).
+    Chemins limités à cache/shorts-preview, jamais un chemin libre ; champs texte bornés."""
     if not isinstance(a, dict):
         return None
     def chemin(v, ext):
@@ -108,11 +109,20 @@ def _apercu(a):
         except (OSError, ValueError):
             return ''
     video = chemin(a.get('video'), ('.mp4',))
-    if not video:
+    texte = str(a.get('texte', '') or '')[:6000]
+    legendes = []
+    for x in (a.get('legendes') if isinstance(a.get('legendes'), list) else [])[:6]:
+        if isinstance(x, dict) and str(x.get('texte', '')).strip():
+            legendes.append({'canal': str(x.get('canal', ''))[:60], 'texte': str(x.get('texte', ''))[:4000]})
+    if not video and not texte and not legendes and not str(a.get('legende', '')).strip():
         return None
-    return {'video': video, 'affiche': chemin(a.get('affiche'), ('.jpg', '.jpeg', '.png')),
-            'canal': str(a.get('canal', ''))[:40], 'version': str(a.get('version', ''))[:24],
-            'legende': str(a.get('legende', ''))[:1200], 'titre': str(a.get('titre', ''))[:200]}
+    horaires = {}
+    if isinstance(a.get('horaires'), dict):
+        horaires = {str(k)[:30]: str(v)[:20] for k, v in list(a['horaires'].items())[:6]}
+    return {'video': video, 'affiche': chemin(a.get('affiche'), ('.jpg', '.jpeg', '.png')) if video else '',
+            'canal': str(a.get('canal', ''))[:60], 'version': str(a.get('version', ''))[:24],
+            'legende': str(a.get('legende', ''))[:1200], 'titre': str(a.get('titre', ''))[:200],
+            'texte': texte, 'legendes': legendes, 'horaires': horaires}
 
 
 def _etat_hook(set_id):
@@ -358,9 +368,9 @@ def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, 
         if ch.get('other'):
             txt = ' '.join(str(other or '').split())
             if not txt:
-                raise QcmError('Écris ta réponse (120 caractères max)')
+                raise QcmError('Écris ta réponse (%d caractères max)' % MAX_AUTRE)
             if len(txt) > MAX_AUTRE or '[' in txt or ']' in txt:
-                raise QcmError('Réponse trop longue ou avec crochets')
+                raise QcmError('Réponse trop longue (%d caractères max) ou avec crochets' % MAX_AUTRE)
             if it.get('other_re') and not re.fullmatch(it['other_re'], txt):
                 raise QcmError(str(it.get('other_err') or 'Format de réponse invalide')[:120])
         card = s.get('card')

@@ -60,6 +60,12 @@ class QcmTests(unittest.TestCase):
             self.assertIsNone(qcm._apercu({'video': str(base / 'X-1' / '..' / '..' / 'secret.mp4')}))
             self.assertIsNone(qcm._apercu('x'))
             self.assertEqual(qcm._apercu({'video': str(mp4), 'affiche': str(dehors)})['affiche'], '')
+            # fiche LinkedIn texte sans vidéo (24/12/2026) : texte + légendes par canal + horaires, bornés
+            t = qcm._apercu({'texte': 'X' * 9000, 'canal': 'LinkedIn page ARPAGONA (texte)', 'version': 'v', 'legende': 'L',
+                             'legendes': [{'canal': 'YouTube Shorts', 'texte': 'Y' * 5000}, {'canal': 'TikTok', 'texte': 'T'}] * 1,
+                             'horaires': {'youtube': '12:15', 'tiktok': '18:30'}})
+            self.assertEqual((t['video'], len(t['texte']), t['legendes'][0]['canal'], len(t['legendes'][0]['texte']), t['horaires']['youtube']), ('', 6000, 'YouTube Shorts', 4000, '12:15'))
+            self.assertEqual(t['affiche'], '')
 
     def test_reponse_enregistree_commentee_et_item_disparait(self):
         with patch.object(qcm, '_cli') as cli:
@@ -109,7 +115,7 @@ class QcmStatique(unittest.TestCase):
     def test_interface_et_routes_sans_envoi(self):
         ui = (Path(__file__).resolve().parents[1] / 'web' / 'pdca-ui.js').read_text()
         srv = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
-        self.assertIn('/api/qcm/answer', ui); self.assertIn('atoi-qcm', ui); self.assertIn('maxLength = 120', ui)
+        self.assertIn('/api/qcm/answer', ui); self.assertIn('atoi-qcm', ui); self.assertIn('maxLength = 600', ui); self.assertIn('atoi-apercu-legende', ui)
         self.assertIn("'/api/qcm'", srv); self.assertIn("'/api/qcm/answer'", srv)
         import re
         self.assertNotRegex(ui, r'/api/(chat|send|telegram|mail)')
