@@ -61,6 +61,14 @@ class CompteRenduSansQuestion(unittest.TestCase):
         rp = server.with_decisions(self.rp(), CARD)
         self.assertEqual((rp['decisions']['atoi'], rp['decisions']['answered']), (None, 1))
 
+    def test_le_serveur_importe_threading_et_expose_la_route_atoi(self):
+        src = Path(server.__file__).read_text(encoding='utf-8').splitlines()
+        self.assertIn('import threading', src)
+        lines = [l.strip() for l in src]
+        self.assertIn("if u.path == '/api/atoi':", lines)
+        i = next(k for k, l in enumerate(src) if 'Thread(target=_atoi_balayage' in l)
+        self.assertTrue(any('import threading' in l for l in src[:i]))
+
     def test_la_reponse_a_une_decision_dans_le_compte_rendu_est_refusee(self):
         with self.assertRaises(report_decisions.DecisionError):
             server.report_answer({'task': CARD, 'key': 'c807f5e158', 'choice': 'oui'})
