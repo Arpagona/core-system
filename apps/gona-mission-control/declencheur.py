@@ -326,6 +326,7 @@ def corps_mission(spec, ctx, base, cle):
         'CORRECTION SEULEMENT : applique la précision de Thibaud à CE livrable, produis une nouvelle version, re-soumets-la dans '
         '« À toi » (aucun lancement, aucune publication, aucun envoi).' if corr else
         'Exécute exactement l\'action décrite par la question validée, rien de plus.')
+    atoi_py = str(Path(__file__).with_name('atoi.py'))
     lignes = [
         '# Mission bornée — décision validée dans « À toi »',
         '',
@@ -361,9 +362,14 @@ def corps_mission(spec, ctx, base, cle):
         '## Règles',
         '- Une seule exécution : la clé de cette carte est `%s`. Si le livrable existe déjà (relis la cible), ne le refais pas.' % cle,
         '- Ne fais aucun autre effet que celui nommé ci-dessus. Pas d\'envoi, de paiement, de publication ou de signature hors de la portée.',
-        '- Blocage (accès, compte, décision manquante) : `kanban_block(kind=needs_input|capability)` avec la raison et une option '
-        'recommandée ; ne rejoue pas à l\'aveugle.',
-        '- Clôture : `kanban_complete(result=…)` avec le rapport complet (ce qui est fait, preuve relue sur la cible, limites).',
+        '- Blocage (accès, compte) : `kanban_block(kind=capability)` avec la raison ; ne rejoue pas à l\'aveugle.',
+        '- RÈGLE À TOI (24/12/2026) : aucune question à Thibaud dans la carte, le commentaire ou le compte rendu. S\'il faut une '
+        'décision de Thibaud, crée-la dans « À toi » avant de bloquer : `python3 ' + atoi_py + ' demander --carte <id> --board gona '
+        '--question "… ?" --contexte "…" --reco oui|non --choix-oui "…" --choix-non "…"`, puis bloque avec le motif neutre '
+        '`En attente de ta réponse dans À toi (lot <lot>)`. Jamais de décision pour un budget de tour ou un blocage technique '
+        'récupérable ; jamais lever un verrou de sécurité ni relancer une carte arrêtée par Thibaud ; ne jamais approuver à sa place.',
+        '- Clôture : `kanban_complete(result=…)` avec le rapport complet (ce qui est fait, preuve relue sur la cible, limites). '
+        'Aucune question dans le résultat : au plus « Une question t\'attend dans À toi ».',
         '',
         '_Source : Mission Control · lot `%s` · question `%s` · empreinte `%s`._' % (ctx.get('ref', ''), ctx.get('item', ''), base),
     ]

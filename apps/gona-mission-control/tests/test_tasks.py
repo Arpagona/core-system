@@ -2,7 +2,8 @@ import json, os, sqlite3, sys, tempfile, time, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import backend_api, tasks
+import atoi, backend_api, qcm, tasks
+from unittest.mock import patch
 
 K = """create table tasks(id text primary key, title text, body text, assignee text, status text, priority integer,
   created_by text, created_at integer, started_at integer, completed_at integer, tenant text, result text, block_kind text,
@@ -30,6 +31,8 @@ class TasksTests(unittest.TestCase):
         os.environ['GONA_HUMAN_STOP_SCRIPT'] = str(ROOT / 'tests/e2e/fake_human_stop.py')
         os.environ['GONA_HUMAN_STOP_PYTHON'] = sys.executable
         os.environ.pop('FAKE_STOP_FAIL', None)
+        self.qd = t / 'qcm'; (self.qd / 'sets').mkdir(parents=True)
+        self._pq = patch.object(qcm, 'QCM_DIR', self.qd); self._pq.start()
         self.stub = Stub(); self.boot()
 
     def boot(self):
@@ -42,7 +45,7 @@ class TasksTests(unittest.TestCase):
         for k, v in self._env_old.items():
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
-        self.tmp.cleanup()
+        self._pq.stop(); self.tmp.cleanup()
 
     def sql(self, q, *a):
         c = sqlite3.connect(self.kb); r = c.execute(q, a).fetchall(); c.commit(); c.close(); return r
@@ -88,7 +91,8 @@ class TasksTests(unittest.TestCase):
         self.boot()   # redémarrage : tout est relu dans le Kanban
         snap = self.tb.snapshot(); st = {t['task']: t for t in snap['tasks']}
         self.assertEqual((st[a]['state'], st[b]['state']), ('running', 'waiting'))
-        self.assertEqual(st[b]['question'], 'Quelle option ?')
+        self.assertEqual(st[b]['question'], '')   # règle À toi : la question vit dans « À toi » seulement
+        self.assertEqual(st[b]['atoi']['etat'], 'aucune')
         self.assertEqual((snap['running'], snap['waiting']), (1, 1))
         self.sql("update tasks set status='done', result='Fini' where id=?", a)
         self.assertEqual({t['task']: t['state'] for t in self.tb.snapshot()['tasks']}[a], 'done')
@@ -140,25 +144,30 @@ class TasksTests(unittest.TestCase):
         p = self.tb.snapshot()['presence']
         self.assertEqual((p['mode'], p['count'], p['working'] + p['waiting'] + p['queued'] + p['stale']), ('rest', 0, 0))   # archivée = plus rien sous le chat
 
-    def test_explicit_plan_and_single_confirmation(self):
-        task = self.start()
-        self.assertIsNone(self.tb.get(task)['progress'])
-        plan = {'steps': [{'label': 'Lire', 'done': True}, {'label': 'Écrire', 'done': False}], 'next': 'Écrire'}
+    def test_explicit_plan_and_decision_only_in_a_toi_card(self):
+        task = self.start(); plan = {'steps': [{'label': 'Écrire', 'done': False}], 'next': 'Écrire'}
         for note, ts in ((tasks.PLAN_MARK + json.dumps(plan), 10), (tasks.PLAN_MARK + '{faux}', 11), ('activité', 12)):
             self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)",
                      task, 'heartbeat', json.dumps({'note': note}), ts)
         self.boot()
         self.assertEqual(self.tb.get(task)['progress'], dict(plan, updated_at=10))
         self.assertFalse(any(tasks.PLAN_MARK in s['text'] for s in self.tb.get(task)['steps']))
+        # la décision existe dans À toi AVANT le blocage
+        lot = atoi.demander(task, 'Écrire le brouillon ?', contexte='Oui = je l’écris.', recommandation='oui')['lot']
         self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", task)
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", task, 'blocked',
-                 json.dumps({'reason': 'Écrire ?\nConséquences : le brouillon est créé.'}), 13)
-        d = self.tb.get(task)['decision']
-        self.assertEqual(d['consequences'], 'le brouillon est créé.')
-        self.assertTrue(self.tb.reply(task, 'Oui', d['id'])['resumed'])
+                 json.dumps({'kind': 'needs_input', 'reason': 'En attente de ta réponse dans À toi (lot %s)' % lot}), 13)
+        fiche = self.tb.get(task)
+        self.assertIsNone(fiche['decision'])                     # aucune question ni formulaire dans la fiche
+        self.assertEqual(fiche['question'], '')
+        self.assertEqual((fiche['atoi']['etat'], fiche['atoi']['lien']), ('atoi', {'view': 'pdca', 'item': 'qcm'}))
+        self.assertNotIn('brouillon', json.dumps(fiche, ensure_ascii=False))
+        # le chat ne peut ni répondre à la décision ni débloquer cette carte
         with self.assertRaises(tasks.TaskError):
-            self.tb.reply(task, 'Oui', d['id'])
-        self.assertEqual(self.sql('select count(*) from task_comments where task_id=?', task), [(1,)])
+            self.tb.reply(task, 'Oui', 'decision-1')
+        with self.assertRaises(tasks.TaskError):
+            self.tb.reply(task, 'Oui')
+        self.assertEqual(self.tb.get(task)['state'], 'waiting')
 
     def test_failed_when_gave_up(self):
         a = self.start()
@@ -244,13 +253,17 @@ class TasksTests(unittest.TestCase):
             with self.assertRaises(tasks.TaskError): self.tb.set_threshold(bad)
         self.assertIn('2.50', self.be.command(self.be.active_id(), '/seuil')['text'])
 
-    def test_agent_gets_instructions_and_open_tasks_with_question(self):
+    def test_agent_gets_instructions_and_open_tasks_without_question(self):
         a = self.start()
         self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", a)
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'blocked', json.dumps({'reason': 'Budget ?'}), 1)
         sid = self.be.active_id(); self.be.send(sid, 'Option B', 'imac-mc-s2'); time.sleep(1.2)
-        self.assertIn('Tâches de fond ouvertes', self.stub.inputs[-1]); self.assertIn(a, self.stub.inputs[-1]); self.assertIn('question : Budget ?', self.stub.inputs[-1])
+        ctx = self.stub.inputs[-1]
+        self.assertIn('Tâches de fond ouvertes', ctx); self.assertIn(a, ctx)
+        self.assertIn('réponse dans À toi', ctx); self.assertNotIn('Budget ?', ctx)   # jamais la question dans le chat
         self.assertIn('/x/mc_task.py start', self.stub.instr[-1]); self.assertIn('reply <t_id>', self.stub.instr[-1])
+        self.assertIn("ne lit ses questions QUE dans l'onglet « À toi »", self.stub.instr[-1])
+        self.assertIn("n'utilise pas reply pour répondre à une décision", self.stub.instr[-1])
 
     def test_origin_is_the_running_turn_message(self):
         sid = self.be.active_id(); self.be.send(sid, 'un', 'imac-mc-first'); self.be.send(sid, 'deux', 'imac-mc-second'); time.sleep(1.2)

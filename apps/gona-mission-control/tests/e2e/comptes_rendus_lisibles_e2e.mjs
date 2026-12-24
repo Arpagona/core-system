@@ -1,5 +1,6 @@
 // Comptes rendus lisibles (règle Thibaud 24/12/2026) : le média pertinent en TÊTE (vidéo qui se lit vraiment, ou
-// image agrandissable), puis la question visible avant toute coupure, puis le résultat en français simple.
+// image agrandissable), puis le résultat en français simple. Règle « À toi » (24/12/2026) : AUCUNE question dans un
+// compte rendu — seulement un statut neutre (« Une question t'attend dans À toi ») avec le lien vers « À toi ».
 // Aucun rapport technique, aucun identifiant, aucun chemin affiché.
 // Usage : GONA=http://127.0.0.1:8731 TOKEN=sandbox-token TASK=t_… TITLE="…" VP=desktop|mobile node comptes_rendus_lisibles_e2e.mjs <dossier>
 // Lecture seule : aucun message envoyé, aucune carte modifiée.
@@ -20,6 +21,8 @@ const order = sel => `(()=>{const box=document.querySelector(${JSON.stringify(se
     controls:v?!!v.controls:null, inline:v?v.playsInline:null,
     vw:v?v.videoWidth:0, vh:v?v.videoHeight:0, rs:v?v.readyState:-1, dur:v?+(v.duration||0).toFixed(2):0,
     txt:txt?txt.textContent.trim():"", qtext:q?(q.querySelector(".rd-qt")||{}).textContent||"":"",
+    rd:q?q.textContent.replace(/\\s+/g," ").trim().slice(0,200):"",
+    atoiBtns:q?[...q.querySelectorAll("button")].map(b=>b.textContent.trim()).filter(x=>/À toi/.test(x)):[],
     btns:q?[...q.querySelectorAll(".rd-btn")].map(b=>b.textContent.trim()):[],
     reco:q?!!q.querySelector(".rd-reco"):false,
     full:box.querySelectorAll(".report-full, #report-full-details, .report-tech, .report-conclusion").length,
@@ -28,8 +31,8 @@ const noJargon = s => !/\/home\/|~\/|\bsha\b|t_[0-9a-f]{8}|##\s|\bMEDIA:|\bQGL\b
 const verdict = (label, m, maxTop) => {
   check(label + " : média affiché", !!m && (EXPECT === "video" ? m.hasVideo : m.hasImg), m ? (m.hasVideo ? "vidéo" : m.hasImg ? "image" : "aucun") : "bloc absent");
   if (!m) return;
-  check(label + " : média EN PREMIER (avant question et texte)", m.media >= 0 && (m.q < 0 || m.media < m.q) && (m.txtTop < 0 || m.media < m.txtTop), `media ${m.media} · question ${m.q} · texte ${m.txtTop}`);
-  check(label + " : question visible avant toute coupure", m.q >= 0 && m.q < maxTop, `haut ${m.q} < ${maxTop}`);
+  check(label + " : média EN PREMIER (avant statut et texte)", m.media >= 0 && (m.q < 0 || m.media < m.q) && (m.txtTop < 0 || m.media < m.txtTop), `media ${m.media} · statut ${m.q} · texte ${m.txtTop}`);
+  check(label + " : statut neutre lisible avant toute coupure (s'il y en a un)", m.q < 0 || (m.q >= 0 && m.q < maxTop), `haut ${m.q} < ${maxTop}`);
   check(label + " : texte en clair présent, sans jargon", m.txtTop >= 0 && m.txt.length > 20 && noJargon(m.txt), JSON.stringify(m.txt.slice(0, 90)));
   check(label + " : aucun rapport technique affiché", m.full === 0, String(m.full));
   check(label + " : aucun identifiant ni chemin dans la tuile", !/t_[0-9a-f]{8}|\/home\/|~\/Bureau|\.mp4\b/.test(m.raw.replace(/\bENT-P1\b/g, "")));
@@ -39,10 +42,9 @@ const verdict = (label, m, maxTop) => {
     check(label + " : vidéo chargée et décodable", m.vw > 0 && m.vh > 0 && m.rs >= 1, `${m.vw}x${m.vh} ready ${m.rs} durée ${m.dur}s`);
     check(label + " : affiche du lecteur", !!m.poster && /^\/api\/report-image\?task=/.test(m.poster));
   }
-  if (m.qtext) {
-    check(label + " : question lisible, sans jargon", noJargon(m.qtext), JSON.stringify(m.qtext.slice(0, 80)));
-    check(label + " : choix Oui et Non visibles", m.btns.some(x => /^Oui/.test(x)) && m.btns.some(x => /^Non/.test(x)), m.btns.join(" | "));
-    check(label + " : recommandation affichée", m.reco);
+  if (m.q >= 0) {
+    check(label + " : aucune question dans le compte rendu", !m.qtext && m.btns.length === 0 && !/Oui|Non/.test(m.rd), JSON.stringify(m.rd));
+    check(label + " : statut neutre + lien vers À toi", /dans À toi/.test(m.rd) && (m.atoiBtns.length > 0 || /Décision prise dans À toi/.test(m.rd)), (m.atoiBtns.join(" | ") || m.rd).slice(0, 90));
   }
 };
 try {

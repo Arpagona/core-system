@@ -239,7 +239,10 @@ class WriterAndHook(Base):
         src = (Path(tasks.__file__)).read_text(encoding='utf-8')
         self.assertIn('kanban_complete(result=', src)
         self.assertIn('## En clair', src)          # règle 24/12/2026 : résultat en français simple, en tête
-        self.assertIn('## Question', src)          # question à choix, visible avant toute coupure
+        self.assertNotIn('## Question', src)       # règle À toi (24/12/2026) : aucune question dans le compte rendu
+        self.assertIn('RÈGLE À TOI', src)          # la décision se crée dans « À toi » AVANT le blocage
+        self.assertIn('demander --carte', src)     # avec l'appel atoi.py exact
+        self.assertIn('Une question t’attend dans À toi', src)   # phrase neutre, sans question
         self.assertIn('MEDIA:', src)               # livrable visuel montré en tête (vidéo ou image)
         self.assertIn('## Détails', src)           # le technique reste, interne
         self.assertNotIn('RAPPORT COMPLET : Thibaud lit les cartes', src)   # plus de rapport technique à afficher

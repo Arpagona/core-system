@@ -103,7 +103,7 @@ class FeedTests(unittest.TestCase):
         self.assertIn('terminée', got[0]['text']); self.assertIn('Carte de test', got[0]['text'])
         self.assertNotIn('t_aaaaaaaa', got[0]['text'])   # règle 24/12 : aucun identifiant technique affiché dans le fil
         self.assertEqual(got[0]['ref'], {'type': 'kanban', 'task': 't_aaaaaaaa', 'board': 'default', 'title': 'Carte de test', 'state': 'done'})
-        self.assertIn('ta décision', got[1]['text']); self.assertEqual(got[1]['ref']['state'], 'waiting')
+        self.assertIn('Réponse dans « À toi »', got[1]['text']); self.assertNotIn('question', got[1]['text']); self.assertEqual((got[1]['ref']['state'], got[1]['ref']['atoi']), ('waiting', True))
         self.start()                       # redémarrage du service
         self.assertEqual(self.feed.poll_once(), 0)
         self.assertEqual(len(self.notices()), 2)
