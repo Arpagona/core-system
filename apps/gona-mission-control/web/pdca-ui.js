@@ -198,16 +198,32 @@ const PdcaUI = (() => {
       if (pos < cur.aide.length) aide.append(document.createTextNode(cur.aide.slice(pos)));
       carte.append(aide);
     }
-    if (cur.apercu && cur.apercu.video) {
-      // Aperçu du montage final : lecteur mobile (inline, sans plein écran forcé), canal et version exacts, légende en texte brut
+    if (cur.apercu && (cur.apercu.video || cur.apercu.texte || (cur.apercu.legendes && cur.apercu.legendes.length) || cur.apercu.legende)) {
+      // Aperçu : lecteur mobile (MP4 exact), légendes par canal, ou texte autonome (LinkedIn, sans vidéo)
       const ap = el("div", null, "atoi-apercu");
       ap.append(el("span", "Canal : " + (cur.apercu.canal || "?") + " · version " + (cur.apercu.version || "?"), "atoi-apercu-ver"));
-      const v = document.createElement("video"); v.controls = true; v.playsInline = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
-      v.src = "/api/file?inline=1&path=" + encodeURIComponent(cur.apercu.video);
-      if (cur.apercu.affiche) v.poster = "/api/media?path=" + encodeURIComponent(cur.apercu.affiche);
-      v.setAttribute("aria-label", "Aperçu : " + (cur.apercu.titre || "montage"));
-      ap.append(v);
-      if (cur.apercu.legende) { const l = el("pre", cur.apercu.legende, "atoi-apercu-legende"); ap.append(l); }
+      if (cur.apercu.video) {
+        const v = document.createElement("video"); v.controls = true; v.playsInline = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
+        v.src = "/api/file?inline=1&path=" + encodeURIComponent(cur.apercu.video);
+        if (cur.apercu.affiche) v.poster = "/api/media?path=" + encodeURIComponent(cur.apercu.affiche);
+        v.setAttribute("aria-label", "Aperçu : " + (cur.apercu.titre || "montage"));
+        ap.append(v);
+      }
+      const hs = cur.apercu.horaires || {}, hk = Object.keys(hs);
+      if (hk.length) ap.append(el("span", "Horaires proposés : " + hk.map(k => k + " " + hs[k]).join(" · ") + " (Europe/Paris)", "atoi-apercu-ver"));
+      const legs = Array.isArray(cur.apercu.legendes) ? cur.apercu.legendes : [];
+      if (legs.length) {
+        for (const g of legs) {
+          if (!g || !g.texte) continue;
+          ap.append(el("span", "Légende " + (g.canal || "") + " (telle qu'elle sera publiée)", "atoi-apercu-ver"));
+          ap.append(el("pre", g.texte, "atoi-apercu-legende"));
+        }
+      } else if (cur.apercu.texte) {
+        ap.append(el("span", "Texte intégral (tel qu'il sera publié)", "atoi-apercu-ver"));
+        ap.append(el("pre", cur.apercu.texte, "atoi-apercu-legende"));
+      } else if (cur.apercu.legende) {
+        ap.append(el("pre", cur.apercu.legende, "atoi-apercu-legende"));
+      }
       carte.append(ap);
     }
     const choix = el("div", null, "atoi-qcm-choix"); choix.setAttribute("role", "group"); choix.setAttribute("aria-label", "Réponses");
@@ -228,7 +244,7 @@ const PdcaUI = (() => {
     for (const c of cur.choices) {
       if (c.other) {
         const f = el("form", null, "atoi-qcm-autre"); f.hidden = true;
-        const inp = el("input"); inp.type = "text"; inp.maxLength = 120; inp.placeholder = c.hint || "Ta réponse, courte"; inp.setAttribute("aria-label", "Autre réponse");
+        const inp = el("textarea"); inp.rows = 3; inp.maxLength = 600; inp.placeholder = c.hint || "Ta réponse (600 caractères max)"; inp.setAttribute("aria-label", "Autre réponse");
         const ok = el("button", "Valider", "btn atoi-act"); ok.type = "submit";
         f.append(inp, ok);
         f.addEventListener("submit", (ev) => { ev.preventDefault(); const v = inp.value.trim(); if (!v) { msg.textContent = "Écris ta réponse."; return; } envoyer(c, v); });
