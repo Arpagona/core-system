@@ -135,6 +135,18 @@ class MediaVideo(unittest.TestCase):
         self.assertEqual([m['kind'] for m in got], ['video', 'image'])   # la vidéo passe devant
         self.assertEqual([m['name'] for m in got], ['ENT-P1.mp4', 'webcam_1238.jpg'])
 
+    def test_meme_video_jointe_et_citee_une_seule_fois(self):
+        # la carte réelle ENT-P1 porte la pièce jointe ET cite le fichier du Bureau (avec son affiche) : une seule vidéo
+        att = self.home / 'attachments' / 't_75b69652' / 'ENT-P1.mp4'
+        att.parent.mkdir(parents=True)
+        att.write_bytes(self.mp4.read_bytes())
+        self.db.execute('insert into task_attachments (task_id, stored_path, created_at) values (?,?,?)',
+                        ('t_75b69652', str(att), 1))
+        got = self._media('Le Reel est là : %s' % self.mp4)
+        self.assertEqual([m['kind'] for m in got], ['video'])
+        self.assertEqual(got[0]['path'], att.resolve())
+        self.assertEqual(got[0]['poster']['path'], self.poster.resolve())   # affiche complétée par la copie citée
+
     def test_cle_opaque_et_recherche(self):
         got = self._media(str(self.mp4))
         k = got[0]['k']

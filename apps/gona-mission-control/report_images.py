@@ -120,6 +120,7 @@ def card_media(conn, task_id, result='', validate=None, home=None):
     """Médias valides de la carte, vidéos d'abord : [{'k','kind','name','path','ctype','size','poster'}]."""
     check = validate or (lambda raw: default_validate(raw, home))
     seen, out, posters, videos, images = set(), [], set(), 0, 0
+    by_content = {}                 # même fichier joint deux fois (pièce jointe + chemin cité) : un seul média
     for raw in _candidates(conn, task_id, result):
         kind = kind_of(raw)
         if not kind:
@@ -133,15 +134,24 @@ def card_media(conn, task_id, result='', validate=None, home=None):
         k = key_of(path)
         if k in seen:
             continue
+        twin = by_content.get((path.name.lower(), kind, size))
+        poster = _poster_of(path, check) if kind == 'video' else None
+        if twin is not None:        # copie du même fichier ailleurs : on garde la première, on complète l'affiche
+            if poster and not twin.get('poster'):
+                twin['poster'] = poster
+                posters.add(poster['k'])
+            seen.add(k)
+            continue
         if kind == 'video' and videos >= MAX_VIDEOS:
             continue
         if kind == 'image' and images >= MAX_IMAGES:
             continue
-        poster = _poster_of(path, check) if kind == 'video' else None
         if poster:
             posters.add(poster['k'])
         seen.add(k)
-        out.append({'k': k, 'kind': kind, 'name': path.name, 'path': path, 'ctype': ctype, 'size': size, 'poster': poster})
+        item = {'k': k, 'kind': kind, 'name': path.name, 'path': path, 'ctype': ctype, 'size': size, 'poster': poster}
+        by_content[(path.name.lower(), kind, size)] = item
+        out.append(item)
         if kind == 'video':
             videos += 1
         else:
