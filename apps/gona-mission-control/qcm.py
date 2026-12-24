@@ -63,7 +63,7 @@ def _sets():
     for p in sorted((QCM_DIR / 'sets').glob('*.json')):
         try:
             s = json.loads(p.read_text(encoding='utf-8'))
-            if ID_RE.fullmatch(str(s.get('id', ''))) and isinstance(s.get('items'), list):
+            if ID_RE.fullmatch(str(s.get('id', ''))) and isinstance(s.get('items'), list) and not s.get('ferme'):
                 out.append(s)
         except (OSError, ValueError):
             continue
