@@ -47,11 +47,20 @@
     return "enregistré" + (a.ts ? " le " + when(a.ts) : "");
   };
 
-  function item(task, d, sec) {
+  function item(task, d, sec, opts) {
+    opts = opts || {};
     const el = node("article", "", "rd-item"); el.dataset.key = d.key; el.dataset.state = d.answer ? "done" : "open";
     const q = node("p", "", "rd-q");
     q.append(node("span", String(d.n), "rd-n"), node("span", d.question, "rd-qt"));
     el.append(q);
+    const choices = Array.isArray(d.choices) ? d.choices : [];
+    if (choices.length || d.reco_text) {   // ce que veut dire Oui, ce que veut dire Non, et la recommandation
+      const help = node("div", "", "rd-help");
+      for (const c of choices) if (c.detail) help.append(node("p", c.label + " : " + c.detail, "rd-choice-detail"));
+      if (d.reco) help.append(node("p", "Recommandation : " + (d.reco === "oui" ? "Oui" : "Non") + (d.reco_text ? " — " + d.reco_text : ""), "rd-reco-line"));
+      else if (d.reco_text) help.append(node("p", "Recommandation : " + d.reco_text, "rd-reco-line"));
+      el.append(help);
+    }
     const st = node("p", "", "rd-status"); st.setAttribute("role", "status"); st.setAttribute("aria-live", "polite");
     const err = node("p", errs[d.key] || "", "error rd-err"); err.hidden = !errs[d.key];
     const busy = (on) => el.querySelectorAll("button,textarea").forEach(b => { b.disabled = on; });
@@ -60,7 +69,7 @@
       try {
         const r = await post({ task, key: d.key, choice, text: text || "" });
         acks[d.key] = r.ack || "Transmis.";
-        if (r.decisions) Sillage.valider(el, () => { paint(sec, task, r.decisions); Sillage.arriver(sec.querySelectorAll('.rd-item[data-key="' + d.key + '"] .rd-status'), "sillage-ecrit"); });
+        if (r.decisions) Sillage.valider(el, () => { paint(sec, task, r.decisions, opts); Sillage.arriver(sec.querySelectorAll('.rd-item[data-key="' + d.key + '"] .rd-status'), "sillage-ecrit"); });
       } catch (e) { errs[d.key] = e.message; st.textContent = ""; err.textContent = e.message; err.hidden = false; busy(false); }
     };
     const free = node("form", "", "rd-free"); free.hidden = true;
@@ -69,13 +78,15 @@
     free.append(ta, send);
     free.addEventListener("submit", ev => { ev.preventDefault(); if(ta.value.trim()) go("libre", ta.value); });
     const actions = node("div", "", "rd-actions");
-    const mk = (label, cls, fn, reco) => {
-      const b = node("button", label, "btn rd-btn " + cls); b.type = "button"; b.onclick = fn;
+    const mk = (label, cls, fn, reco, detail) => {
+      const b = node("button", "", "btn rd-btn " + cls); b.type = "button"; b.onclick = fn;
+      b.append(node("span", label, "rd-btn-label"));
       if (reco) { b.classList.add("reco"); b.append(node("small", "recommandé", "rd-reco")); }
+      if (detail) b.append(node("small", detail, "rd-btn-detail"));
       return b;
     };
     const open = () => { free.hidden = false; ta.focus(); };
-    if (d.closed) actions.append(mk("Oui", "gate-yes", () => go("oui"), d.reco === "oui"), mk("Non", "gate-no", () => go("non"), d.reco === "non"));
+    if (d.closed) actions.append(mk("Oui", "gate-yes", () => go("oui"), d.reco === "oui", ""), mk("Non", "gate-no", () => go("non"), d.reco === "non", ""));
     actions.append(mk(d.closed ? "Autre réponse…" : "Répondre…", "ghost", open));
     if (d.answer) {
       const a = d.answer;
@@ -114,37 +125,40 @@
     return box;
   }
 
-  function paint(sec, task, dec) {
+  function paint(sec, task, dec, opts) {
+    opts = opts || {};
     sec._sig = JSON.stringify(dec);
     const left = dec.open, total = dec.items.length;
     sec.replaceChildren();
     const h = node("h3", left ? (left > 1 ? left + " décisions à prendre" : "1 décision à prendre") : (total > 1 ? "Décisions prises ✔" : "Décision prise ✔"), "rd-title");
     sec.dataset.open = String(left);
-    sec.append(h, node("p", left ? "Réponds ici : ta réponse est notée sur cette carte et transmise à GONA. La tâche terminée n’est pas relancée." : "Réponses notées sur cette carte et transmises à GONA. Tu peux encore les modifier ; la tâche n’est pas relancée.", "hint rd-lead"));
-    for (const d of dec.items) sec.append(item(task, d, sec));
-    sec.append(notes(task, dec, sec));
+    if (opts.compact) sec.classList.add("rd-compact");
+    sec.append(h);
+    if (!opts.compact) sec.append(node("p", left ? "Réponds ici : ta réponse est notée sur cette carte et transmise à GONA. La tâche terminée n’est pas relancée." : "Réponses notées sur cette carte et transmises à GONA. Tu peux encore les modifier ; la tâche n’est pas relancée.", "hint rd-lead"));
+    for (const d of dec.items) sec.append(item(task, d, sec, opts));
+    if (!opts.compact) sec.append(notes(task, dec, sec));
   }
 
-  function block(task, rp) {
+  function block(task, rp, opts) {
     const dec = rp && rp.decisions;
     if (!dec || !dec.items || !dec.items.length) { current = null; return null; }
     const sec = node("section", "", "rd");
     sec.id = "report-decisions"; sec.setAttribute("aria-label", "Décisions du compte rendu");
-    paint(sec, task, dec);
-    current = { task, sec };
+    paint(sec, task, dec, opts);
+    current = { task, sec, opts };
     return sec;
   }
 
   // Synchronisation entre appareils : relit la fiche ouverte ; ne touche à rien pendant une saisie.
   async function refresh() {
     if (!current || !current.sec.isConnected) return;
-    const { task, sec } = current;
+    const { task, sec, opts } = current;
     if (sec.contains(document.activeElement) && document.activeElement.matches("textarea")) return;
     if ([...sec.querySelectorAll("textarea")].some(t => t.value.trim()) || sec.querySelector("[disabled]")) return;
     try {
       const r = await (await fetch("/api/kanban/show?id=" + encodeURIComponent(task), { cache: "no-store" })).json();
       const dec = r && r.task && r.task.report && r.task.report.decisions;
-      if (dec && JSON.stringify(dec) !== sec._sig && sec.isConnected) paint(sec, task, dec);
+      if (dec && JSON.stringify(dec) !== sec._sig && sec.isConnected) paint(sec, task, dec, opts);
     } catch (_) {}
   }
   setInterval(refresh, 8000);

@@ -10,6 +10,7 @@ Chaque source a un curseur persistant dans chat.db. Un message porte une clé de
 Le premier passage sur une source ne rejoue pas l'historique (curseur = position actuelle).
 """
 import json
+import os
 import re
 import sqlite3
 import time
@@ -17,8 +18,10 @@ from contextlib import closing
 from pathlib import Path
 
 from closure import closure as closure_of
+import config
 import report_images
 import report_net
+import report_plain
 import report_summary
 from gateway_live import redact
 
@@ -64,6 +67,12 @@ BRIEF_MAX = 6000
 CONTENT_MAX = 60000
 
 
+def plain_overrides():
+    """Fiches de présentation des comptes rendus existants (texte en clair, question), hors carte."""
+    path = os.environ.get('GONA_MC_EN_CLAIR_FILE') or str(config.PROFILE / 'refonte/reports/en-clair.json')
+    return report_plain.load_overrides(path)
+
+
 def card_report(path, task_id, home=None, media=None):
     """Compte rendu d'une carte terminée, lu EN DIRECT dans le Kanban (jamais figé à l'événement).
 
@@ -72,9 +81,12 @@ def card_report(path, task_id, home=None, media=None):
     `report_net.SHORT_RESULT` n'est qu'une conclusion : un rapport plus long trouvé dans la carte passe devant.
     Jamais le brief (`body`) : il est rendu à part, secondaire. `state` : `result` (rapport complet, d'où qu'il vienne :
     voir `from`), `summary` (seulement un résumé de clôture a été enregistré) ou `absent` (rien d'exploitable).
-    `images` : images de la carte (`report_images.public`, sans chemin) à montrer dans le compte rendu.
+    `media` : vidéos et images de la carte (`report_images.public_media`, sans chemin), à montrer EN TÊTE.
+    `simple` : texte en clair (1–2 phrases de français courant) et question éventuelle ; les preuves et diagnostics
+    restent dans `content`, jamais affichés par défaut.
     Rien n'est inventé : si aucun contenu n'existe, `content` reste vide."""
-    out = {'state': 'absent', 'content': '', 'conclusion': '', 'brief': '', 'from': '', 'closure': None, 'images': []}
+    out = {'state': 'absent', 'content': '', 'conclusion': '', 'brief': '', 'from': '', 'closure': None,
+           'images': [], 'media': [], 'simple': {'result': '', 'question': None, 'source': 'none'}}
     if not path or not Path(path).is_file() or not task_id:
         return out
     extra, extra_from = '', ''
@@ -86,9 +98,11 @@ def card_report(path, task_id, home=None, media=None):
                 return out
             card = dict(row)
             out['closure'] = closure_of(c, card)
-            # images portées par la carte (artifacts, pièces jointes) : affichées DANS le compte rendu, jamais par chemin
-            out['images'] = report_images.public(report_images.card_images(c, task_id, str(card.get('result') or ''), media, home),
-                                                 task_id, str(card.get('result') or ''))
+            # médias portés par la carte (vidéo, images : pièces jointes, artifacts, textes) : affichés EN TÊTE, jamais par chemin
+            result_txt = str(card.get('result') or '')
+            found = report_images.card_media(c, task_id, result_txt, media, home)
+            out['images'] = report_images.public([m for m in found if m['kind'] == 'image'], task_id, result_txt)
+            out['media'] = report_images.public_media(found, task_id, result_txt)
             summary = ''
             for e in c.execute("select payload from task_events where task_id=? and kind='completed' order by id desc limit 5", (task_id,)):
                 s = str(_json(e[0]).get('summary') or '').strip()
@@ -124,6 +138,7 @@ def card_report(path, task_id, home=None, media=None):
     elif summary:
         out.update(state='summary', content=redact(summary)[:CONTENT_MAX], **{'from': origin})
     out['a_retenir'] = report_summary.a_retenir(out['content'], out['conclusion'])
+    out['simple'] = report_plain.build(out['content'], out['conclusion'], out['a_retenir'], plain_overrides(), task_id)
     return out
 
 def failure_cause(payload):
@@ -160,7 +175,9 @@ def kanban_notice(board, task, kind, payload, event_id, closed=None):
         detail = closed['text']
     elif kind == 'completed':
         state, head = 'done', '✅ Carte terminée'
-        detail = one_line((task or {}).get('result')) or one_line(payload.get('summary'))
+        raw = str((task or {}).get('result') or '')
+        plain = report_plain.build(raw, '', report_summary.a_retenir(raw, '')).get('result')
+        detail = one_line(plain or raw or payload.get('summary'))
     elif kind == 'blocked':
         if payload.get('kind') == 'needs_input' or (task or {}).get('block_kind') == 'needs_input':
             state, head = 'waiting', '❓ Carte en attente de ta décision'
@@ -184,7 +201,7 @@ def kanban_notice(board, task, kind, payload, event_id, closed=None):
         detail = detail or 'cause non précisée'
     else:
         return None
-    text = '**%s** · %s (`%s`, %s)' % (head, title, tid, board)
+    text = '**%s** · %s' % (head, title)
     if detail:
         text += '\n' + detail
     return {'source': 'kanban:%s:%s' % (board, event_id), 'text': text, 'state': state,
@@ -209,7 +226,7 @@ def delegation_notice(row):
         cause = one_line((failed[0] if failed else {}).get('summary')) or one_line(result.get('error')) \
             or ('état « %s »' % row['state'])
         detail = 'Cause : ' + cause
-    text = '**%s** · %s (`%s`%s)' % (head, goal, row['delegation_id'], ', %d tâches' % n if n > 1 else '')
+    text = '**%s** · %s' % (head, goal)
     if detail:
         text += '\n' + detail
     return {'source': 'delegation:%s:%s' % (row['delegation_id'], row['state']), 'text': text, 'state': state,
@@ -219,7 +236,7 @@ def delegation_notice(row):
 def cron_notice(row, name):
     err = one_line(row['error']) or 'échec sans message'
     return {'source': 'cron:%s' % row['id'], 'state': 'failed',
-            'text': '**❌ Tâche planifiée en échec** · %s (`%s`)\nCause : %s' % (one_line(name, 90), row['job_id'], err),
+            'text': '**❌ Tâche planifiée en échec** · %s\nCause : %s' % (one_line(name, 90), err),
             'ref': {'type': 'cron', 'job': row['job_id'], 'state': 'failed', 'sig': err[:80]}}
 
 

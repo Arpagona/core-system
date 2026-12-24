@@ -919,21 +919,56 @@ function clearReportReply() {
   reportReply = null; paintReportReply();
   const ta = $("text"); if(ta) ta.focus();
 }
-function reportImages(rp, where) {   // images portées par la carte, montrées DANS le compte rendu (aucun clic, aucun chemin)
-  const list = rp && Array.isArray(rp.images) ? rp.images : [];
+// Média du compte rendu (règle Thibaud 24/12/2026) : le livrable visuel pertinent s'affiche EN TÊTE — vidéo avec
+// lecteur intégré (lecture sur téléphone et ordinateur, sans plein écran obligatoire) ou image agrandissable.
+// Jamais de chemin, jamais d'illustration inventée : seul ce que la carte porte réellement.
+function reportMedia(rp, where) {
+  const list = rp && Array.isArray(rp.media) ? rp.media : [];
   if(!list.length) return null;
-  const box = node("section", "", "report-images report-images-" + (where || "full"));
-  box.setAttribute("aria-label", list.length > 1 ? "Images du compte rendu" : "Image du compte rendu");
+  const box = node("section", "", "report-media report-media-" + (where || "full"));
+  const only = list[0] || {};
+  box.setAttribute("aria-label", list.length > 1 ? "Vidéos et images du compte rendu"
+    : (only.kind === "video" ? "Vidéo du compte rendu" : "Image du compte rendu"));
   if(list.length === 1) box.classList.add("single");
-  for(const im of list) {
-    const fig = node("figure", "", "report-figure");
-    const img = node("img", "", "msg-media report-img");
-    img.src = im.url; img.alt = im.alt || im.name; img.title = "Agrandir"; img.tabIndex = 0; img.setAttribute("role", "button");
-    img.decoding = "async"; if(where === "tile") img.loading = "lazy";
-    fig.append(img, node("figcaption", im.alt || im.name));
+  for(const m of list) {
+    const fig = node("figure", "", "report-figure report-figure-" + (m.kind || "image"));
+    if(m.kind === "video") {
+      const v = node("video", "", "msg-video report-video");
+      v.controls = true; v.playsInline = true; v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", "");
+      v.preload = "metadata"; v.src = m.url; v.setAttribute("aria-label", m.alt || m.name || "Vidéo du compte rendu");
+      if(m.poster && m.poster.url) v.poster = m.poster.url;
+      fig.append(v); if(m.caption) fig.append(node("figcaption", m.caption));
+    } else {
+      const img = node("img", "", "msg-media report-img");
+      img.src = m.url; img.alt = m.alt || m.name; img.title = "Agrandir"; img.tabIndex = 0; img.setAttribute("role", "button");
+      img.decoding = "async"; if(where === "tile") img.loading = "lazy";
+      fig.append(img); if(m.caption) fig.append(node("figcaption", m.caption));
+    }
     box.append(fig);
   }
   return box;
+}
+// Texte en clair : une ou deux phrases de français courant. Les preuves, chiffres et diagnostics restent dans la carte.
+function reportEnClair(rp) {
+  const s = rp && rp.simple;
+  const txt = s && s.result ? String(s.result).trim() : "";
+  if(!txt) return null;
+  const box = node("section", "", "report-en-clair");
+  box.setAttribute("aria-label", "Résultat");
+  box.append(node("p", txt, "report-en-clair-text"));
+  return box;
+}
+// Ordre d'un compte rendu (règle 24/12/2026) : média d'abord, question ensuite (visible avant toute coupure),
+// résultat concret en clair, puis les actions. Aucun rapport technique, aucun identifiant, aucun chemin.
+function reportHead(rp, task, where) {
+  const nodes = [];
+  const pics = reportMedia(rp, where); if(pics) nodes.push(pics);
+  const rd = window.ReportDecisions && ReportDecisions.block(task, rp, {compact: where === "tile"}); if(rd) nodes.push(rd);
+  const parts = reportParts(rp);
+  if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
+  else if(parts.state === "summary" && !(rp.simple && rp.simple.result)) nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
+  const plain = reportEnClair(rp); if(plain) nodes.push(plain);
+  return nodes;
 }
 function renderReportCard(it) {
   const el = node("article", "", "card report " + (it.state || "") + " type-" + it.type);
@@ -950,37 +985,22 @@ function renderReportCard(it) {
   const rep = it.report;
   const ref = {key: it.key, title: it.title || it.source || REPORT_LABELS[it.type] || "Compte rendu", ts: it.ts, stamp: when(it.ts)};
   if(rep && it.task) {
-    const parts = reportParts(rep);
-    if(parts.state === "absent") el.append(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
-    else {
-      if(parts.state === "summary") el.append(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
-      const pts = aRetenirPoints(it, rep);
-      if(pts.length) el.append(aRetenirBlock(pts));
-      else el.append(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : parts.conclusion ? "Conclusion" : (parts.body || parts.cut) ? "Début du compte rendu" : "Compte rendu", parts.conclusion || parts.lead));
-      const pics = reportImages(rep, "tile"); if(pics) el.append(pics);
-      const reply = node("button", "💬 Répondre", "btn primary report-reply"); reply.type = "button";
-      reply.title = "Répondre à ce compte rendu dans le chat (brouillon conservé)";
-      reply.onclick = () => replyToReport(ref);
-      row.append(reply);
-      const rdChip = window.ReportDecisions && ReportDecisions.chip(rep);
-      if(rdChip) {
-        const ans = node("button", rdChip, "btn ghost report-decide"); ans.type = "button";
-        ans.onclick = () => openCard(it.task, true); row.append(ans);
-      }
-      const shownLen = pts.reduce((n, p) => n + (p.label || '').length + (p.text || '').length, 0);
-      if(parts.size > Math.max(110, shownLen + 50)) {   // un rapport déjà lu en entier ne porte pas de bouton inutile
-        const go = node("button", "", "btn ghost report-cta"); go.type = "button";
-        go.append(node("span", "📖 Lire le compte rendu complet", "report-cta-label"), node("span", parts.size.toLocaleString("fr-FR") + " caractères · environ " + readMinutes(parts.size) + " min", "report-cta-size"));
-        go.onclick = () => openCard(it.task);
-        row.append(go);
-      }
+    for(const n of reportHead(rep, it.task, "tile")) el.append(n);   // média, question, résultat en clair
+    const rdChip = window.ReportDecisions && ReportDecisions.chip(rep);
+    const reply = node("button", "💬 Répondre", "btn report-reply" + (rdChip ? " ghost" : " primary")); reply.type = "button";
+    reply.title = "Répondre à ce compte rendu dans le chat (brouillon conservé)";
+    reply.onclick = () => replyToReport(ref);
+    row.append(reply);
+    if(rdChip && !rdChip.startsWith("❓")) {   // décision déjà prise : le rappel reste discret
+      const ans = node("button", rdChip, "btn ghost report-decide"); ans.type = "button";
+      ans.onclick = () => openCard(it.task, true); row.append(ans);
     }
     const sec = node("div", "", "report-secondary");
-    if(!row.children.length) { const open = node("button", "Ouvrir la carte", "btn ghost notice-open"); open.type = "button"; open.onclick = () => openCard(it.task); sec.append(open); }
+    const open = node("button", "Ouvrir la fiche", "btn ghost notice-open"); open.type = "button"; open.onclick = () => openCard(it.task); sec.append(open);
     if(window.Tasks) { const f = node("button", "Fiche de la tâche", "btn ghost"); f.type = "button"; f.onclick = () => Tasks.openFiche(it.task); sec.append(f); }
-    if(row.children.length) el.append(row); else el.dataset.inline = "1";   // tout est déjà lisible dans la tuile : lu quand elle reste affichée
+    if(row.children.length) el.append(row);
     el.append(sec);
-    if(rep.brief) el.append(briefDetails(rep.brief));
+    el.dataset.inline = "1";   // tout est lisible dans la tuile : lue quand elle reste affichée
     return el;
   }
   // brief, rapport planifié, délégation : « À retenir », puis le texte du message, aperçu replié + bouton pour tout lire
@@ -1376,49 +1396,32 @@ function layoutCard(task, rp) {
   const dossier = $("pilotage-dossier"), log = $("project-log");
   let main = $("report-main"), tech = $("report-tech");
   if(!rp) {
-    for(const x of [dossier, log]) if(x) body.before(x);
+    for(const x of [dossier, log]) if(x) { x.hidden = false; body.before(x); }
     if(tech) tech.remove(); if(main) main.remove();
     body.hidden = false; dlg.classList.remove("has-report"); return;
   }
+  // Compte rendu terminé (règle Thibaud 24/12/2026) : média, question, résultat en clair. Le suivi technique,
+  // le brief et le rapport détaillé restent dans la carte (données internes), plus rien de technique à l'écran.
+  if(tech) tech.remove();
+  for(const x of [dossier, log]) if(x) x.hidden = true;
   if(!main) { main = node("section", "", "report-main"); main.id = "report-main"; body.before(main); }
-  if(!tech) { tech = node("details", "", "report-brief report-tech"); tech.id = "report-tech"; main.after(tech); }
-  tech.replaceChildren(node("summary", "Suivi du dossier et informations techniques (secondaire)"));
-  for(const x of [dossier, log]) if(x) tech.append(x);
   body.hidden = true; dlg.classList.add("has-report");
-  const parts = reportParts(rp);
   const kick = node("p", task.status === "done" ? "Compte rendu" : "Compte rendu · " + task.status, "report-kicker");
   const nodes = [kick];
-  if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
-  else {
-    if(parts.state === "summary") nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
-    const pts = aRetenirPoints(rp, rp);
-    if(pts.length) nodes.push(aRetenirBlock(pts));
-    else if(parts.conclusion) nodes.push(conclusionBlock(parts.state === "summary" ? "Résumé de clôture" : "Conclusion", parts.conclusion));
-    const rr = (rp.key || ((reportsState.items.find(x => x.task === task.id) || {}).key)) ? {
-      key: rp.key || (reportsState.items.find(x => x.task === task.id) || {}).key,
-      title: task.title || "Compte rendu",
-      ts: task.completed_at || task.created_at || Math.floor(Date.now() / 1000)
-    } : null;
-    if(rr) {
-      const actions = node("div", "", "notice-actions report-actions report-actions-main");
-      const reply = node("button", "💬 Répondre au compte rendu", "btn primary report-reply report-reply-big"); reply.type = "button";
-      reply.title = "Ouvrir le chat sur ce compte rendu (brouillon conservé)";
-      reply.onclick = () => replyToReport(rr);
-      actions.append(reply); nodes.push(actions);
-    }
-    const pics = reportImages(rp, "full"); if(pics) nodes.push(pics);
-    const rd = window.ReportDecisions && ReportDecisions.block(task.id, rp); if(rd) nodes.push(rd);   // réponses Oui/Non + texte libre, dans la fiche
-    if(rp.content) {   // texte intégral replié : rien n'est perdu, l'essentiel reste lisible sans dérouler
-      const det = node("details", "", "report-full-details"); det.id = "report-full-details";
-      const sm = node("summary", "", "report-full-summary");
-      sm.append(node("span", "📖 Lire le compte rendu complet", "report-full-label"),
-                node("span", parts.size.toLocaleString("fr-FR") + " caractères · environ " + readMinutes(parts.size) + " min", "report-full-size"));
-      const txt = node("div", "", "report-full"); txt.innerHTML = fmt(rp.content);
-      det.append(sm, txt); nodes.push(det);
-    }
+  for(const n of reportHead(rp, task.id, "full")) nodes.push(n);
+  const rr = (rp.key || ((reportsState.items.find(x => x.task === task.id) || {}).key)) ? {
+    key: rp.key || (reportsState.items.find(x => x.task === task.id) || {}).key,
+    title: task.title || "Compte rendu",
+    ts: task.completed_at || task.created_at || Math.floor(Date.now() / 1000)
+  } : null;
+  if(rr) {
+    const actions = node("div", "", "notice-actions report-actions report-actions-main");
+    const reply = node("button", "💬 Répondre au compte rendu", "btn primary report-reply report-reply-big"); reply.type = "button";
+    reply.title = "Ouvrir le chat sur ce compte rendu (brouillon conservé)";
+    reply.onclick = () => replyToReport(rr);
+    actions.append(reply); nodes.push(actions);
   }
   main.replaceChildren(...nodes);
-  const brief = rp.brief || task.body; if(brief) tech.after(briefDetails(brief));
 }
 async function openCard(id, toDecisions) {
   if(window.Notifs) Notifs.readTask(id);   // carte ouverte pour de bon : son compte rendu est lu sur tous les appareils

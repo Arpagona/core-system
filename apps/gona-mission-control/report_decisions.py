@@ -35,7 +35,9 @@ WH = ('quel', 'quelle', 'quels', 'quelles', 'combien', 'comment', 'pourquoi', 'o
 STOP_LINE = re.compile(r'^(annexes?|limites?|contr[ôo]le|prochaine?s?|preuves?|livrables?|sources?|chemins?)\b', re.I)
 HEAD_WORD = re.compile(r'^(d[ée]cisions?|questions?)\b', re.I)
 RECO = re.compile(r'(?:recommand\w*|reco)\b[^a-zA-Zéèêàù]{0,8}(oui|non)\b', re.I)
-BULLET = re.compile(r'^\s*(?:[-*•]\s+|\d{1,2}[.)]\s+)')
+BULLET = re.compile(r'^\s*(?:[-*•]+\s+|\d{1,2}[.)]\s+)')
+CHOICE_LINE = re.compile(r'^\s*(?:[-*•–—]+\s+)?(?:\*\*|__)?\s*(oui|non)\s*(?:\*\*|__)?\s*[:—–-]\s*(.+)$', re.I)
+RECO_LINE = re.compile(r'^\s*(?:[-*•–—]+\s+)?(?:\*\*|__)?\s*(?:recommand\w*|reco)\s*(?:\*\*|__)?\s*[:—–-]\s*(oui|non)\b\s*[:—–-]?\s*(.*)$', re.I)
 
 
 class DecisionError(ValueError):
@@ -162,9 +164,9 @@ def parse(content):
         if inline:
             q, tail = _question_of(inline)
             if q:
-                found.append((q, inline))
+                found.append({'q': q, 'whole': inline, 'choices': [], 'reco': None, 'reco_text': ''})
         j = i + 1
-        while j < len(lines) and scanned < 14:
+        while j < len(lines) and scanned < 18:
             cur = lines[j]
             if not cur.strip():
                 blank += 1
@@ -180,14 +182,24 @@ def parse(content):
             blank = 0
             q, tail = _question_of(cur)
             if q:
-                found.append((q, _clean_item(cur)))
-            elif found and not BULLET.match(cur) and len(cur) > 120:
-                break
+                found.append({'q': q, 'whole': _clean_item(cur), 'choices': [], 'reco': None, 'reco_text': ''})
+            elif found:
+                rc = RECO_LINE.match(cur)      # « Recommandation : oui » : suit la question, ne la coupe pas
+                ch = None if rc else CHOICE_LINE.match(cur)
+                if rc:
+                    found[-1]['reco'] = rc.group(1).lower()
+                    found[-1]['reco_text'] = _plain(rc.group(2))[:200]
+                elif ch:
+                    found[-1]['choices'].append({'id': ch.group(1).lower(), 'label': ch.group(1).capitalize(),
+                                                 'detail': _plain(ch.group(2))[:200]})
+                elif not BULLET.match(cur) and len(cur) > 120:
+                    break
             j += 1
             scanned += 1
-        for q, whole in found:
-            r = RECO.search(whole) or None
-            out.append({'question': q, 'reco': (r.group(1).lower() if r else hreco), 'whole': whole})
+        for f in found:
+            r = RECO.search(f['whole']) or None
+            out.append({'question': f['q'], 'reco': (r.group(1).lower() if r else None) or f['reco'] or hreco,
+                        'whole': f['whole'], 'choices': f['choices'], 'reco_text': f['reco_text']})
         i = max(j, i + 1)
     items, seen = [], set()
     for d in out:
@@ -196,8 +208,13 @@ def parse(content):
             continue
         seen.add(k)
         note = d['whole'][len(d['question']):].strip() if d['whole'].startswith(d['question']) else ''
-        items.append({'n': len(items) + 1, 'key': k, 'question': d['question'], 'closed': _closed(d['question']),
-                      'reco': d['reco'] if _closed(d['question']) else None, 'note': note[:200]})
+        item = {'n': len(items) + 1, 'key': k, 'question': d['question'], 'closed': _closed(d['question']),
+                'reco': d['reco'] if _closed(d['question']) else None, 'note': note[:200]}
+        if d.get('choices') and item['closed']:
+            item['choices'] = d['choices']
+        if d.get('reco_text'):
+            item['reco_text'] = d['reco_text']
+        items.append(item)
         if len(items) >= MAX_ITEMS:
             break
     return items
@@ -271,9 +288,36 @@ def _choice_for(qitem, want):
     return None
 
 
-def build(task, content, store, elsewhere=(), pending=()):
+def from_question(q, n=1):
+    """Question rédigée en clair (fiche de présentation, ancien compte rendu) → item de décision répondable."""
+    if not isinstance(q, dict):
+        return None
+    text = _plain(q.get('text') or '')[:MAX_Q].strip()
+    if not text:
+        return None
+    if '?' not in text and not re.search(r'\boui(?:/non|\s+ou\s+non)\b', text, re.I):
+        text = text.rstrip(' .;:') + ' ?'
+    choices = [{'id': c['id'], 'label': _plain(c.get('label') or c['id'].capitalize())[:40],
+                'detail': _plain(c.get('detail') or '')[:200]}
+               for c in (q.get('choices') or []) if isinstance(c, dict) and c.get('id') in ('oui', 'non')]
+    reco = q.get('reco') if q.get('reco') in ('oui', 'non') else None
+    item = {'n': n, 'key': key_of(text), 'question': text, 'closed': _closed(text), 'reco': reco if _closed(text) else None,
+            'note': '', 'source': 'en_clair'}
+    if choices and item['closed']:
+        item['choices'] = choices
+    if q.get('reco_text'):
+        item['reco_text'] = _plain(q.get('reco_text'))[:200]
+    return item
+
+
+def build(task, content, store, elsewhere=(), pending=(), extra=()):
     """Vue publique des décisions : réponses enregistrées, déjà tranchées dans À toi, ou encore ouvertes."""
     items = parse(content)
+    known = {i['key'] for i in items}
+    for e in extra or ():
+        if isinstance(e, dict) and e.get('key') and e.get('question') and e['key'] not in known:
+            known.add(e['key'])
+            items.append(dict(e, n=len(items) + 1))
     if not items:
         return None
     saved = store.load(task)
@@ -305,7 +349,7 @@ def build(task, content, store, elsewhere=(), pending=()):
 
 
 def answer(task, board, content, key, choice, text, store, comment, journal, pending=(), qcm_answer=None, board_cb=None,
-           title=''):
+           title='', extra=()):
     """Enregistre une réponse. `comment(board, task, texte)` et `journal(rec)` sont les effets (injectés).
 
     L'effet (commentaire ou réponse du lot À toi) passe AVANT l'écriture du store : en cas d'échec rien n'est mémorisé.
@@ -321,7 +365,7 @@ def answer(task, board, content, key, choice, text, store, comment, journal, pen
         text = ''
     if len(text) > MAX_TEXT:
         raise DecisionError('Réponse trop longue (%d caractères max).' % MAX_TEXT)
-    item = next((d for d in parse(content) if d['key'] == key), None)
+    item = next((d for d in list(parse(content)) + list(extra or ()) if d['key'] == key), None)
     if item is None:
         raise DecisionError('Cette décision n’existe plus dans le compte rendu. Relis la fiche.')
     if choice in ('oui', 'non') and not item['closed']:

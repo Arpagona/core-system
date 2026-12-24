@@ -407,13 +407,20 @@ class TaskBoard:
                 '{"steps":[{"label":"Lire la source","done":false}],"next":"Lire la source"}. '
                 'Envoie toujours tout le plan (y compris les étapes déjà validées), ne coche qu’après vérification. '
                 'Au terme : résumé court, livrables (chemins) et preuve de la condition de fin. '
-                'Pour le résultat (kanban_complete(result=…)) : commence par « ## À retenir » avec 2 à 4 phrases courtes '
-                'et espacées, une idée par ligne — « Résultat : … », « Impact : … », puis « Décision : … » ou '
-                '« Recommandation : … » s’il y en a une — jamais le titre ou la date comme synthèse. Puis « ## Détails » '
-                'avec tout le technique, complet (chiffres, commandes, chemins, preuves). '
-                'RAPPORT COMPLET : Thibaud lit les cartes sur son téléphone, sans accès aux fichiers. Mets donc le rapport complet '
-                '(constats, preuves, chemins, décisions, limites) dans le résultat de clôture, kanban_complete(result=…), '
-                'et pas seulement dans un fichier : un fichier sous reports/ reste une annexe, jamais l’unique copie.' % (brief, done_when, origin or 'inconnu'))
+                'Pour le résultat (kanban_complete(result=…)) : commence par « ## En clair » — 2 phrases de français courant, '
+                'au plus 300 caractères : ce qui est fait et ce que Thibaud peut regarder ou faire. Aucun jargon, aucun code, '
+                'aucun chemin, aucun identifiant, aucun chiffre de mesure, aucune note de jury. Puis, seulement s’il attend une '
+                'réponse de Thibaud, une section « ## Question » : la question en une phrase qui se répond par oui ou non, '
+                'puis « - Oui : … » et « - Non : … » en mots simples, puis « Recommandation : oui » ou « Recommandation : non » '
+                'avec sa raison en une phrase. Puis « ## À retenir » (Résultat / Impact / Décision ou Recommandation) et '
+                '« ## Détails » avec tout le technique, complet (chiffres, commandes, chemins, preuves) : ces deux sections '
+                'restent internes, jamais affichées. '
+                'LIVRABLE VISUEL : Thibaud lit les cartes sur son téléphone. Si la tâche produit une vidéo ou une image, '
+                'montre-la en tête du compte rendu : déclare le fichier par une ligne « MEDIA: /chemin/absolu/fichier.mp4 » '
+                'dans le résultat, ou joins-le à la carte (kanban_attach) — il s’affiche automatiquement avec son lecteur '
+                'ou en grand. Pour une vidéo, dépose une affiche image à côté (Apercu.jpg) : elle sert de vignette. '
+                'Ne cite jamais un chemin dans « En clair » : le média s’affiche tout seul. S’il n’y a ni vidéo ni image '
+                'pertinente, n’en invente pas : le texte court suffit.' % (brief, done_when, origin or 'inconnu'))
         out = self._cli(*create_args(title, key), stdin=body)
         try:
             data = json.loads(out)
