@@ -235,10 +235,14 @@ class WriterAndHook(Base):
             Path.home = real
         self.assertEqual(calls, [('gona', 't_00000009')])
 
-    def test_task_brief_demands_full_report_in_result(self):
+    def test_task_brief_demands_plain_result_and_media(self):
         src = (Path(tasks.__file__)).read_text(encoding='utf-8')
-        self.assertIn('RAPPORT COMPLET', src)
         self.assertIn('kanban_complete(result=', src)
+        self.assertIn('## En clair', src)          # règle 24/12/2026 : résultat en français simple, en tête
+        self.assertIn('## Question', src)          # question à choix, visible avant toute coupure
+        self.assertIn('MEDIA:', src)               # livrable visuel montré en tête (vidéo ou image)
+        self.assertIn('## Détails', src)           # le technique reste, interne
+        self.assertNotIn('RAPPORT COMPLET : Thibaud lit les cartes', src)   # plus de rapport technique à afficher
 
 
 if __name__ == '__main__':

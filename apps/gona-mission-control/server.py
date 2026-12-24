@@ -106,7 +106,7 @@ if config.BACKEND == 'api':
         API.tasks = tasks.TaskBoard(API, lambda board: dict(_boards()).get(board), PROFILE / 'state.db', config.HERMES_CLI,
                                     profile=config.PROFILE_NAME)
         API.script = str(ROOT / 'mc_task.py')
-    API.card_reader = lambda board, task: with_decisions(feed.card_report(dict(_boards()).get(board), task, media=media_file), task)   # compte rendu lu en direct
+    API.card_reader = lambda board, task: with_decisions(feed.card_report(dict(_boards()).get(board), task, media=report_media_file), task)   # compte rendu lu en direct
     _feed = feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json')
     API.kanban_failure_reader = _feed.failure_notice_text
     if os.environ.get('GONA_MC_REPORT_NET', '1') != '0':   # rapport complet dans chaque carte terminée (coupure : GONA_MC_REPORT_NET=0)
@@ -312,13 +312,26 @@ def _rd_context(task):
 
 
 def with_decisions(rp, task):
-    """Ajoute `decisions` (boutons + réponses mémorisées) à un compte rendu texte qui se termine par des questions."""
-    if rp and rp.get('state') == 'result':
+    """Ajoute `decisions` (boutons + réponses mémorisées) à un compte rendu : questions écrites dans le rapport
+    (`## Question`, `❓ Décisions`…) ou, pour un ancien compte rendu, question rédigée en clair dans sa fiche."""
+    if rp and rp.get('state') in ('result', 'summary'):
         elsewhere, pending = _rd_context(task)
-        d = report_decisions.build(task, rp.get('content') or '', RD_STORE, elsewhere, pending)
+        extra = []
+        q = (rp.get('simple') or {}).get('question')
+        item = report_decisions.from_question(q) if q else None
+        if item:
+            extra.append(item)
+        d = report_decisions.build(task, rp.get('content') or '', RD_STORE, elsewhere, pending, extra=extra)
         if d:
             rp['decisions'] = d
     return rp
+
+
+def _plain_question_items(rp):
+    """Question en clair d'un compte rendu (fiche de présentation) sous forme d'item de décision répondable."""
+    q = ((rp or {}).get('simple') or {}).get('question')
+    item = report_decisions.from_question(q) if q else None
+    return [item] if item else []
 
 
 def _kanban_comment(board, task, text):
@@ -365,7 +378,7 @@ def report_answer(b):
         row = c.execute('select status,title from tasks where id=?', (task,)).fetchone()
     if not row or row[0] != 'done':
         raise report_decisions.DecisionError('Cette carte n’est pas terminée : réponds dans le fil.')
-    rp = feed.card_report(db, task, media=media_file)
+    rp = feed.card_report(db, task, media=report_media_file)
     content = rp.get('content') or '' if rp.get('state') == 'result' else ''
     with RD_LOCK:
         if 'note' in b:
@@ -375,7 +388,8 @@ def report_answer(b):
             _, pending = _rd_context(task)
             res = report_decisions.answer(task, board, content, str(b.get('key') or ''), str(b.get('choice') or ''),
                                           b.get('text'), RD_STORE, _kanban_comment, _rd_journal, pending=pending,
-                                          qcm_answer=lambda s, i, ch, other: qcm.answer(s, i, ch, other), title=row[1])
+                                          qcm_answer=lambda s, i, ch, other: qcm.answer(s, i, ch, other), title=row[1],
+                                          extra=_plain_question_items(rp))
             _rd_declencher(task, board, content, b, res)
             what = res.get('label') or ''
     if API and not res.get('duplicate'):   # accusé dans le fil (et Telegram), une seule fois par réponse
@@ -431,7 +445,7 @@ def read_kanban(ident=None):
             if row is None:
                 raise ValueError('Carte inconnue')
             task = add_activity(dict(row))
-            task['report'] = with_decisions(feed.card_report(_card_db(ident), ident, media=media_file), ident)   # résultat d'abord ; le brief (body) reste secondaire
+            task['report'] = with_decisions(feed.card_report(_card_db(ident), ident, media=report_media_file), ident)   # résultat d'abord ; le brief (body) reste secondaire
             if isinstance(task['report'], dict):
                 rk = _report_key_for_task(ident)
                 if rk:
@@ -501,6 +515,41 @@ def media_file(raw):
         if p == resolved or resolved in p.parents:
             return p, IMAGE_EXT[p.suffix.lower()]
     raise ValueError('Image hors zone autorisée')
+
+
+def report_media_roots():
+    """Dossiers autorisés pour un média de compte rendu : ceux de /api/media, plus les rapports, le Bureau
+    et les pièces jointes des cartes Kanban (vidéo ou image jointe à une carte)."""
+    roots = list(MEDIA_ROOTS) + [config.HOME / 'reports', config.HOME / 'Bureau']
+    for db in kanban_dbs():
+        roots.append(Path(db).parent / 'attachments')
+    return tuple(roots)
+
+
+def report_media_file(raw):
+    """Média d'un compte rendu (image ou vidéo MP4/WebM) : mêmes règles que `media_file`, tailles vidéo à part."""
+    if not isinstance(raw, str) or not raw or len(raw) > 4096 or '\x00' in raw:
+        raise ValueError('Chemin invalide')
+    p = Path(os.path.expanduser(raw))
+    if not p.is_absolute():
+        raise ValueError('Chemin invalide')
+    p = p.resolve(strict=True)
+    kind = report_images.kind_of(p)
+    if not p.is_file() or not kind:
+        raise ValueError('Image ou vidéo uniquement')
+    limit = report_images.MAX_VIDEO_BYTES if kind == 'video' else report_images.MAX_BYTES
+    if p.stat().st_size > limit:
+        raise ValueError('Média trop volumineux')
+    if any(part.lower() in DENIED_MEDIA_NAMES for part in p.parts):
+        raise ValueError('Chemin refusé')
+    for root in report_media_roots():
+        try:
+            resolved = root.resolve()
+        except OSError:
+            continue
+        if p == resolved or resolved in p.parents:
+            return p, report_images.MEDIA_EXT[p.suffix.lower()]
+    raise ValueError('Média hors zone autorisée')
 
 
 FILE_EXT = {'.apk': 'application/vnd.android.package-archive', '.pdf': 'application/pdf', '.zip': 'application/zip',
@@ -775,6 +824,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def report_image(self, task, key):
+        """Média d'une carte (image, vidéo ou affiche), par clé opaque : jamais un chemin libre."""
         if not re.fullmatch(r't_[0-9a-f]{8,32}', task or ''):
             raise ValueError('Identifiant invalide')
         db = _card_db(task)
@@ -782,19 +832,50 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('Carte inconnue')
         with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
             row = c.execute('select coalesce(result, \'\') from tasks where id=?', (task,)).fetchone()
-            im = report_images.find(c, task, key, row[0] if row else '', media_file)
+            im = report_images.find(c, task, key, row[0] if row else '', report_media_file)
         if im is None:
-            raise ValueError('Image inconnue')
-        data = im['path'].read_bytes()
-        etag = '"%s-%d-%d"' % (key, im['size'], im['path'].stat().st_mtime_ns)
-        self.send_response(200 if self.headers.get('If-None-Match') != etag else 304)
-        self.send_header('Content-Type', im['ctype']); self.send_header('ETag', etag)
+            raise ValueError('Média inconnu')
+        path, ctype, size = Path(im['path']), im['ctype'], int(im['size'])
+        etag = '"%s-%d-%d"' % (key, size, path.stat().st_mtime_ns)
+        if self.headers.get('If-None-Match') == etag:
+            self.send_response(304); self.send_header('ETag', etag); self.send_header('Content-Length', '0'); self.end_headers()
+            return
+        start, end, status = 0, size - 1, 200
+        rng = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range', '') or '')
+        if rng and (rng.group(1) or rng.group(2)) and size > 0:
+            if rng.group(1):
+                start = int(rng.group(1))
+                end = min(int(rng.group(2)), size - 1) if rng.group(2) else size - 1
+            else:
+                start = max(size - int(rng.group(2)), 0)
+            if start >= size or start > end:
+                self.send_response(416); self.send_header('Content-Type', 'text/plain')
+                self.send_header('Content-Range', 'bytes */%d' % size); self.send_header('Content-Length', '0'); self.end_headers()
+                return
+            status = 206
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('ETag', etag)
         self.send_header('Cache-Control', 'private, no-cache')
+        self.send_header('Content-Disposition', "inline; filename*=UTF-8''" + urlencode({'': path.name})[1:])
         self.send_header('X-Content-Type-Options', 'nosniff'); self.send_header('Referrer-Policy', 'no-referrer')
-        self.send_header('Content-Length', str(len(data) if self.headers.get('If-None-Match') != etag else 0))
+        self.send_header('Content-Length', str(max(end - start + 1, 0)))
+        if status == 206:
+            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
         self.end_headers()
-        if self.headers.get('If-None-Match') != etag:
-            self.wfile.write(data)
+        remaining = end - start + 1
+        with path.open('rb') as f:
+            f.seek(start)
+            while remaining > 0:
+                chunk = f.read(min(65536, remaining))
+                if not chunk:
+                    break
+                try:
+                    self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    break          # lecteur vidéo qui ferme le flux : rien à signaler
+                remaining -= len(chunk)
 
     def stream_api(self, sid):
         q, live = API.subscribe(sid)
@@ -1346,7 +1427,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('X-Content-Type-Options', 'nosniff'); self.send_header('Cache-Control', 'no-store')
                 self.end_headers(); self.wfile.write(body)
                 return
-            if u.path == '/api/report-image':   # image d'une carte, par clé opaque : jamais un chemin libre
+            if u.path in ('/api/report-image', '/api/report-media'):   # média d'une carte, par clé opaque : jamais un chemin libre
                 return self.report_image(q.get('task', [''])[0], q.get('k', [''])[0])
             if u.path == '/api/media':
                 path, ctype = media_file(q.get('path', [''])[0])

@@ -187,14 +187,21 @@ class Route(Base):
 
 
 class Front(unittest.TestCase):
-    def test_app_renders_images_in_tile_and_reader(self):
+    def test_app_renders_media_in_tile_and_reader(self):
         js = (Path(__file__).resolve().parents[1] / 'web' / 'app.js').read_text(encoding='utf-8')
-        self.assertIn('function reportImages(', js)
-        self.assertIn('reportImages(rep, "tile")', js)
-        self.assertIn('reportImages(rp, "full")', js)
+        self.assertIn('function reportMedia(', js)
+        self.assertIn('reportMedia(rp, where)', js)
+        self.assertIn('reportHead(rep, it.task, "tile")', js)     # média, question, résultat en clair : dans cet ordre
+        self.assertIn('reportHead(rp, task.id, "full")', js)
+        self.assertIn('function reportEnClair(', js)
+        self.assertNotIn('report-full-details', js)              # plus de rapport technique affiché
+        self.assertNotIn('reportImages(', js)
         css = (Path(__file__).resolve().parents[1] / 'web' / 'alpha.css').read_text(encoding='utf-8')
         self.assertIn('.report-img{', css)
         self.assertIn('max-height:none', css)    # sinon .msg-media (420 px) déforme l'image
+        self.assertIn('.report-video{', css)
+        self.assertIn('.report-media-tile .report-video{max-height:34vh}', css)
+        self.assertIn('.report-en-clair-text{', css)
 
 
 if __name__ == '__main__':
