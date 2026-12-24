@@ -164,11 +164,18 @@ def _failure_after_completion(conn, task, event_id):
         (task['id'], event_id)).fetchone())
 
 
+def _sans_question(text):
+    """Règle « À toi » (24/12/2026) : aucune question à Thibaud hors de l'onglet « À toi ». On retire les phrases
+    interrogatives d'une notification ; la décision, elle, vit dans « À toi »."""
+    return ' '.join(x.strip() for x in re.split(r'(?<=[?!.])\s+', str(text or '')) if x.strip() and not x.strip().endswith('?'))
+
+
 def kanban_notice(board, task, kind, payload, event_id, closed=None):
     """Message court d'un événement Kanban, ou None si l'événement n'est pas terminal."""
     payload = _json(payload)
     title = one_line((task or {}).get('title') or 'Carte sans titre', 120)
     tid = (task or {}).get('id') or ''
+    atoi_ref = False
     if kind == 'completed' and closed and closed.get('verdict') == 'partial' and not closed.get('regularised'):
         # Clôture venue d'un chemin sans la garde de plan (CLI, tableau de bord) : jamais annoncée comme un succès.
         state, head = 'waiting', '⚠️ Carte clôturée sans plan complet'
@@ -177,13 +184,15 @@ def kanban_notice(board, task, kind, payload, event_id, closed=None):
         state, head = 'done', '✅ Carte terminée'
         raw = str((task or {}).get('result') or '')
         plain = report_plain.build(raw, '', report_summary.a_retenir(raw, '')).get('result')
-        detail = one_line(plain or raw or payload.get('summary'))
+        detail = _sans_question(one_line(plain or raw or payload.get('summary')))
     elif kind == 'blocked':
         if payload.get('kind') == 'needs_input' or (task or {}).get('block_kind') == 'needs_input':
-            state, head = 'waiting', '❓ Carte en attente de ta décision'
+            state, head = 'waiting', '⏳ Carte en attente'
+            detail = 'Réponse dans « À toi »'          # statut neutre : la question n'est jamais recopiée ici
+            atoi_ref = True
         else:
             state, head = 'blocked', '⛔ Carte bloquée'
-        detail = one_line(payload.get('reason'))
+            detail = _sans_question(one_line(payload.get('reason')))
     elif kind == 'gave_up':
         state, head = 'failed', '❌ Carte abandonnée'
         cause, detail = failure_cause(payload)
@@ -204,8 +213,10 @@ def kanban_notice(board, task, kind, payload, event_id, closed=None):
     text = '**%s** · %s' % (head, title)
     if detail:
         text += '\n' + detail
-    return {'source': 'kanban:%s:%s' % (board, event_id), 'text': text, 'state': state,
-            'ref': {'type': 'kanban', 'task': tid, 'board': board, 'title': title, 'state': state}}
+    ref = {'type': 'kanban', 'task': tid, 'board': board, 'title': title, 'state': state}
+    if atoi_ref:
+        ref['atoi'] = True
+    return {'source': 'kanban:%s:%s' % (board, event_id), 'text': text, 'state': state, 'ref': ref}
 
 
 def delegation_notice(row):

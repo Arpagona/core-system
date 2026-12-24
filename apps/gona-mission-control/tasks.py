@@ -19,6 +19,7 @@ from threading import RLock
 from contextlib import closing
 from pathlib import Path
 
+import atoi
 from feed import _ro, failure_cause, one_line
 from task_progress import normalize_plan
 from closure import closure as closure_of
@@ -58,8 +59,7 @@ AGENT_INSTRUCTIONS = (
     "  python3 {script} start --title \"<titre court>\" --done-when \"<condition de fin vérifiable>\" --brief-file - <<'EOF'\n"
     "  <brief complet : contexte, contraintes, livrable attendu>\n  EOF\n"
     "Puis réponds tout de suite (1–2 phrases : titre et ce que tu rendras) ; le fil reste libre et la pastille suit la carte. "
-    "Quand l'utilisateur répond à une tâche qui l'attend (liste « Tâches de fond ouvertes » en tête du message), transmets "
-    "sa réponse avec : python3 {script} reply <t_id> --text \"<réponse>\". Si la cible est ambiguë, demande laquelle avant de transmettre. "
+    "RÈGLE À TOI (24/12/2026) : Thibaud ne lit ses questions QUE dans l'onglet « À toi » de Mission Control. Une tâche qui attend une décision de Thibaud y a sa décision unique et répondable ; il y répond lui-même et la carte reprend seule. Ne recopie jamais la question d'une carte dans le fil, ne pose pas de question de décision dans le fil, et n'utilise pas reply pour répondre à une décision. reply sert seulement à transmettre une consigne ou un complément libre à une tâche : python3 {script} reply <t_id> --text \"<consigne>\". "
     "Autres commandes : list (état des tâches), stop <t_id>. Ne relance jamais deux fois la même tâche."
 )
 
@@ -195,13 +195,9 @@ class TaskBoard:
 
     @staticmethod
     def _decision(card, state, reason):
-        if not card or state != 'waiting' or card['status'] != 'blocked' or not reason.strip():
-            return None
-        if card.get('block_kind') not in (None, '', 'needs_input') or not card.get('decision_id'):
-            return None
-        parts = re.split(r'\n\s*Conséquences\s*:\s*', reason, maxsplit=1, flags=re.IGNORECASE)
-        return {'id': card['decision_id'], 'question': parts[0].strip(),
-                'consequences': parts[1].strip() if len(parts) == 2 else ''}
+        """Aucune décision n’est affichée ni répondue hors de « À toi » (règle 24/12/2026) : la fiche montre un statut
+        neutre et un lien vers « À toi » (`atoi.etat_carte`), jamais la question ni un formulaire de réponse."""
+        return None
 
     @staticmethod
     def _fallback_result(c, task):
@@ -314,7 +310,8 @@ class TaskBoard:
         item = {'task': link['task'], 'board': link['board'], 'title': link['title'] or (card or {}).get('title') or link['task'],
                 'done_when': link['done_when'] or '', 'origin': link['origin'], 'conv': link['conv'], 'created': link['created'],
                 'state': state, 'label': LABELS[state], 'status': (card or {}).get('status'),
-                'question': one_line(reason, 300) if state == 'waiting' else '',
+                'question': '',   # règle À toi : la question n'est jamais affichée hors de « À toi »
+                'atoi': atoi.etat_carte(link['task'], link['board']) if state == 'waiting' else {'etat': 'aucune', 'texte': '', 'lien': None, 'lot': None},
                 'progress': (card or {}).get('progress'), 'decision': self._decision(card, state, reason), 'closure': closed,
                 'result': one_line((card or {}).get('result'), 400) if state in ('done', 'failed', 'partial') else ''}
         if detail:
@@ -398,10 +395,19 @@ class TaskBoard:
         if sum(1 for t in snap['tasks'] if t['state'] in OPEN_STATES) >= OPEN_CAP:
             raise TaskError('Déjà %d tâches ouvertes : attends qu’une se termine ou arrête-en une.' % OPEN_CAP)
         key = 'mcchat-%s-%s' % (origin or 'x', hashlib.sha1(title.encode()).hexdigest()[:8])
+        atoi_py = str(Path(__file__).with_name('atoi.py'))
         body = ('%s\n\n## Condition de fin\n%s\n\n## Contexte\nTâche lancée depuis le chat de Mission Control GONA '
-                '(message d’origine : %s). Si tu as besoin d’une décision ou d’une précision de Thibaud, pose UNE question claire '
-                'avec kanban_block(kind=needs_input, reason=…) : sa réponse arrivera en commentaire et la carte reprendra. '
-                'Dans reason, ajoute une ligne « Conséquences : … » pour expliquer les choix. '
+                '(message d’origine : %s). RÈGLE À TOI (24/12/2026) : Thibaud ne lit ses questions QUE dans l’onglet « À toi ». '
+                'Si tu as besoin d’une décision de Thibaud, crée-la dans « À toi » AVANT de bloquer la carte, avec cet appel : '
+                'python3 %s demander --carte <ton id de carte> --board gona --question "… ?" --contexte "…" --reco oui|non '
+                '--choix-oui "ce que veut dire Oui" --choix-non "ce que veut dire Non" (question claire d’une phrase qui finit '
+                'par « ? », contexte et conséquences utiles, recommandation). Si l’appel échoue, ne bloque pas : continue ce que '
+                'tu peux et signale-le. Ensuite bloque la carte avec kanban_block(kind=needs_input, reason="En attente de ta '
+                'réponse dans À toi (lot <lot>)") : ce motif est NEUTRE — aucune question, aucun choix, aucune conséquence. '
+                'La question, le contexte, la recommandation et les choix vivent UNIQUEMENT dans « À toi ». '
+                'Ne demande jamais de décision pour un budget de tour ou un blocage technique récupérable : réessaie ou dégrade '
+                'proprement. Ne lève jamais un verrou de sécurité, ne propose aucun mouvement machine sur une carte arrêtée pour '
+                'sécurité, ne relance jamais une carte arrêtée par Thibaud, et n’approuve jamais à la place de Thibaud. '
                 'Publie le plan au départ puis à chaque étape validée avec kanban_heartbeat(note=…). '
                 'La note commence par MC_PLAN_V1 suivi d’un espace et d’un objet JSON, par exemple '
                 '{"steps":[{"label":"Lire la source","done":false}],"next":"Lire la source"}. '
@@ -409,10 +415,7 @@ class TaskBoard:
                 'Au terme : résumé court, livrables (chemins) et preuve de la condition de fin. '
                 'Pour le résultat (kanban_complete(result=…)) : commence par « ## En clair » — 2 phrases de français courant, '
                 'au plus 300 caractères : ce qui est fait et ce que Thibaud peut regarder ou faire. Aucun jargon, aucun code, '
-                'aucun chemin, aucun identifiant, aucun chiffre de mesure, aucune note de jury. Puis, seulement s’il attend une '
-                'réponse de Thibaud, une section « ## Question » : la question en une phrase qui se répond par oui ou non, '
-                'puis « - Oui : … » et « - Non : … » en mots simples, puis « Recommandation : oui » ou « Recommandation : non » '
-                'avec sa raison en une phrase. Puis « ## À retenir » (Résultat / Impact / Décision ou Recommandation) et '
+                'aucun chemin, aucun identifiant, aucun chiffre de mesure, aucune note de jury. AUCUNE QUESTION dans le résultat, ni choix Oui/Non, ni recommandation de décision : la décision vit dans « À toi ». Au plus, si une décision attend, la phrase neutre « Une question t’attend dans À toi ». Puis « ## À retenir » (Résultat / Impact / Décision ou Recommandation) '
                 '« ## Détails » avec tout le technique, complet (chiffres, commandes, chemins, preuves) : ces deux sections '
                 'restent internes, jamais affichées. '
                 'LIVRABLE VISUEL : Thibaud lit les cartes sur son téléphone. Si la tâche produit une vidéo ou une image, '
@@ -420,7 +423,7 @@ class TaskBoard:
                 'dans le résultat, ou joins-le à la carte (kanban_attach) — il s’affiche automatiquement avec son lecteur '
                 'ou en grand. Pour une vidéo, dépose une affiche image à côté (Apercu.jpg) : elle sert de vignette. '
                 'Ne cite jamais un chemin dans « En clair » : le média s’affiche tout seul. S’il n’y a ni vidéo ni image '
-                'pertinente, n’en invente pas : le texte court suffit.' % (brief, done_when, origin or 'inconnu'))
+                'pertinente, n’en invente pas : le texte court suffit.' % (brief, done_when, origin or 'inconnu', atoi_py))
         out = self._cli(*create_args(title, key), stdin=body)
         try:
             data = json.loads(out)
@@ -454,7 +457,7 @@ class TaskBoard:
         if decision_id is not None:
             decision = self._decision(card, pill_state(card, last, link['stopped'] if link else 0), reason)
             if decision is None or decision['id'] != decision_id:
-                raise TaskError('Cette décision n’est plus en attente. Relis la fiche.')
+                raise TaskError('Une décision se prend uniquement dans « À toi ».')
             # Persist the decision identity with the response. A retry after a CLI failure
             # may resume the same confirmation, but cannot append another response.
             suffix = '\n\n[Confirmation #' + decision_id + ']'
@@ -468,6 +471,9 @@ class TaskBoard:
                 self._cli('comment', '--author', 'thibaud', task, '--', text + suffix)
         else:
             self._cli('comment', '--author', 'thibaud', task, '--', text)
+        if (card.get('status') == 'blocked' and (card.get('block_kind') or '') == 'needs_input'
+                and atoi.etat_carte(task, board).get('etat') in ('atoi', 'repondu')):
+            raise TaskError('Cette carte attend une réponse dans « À toi » : réponds-y, la carte reprendra seule.')
         resumed = False
         if card['status'] in ('blocked', 'scheduled'):
             self._cli('unblock', task, '--reason', 'Réponse de Thibaud dans le chat')
@@ -554,8 +560,8 @@ class TaskBoard:
         lines = []
         for t in open_[:OPEN_CAP]:
             line = '- %s · %s · %s' % (t['task'], t['title'], t['label'])
-            if t['question']:
-                line += ' · question : ' + t['question']
+            if t['state'] == 'waiting':
+                line += ' · réponse dans À toi (jamais débloquée par le chat)'
             lines.append(line)
         return '[Tâches de fond ouvertes]\n' + '\n'.join(lines) + '\n\n'
 

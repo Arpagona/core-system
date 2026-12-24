@@ -18,6 +18,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlencode
+import atoi
 import bridge
 import gate
 import qcm
@@ -312,18 +313,36 @@ def _rd_context(task):
 
 
 def with_decisions(rp, task):
-    """Ajoute `decisions` (boutons + réponses mémorisées) à un compte rendu : questions écrites dans le rapport
-    (`## Question`, `❓ Décisions`…) ou, pour un ancien compte rendu, question rédigée en clair dans sa fiche."""
+    """Règle « À toi » (24/12/2026) : un compte rendu ne porte JAMAIS de question à répondre ni de choix.
+
+    Il indique seulement, en statut neutre, qu'une décision attend dans « À toi » (lien), et le nombre de décisions
+    déjà prises dans « À toi ». Les questions closes (périmées, remplacées, déjà tranchées) ne s'affichent plus.
+    """
     if rp and rp.get('state') in ('result', 'summary'):
-        elsewhere, pending = _rd_context(task)
-        extra = []
+        elsewhere, pending = [], []
+        try:
+            elsewhere, pending = _rd_context(task)
+        except Exception:
+            pass
+        try:
+            closes = atoi.questions_closes(task)
+        except Exception:
+            closes = {'toutes': False, 'cles': set()}
         q = (rp.get('simple') or {}).get('question')
         item = report_decisions.from_question(q) if q else None
-        if item:
-            extra.append(item)
+        extra = [item] if item and not closes['toutes'] and item['key'] not in closes['cles'] else []
         d = report_decisions.build(task, rp.get('content') or '', RD_STORE, elsewhere, pending, extra=extra)
-        if d:
-            rp['decisions'] = d
+        items = (d or {}).get('items') or []
+        prises = len([x for x in items if x.get('answer')])
+        ouverts = [] if closes['toutes'] else [x for x in items if not x.get('answer') and x.get('key') not in closes['cles']]
+        attente = bool(pending) or bool(ouverts)
+        sim = rp.get('simple')
+        if isinstance(sim, dict):
+            sim['question'] = None           # la question vit dans « À toi », jamais dans le compte rendu
+            if attente:
+                sim['a_toi'] = {'texte': 'Une question t’attend dans À toi', 'lien': atoi.LIEN}
+        rp['decisions'] = {'open': 0, 'items': [], 'answered': prises,
+                           'atoi': ({'texte': 'Une question t’attend dans À toi', 'lien': atoi.LIEN} if attente else None)}
     return rp
 
 
@@ -385,13 +404,8 @@ def report_answer(b):
             res = report_decisions.note(task, board, b.get('note'), RD_STORE, _kanban_comment, _rd_journal, row[1])
             what = 'Réponse libre'
         else:
-            _, pending = _rd_context(task)
-            res = report_decisions.answer(task, board, content, str(b.get('key') or ''), str(b.get('choice') or ''),
-                                          b.get('text'), RD_STORE, _kanban_comment, _rd_journal, pending=pending,
-                                          qcm_answer=lambda s, i, ch, other: qcm.answer(s, i, ch, other), title=row[1],
-                                          extra=_plain_question_items(rp))
-            _rd_declencher(task, board, content, b, res)
-            what = res.get('label') or ''
+            # Règle À toi (24/12/2026) : la réponse à une décision se donne uniquement dans l'onglet « À toi ».
+            raise report_decisions.DecisionError('Une décision se prend uniquement dans « À toi ».')
     if API and not res.get('duplicate'):   # accusé dans le fil (et Telegram), une seule fois par réponse
         try:
             txt = '✔ Décision transmise : %s — compte rendu « %s ». La carte reste terminée.' % (what, str(row[1])[:80])
@@ -1472,6 +1486,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'text':ask('list')})
             if u.path == '/api/qcm':
                 return self.send(200, qcm.snapshot())
+            if u.path == '/api/atoi':
+                if 'carte' in q and re.fullmatch(r't_[0-9a-f]{8,32}', q['carte'][0]):
+                    return self.send(200, atoi.etat_carte(q['carte'][0], (q.get('board') or ['gona'])[0]))
+                return self.send(200, atoi.inventaire())
             return self.send(404, {'error':'Route inconnue'})
         except candidatures.CandError as e:
             self.send(e.status, dict(e.extra, error=str(e)))
@@ -1799,6 +1817,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send(502, {'error':'Source indisponible ; ne pas renvoyer automatiquement'})
 
 
+def _atoi_balayage():
+    """Rattrapage « À toi » après une panne ou un redémarrage : décision manquante créée, carte répondue reprise
+    une seule fois, lot dont la carte n'attend plus rangé. Ne sollicite jamais pour un budget de tour ou un blocage
+    technique, ne touche jamais un verrou de sécurité."""
+    while True:
+        try:
+            atoi.balayer(('gona',))
+        except Exception:
+            pass
+        time.sleep(120)
+
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', '8710'))
     ThreadingHTTPServer.request_queue_size = 128   # iMac + Android + flux SSE + sondes : la file par défaut (5) refusait des connexions
@@ -1811,4 +1841,5 @@ if __name__ == '__main__':
         ctx.load_cert_chain(cert, key)
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
     declencheur.demarrer()
+    threading.Thread(target=_atoi_balayage, daemon=True).start()
     server.serve_forever()

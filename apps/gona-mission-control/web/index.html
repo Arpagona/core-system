@@ -148,10 +148,9 @@
  <div id="card-detail" hidden><p id="detail-meta" class="hint"></p><p id="detail-body"></p><h3>Commentaires</h3><div id="comments"></div><form id="comment-form" hidden><label for="comment-text">Votre commentaire</label><textarea id="comment-text" required maxlength="8000" rows="3"></textarea><button class="btn">Commenter</button></form><div id="card-actions" class="actions"></div></div><p id="card-error" role="alert" class="error"></p>
 </dialog>
 <dialog id="task-dialog" aria-labelledby="task-title"><button id="task-close" class="close btn ghost" aria-label="Fermer">×</button><h2 id="task-title">Tâche</h2>
- <p id="task-meta" class="hint"></p><p id="task-done" class="task-done"></p><p id="task-question" class="task-question" hidden></p><p id="task-closure" class="closure-warn" role="status" hidden></p><p id="task-result" class="hint" hidden></p><button id="task-read-report" class="btn primary report-cta" type="button" hidden><span class="report-cta-label">Voir le compte rendu</span><span class="report-cta-size">vidéo ou image, résultat et question</span></button>
+ <p id="task-meta" class="hint"></p><p id="task-done" class="task-done"></p><p id="task-question" class="task-question" hidden></p><p id="task-closure" class="closure-warn" role="status" hidden></p><p id="task-result" class="hint" hidden></p><button id="task-read-report" class="btn primary report-cta" type="button" hidden><span class="report-cta-label">Voir le compte rendu</span><span class="report-cta-size">vidéo ou image, résultat en clair</span></button>
  <p id="task-consequences" class="hint" hidden></p>
- <form id="task-reply-form" hidden><label for="task-reply-text">Répondre à cette tâche</label><textarea id="task-reply-text" rows="3" maxlength="8000" required></textarea>
-  <div class="actions"><button class="btn primary" type="submit">Répondre</button></div></form>
+ <div id="task-atoi-box" hidden><button id="task-atoi" class="btn primary" type="button">Ouvrir À toi</button></div>
  <p id="task-error" role="status" class="status"></p>
  <section id="task-plan-wrap"><h3>Plan</h3><div id="task-plan"></div></section>
  <details class="tracking-tech"><summary>Activité et commentaires</summary>

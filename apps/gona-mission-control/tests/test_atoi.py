@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -21,7 +22,7 @@ import qcm
 
 CARD = 't_0a0a0a0a'
 CARD2 = 't_0b0b0b0b'
-SCHEMA = """create table tasks(id text primary key, title text, status text, assignee text, block_kind text, worker_pid integer, completed_at integer);
+SCHEMA = """create table tasks(id text primary key, title text, status text, assignee text, block_kind text, worker_pid integer, completed_at integer, result text);
 create table task_events(id integer primary key autoincrement, task_id text, run_id integer, kind text, payload text, created_at integer);
 create table task_comments(id integer primary key autoincrement, task_id text, author text, body text, created_at integer);"""
 
@@ -115,6 +116,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); root = Path(self.tmp.name)
         self.root = root / 'qcm'; (self.root / 'sets').mkdir(parents=True)
+        self._old_rep = os.environ.get('GONA_MC_REPONSES_DIR')
+        os.environ['GONA_MC_REPONSES_DIR'] = str(root / 'reponses')
         self.k = FauxKanban(root / 'kanban.db')
         self.patches = [patch.object(qcm, 'QCM_DIR', self.root), patch.object(qcm, 'DECISIONS', self.root / 'decisions.jsonl'),
                         patch.object(qcm, '_kanban_db', lambda board: self.k.path), patch.object(qcm, '_cli', self.k.cli),
@@ -125,6 +128,8 @@ class Base(unittest.TestCase):
     def tearDown(self):
         for p in self.patches:
             p.stop()
+        if self._old_rep is None: os.environ.pop('GONA_MC_REPONSES_DIR', None)
+        else: os.environ['GONA_MC_REPONSES_DIR'] = self._old_rep
         self.tmp.cleanup()
 
     def lots(self):
@@ -377,6 +382,60 @@ class DeclenchementEtClotureQuestions(Base):
         self.k.carte(CARD2, status='done', kind=None, events=[('created', None)])
         atoi.fermer(card=CARD2, motif='périmée')
         self.assertTrue(atoi.questions_closes(CARD2)['toutes'])
+
+
+RESULTAT_QUESTION = "## Décisions\n- Envoyer le brouillon à Hugo ?\n  - Oui : envoi immédiat.\n  - Non : on garde le brouillon.\n"
+
+
+class QuestionsDeComptesRendus(Base):
+    def _result(self, card=CARD, texte=RESULTAT_QUESTION, jours=0):
+        c = self.k.conn()
+        c.execute("update tasks set result=?, completed_at=? where id=?", (texte, int(time.time()) - jours * 86400, card))
+        c.commit(); c.close()
+
+    def test_question_recente_d_un_compte_rendu_devient_une_decision_unique(self):
+        self.k.carte(status='done', kind=None, events=[('created', None)], titre='Compte rendu Hugo')
+        self._result()
+        out = atoi.balayer()
+        self.assertEqual(len(out['rapports']['cree']), 1); self.assertEqual(len(self.lots()), 1)
+        s = atoi.etat_lot(out['rapports']['cree'][0])
+        self.assertEqual((s['card'], s['origine']), (CARD, 'rapport'))
+        self.assertEqual(s['items'][0]['question'], 'Envoyer le brouillon à Hugo ?')
+        self.assertNotIn('declenchement', s['items'][0])      # « oui » garde le déclencheur normal d’une décision
+        items = qcm.snapshot()['items']
+        self.assertEqual([(i['set'], i['card']) for i in items], [(out['rapports']['cree'][0], CARD)])
+        inv = atoi.inventaire()
+        self.assertTrue(inv['ok'], inv); self.assertEqual([r['etat'] for r in inv['rapports']], ['atoi'])
+        self.assertEqual(atoi.balayer()['rapports']['cree'], [])   # rejouable, aucun doublon
+
+    def test_question_ancienne_ou_close_ne_revient_jamais(self):
+        self.k.carte(status='done', kind=None, events=[('created', None)])
+        self._result(jours=9)
+        self.assertEqual(atoi.balayer()['rapports']['cree'], [])
+        self._result(jours=0)
+        atoi.fermer_question(CARD, 'c807f5e158', 'périmée')
+        self.assertEqual(atoi.balayer()['rapports']['cree'], [])
+        self.assertEqual(atoi.inventaire()['rapports'][0]['etat'], 'ferme')
+
+    def test_question_deja_repondue_dans_la_fiche_ou_dans_a_toi_non_reposee(self):
+        self.k.carte(status='done', kind=None, events=[('created', None)])
+        self._result()
+        rep = self.root / 'reponses'; rep.mkdir()
+        (rep / (CARD + '.json')).write_text(json.dumps({'answers': {'c807f5e158': {'choice': 'oui', 'label': 'Oui'}}}))
+        with patch.dict(os.environ, {'GONA_MC_REPONSES_DIR': str(rep)}):
+            self.assertEqual(atoi.balayer()['rapports']['cree'], [])
+            self.assertEqual(atoi.inventaire()['rapports'][0]['etat'], 'ferme')
+
+    def test_question_de_compte_rendu_repondue_dans_a_toi(self):
+        self.k.carte(status='done', kind=None, events=[('created', None)])
+        self._result()
+        lot = atoi.balayer()['rapports']['cree'][0]
+        self.k.appels.clear()
+        qcm.answer(lot, 'q1', 'oui')
+        self.assertEqual((self.k.statut(), self.k.unblocks()), ('done', []))   # carte terminée : jamais relancée
+        inv = atoi.inventaire()
+        self.assertTrue(inv['ok']); self.assertEqual(inv['rapports'][0]['etat'], 'repondu')
+        self.assertEqual(atoi.balayer()['rapports']['cree'], [])
 
 
 class LigneDeCommande(Base):

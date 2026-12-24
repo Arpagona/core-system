@@ -444,9 +444,76 @@ def etat_carte(card, board='gona'):
 
 
 # -- balayage (rattrapage panne / redémarrage) et inventaire ----------------------------------------------------
+def _reponses_dir():
+    return Path(os.environ.get('GONA_MC_REPONSES_DIR') or (Path(config.PROFILE) / 'refonte/reponses'))
+
+
+def _qcm_questions_repondues():
+    """Questions déjà tranchées dans « À toi » (lots QCM répondus)."""
+    done = set()
+    try:
+        for line in (Path(qcm.QCM_DIR) / 'answers.jsonl').read_text(encoding='utf-8').splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            done.add((r.get('set'), r.get('item')))
+    except OSError:
+        return []
+    out = []
+    for st in qcm._sets():
+        for it in st.get('items') or []:
+            if (st.get('id'), it.get('id')) in done and it.get('question'):
+                out.append(it['question'])
+    return out
+
+
+def _rapport_repondu(card, key):
+    """Vrai si la question d'un compte rendu a déjà une réponse dans la fiche (refonte/reponses/<carte>.json)."""
+    d = _lire(_reponses_dir() / (str(card) + '.json'), {})
+    return key in (d.get('answers') or {})
+
+
+def balayer_rapports(conn, board, jours=FRAICHEUR_JOURS):
+    """Questions ouvertes des comptes rendus récents → une décision dans « À toi » (aucune question dans un compte rendu).
+
+    Ne recrée jamais une question close (périmée, remplacée, déjà tranchée dans « À toi » ou dans la fiche).
+    """
+    import report_decisions as rd
+    out = {'cree': [], 'ferme': []}
+    since = time.time() - jours * 86400
+    deja = _qcm_questions_repondues()
+    try:
+        rows = list(conn.execute("select id, title, result, completed_at from tasks where status='done' "
+                                 "and result is not null and result != '' and completed_at >= ?", (since,)))
+    except sqlite3.Error:
+        return out
+    for r in rows:
+        try:
+            items = rd.parse(r['result'] or '')
+        except Exception:
+            continue
+        for it in items:
+            cle = cle_rapport(r['id'], it['key'])
+            if cle in _liens() or _rapport_repondu(r['id'], it['key']):
+                continue
+            if any(rd.similar(it['question'], q) >= 0.6 for q in deja):
+                continue
+            try:
+                res = demander(r['id'], it['question'], board=board, origine='rapport', ref=it['key'],
+                               contexte="Question d'un compte rendu (aucune question ne s'affiche dans un compte rendu).",
+                               recommandation=it.get('reco'),
+                               titre='Décision — %s' % str(r['title'] or r['id'])[:80])
+                if res.get('ok') and not res.get('deja'):
+                    out['cree'].append(res['lot'])
+            except AtoiError as e:
+                out['ferme'].append({'carte': r['id'], 'question': it['question'][:80], 'erreur': str(e)[:120]})
+    return out
+
+
 def balayer(boards=('gona',), reprendre=True):
     """Passe de réconciliation, rejouable : crée la décision manquante, reprend la carte répondue, ferme l’obsolète."""
-    out = {'cree': [], 'repris': [], 'ferme': [], 'securite': [], 'technique': [], 'deja': 0, 'erreurs': []}
+    out = {'cree': [], 'repris': [], 'ferme': [], 'securite': [], 'technique': [], 'deja': 0, 'erreurs': [], 'rapports': {'cree': [], 'ferme': []}}
     verrous = _verrous()
     for board in boards:
         path = db_path(board)
@@ -501,6 +568,7 @@ def balayer(boards=('gona',), reprendre=True):
                                     out['erreurs'].append({'carte': card, 'erreur': ((rr or {}).get('reprise') or {}).get('msg', 'reprise en échec')})
                     except Exception as e:   # noqa: BLE001 — une carte ne bloque pas le balayage
                         out['erreurs'].append({'carte': card, 'erreur': str(e)[:160]})
+                out['rapports'] = balayer_rapports(conn, board)
                 # ferme les lots d’origine « carte » dont la carte n’attend plus (jamais les lots de compte rendu)
                 for k, v in list(_liens().items()):
                     if v.get('etat') != 'ouvert' or not v.get('lot') or v.get('board') != board or v.get('origine') != 'carte':
@@ -578,8 +646,43 @@ def inventaire(boards=('gona',)):
     for cle, sets in groupes.items():
         if len(set(sets)) > 1:
             doublons.append({'carte': cle[0], 'lots': sorted(set(sets)), 'question': next(i['question'][:80] for i in items if i['set'] in sets)})
+    # questions des comptes rendus récents : tranchées dans À toi, closes, ou orphelines (aucune ne doit rester hors « À toi »)
+    rapports = []
+    try:
+        import report_decisions as rd
+    except Exception:
+        rd = None
+    repondues = _qcm_questions_repondues() if rd is not None else []
+    if rd is not None:
+        for board in boards:
+            path = db_path(board)
+            if not Path(path).is_file():
+                continue
+            try:
+                with _ro(path) as conn:
+                    conn.row_factory = sqlite3.Row
+                    rows = list(conn.execute("select id, result from tasks where status='done' and result is not null "
+                                             "and result != '' and completed_at >= ?", (time.time() - FRAICHEUR_JOURS * 86400,)))
+                    for r in rows:
+                        for it in rd.parse(r['result'] or ''):
+                            cle = cle_rapport(r['id'], it['key'])
+                            v = liens.get(cle) or {}
+                            if ((liens.get('carte:%s' % r['id']) or {}).get('etat') == 'ferme' or v.get('etat') == 'ferme'
+                                    or _rapport_repondu(r['id'], it['key'])):
+                                etat = 'ferme'
+                            elif v.get('lot') and _lot_existe(v['lot']):
+                                st = etat_lot(v['lot']) or {}
+                                etat = 'repondu' if qcm._complet(st) else 'atoi'
+                            elif any(rd.similar(it['question'], q) >= 0.6 for q in repondues):
+                                etat = 'repondu'
+                            else:
+                                etat = 'orphelin'
+                                orphelins.append({'carte': r['id'], 'question': it['question'][:90], 'motif': 'question de compte rendu hors de À toi'})
+                            rapports.append({'carte': r['id'], 'etat': etat})
+            except sqlite3.Error as e:
+                orphelins.append({'board': board, 'motif': 'base illisible : %s' % str(e)[:120]})
     attendus = [a for a in attentes if a['etat'] == 'atoi']
-    return {'attentes': attentes,
+    return {'attentes': attentes, 'rapports': rapports,
             'nb_attentes': len(attentes),
             'nb_atoi': len(attendus),
             'lots_ouverts': sorted(lots_ouverts),

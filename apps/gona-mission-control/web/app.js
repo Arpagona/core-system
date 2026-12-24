@@ -124,6 +124,13 @@ function addMessage(role, text, status, extra, ts) {
   $("log").scrollTop = $("log").scrollHeight;
   return el;
 }
+// Règle « À toi » (24/12/2026) : les questions à Thibaud vivent uniquement dans l'onglet « À toi ».
+// Ce raccourci y conduit (lot QCM) sans jamais afficher la question ailleurs.
+function ouvrirAtoi() {
+  if(window.MCOpen && window.MCOpen({view: "pdca", item: "qcm"})) return;
+  openView("pdca");
+  setTimeout(() => { const el = document.querySelector("#atoi-qcm"); if(el) el.scrollIntoView({block: "start"}); }, 700);
+}
 // Arrivée d'une réponse (Sillage) : fondu + 6 px en 180 ms, texte lisible tout de suite (pas de machine à écrire).
 // Seulement pour un message vraiment nouveau, jamais pour l'historique rechargé ni après un flux déjà vu écrire.
 function arrive(el) {
@@ -141,6 +148,10 @@ function addNotice(m) {
   const body = document.createElement("div"); body.className = "notice-body"; body.innerHTML = fmt(m.text || "");
   el.appendChild(body);
   if(ref.type === "kanban" && ref.task) {
+    if(ref.atoi) {   // la question n'est jamais recopiée dans le fil : un lien vers « À toi » seulement
+      const a = node("button", "Ouvrir À toi", "btn primary notice-atoi"); a.type = "button";
+      a.onclick = ouvrirAtoi; el.appendChild(a);
+    }
     const b = node("button", "Ouvrir la carte", "btn ghost notice-open"); b.type = "button";
     b.onclick = () => openCard(ref.task); el.appendChild(b);
   }
@@ -1669,19 +1680,14 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(id !== ficheId || req !== requestNo) return;
     const signature = JSON.stringify(t.progress);
     if(signature !== ficheSig) { ficheSig = signature; TaskTracking.detail($("task-plan"), t.progress, "fiche:" + t.task); }
-    const decision = t.decision?.id || null;
-    if(ficheDecision !== decision) {
-      if(ficheDecision && decision && $("task-reply-text").value) $("task-error").textContent = "La question a changé. Vérifie la nouvelle demande.";
-      $("task-reply-text").value = "";
-    }
-    ficheDecision = decision;
+    ficheDecision = null;   // règle À toi : aucune décision ne se répond dans la fiche
     $("task-title").textContent = t.title;
     $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
     $("task-done").textContent = t.done_when ? "Condition de fin : " + t.done_when : "";
-    const q = t.decision?.question || t.question;
-    $("task-question").hidden = !q; $("task-question").textContent = q ? (decision ? "À confirmer : " : "Attente : ") + q : "";
-    $("task-consequences").hidden = !decision;
-    $("task-consequences").textContent = decision ? "Conséquences : " + (t.decision.consequences || "non renseignées") : "";
+    const att = t.atoi || {};
+    $("task-question").hidden = !att.texte; $("task-question").textContent = att.texte || "";
+    $("task-consequences").hidden = true; $("task-consequences").textContent = "";
+    $("task-atoi-box").hidden = !(att.etat === "atoi" || att.etat === "repondu");
     const finished = t.state === "done" || t.state === "failed" || t.state === "partial";   // terminée : l'aperçu tronqué cède la place au rapport complet
     $("task-closure").hidden = !t.closure; $("task-closure").textContent = t.closure ? (t.closure.verdict === "partial" && !t.closure.regularised ? "Attention : " : "") + t.closure.text : "";
     $("task-result").hidden = !t.result; $("task-result").textContent = t.result ? (finished ? "Aperçu : " : "Résultat : ") + t.result : "";
@@ -1689,12 +1695,12 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));
     $("task-comments").replaceChildren(...(t.comments || []).map(c => node("p", c.author + " · " + c.text)));
     const open = active(t.state);
-    $("task-stop").hidden = !open; $("task-reply-form").hidden = !decision;
+    $("task-stop").hidden = !open;
   }
   async function openFiche(id) {
     if(submitting) return;
     ficheId = id; ficheDecision = null; ficheSig = null;
-    $("task-error").textContent = ""; $("task-reply-text").value = "";
+    $("task-error").textContent = "";
     try { await fillFiche(id); }
     catch(e) { if(ficheId === id) $("tracking-status").textContent = e.message; return; }
     if(ficheId === id && !$("task-dialog").open) $("task-dialog").showModal();
@@ -1713,9 +1719,10 @@ if(typeof module!=='undefined')module.exports=Pilotage;
       const stop = node("button", "■ Stop", "btn danger"); stop.type = "button"; stop.onclick = async () => { await stopTask(ref.task, stop); row.remove(); };
       row.append(cont, stop);
     }
-    if(ref.type === "kanban" ? (ref.state === "waiting" || ref.state === "blocked") : true) {
-      const rep = node("button", "↪ Répondre", "btn ghost notice-reply"); rep.type = "button";
-      rep.onclick = () => setTarget(ref.task, ref.title || ref.task); row.append(rep);
+    // Plus de « Répondre » depuis une notification de carte (règle À toi) : une décision se prend dans « À toi ».
+    if(ref.type === "kanban" && ref.atoi) {
+      const at = node("button", "Ouvrir À toi", "btn ghost notice-atoi"); at.type = "button";
+      at.onclick = ouvrirAtoi; row.append(at);
     }
     el.append(row);
   }
@@ -1730,23 +1737,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
   $("task-dialog").addEventListener('close', () => { if(!$("task-dialog").open) { ficheId = null; ++requestNo; } });
   $("task-stop").onclick = () => ficheId && stopTask(ficheId, $("task-stop"));
   $("task-open-card").onclick = () => { const id = ficheId; $("task-dialog").close(); if(id) openCard(id); };
-  $("task-reply-form").addEventListener("submit", async ev => {
-    ev.preventDefault();
-    const id = ficheId, decision = ficheDecision, text = $("task-reply-text").value.trim();
-    if(submitting || !id || !decision || !text) return;
-    const btn = ev.currentTarget.querySelector('[type=submit]');
-    submitting = true; if(btn) btn.disabled = true; $("task-error").textContent = "";
-    try {
-      const r = await api("/api/task/reply", {task:id, text, decision_id:decision});
-      if(ficheId === id) {
-        $("task-reply-text").value = ""; $("task-error").textContent = "✓ " + (r.note || "Réponse transmise.");
-        $("task-reply-form").hidden = true; ficheDecision = null;
-      }
-      if(window.MC) MC.refresh();
-      await refresh();
-    } catch(e) { if(ficheId === id) $("task-error").textContent = e.message; }
-    finally { submitting = false; if(btn) btn.disabled = false; }
-  });
+  $("task-atoi").onclick = () => { $("task-dialog").close(); ouvrirAtoi(); };
   $("task-threshold-save").onclick = async () => {
     try { const r = await api("/api/task/threshold", {value: $("task-threshold").value}); $("task-threshold-msg").textContent = "✓ Seuil : " + r.threshold + " $"; }
     catch(e) { $("task-threshold-msg").textContent = "⚠ " + e.message; }
