@@ -93,7 +93,12 @@ def pill_state(row, last_kind, stopped):
     if stopped:
         return 'stopped'
     if status == 'blocked':
-        return 'failed' if last_kind == 'gave_up' else 'waiting'
+        if last_kind == 'gave_up':
+            return 'failed'
+        # Règle « À toi » (24/12/2026) : « t’attend » = une vraie décision humaine à prendre, donc uniquement une
+        # carte bloquée en attente de réponse (`block_kind='needs_input'`). Un blocage technique (`transient`, ex.
+        # budget de tour) ou une limite de capacité (`capability`) n’est pas une question : statut neutre « en pause ».
+        return 'waiting' if (row.get('block_kind') or '') == 'needs_input' else 'paused'
     if status in ('ready', 'todo'):
         return 'paused' if last_kind == 'respawn_guarded' else 'queued'
     if status in ('triage', 'review', 'scheduled'):

@@ -336,6 +336,42 @@ class FermetureEtInventaire(Base):
         out = atoi.balayer()
         self.assertEqual((len(out['ferme']), out['repris'], self.k.unblocks()), (1, [], []))
 
+    def test_lot_range_quand_la_carte_bloquee_passe_en_capability_ou_transient(self):
+        # Cas réel : Thibaud répond dans À toi, la carte reprend, puis se bloque pour un motif technique (capability
+        # ou transient). Le lot est déjà répondu : le balayage le range ET clôt le lien → inventaire ok, 0 orphelin.
+        for card, kind in ((CARD, 'capability'), (CARD2, 'transient')):
+            with self.subTest(kind=kind):
+                self.k.carte(card, events=bloquee())
+                atoi.balayer(); lot = self.lot_de(card)['lot']
+                self.repondre(lot, 'oui')
+                self.k.set(card, status='blocked', block_kind=kind)
+                self.k.ev(card, kind='blocked', payload={'kind': kind, 'reason': 'Accès au coffre indisponible.'})
+                out = atoi.balayer()
+                self.assertEqual(out['ferme'], [lot])
+                self.assertEqual(qcm.snapshot()['items'], [])
+                lien = atoi._liens()[atoi.cle_carte(card, QUESTION)]
+                self.assertEqual(lien['etat'], 'ferme')
+                self.assertIn('réponse dans À toi', lien['motif'])
+                inv = atoi.inventaire()
+                self.assertTrue(inv['ok'], inv)
+                self.assertEqual((inv['orphelins'], inv['attentes']), ([], []))
+                self.assertEqual(atoi.balayer()['ferme'], [])   # rejouable, rien de plus
+
+    def test_lien_ouvert_d_un_lot_deja_ferme_est_close_au_balayage(self):
+        # Cas réel : le lot a été fermé (fichier « ferme ») mais le lien était resté « ouvert » → orphelin signalé.
+        # Le balayage clôt le lien sans rien supprimer et sans répondre à la place de Thibaud.
+        self.k.carte(events=bloquee())
+        atoi.balayer(); lot = self.lot_de(CARD)['lot']
+        self.repondre(lot, 'oui')
+        self.k.set(status='done')
+        atoi._fermer_lot(lot, 'carte plus en attente (statut done)')   # lot rangé, lien laissé ouvert (ancienne cause)
+        self.assertFalse(atoi.inventaire()['ok'])
+        out = atoi.balayer()
+        self.assertEqual((out['ferme'], out['deja']), ([], 1))
+        self.assertEqual(atoi._liens()[atoi.cle_carte(CARD, QUESTION)]['etat'], 'ferme')
+        self.assertTrue(atoi.inventaire()['ok'])
+        self.assertTrue(qcm._complet(atoi.etat_lot(lot)))               # la réponse de Thibaud est intacte
+
     def test_orphelin_et_doublon_signales(self):
         self.k.carte(events=bloquee())
         atoi.balayer(); lot = self.lot_de(CARD)['lot']
