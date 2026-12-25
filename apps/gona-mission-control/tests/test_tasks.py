@@ -98,6 +98,28 @@ class TasksTests(unittest.TestCase):
         self.assertEqual({t['task']: t['state'] for t in self.tb.snapshot()['tasks']}[a], 'done')
         self.sql("update tasks set status='blocked' where id=?", a); self.sql("update tasks set status='done' where id=?", a)
 
+    def test_blocage_technique_ou_capacite_n_est_jamais_t_attend(self):
+        # Carte bloquée pour budget de tour (transient) : statut neutre « en pause », aucune question dans le champ
+        # question, aucune attente comptée. Règle À toi : « t’attend » = uniquement une vraie décision (needs_input).
+        t = self.start('Budget', 's-bud')
+        self.sql("update tasks set status='blocked', block_kind='transient' where id=?", t)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", t, 'blocked',
+                 json.dumps({'kind': 'transient', 'reason': 'Budget de tour épuisé : reste la fusion et la clôture.'}), 1)
+        item = self.tb.get(t)
+        self.assertEqual((item['state'], item['label'], item['question']), ('paused', 'en pause', ''))
+        self.assertEqual(item['atoi']['texte'], '')
+        snap = self.tb.snapshot()
+        self.assertEqual((snap['waiting'], snap['paused']), (0, 1))
+        # Blocage capability : même statut neutre, jamais « t’attend ».
+        self.sql("update tasks set status='blocked', block_kind='capability' where id=?", t)
+        self.assertEqual((self.tb.get(t)['state'], self.tb.get(t)['question']), ('paused', ''))
+        self.assertEqual(self.tb.snapshot()['waiting'], 0)
+        # Seule une vraie attente de décision (needs_input) affiche « t’attend ».
+        self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", t)
+        self.assertEqual(self.tb.get(t)['state'], 'waiting')
+        self.assertEqual(self.tb.snapshot()['waiting'], 1)
+        self.assertEqual(self.tb.get(t)['question'], '')   # la question reste dans « À toi », jamais ici
+
     def test_never_counts_queue_triage_or_lost_signal_as_running(self):
         task = self.start()
         for status, expected in [('ready', 'queued'), ('todo', 'queued'), ('triage', 'paused'),

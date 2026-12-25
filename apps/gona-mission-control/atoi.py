@@ -405,6 +405,41 @@ def _lot_ouvert_carte(card, liens=None):
     return None, None
 
 
+def carte_attend(conn, card):
+    """Vrai si la carte attend VRAIMENT une décision de Thibaud : `blocked`/`triage` ET `block_kind='needs_input'`.
+
+    Un blocage technique (`transient`, ex. budget de tour), une limite de capacité (`capability`), une carte prête,
+    en cours ou terminée n’est jamais une attente humaine. Rend (attend, statut, genre) pour le motif lisible."""
+    try:
+        row = conn.execute('select status, block_kind from tasks where id=?', (card,)).fetchone()
+    except sqlite3.Error:
+        return False, None, ''
+    if not row:
+        return False, None, ''
+    statut, kind = row[0], (row[1] or '')
+    return (statut in ('blocked', 'triage') and kind == 'needs_input'), statut, kind
+
+
+def _etat_lisible(statut, kind):
+    return (statut or 'introuvable') + ('/' + kind if kind else '')
+
+
+def _ranger_lot(cle, lot, motif):
+    """Range un lot ouvert : ferme le lot (si ce n’est déjà fait) ET clôt son lien. Rejouable, sans suppression,
+    n’écrit jamais de réponse : le lien « ouvert » dont le lot est fermé n’est plus compté comme orphelin."""
+    with _verrou():
+        liens = _liens()
+        v = liens.get(cle)
+        if not v or v.get('etat') != 'ouvert':
+            return False
+        lot_ferme = _fermer_lot(lot, motif)
+        v['etat'] = 'ferme'
+        v['motif'] = ' '.join(str(motif or '').split())[:240]
+        v['ferme_ts'] = int(time.time())
+        _ecrire(_fichier_liens(), liens)
+        return lot_ferme
+
+
 def _question_de_motif(reason):
     """Question lisible tirée d’un motif de blocage (phrase avec « ? » si elle existe, sinon texte borné)."""
     q, _ = _decouper(reason)
@@ -569,16 +604,26 @@ def balayer(boards=('gona',), reprendre=True):
                     except Exception as e:   # noqa: BLE001 — une carte ne bloque pas le balayage
                         out['erreurs'].append({'carte': card, 'erreur': str(e)[:160]})
                 out['rapports'] = balayer_rapports(conn, board)
-                # ferme les lots d’origine « carte » dont la carte n’attend plus (jamais les lots de compte rendu)
+                # Range les lots d’origine « carte » dont la carte n’attend plus une décision (même critère que
+                # l’inventaire : blocked/triage ET needs_input). Jamais les lots de compte rendu. Le lien est clos
+                # avec le lot : aucun orphelin après un rangement.
                 for k, v in list(_liens().items()):
                     if v.get('etat') != 'ouvert' or not v.get('lot') or v.get('board') != board or v.get('origine') != 'carte':
                         continue
-                    row = conn.execute('select status from tasks where id=?', (v.get('carte'),)).fetchone()
-                    etat = row['status'] if row else None
-                    if etat in ('blocked', 'triage'):
+                    try:
+                        attend, etat, kind = carte_attend(conn, v.get('carte'))
+                    except sqlite3.Error as e:
+                        out['erreurs'].append({'carte': v.get('carte'), 'erreur': str(e)[:160]})
                         continue
-                    if _fermer_lot(v['lot'], 'carte plus en attente (statut %s)' % (etat or 'introuvable')):
+                    if attend:
+                        continue
+                    s = etat_lot(v['lot']) or {}
+                    motif = ('réponse dans À toi traitée ; carte plus en attente (%s)' if (s.get('ferme') or qcm._complet(s))
+                             else 'carte plus en attente (%s)') % _etat_lisible(etat, kind)
+                    if _ranger_lot(k, v['lot'], motif):
                         out['ferme'].append(v['lot'])
+                    else:
+                        out['deja'] += 1
         except sqlite3.Error as e:
             out['erreurs'].append({'board': board, 'erreur': str(e)[:160]})
     return out
@@ -630,14 +675,17 @@ def inventaire(boards=('gona',)):
                     attentes.append(ent)
         except sqlite3.Error as e:
             orphelins.append({'board': board, 'motif': 'base illisible : %s' % str(e)[:120]})
-    # orphelins : liens ouverts dont le lot a disparu, lots « carte » ouverts dont la carte n’attend plus
+    # orphelins : liens ouverts dont le lot a disparu, lien ouvert dont le lot est déjà rangé, ou lot « carte »
+    # ouvert alors que la carte n’attend plus (critère unique : blocked/triage ET needs_input)
     for k, v in liens.items():
         if v.get('etat') != 'ouvert' or not v.get('lot'):
             continue
         if not _lot_existe(v['lot']):
             orphelins.append({'lot': v['lot'], 'motif': 'fichier du lot introuvable'})
         elif v.get('origine') == 'carte' and not any(a['carte'] == v.get('carte') and a['etat'] in ('atoi', 'repondu') for a in attentes):
-            orphelins.append({'lot': v['lot'], 'carte': v.get('carte'), 'motif': 'lot ouvert alors que la carte n’attend plus'})
+            orphelins.append({'lot': v['lot'], 'carte': v.get('carte'), 'motif':
+                              'lien ouvert alors que le lot est déjà rangé' if _est_ferme(v['lot'])
+                              else 'lot ouvert alors que la carte n’attend plus'})
     # doublons : deux décisions ouvertes pour la même question sur la même carte
     groupes, doublons = {}, []
     for it in items:
