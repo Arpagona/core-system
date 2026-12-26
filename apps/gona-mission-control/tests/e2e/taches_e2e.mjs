@@ -15,6 +15,8 @@ try {
   for (const [name, vp] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 390, height: 844, mobile: true }]].filter(x => !process.env.VP || x[0] === process.env.VP)) {
     const p = await newPage(b.port, vp);
     await p.goto(BASE + "/?t=sandbox-token", 2500);
+    // Contrat de la vue historique ; la nouvelle vue est testée dans suivi_sillage.mjs.
+    await p.eval(`localStorage.setItem('mc.classique','1')`);
     check(name + " : appli chargée", await p.waitFor(`!document.getElementById("app-view").hidden`, 8000));
     const tag = name === "desktop" ? "D" : "M";
     // 1. deux tâches lancées depuis le chat (l'agent appelle l'outil)
@@ -24,7 +26,7 @@ try {
     await p.waitFor(`!document.getElementById("stop").hidden === false`, 20000);
     await sleep(1500);
     await send(p, `lance: Étude ${tag}2`);
-    check(name + " : deux tâches en file, aucune en cours", await p.waitFor(`/2 en file/.test(document.getElementById("tasks-line").textContent) && !document.getElementById("tasks-line").textContent.includes('en cours')`, 20000));
+    check(name + " : deux tâches en file, aucune en cours", await p.waitFor(`/2 attendent son tour/.test(document.getElementById("tasks-line").textContent) && !document.getElementById("tasks-line").textContent.includes('en cours')`, 20000));
     const pillsOk = await p.eval(`[1,2].every(n=>{const title='Étude ${tag}'+n;const msg=[...document.querySelectorAll('#log .msg.user')].find(m=>m.textContent.includes('lance: '+title));return msg && msg.querySelector('.task-pill')?.textContent.includes(title)})`);
     check(name + " : chaque pastille est sous SON message d'origine", pillsOk);
     // 2. la conversation reste libre pendant que les tâches tournent
@@ -32,7 +34,7 @@ try {
     const [queued1, queued2] = [tasks.find(t => t.title.endsWith("1")), tasks.find(t => t.title.endsWith("2"))];
     await ctl({op:"card", task:queued1.task, status:"triage"});
     await ctl({op:"card", task:queued2.task, status:"running", lost:true});
-    check(name + " : triage et signal perdu ne comptent pas comme actifs", await p.waitFor(`document.querySelector('.task-pill.paused[data-task="${queued1.task}"]') && document.querySelector('.task-pill.unconfirmed[data-task="${queued2.task}"]') && !document.getElementById('tasks-line').textContent.includes('en cours')`, 12000));
+    check(name + " : triage et signal perdu ne comptent pas comme actifs", await p.waitFor(`document.querySelector('.task-pill.blocked[data-task="${queued1.task}"]') && document.querySelector('.task-pill.unconfirmed[data-task="${queued2.task}"]') && !document.getElementById('tasks-line').textContent.includes('en cours')`, 12000));
     await p.shot(`${OUT}/${name}-19-activite-non-confirmee.png`);
     for (const t of tasks) await ctl({ op: "card", task: t.task, status: "running" });
     check(name + " : 2 vrais signaux, ligne « 2 tâches en cours »", await p.waitFor(`/2 tâches en cours/.test(document.getElementById("tasks-line").textContent)`, 20000));
@@ -56,8 +58,8 @@ try {
     await p.eval(`document.getElementById('task-dialog').close();document.querySelector('[data-view="chat"]').click()`);
     // 3. la tâche 1 pose une décision : pastille « décision dans À toi », ligne, compte rendu neutre avec lien
     await ctl({ op: "card", task: t1.task, status: "blocked", reason: `Option A ou B pour ${name} ?` });
-    check(name + " : pastille « décision dans À toi » + ligne « 1 tâche en cours · 1 décision dans À toi »",
-      await p.waitFor(`/1 tâche en cours · 1 décision dans À toi/.test(document.getElementById("tasks-line").textContent) && !!document.querySelector('#log .task-pill.waiting')`, 20000), await p.eval(`document.getElementById("tasks-line").textContent`));
+    check(name + " : pastille « attend ton geste » + ligne « 1 tâche en cours · 1 attend ton geste »",
+      await p.waitFor(`/1 tâche en cours · 1 attend ton geste/.test(document.getElementById("tasks-line").textContent) && !!document.querySelector('#log .task-pill.waiting')`, 20000), await p.eval(`document.getElementById("tasks-line").textContent`));
     check(name + " : le compte rendu neutre de la décision arrive dans le fil (texte de la question jamais recopié)",
       await p.waitFor(`[...document.querySelectorAll("#log .msg.notice")].some(e=>e.textContent.includes("Décision ouverte dans « À toi »") && !e.textContent.includes("Option A ou B"))`, 30000));
     await p.shot(`${OUT}/${name}-21-attend.png`);
@@ -88,7 +90,9 @@ try {
     await p.eval(`document.querySelector('.task-pill[data-task="${t2.task}"]').click()`);
     check(name + " : fiche ouverte (titre, étapes, Stop, Répondre)", await p.waitFor(`document.getElementById("task-dialog").open && document.getElementById("task-title").textContent==="Étude ${tag}2" && document.querySelectorAll("#task-steps li").length>=1 && !document.getElementById("task-stop").hidden && !!document.getElementById("task-reply-form")`, 8000));
     await p.shot(`${OUT}/${name}-22-fiche.png`);
-    await p.eval(`document.getElementById("task-stop").click()`);
+    await p.eval(`window.confirm=()=>false;document.getElementById("task-stop").click()`);
+    check(name + " : arrêt annulable", await p.eval(`!document.getElementById("task-stop").disabled`));
+    await p.eval(`window.confirm=()=>true;document.getElementById("task-stop").click()`);
     check(name + " : Stop → pastille « arrêtée », ligne mise à jour", await p.waitFor(`!!document.querySelector('.task-pill.stopped') && !/Étude ${tag}2/.test(document.getElementById("tasks-panel").textContent)`, 15000));
     await p.eval(`document.getElementById("task-dialog").close()`);
     // 6. point d'étape de coût
