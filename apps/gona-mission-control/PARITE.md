@@ -236,3 +236,21 @@ Tests : `tests/test_tasks.py` (source unique needs_input sans/avec décision, re
 `tests/test_feed.py` (notification neutre), `tests/test_server.py` (rapports `~/reports` et `refonte/reports` + refus),
 `tests/test_atoi_affichage.py`, `tests/test_report_net.py`, `plugins/arpagona-closure-gate/tests/test_blocage_et_boucle.py`
 (10 tests : décision ouverte/fermée, requalification needs_input, preuves par commentaire pendant le run, boucle stoppée).
+
+## Argent en attente et chargement d'« À toi » (26/12/2026)
+
+Chantier : rendre visibles l'argent en attente et les actions validées qui attendent un geste de Thibaud ; alléger le
+chargement de l'onglet et de `/api/pilotage` (la cause était commune : le PDCA relisait le compte rendu complet de chaque carte).
+
+| Sujet | Où | Comportement |
+|---|---|---|
+| Ligne « Argent en attente » | `server.py` (`argent_attente`, route `/api/argent`), `web/pdca-ui.js`, `web/pdca.css` | En tête d'À toi : « Argent en attente : N relances en retard · N dossiers prêts à envoyer » + un lien par source (Candidatures, Freelance →). Nombres repris des compteurs déjà calculés par `Candidatures.liste()` et `Free.liste()`, jamais recalculés ; sources filtrées par `cand_owner_quiet` (un jeton d'agent seul reçoit `enabled:false`). Ligne masquée si total 0. Coupure : `GONA_MC_ARGENT=0`. |
+| Questions « geste » | `atoi.py` (`DELAI_GESTE_H=24`, `MAX_QUESTIONS_GESTE=3`, `actions_avec_geste`, `balayer_gestes`, `question_geste`, `genre='geste'`) | Une carte bloquée dont l'action a été validée par Thibaud depuis plus de 24 h ET dont le blocage demande un geste de lui (coffre, session, anti-robot, contrôle humain) reçoit UNE question dans « À compléter », 3 au maximum par board, les plus rentables d'abord (salaire estimé, puis ancienneté/priorité). Panne technique (`PANNES`) : jamais de question. Verrou de sécurité ou arrêt humain : jamais. Carte déjà déposée (preuve de dépôt dans un commentaire) : jamais. Déjà servie ou réponse donnée : pas de seconde question. |
+| Lecteur léger PDCA | `server.py` (`_pdca_lecteur_leger`, `pdca_snapshot`, route `/api/pdca`) | Ne lit que 7 colonnes des cartes (sans compte rendu, sans activité, sans décisions) ; les colonnes absentes d'une base ancienne sont ignorées. Réponse JSON identique à l'ancien lecteur (vérifié 10 appels sur données réelles). Coupure : `GONA_MC_PDCA_LEGER=0`. `/api/pilotage` profite du même gain (progression des projets). |
+| Cartes déjà déposées | `atoi.py` (`depot_prouve`) | Unikalo (`t_843fde3b`) et BCA (`t_13bbe8c6`) ne sont jamais proposées à la question ; clôture seulement après relecture de la preuve de dépôt. |
+| Banc visuel | `tests/e2e/pdca_e2e.mjs` | Contrôle la ligne « Argent en attente » (exactitude, ordre, lien vers l'onglet) ; le test des 10 secondes porte sur les 3 premiers blocs du haut, la liste des projets suit. |
+
+Tests : `tests/test_atoi_gestes.py` (13 tests : 24 h, plafond 3, rentabilité, panne jamais, verrou/arrêt jamais, dépôt jamais,
+réponse sans seconde question, inventaire), `tests/test_server.py` (`test_pdca_leger_meme_reponse_et_coupure`,
+`test_argent_attente_ligne_et_route`), `tests/e2e/pdca_e2e.mjs` (bureau + mobile). Mesures : `/api/pdca` 1,8–2,1 s → ~0,02 s ;
+`/api/pilotage` 1,7–3,4 s → ~0,03 s.

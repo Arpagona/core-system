@@ -36,7 +36,26 @@ try {
   const ges = api.gestes || { total: 0, groupes: [] };
   check(name + " : bloc « À toi » rendu au-dessus des projets", await p.eval(`(() => { const a = document.getElementById("atoi"), l = document.querySelector("#pdca-root .pdca-lignes"); return !!a && !!l && !!(a.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING); })()`));
   check(name + " : " + ges.total + " geste(s) affiché(s), un lien carte + une durée chacun", await p.eval(`(() => { const g = [...document.querySelectorAll("#atoi .atoi-geste")]; return g.length === ${ges.total} && g.every(x => x.querySelector(".atoi-lien").textContent.length > 2 && /⏱/.test(x.querySelector(".atoi-duree").textContent)); })()`));
-  check(name + " : trois blocs en haut, dans l'ordre À toi / À décider / Projets cette semaine", await p.eval(`JSON.stringify([...document.querySelectorAll("#pdca-root .atoi-haut > section")].map(x => x.id)) === '["atoi","atoi-decider","atoi-avance"]' || JSON.stringify([...document.querySelectorAll("#pdca-root .atoi-haut > section")].map(x => x.id)) === '["atoi","atoi-qcm","atoi-decider","atoi-avance"]'`));
+  // « Argent en attente » (26/12/2026) : une ligne en tête d'À toi, nombres réels des onglets privés, lien vers l'onglet.
+  const arg = JSON.parse(await p.eval(`fetch("/api/argent").then(r => r.text())`));
+  const argOn = !!(arg && arg.enabled && ((arg.relances || 0) + (arg.dossiers || 0)));
+  const ids = await p.eval(`[...document.querySelectorAll("#pdca-root .atoi-haut > section")].map(x => x.id)`);
+  const attendu = [...(argOn ? ["atoi-argent"] : []), "atoi", ...(ids.includes("atoi-qcm") ? ["atoi-qcm"] : []), "atoi-decider", "atoi-avance"];
+  check(name + " : blocs du haut dans l'ordre" + (argOn ? " (Argent en attente en tête)" : ""), JSON.stringify(ids) === JSON.stringify(attendu), ids.join("|"));
+  if (argOn) {
+    check(name + " : ligne « Argent en attente » exacte (" + arg.relances + " relances, " + arg.dossiers + " dossiers), en tête d'À toi",
+      await p.eval(`(() => { const a = document.getElementById("atoi-argent"); if (!a) return false; const t = a.textContent.replace(/\\s+/g, " "); return t.includes("Argent en attente :") && t.includes(${JSON.stringify(arg.relances + " relances en retard")}) && t.includes(${JSON.stringify(arg.dossiers + " dossiers prêts à envoyer")}) && a.querySelectorAll(".atoi-argent-lien").length === ${(arg.sources || []).length} && [...document.querySelectorAll("#pdca-root .atoi-haut > section")][0].id === "atoi-argent"; })()`));
+    await p.shot(`${OUT}/${name}-atoi-argent.png`);
+    const src = (arg.sources || [])[0];
+    if (src) {
+      await p.eval(`document.querySelector("#atoi-argent .atoi-argent-lien").click()`);
+      check(name + " : clic sur le lien → onglet " + src.libelle + " ouvert", await p.waitFor(`!document.getElementById("view-${src.cle}").hidden`, 8000));
+      await p.eval(`document.querySelector('.tab[data-view="pdca"]').click()`);
+      check(name + " : retour à À toi", await p.waitFor(`document.querySelectorAll("#pdca-root .pdca-ligne").length >= 1`, 8000));
+    }
+  } else {
+    check(name + " : pas de ligne « Argent en attente » quand le serveur ne la donne pas", await p.eval(`!document.getElementById("atoi-argent")`));
+  }
   const dec = (ges.decisions || []).length;
   check(name + " : " + dec + " décision(s) en attente, cliquables", await p.eval(`document.querySelectorAll("#atoi-decider .atoi-decision .atoi-lien").length === ${dec}`));
   // Questions GONA (ask.py) remontées dans « À décider » : une ligne par question, mêmes actions que l'ancien onglet Décisions
@@ -46,7 +65,7 @@ try {
   check(name + " : au plus " + (vp.mobile ? 2 : 4) + " lignes visibles, « Voir tout » si plus", await p.eval(`(() => { const L = ${vp.mobile ? 2 : 4}, l = [...document.querySelectorAll("#atoi-decider .atoi-liste > li")]; const vis = l.filter(x => !x.hidden).length; const b = document.querySelector("#atoi-decider .atoi-voirtout"); return vis <= L && (l.length > L ? !!b && vis === L : !b); })()`));
   check(name + " : plus d'onglet ni de vue Décisions", await p.eval(`!document.querySelector('.tab[data-view="drafts"]') && !document.getElementById("view-drafts")`));
   check(name + " : un état (bougé/bloqué/calme) par projet", await p.eval(`(() => { const l = [...document.querySelectorAll("#atoi-avance .atoi-projet")]; return l.length === ${nbProjets} && l.every(x => ["bloque","bouge","calme"].includes(x.dataset.etat) && /Bloqué|Bougé|Calme/.test(x.querySelector(".atoi-etat").textContent)); })()`));
-  check(name + " : test des 10 secondes — les 3 blocs tiennent dans le premier écran" + (vp.mobile ? " (390×844 : titres visibles)" : ""), await p.eval(`(() => { const r = [...document.querySelectorAll("#pdca-root .atoi-haut > section")].map(x => x.getBoundingClientRect()); return r.every(x => x.height > 0) && r.every(x => x.top + 60 < window.innerHeight); })()`));
+  check(name + " : test des 10 secondes — les 3 premiers blocs du haut (" + (argOn ? "Argent en attente, " : "") + "À toi, À compléter) tiennent dans le premier écran" + (vp.mobile ? " (390×844 : titres visibles)" : ""), await p.eval(`(() => { const s = [...document.querySelectorAll("#pdca-root .atoi-haut > section")].slice(0, 3); const r = s.map(x => x.getBoundingClientRect()); return r.every(x => x.height > 0) && r.every(x => x.top + 60 < window.innerHeight); })()`));
   const ctxAff = await p.eval(`[...document.querySelectorAll("#atoi .atoi-groupe")].map(x => x.dataset.contexte)`);
   const ctxAtt = ges.groupes.filter((g) => g.gestes.length).map((g) => g.contexte);
   check(name + " : groupes par contexte dans l'ordre @maison/@ordi/@téléphone/@atelier", JSON.stringify(ctxAff) === JSON.stringify(ctxAtt), ctxAff.join("|"));

@@ -198,6 +198,64 @@ MARCHE_OWNERS = {x.strip().lower() for x in os.environ.get('GONA_MC_MARCHE_OWNER
 FREE_OWNERS = {x.strip().lower() for x in os.environ.get('GONA_MC_FREELANCE_OWNERS', os.environ.get('GONA_MC_CANDIDATURES_OWNERS', 'thibaud')).split(',') if x.strip()}
 CAND_OWNERS = {x.strip().lower() for x in os.environ.get('GONA_MC_CANDIDATURES_OWNERS', 'thibaud').split(',') if x.strip()}
 PILOTAGE = pilotage.Pilotage()   # pilotage stratégique : fichier d'état unique ; absent = onglet caché (autre installation)
+
+
+def _pdca_lecteur_leger():
+    """Lecteur léger pour le PDCA : champs utiles seulement (id, titre, statut, priorité, tenant, corps, blocage),
+    sans compte rendu, sans décisions, sans activité — c'est ce qui faisait ~1,7 s par appel (audit 26/12/2026).
+    Mêmes valeurs que `read_kanban` pour ces champs : la réponse du PDCA reste identique."""
+    with closing(sqlite3.connect(KANBAN_DB.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as c:
+        c.row_factory = sqlite3.Row
+        presentes = {r[1] for r in c.execute('pragma table_info(tasks)')}
+        champ = [x for x in ('id', 'title', 'status', 'priority', 'tenant', 'body', 'block_kind') if x in presentes]
+        cartes = [dict(r) for r in c.execute('select %s from tasks' % ','.join(champ))]
+    par_id = {c['id']: c for c in cartes}
+
+    def card(ident):
+        c = par_id.get(ident)
+        if c is None and isinstance(ident, str) and re.fullmatch(r't_[0-9a-f]{8,32}', ident):
+            row = _other_board_card(ident)
+            if row is not None:
+                d = dict(row)
+                c = {k: d.get(k) for k in champ}
+                c['id'] = c.get('id') or ident
+        return c
+    return card, (lambda: cartes)
+
+
+def pdca_snapshot():
+    """Instantané PDCA de l'onglet « À toi » en lecture légère. Coupure de secours : GONA_MC_PDCA_LEGER=0 (ancien lecteur)."""
+    if os.environ.get('GONA_MC_PDCA_LEGER', '1') == '0':
+        return PDCA.snapshot()
+    card, cards = _pdca_lecteur_leger()
+    return pdca.Pdca(path=PDCA.path, card=card, cards=cards, pilotage=_pdca_pilotage).snapshot()
+
+
+def argent_attente(cand_ok=None, free_ok=None):
+    """Ligne « Argent en attente » en tête d'À toi : relances échues et dossiers prêts à envoyer, nombres réels.
+
+    Sources : onglets Candidatures (emploi) et Freelance (missions), compteurs déjà calculés par `liste()`.
+    `cand_ok`/`free_ok` = False quand l'onglet est absent ou l'utilisateur non propriétaire (jamais de fuite).
+    Coupure : GONA_MC_ARGENT=0. Rend None si aucune source.
+    """
+    if os.environ.get('GONA_MC_ARGENT', '1') == '0':
+        return None
+    sources, relances, dossiers = [], 0, 0
+    for cle, libelle, objet, ok in (('candidatures', 'Candidatures', CANDS, cand_ok), ('freelance', 'Freelance', FREE, free_ok)):
+        if objet is None or ok is False:
+            continue
+        try:
+            comp = (objet.liste() or {}).get('compteurs') or {}
+        except Exception:   # noqa: BLE001 — la ligne d'argent ne casse jamais « À toi »
+            continue
+        r, d = int(comp.get('relances_echues') or 0), int(comp.get('non_envoyes') or 0)
+        relances += r
+        dossiers += d
+        sources.append({'cle': cle, 'libelle': libelle, 'relances': r, 'dossiers': d, 'lien': {'view': cle}})
+    if not sources:
+        return None
+    return {'enabled': True, 'relances': relances, 'dossiers': dossiers, 'sources': sources,
+            'lien': {'view': sources[0]['cle']}}
 LIVE = live_voice.LiveVoice() if live_voice.enabled() else None   # voix locale du mode Live (STT + TTS), modèles chargés à la demande
 if LIVE:
     def _live_reaper():
@@ -1412,13 +1470,17 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/pdca':
                 if not PDCA.enabled:
                     return self.send(200, {'enabled': False})
-                return self.send(200, PDCA.snapshot())
+                return self.send(200, pdca_snapshot())
+            if u.path == '/api/argent':
+                # Ligne « Argent en attente » (en tête d'À toi) : nombres réels des onglets privés, propriétaire seulement.
+                arg = argent_attente(self.cand_owner_quiet('cand'), self.cand_owner_quiet('free'))
+                return self.send(200, arg if arg is not None else {'enabled': False})
             if u.path == '/api/pilotage':
                 if not PILOTAGE.enabled:
                     return self.send(200, {'enabled': False})
                 snap = PILOTAGE.snapshot()
                 try:   # progression par projet (PDCA) : clé facultative, absente si PDCA absent ou illisible
-                    snap['calcul']['projets'] = pdca.progression_projets(PDCA.snapshot()) if PDCA.enabled else []
+                    snap['calcul']['projets'] = pdca.progression_projets(pdca_snapshot()) if PDCA.enabled else []
                 except Exception:
                     snap['calcul']['projets'] = []
                 return self.send(200, dict(snap, enabled=True))

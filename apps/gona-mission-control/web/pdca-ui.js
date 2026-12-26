@@ -370,12 +370,48 @@ const PdcaUI = (() => {
     return sec;
   }
 
+  // 0. Argent en attente : ce qui bloque l'argent, en tête d'À toi. Nombres réels (compteurs des onglets privés), lien.
+  let argent = null;
+  async function lireArgent() {
+    try {
+      const r = await fetch("/api/argent");
+      if (r.status !== 200) throw new Error("HTTP " + r.status);
+      const a = await r.json();
+      argent = a && a.enabled && ((a.relances || 0) + (a.dossiers || 0)) ? a : null;
+    } catch (e) { argent = null; }
+  }
+  function argentEnAttente() {
+    const a = argent; if (!a) return null;
+    const sec = el("section", null, "atoi-argent"); sec.id = "atoi-argent"; sec.setAttribute("aria-label", "Argent en attente");
+    sec.append(el("span", "Argent en attente :", "atoi-argent-t"));
+    const morceaux = [];
+    if (a.relances) morceaux.push(["relances en retard", a.relances]);
+    if (a.dossiers) morceaux.push(["dossiers prêts à envoyer", a.dossiers]);
+    morceaux.forEach(([quoi, n], i) => {
+      const s = el("span", null, "atoi-argent-item"); if (i) s.append("· ");
+      s.append(el("strong", String(n), "atoi-argent-n"), " " + quoi); sec.append(s);
+    });
+    const liens = el("span", null, "atoi-argent-liens");
+    for (const src of a.sources || []) {
+      const b = el("button", src.libelle + " →", "atoi-lien atoi-argent-lien"); b.type = "button";
+      const det = [src.relances ? src.relances + (src.relances > 1 ? " relances" : " relance") : "",
+        src.dossiers ? src.dossiers + (src.dossiers > 1 ? " dossiers" : " dossier") : ""].filter(Boolean).join(" · ");
+      b.title = src.libelle + (det ? " : " + det : "");
+      b.setAttribute("aria-label", "Ouvrir " + b.title);
+      b.addEventListener("click", () => { if (typeof openView === "function") openView(src.cle); });
+      liens.append(b);
+    }
+    sec.append(liens);
+    return sec;
+  }
+
   function render() {
     const root = $p("pdca-root"); root.replaceChildren();
     const cles = Object.keys(data.domaines);
     const tous = cles.flatMap((k) => data.domaines[k].projets);
     // Haut de l'écran : trois blocs, rien d'autre. Vue personnelle, tous domaines ; le filtre de domaine ne joue que sur les lignes PDCA en dessous.
     const haut = el("div", null, "atoi-haut");
+    const ag = argentEnAttente(); if (ag) haut.append(ag);
     haut.append(aToi(data.gestes)); const qc = aCompleter(); if (qc) haut.append(qc);
     haut.append(aDecider(data.gestes), avance(tous));
     root.append(haut);
@@ -407,10 +443,10 @@ const PdcaUI = (() => {
     const s = await res.json();
     if (!s.enabled) { root.replaceChildren(el("p", "PDCA non configuré sur cette installation.", "hint")); return; }
     data = s;
-    await lireQuestions(); await lireQcm();
+    await Promise.all([lireQuestions(), lireQcm(), lireArgent()]);
     try { filtre = filtre !== TOUS ? filtre : (localStorage.getItem(KEY) || TOUS); } catch (e) {}
     render();
   }
-  return { load, render, parseQuestions, _set(d, f, q, c) { data = d; filtre = f || TOUS; questions = q === undefined ? questions : q; if (c !== undefined) qcm = c; } };
+  return { load, render, parseQuestions, _set(d, f, q, c, a) { data = d; filtre = f || TOUS; questions = q === undefined ? questions : q; if (c !== undefined) qcm = c; if (a !== undefined) argent = a; } };
 })();
 if (typeof module !== "undefined") module.exports = PdcaUI;
