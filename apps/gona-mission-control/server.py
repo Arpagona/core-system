@@ -994,7 +994,7 @@ class Handler(BaseHTTPRequestHandler):
         def emit(obj):
             self.wfile.write(('data: ' + json.dumps(obj, ensure_ascii=False) + '\n\n').encode()); self.wfile.flush()
         try:
-            emit({'type': 'snapshot', 'session': sid, 'running': bool(live.get('running')), 'prompts': [], 'info': {}})
+            emit({'type': 'snapshot', 'session': sid, 'running': bool(live.get('running')), 'prompts': live.get('prompts') or [], 'info': {}})
             if live.get('running') and live.get('text'):
                 emit({'type': 'delta', 'text': live['text']})
             while True:
@@ -1793,14 +1793,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, command(sid, text))
             if self.path == '/api/control/respond':
                 sid = valid_session(b.get('id'))
-                if API:
-                    raise RuntimeError('non pris en charge')
                 kind = b.get('kind')
                 pid = b.get('prompt_id')
                 if kind not in ('approval', 'clarify'):
                     raise ValueError('Contrôle invalide')
                 if not isinstance(pid, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,200}', pid):
                     raise ValueError('Contrôle invalide')
+                if API:   # moteur Hermes (API) : l'autorisation du tour en cours est résolue côté moteur
+                    if kind != 'approval' or b.get('choice') not in ('once', 'deny', 'session', 'always'):
+                        raise ValueError('Contrôle invalide')
+                    try:
+                        return self.send(200, API.respond_control(sid, pid, b['choice']))
+                    except ValueError as exc:
+                        return self.send(400, {'error': str(exc)})
                 payload = {'id': sid, 'op': 'respond', 'kind': kind, 'prompt_id': pid}
                 generation = b.get('generation')
                 if isinstance(generation, int) and not isinstance(generation, bool):

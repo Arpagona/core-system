@@ -120,3 +120,33 @@ Problème : voix « faible » même volume à fond, et aucune façon de passer �
 - Bancs : `tests/test_live.py` (niveaux, plafonds, profils, contrat) ; émulateur `tests/e2e/android_sortie_audio.mjs` (routage réel du service, lecteur natif
   `USAGE_VOICE_COMMUNICATION`, interruption, restauration, volumes intacts) et `android_sortie_simule.mjs` (logique de la page avec écouteur/refus/Bluetooth simulés) ;
   page de banc `sandbox_sortie.py`. L'émulateur n'a pas d'écouteur interne : le passage réel à l'écouteur ne se valide que sur un téléphone.
+
+## Autorisations et attentes honnêtes (26/12/2026)
+
+Constat : le 26/12 un tour a demandé l'autorisation d'écrire SOUL.md (fichier protégé). La demande n'a atteint aucune
+surface (le prompt texte de la passerelle API échoue : `API server uses HTTP request/response, not send()`), le tour est
+resté 1000 s en `waiting_for_approval`, et les quatre messages vocaux suivants (17:52, 17:55, 17:57, 18:00) sont restés
+sans réponse audible jusqu'au timeout de 18:08.
+
+- **Pont d'autorisation** (`backend_api.py`) : l'événement `approval.request` du flux Hermes crée un prompt (même contrat
+  que `gateway_live._prompt` : `kind`, `prompt_id`, `description`, `command`, `choices`, `timeout_s`), publié en SSE
+  (`{"type": "control", "prompt": …}`), conservé dans le snapshot (`prompts`), et résolu par `POST /api/control/respond`
+  → `POST /v1/runs/{run_id}/approval` (choix `once`, `deny`, `session`, `always`).
+- **Jamais bloquant** : sans réponse en `MC_APPROVAL_WAIT_S` (60 s par défaut), l'action est **refusée** (le silence n'est
+  pas consentement ; aucune approbation automatique) et le tour continue. Un **nouveau message** pendant l'attente refuse
+  aussi l'autorisation en attente pour libérer le fil tout de suite, puis suit son cours. Un barge-in (`/api/live/interrupt`)
+  ou un `/stop` abandonne la demande.
+- **Live (voie B)** : à la réception d'un `control`, la voix annonce « J'ai besoin de ton accord pour une action : … .
+  Réponds dans le fil : Autoriser ou Refuser. » ; le carton du fil porte les boutons et le délai. Si le tour travaille
+  encore, le Live dit la vérité : premier signal à 12 s (« Je travaille encore, je n'ai pas encore la réponse. » ou
+  « J'attends ton accord dans le fil pour continuer. »), puis toutes les 45 s, cinq fois au plus. Ces phrases d'état ne
+  comptent jamais comme la réponse du tour (pas de doublon de lecture).
+- **Voix en échec** (synthèse ou décodage) : plus de silence — le texte reste affiché et un message visible dit
+  « Voix indisponible · la réponse est écrite dans le fil ».
+- **Live rapide (voie A)** : consigne renforcée (jamais d'action annoncée sans `delegate_to_hermes`) et garde côté client :
+  une réponse sans outil qui promet une action (« Je viens de lancer la vérification, je te tiens au courant… ») n'entre
+  pas dans le fil et est corrigée à voix haute, une fois par parole.
+- **Tests** : `tests/test_approval_controls.py` (prompt visible, réponse transmise, refus sans réponse, nouveau message
+  pendant l'attente = deux réponses, route HTTP et snapshot) ; `tests/test_live.py` (phrases d'état, voix en échec) ;
+  `tests/test_live_rt.py` (`promiseClaim`, consigne). Cas rejoué : `tests/rejoue_approbation_26-12.py` (avant : fil bloqué, aucune surface ;
+  après : prompt visible, choix transmis, tour répondu en 0,1 s).

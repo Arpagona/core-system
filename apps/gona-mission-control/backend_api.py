@@ -5,6 +5,7 @@ secret, corps de réponse d'erreur ou exception réseau n'est exposée à l'UI.
 """
 import base64
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -12,6 +13,45 @@ from pathlib import Path
 from typing import Callable
 
 import report_summary
+
+# Autorisations (fichiers protégés, commandes dangereuses) : Hermes émet « approval.request » sur le flux du tour.
+# Le chat affiche la demande, l'annonce à voix haute et répond. Sans réponse en délai court, l'action est REFUSÉE
+# (jamais approuvée à la place de Thibaud) et le tour continue : le fil n'est plus bloqué 1000 s.
+APPROVAL_CHOICES = ('once', 'deny', 'session', 'always')
+APPROVAL_DEFAULT_WAIT_S = 60.0
+
+
+def approval_wait_s():
+    """Délai d'attente d'une réponse humaine, lu à l'appel (testable par MC_APPROVAL_WAIT_S)."""
+    try:
+        return max(0.2, float(os.environ.get('MC_APPROVAL_WAIT_S', APPROVAL_DEFAULT_WAIT_S)))
+    except (TypeError, ValueError):
+        return APPROVAL_DEFAULT_WAIT_S
+
+
+def choice_label(choice):
+    return {'once': 'autorisé une fois', 'deny': 'refusé', 'session': 'autorisé pour la session',
+            'always': 'toujours autorisé'}.get(choice, str(choice))
+
+
+def prompt_from_event(ev):
+    """Événement `approval.request` d'un tour Hermes → prompt affichable (même contrat que gateway_live._prompt).
+
+    Aucune donnée hors du strict nécessaire : description et commande déjà expurgées par Hermes, longueurs bornées.
+    Retourne None si l'événement n'est pas une demande d'autorisation exploitable (sans request_id, impossible d'y répondre).
+    """
+    if not isinstance(ev, dict) or ev.get('event') != 'approval.request':
+        return None
+    rid = ev.get('request_id')
+    if not isinstance(rid, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,120}', rid):
+        return None
+    text = lambda v, n: ' '.join(str(v or '').split())[:n]
+    choices = [c for c in (ev.get('choices') or []) if c in APPROVAL_CHOICES] if isinstance(ev.get('choices'), list) else []
+    if not choices:
+        choices = ['once', 'deny']
+    return {'kind': 'approval', 'prompt_id': rid, 'description': text(ev.get('description'), 400),
+            'command': text(ev.get('command'), 600), 'choices': choices,
+            'timeout_s': round(approval_wait_s(), 1)}
 
 
 COMPTA_VOCAL_INSTRUCTIONS = (
@@ -101,6 +141,15 @@ class HermesClient:
     def steer(self, run_id, text):
         """Message ajouté au tour en cours (comme un message Telegram envoyé pendant que l'agent travaille)."""
         return self._json('POST', self._run_path(run_id) + '/steer', {'input': text})
+
+    def approval(self, run_id, request_id, choice):
+        """Répond à une demande d'autorisation du tour (once, deny, session, always). HermesError si refusée/expirée."""
+        if choice not in APPROVAL_CHOICES:
+            raise HermesError('Choix d’autorisation invalide')
+        body = {'choice': choice}
+        if request_id:
+            body['request_id'] = request_id
+        return self._json('POST', self._run_path(run_id) + '/approval', body)
 
     def events(self, run_id):
         """Lit les champs data SSE JSON ; le serveur ferme le flux en fin de tour."""
@@ -230,6 +279,9 @@ class ApiBackend:
         self._live = {}      # conv -> {'running': bool, 'text': str, 'run_id': str|None}
         self._workers = {}   # conv -> queue.Queue de submissions
         self._rt_pending = {}      # conv -> échanges vocaux directs (Live rapide) à rappeler à Hermes au prochain tour
+        self._prompts = {}         # conv -> {prompt_id: {'prompt': …, 'run_id': …, 'sub': …}} autorisations en attente
+        self._prompt_timers = {}   # (conv, prompt_id) -> threading.Timer (refus automatique sans réponse)
+        self._prompt_notes = {}    # (conv, prompt_id) -> {'text', 'auto'} : ce qu'il faut afficher quand la demande se résout
         self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
         self.card_reader = None   # callable (board, tâche) -> compte rendu lu en direct (feed.card_report), posé par le serveur
         self.kanban_failure_reader: Callable[[str | None, dict, str], str | None] | None = None
@@ -654,6 +706,13 @@ class ApiBackend:
     # -- envoi idempotent ----------------------------------------------------
     def send(self, sid, text, submission, origin='mc', live=False, reply_report=None):
         self._conv(sid)
+        # Un tour peut attendre une autorisation (fichier protégé) : un nouveau message la refuse pour libérer le fil
+        # tout de suite (jamais d'approbation automatique), puis suit son cours normalement.
+        if self.prompts(sid):
+            with self._db() as c:
+                dup = c.execute('select 1 from submissions where submission=?', (submission,)).fetchone()
+            if not dup:
+                self._deny_pending(sid, 'Nouveau message reçu : l’action qui attendait ton accord a été refusée pour libérer le fil.')
         rr_meta = None
         if reply_report is not None:
             key = reply_report.get('key') if isinstance(reply_report, dict) else reply_report
@@ -772,6 +831,7 @@ class ApiBackend:
         if state in ('done', 'cancelled', 'failed'):
             # Seul un tour réussi et non interrompu alimente le juge d'objectif (même règle que le flux Telegram).
             self._goal_last[sid] = {'status': state, 'output': (text or '') if state == 'done' else '', 'epoch': epoch}
+        self._prompt_clear(sid)   # tour fini ou interrompu : plus aucune autorisation en attente pour cette conversation
         self._publish(sid, {'type': 'complete', 'text': text, 'status': 'error' if state == 'failed' else (
             'interrupted' if state == 'cancelled' else 'complete')})
         if text:
@@ -863,6 +923,10 @@ class ApiBackend:
                     self._publish(sid, {'type': 'tool', 'name': str(ev.get('tool', '')), 'preview': str(ev.get('preview', ''))[:200]})
                 elif kind == 'tool.completed':
                     self._publish(sid, {'type': 'tool_done', 'name': str(ev.get('tool', '')), 'is_error': bool(ev.get('error'))})
+                elif kind == 'approval.request':
+                    self._prompt_open(sid, run_id, ev)
+                elif kind == 'approval.responded':
+                    self._prompt_settle(sid, str(ev.get('request_id') or ''))
         except HermesError:
             pass
         # L'état final vient toujours du moteur, pas du flux relayé.
@@ -898,6 +962,109 @@ class ApiBackend:
 
     POLL_S = 2
 
+    # -- autorisations (fichiers protégés, commandes dangereuses) -------------
+    def prompts(self, sid):
+        """Autorisations en attente d'une réponse dans cette conversation (pour le snapshot du flux)."""
+        with self._lock:
+            return [dict(e['prompt']) for e in (self._prompts.get(sid) or {}).values()]
+
+    def _prompt_open(self, sid, run_id, ev):
+        """Une autorisation est demandée : prompt publié (carton + annonce à voix haute) et minuteur de refus."""
+        p = prompt_from_event(ev)
+        if not p:
+            return
+        with self._lock:
+            self._prompts.setdefault(sid, {})[p['prompt_id']] = {'prompt': p, 'run_id': run_id, 'ts': time.time()}
+            old = self._prompt_timers.pop((sid, p['prompt_id']), None)
+            if old:
+                old.cancel()
+            t = threading.Timer(approval_wait_s(), self._prompt_timeout, args=(sid, p['prompt_id']))
+            t.daemon = True
+            self._prompt_timers[(sid, p['prompt_id'])] = t
+        t.start()
+        self._publish(sid, {'type': 'control', 'prompt': p})
+
+    def _prompt_timeout(self, sid, prompt_id):
+        """Personne n'a répondu : l'action est REFUSÉE (silence n'est pas consentement) et le tour continue."""
+        self._prompt_refuse(sid, prompt_id, 'Autorisation sans réponse : l’action a été refusée, GONA continue sans elle.')
+
+    def _prompt_clear(self, sid, text=None):
+        """Le tour est fini : les demandes en attente ne valent plus rien, sans réponse au moteur."""
+        with self._lock:
+            ids = list((self._prompts.get(sid) or {}).keys())
+        for pid in ids:
+            self._prompt_settle(sid, pid, text=text)
+
+    def _prompt_settle(self, sid, prompt_id, text=None, auto=False):
+        """Retire une demande de la liste, annule son minuteur et prévient les écrans (carton résolu).
+
+        Le texte et le drapeau `auto` peuvent venir d'une note posée avant l'appel au moteur : l'événement
+        `approval.responded` peut arriver avant que notre propre appel réseau ne revienne."""
+        with self._lock:
+            entry = (self._prompts.get(sid) or {}).pop(prompt_id, None)
+            timer = self._prompt_timers.pop((sid, prompt_id), None)
+            note = self._prompt_notes.pop((sid, prompt_id), None) or {}
+        if timer:
+            timer.cancel()
+        text = text or note.get('text')
+        auto = auto or bool(note.get('auto'))
+        if entry:
+            ev = {'type': 'control_settled', 'kind': entry['prompt']['kind'], 'prompt_id': prompt_id}
+            if auto:
+                ev['auto'] = True
+            if text:
+                ev['text'] = text[:300]
+            self._publish(sid, ev)
+        return entry
+
+    def _prompt_refuse(self, sid, prompt_id, text=None):
+        """Refuse une autorisation en attente (réponse choisie ou délai dépassé) ; jamais d'approbation automatique."""
+        with self._lock:
+            entry = (self._prompts.get(sid) or {}).get(prompt_id)
+            if entry and text:
+                self._prompt_notes[(sid, prompt_id)] = {'text': text, 'auto': True}
+        if not entry:
+            return False
+        try:
+            self.client.approval(entry['run_id'], prompt_id, 'deny')
+        except HermesError:
+            self._prompt_settle(sid, prompt_id)   # demande déjà levée côté moteur
+            return False
+        self._prompt_settle(sid, prompt_id, text=text, auto=True)
+        if text:
+            self._publish(sid, {'type': 'notice', 'text': text})
+        return True
+
+    def _deny_pending(self, sid, text):
+        """Refuse toutes les autorisations en attente de la conversation (appelé hors verrou : réseau)."""
+        with self._lock:
+            ids = list((self._prompts.get(sid) or {}).keys())
+        done = False
+        for pid in ids:
+            done = self._prompt_refuse(sid, pid, text) or done
+        return done
+
+    def respond_control(self, sid, prompt_id, choice):
+        """Réponse de Thibaud à une autorisation (once, deny, session, always) transmise au tour Hermes en cours."""
+        self._conv(sid)
+        if choice not in APPROVAL_CHOICES:
+            raise ValueError('Réponse invalide')
+        text = 'Autorisation transmise : %s.' % choice_label(choice)
+        with self._lock:
+            entry = (self._prompts.get(sid) or {}).get(prompt_id)
+            if not entry:
+                raise ValueError('Demande d’autorisation expirée ou déjà traitée')
+            self._prompt_notes[(sid, prompt_id)] = {'text': text, 'auto': False}   # pour l'événement approval.responded, qui peut précéder
+        try:
+            self.client.approval(entry['run_id'], prompt_id, choice)
+        except HermesError as exc:
+            with self._lock:
+                self._prompt_notes.pop((sid, prompt_id), None)
+            raise ValueError('Autorisation non transmise (%s)' % exc)
+        self._prompt_settle(sid, prompt_id, text=text)
+        self._publish(sid, {'type': 'notice', 'text': text})
+        return {'ok': True, 'prompt_id': prompt_id, 'choice': choice}
+
     def interrupt(self, sid):
         """Barge-in du mode Live : arrête le tour en cours (la parole de l'utilisateur prime)."""
         self._conv(sid)
@@ -909,6 +1076,7 @@ class ApiBackend:
             self.client.stop(run_id)
         except HermesError:
             return {'ok': True, 'stopped': False}
+        self._prompt_clear(sid, text='Tour interrompu : la demande d’autorisation est abandonnée.')
         return {'ok': True, 'stopped': True}
 
     # -- flux SSE -----------------------------------------------------------
@@ -917,6 +1085,7 @@ class ApiBackend:
         with self._lock:
             self._subs.setdefault(sid, []).append(q)
             live = dict(self._live.get(sid) or {'running': False, 'text': ''})
+            live['prompts'] = [dict(e['prompt']) for e in (self._prompts.get(sid) or {}).values()]
         return q, live
 
     def unsubscribe(self, sid, q):

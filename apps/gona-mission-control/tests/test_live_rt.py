@@ -179,6 +179,27 @@ class RtClientTests(unittest.TestCase):
         self.assertEqual(r[0], [{'call_id': 'c1', 'name': 'delegate_to_hermes', 'args': {'request': 'quelle heure ?'}}])
         self.assertEqual(r[1], 'Je regarde.'); self.assertEqual(r[2], 'Il est 10h fin')
 
+    def test_promise_without_tool_is_detected(self):
+        # Cas réel du 26/12/2026 à 17:51:34 : « Je viens de lancer la vérification, je te tiens au courant dès que j'ai la réponse. »
+        # dit en réponse à « Mhm. » sans appeler delegate_to_hermes → promesse sans action, corrigée à voix haute.
+        bad = ["Je viens de lancer la vérification, je te tiens au courant dès que j'ai la réponse.",
+               "J'ai lancé la recherche, je te préviens dès que possible.", "Je vérifie ça tout de suite.",
+               "Je m'en occupe, je te tiens au courant.", "Je vais chercher dans tes mails."]
+        good = ["Bonjour Thibaud !", "Oui, je suis là.", "Ça travaille encore.", "Il est dix heures et quart.",
+                "Je ne trouve pas ce fichier.", "Merci, à tout à l'heure."]
+        r = self.js("const cases=%s;process.stdout.write(JSON.stringify([cases.bad.map(m.promiseClaim), cases.good.map(m.promiseClaim)]))"
+                    % json.dumps({'bad': bad, 'good': good}))
+        self.assertEqual(r[0], [True] * len(bad)); self.assertEqual(r[1], [False] * len(good))
+        js = (ROOT / 'web/live-rt.js').read_text(encoding='utf-8')
+        for token in ('function promiseClaim(text)', 'function fixPromise()', 'conversation.item.create', 'response.create', 'promiseGuard'):
+            self.assertIn(token, js)
+
+    def test_instructions_forbid_unbacked_promises(self):
+        cfg = live_rt.session_config()['session']
+        self.assertIn('delegate_to_hermes', cfg['instructions'])
+        for token in ('jamais', 'je viens de lancer', 'je te tiens au courant', 'toujours dessus'):
+            self.assertIn(token, cfg['instructions'])
+
 
 if __name__ == '__main__':
     unittest.main()

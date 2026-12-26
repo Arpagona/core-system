@@ -148,7 +148,19 @@ function floatToB64(x) {
 }
 // Sortie audio (JSON de l'appli) → profil de niveau.
 const profileFor = mode => (mode === "earpiece" ? "earpiece" : mode === "speaker" ? "speaker" : "media");
-if (typeof module !== "undefined") module.exports = { cleanForSpeech, splitSentences, encodeWav, Vad, b64ToFloat, VOICE_PROFILES, shapeVoice, levelOf, floatToB64, profileFor, softLimit };
+
+// Phrase honnête quand une autorisation attend une réponse (fichier protégé, commande dangereuse) : jamais de silence.
+function controlPhrase(prompt) {
+  const p = prompt || {};
+  const why = String(p.description || p.command || "").replace(/\s+/g, " ").trim().slice(0, 140);
+  return "J’ai besoin de ton accord pour une action" + (why ? " : " + why : "") + ". Réponds dans le fil : Autoriser ou Refuser.";
+}
+
+// Phrase honnête quand le tour travaille encore : on dit la vérité (on attend), on n'invente aucune action.
+function waitPhrase(pendingControl) {
+  return pendingControl ? "J’attends ton accord dans le fil pour continuer." : "Je travaille encore, je n’ai pas encore la réponse.";
+}
+if (typeof module !== "undefined") module.exports = { cleanForSpeech, splitSentences, encodeWav, Vad, b64ToFloat, VOICE_PROFILES, shapeVoice, levelOf, floatToB64, profileFor, softLimit, controlPhrase, waitPhrase };
 
 // ---- Interface ---------------------------------------------------------------------------------------
 if (typeof document !== "undefined") (() => {
@@ -159,12 +171,16 @@ if (typeof document !== "undefined") (() => {
   const routeBtn = $("live-route"), routeNote = $("live-route-note");
   const bar = $("live-bar"), dot = $("live-dot"), lab = $("live-state"), heard = $("live-heard"), said = $("live-said"), end = $("live-end"), meter = $("live-meter");
   const H = { "X-Arpagona": "1", "X-Gona": "1", "Content-Type": "application/json" };
+  // Trace de lecture côté appareil (sans texte de réponse) : journal serveur « voix-trace » avec l'agent utilisateur, pour corréler voix lue et appareil.
+  const liveTrace = m => { try { fetch("/api/voice/trace", { method: "POST", keepalive: true, headers: H, body: JSON.stringify([new Date().toTimeString().slice(0, 8) + " live: " + m]) }).catch(() => {}); } catch (_) {} };
   const RATE = 16000, MAX_UTT_MS = 40000;
   const LABELS = { listening: "Je t’écoute", hearing: "Je t’entends…", transcribing: "Je transcris…", thinking: "Je réfléchis…", speaking: "Je parle · interromps-moi quand tu veux", error: "Erreur" };
   let muted = false;
+  let pendingPrompt = null, waitTimer = null, waitCount = 0;
+  const WAIT_FIRST_MS = 12000, WAIT_EVERY_MS = 45000, WAIT_MAX_SAY = 5;   // réponse longue : signal honnête à 12 s, puis toutes les 45 s
   let on = false, st = "idle", ctx = null, stream = null, proc = null, src = null, es = null;
   let vad = new Vad(), ring = [], utt = [], uttMs = 0, voicedMs = 0, gen = 0, turn = null, skip = 0, runActive = false;
-  let nextAt = 0, sources = new Set(), queue = [], pumping = false, spoken = false, resid = 0, acc = 0, nacc = 0;
+  let lastVoice = "", turnSaid = "", nextAt = 0, sources = new Set(), queue = [], pumping = false, spoken = false, resid = 0, acc = 0, nacc = 0;
   const timings = [];
   // --- sortie audio de l'appel (appli ≥ v0.19) : haut-parleur ⇄ écouteur ; l'état affiché est celui que l'appli relit auprès d'Android ---
   const spk = window.AndroidLiveSpeaker && typeof window.AndroidLiveSpeaker.play === "function" ? window.AndroidLiveSpeaker : null;
@@ -225,7 +241,7 @@ if (typeof document !== "undefined") (() => {
   const clock = () => (window.__liveClock ? window.__liveClock() : now());
   function setState(s, text) {
     st = s; if (!bar) return;
-    bar.dataset.state = s; lab.textContent = text || LABELS[s] || s;
+    bar.dataset.state = s; lab.textContent = text || (s === "speaking" && lastVoice ? LABELS[s].replace("Je parle", "Je parle · voix " + lastVoice) : LABELS[s]) || s;
     if (call && (on || rtOn) && s !== "idle") { try { call.state(s === "speaking" ? "Je parle" : s === "listening" ? "Je t’écoute" : s === "thinking" ? "Je réfléchis…" : s === "error" ? "Erreur" : "Je t’entends…"); } catch (_) {} }
     btn.classList.toggle("on", on || rtOn); btn.setAttribute("aria-pressed", (on || rtOn) ? "true" : "false");
   }
@@ -285,12 +301,12 @@ if (typeof document !== "undefined") (() => {
     if (text.startsWith("/")) text = "(dicté) " + text;   // jamais une commande par la voix
     heard.textContent = "Toi : " + text; said.textContent = "";
     t.text = text; setState("thinking");
-    turn = t; spoken = false; buf = ""; first = true; sinceTool = true; t.id = id;
+    turn = t; spoken = false; buf = ""; first = true; sinceTool = true; t.id = id; turnSaid = "";
     const submission = "imac-mc-live-" + crypto.randomUUID();
     try {
       const r = await fetch("/api/chat", { method: "POST", headers: H, body: JSON.stringify({ id: MC.session(), text, submission_id: submission, live: true }) });
       const d = await r.json(); if (!r.ok || d.ok === false) throw new Error(d.error || "envoi refusé");
-      t.sent = clock(); followSession(d.session);
+      t.sent = clock(); followSession(d.session); armWait();
     } catch (e) { setState("error", "Envoi impossible : " + String(e.message || e).slice(0, 60)); setTimeout(back, 2000); return; }
     try { MC.refresh().catch(() => {}); } catch (_) {}
   }
@@ -309,7 +325,7 @@ if (typeof document !== "undefined") (() => {
   // --- barge-in ---
   function bargeIn() {
     const t = clock(), was = sources.size;
-    stopSpeech();
+    stopSpeech(); clearWait();
     const wasRun = runActive;
     if (runActive) { skip++; runActive = false; fetch("/api/live/interrupt", { method: "POST", headers: H, body: JSON.stringify({ id: MC.session() }) }).catch(() => {}); }
     timings.push({ bargeIn: t, wasPlaying: was, afterStop: sources.size, interrupted: wasRun });
@@ -326,9 +342,27 @@ if (typeof document !== "undefined") (() => {
   let buf = "", first = true, sinceTool = true;
   function onStream(d) {
     if (!on) return;
-    if (d.type === "snapshot") { if (d.running) { skip++; runActive = true; } return; }
-    if (d.type === "writing") { runActive = true; return; }
-    if (skip > 0) { if (d.type === "complete") { skip--; runActive = false; } return; }   // reste d'un tour interrompu : jamais lu
+    if (d.type === "snapshot") {
+      if (d.running) { skip++; runActive = true; }
+      if (Array.isArray(d.prompts) && d.prompts.length && !pendingPrompt) { pendingPrompt = d.prompts[0]; armWait(); }
+      return;
+    }
+    if (d.type === "control") {   // autorisation demandée (fichier protégé, commande dangereuse) : dite, jamais silencieuse
+      pendingPrompt = d.prompt || {};
+      setState("thinking", "Accord demandé dans le fil");
+      liveTrace("autorisation demandée dans le fil");
+      announce(controlPhrase(d.prompt));
+      armWait();
+      return;
+    }
+    if (d.type === "control_settled") {
+      pendingPrompt = null;
+      if (d.text) announce(d.text);
+      if (st === "thinking" && !runActive) setState("listening");
+      return;
+    }
+    if (d.type === "writing") { runActive = true; if (turn && turn.sent && !waitTimer) armWait(); return; }
+    if (skip > 0) { if (d.type === "complete") { skip--; runActive = false; clearWait(); } return; }   // reste d'un tour interrompu : jamais lu
     if (d.type === "delta") {
       if (!turn) return;
       if (!turn.firstDelta) turn.firstDelta = clock();
@@ -337,24 +371,60 @@ if (typeof document !== "undefined") (() => {
       sinceTool = false; flushBuf(true);   // texte annoncé avant un outil (« je regarde… ») : lu tout de suite
       if (st === "thinking") lab.textContent = "J’utilise un outil · " + (d.name || "").slice(0, 24);
     } else if (d.type === "complete") {
-      runActive = false;
-      if (turn && !sinceTool && !buf.trim() && d.text && d.status !== "error") buf = d.text;   // réponse finale arrivée sans flux (après un outil) : on la lit en entier
+      runActive = false; pendingPrompt = null; clearWait();
+      if (turn && !sinceTool && !buf.trim() && d.text && d.status !== "error") {
+        // Réponse finale « entière » : ne jamais relire ce qui a déjà été dit pendant ce tour (une seule voix par réponse).
+        const norm = x => (x || "").replace(/\s+/g, " ").trim(), full = norm(d.text), had = norm(turnSaid);
+        if (!had) buf = d.text;
+        else if (full.startsWith(had) && full.length > had.length) buf = full.slice(had.length);
+        else if (!had.includes(full) && !full.includes(had.slice(0, 40))) buf = d.text;
+        liveTrace("fin de tour : " + (buf ? "reste lu " + buf.length + " car." : "rien à relire (déjà dit)"));
+      }   // réponse finale arrivée sans flux (après un outil) : on la lit en entier
       flushBuf(true);
       if (turn) turn.complete = clock();
       checkDone();
     }
   }
+  // --- signal d'attente honnête : le Live dit qu'il attend (et pourquoi), jamais le silence -------------------------
+  function clearWait() { if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; } waitCount = 0; }
+  function armWait() { if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; } if (on && turn && turn.sent) waitTimer = setTimeout(waitTick, WAIT_FIRST_MS); }
+  function waitTick() {
+    waitTimer = null; if (!on) return;
+    const busy = !!(turn && turn.sent) && (runActive || !!pendingPrompt);
+    if (busy && !sources.size && !queue.length && !pumping) {
+      setState("thinking", pendingPrompt ? "J’attends ton accord dans le fil" : "GONA travaille encore…");
+      if (waitCount < WAIT_MAX_SAY) {   // 5 signaux au plus (~3 min) : on informe sans harceler
+        waitCount++;
+        liveTrace(pendingPrompt ? "attente d’une autorisation" : "attente : réponse longue");
+        announce(waitPhrase(pendingPrompt));
+      }
+    }
+    if (busy) waitTimer = setTimeout(waitTick, WAIT_EVERY_MS);
+  }
+  // Phrase d'état dite à voix haute, hors réponse d'agent : ne touche pas turnSaid (anti-doublon de lecture).
+  function announce(text) { if (!on || !text) return; liveTrace("annonce : " + String(text).length + " car."); enqueue(text, true); }
   function flushBuf(final) {
     const r = splitSentences(buf, final, first); buf = r.rest;
     for (const s of r.sentences) enqueue(s);
   }
-  function enqueue(text) {
-    first = false; spoken = true; said.textContent = "GONA : " + (said.textContent ? said.textContent.replace(/^GONA : /, "") + " " : "") + text;
+  function enqueue(text, aside) {
+    if (!text || !String(text).trim()) return;
+    if (aside) said.textContent = "GONA : " + text;   // phrase d'état : jamais comptée comme la réponse du tour
+    else {
+      first = false; spoken = true; turnSaid += (turnSaid ? " " : "") + text;
+      said.textContent = "GONA : " + (said.textContent ? said.textContent.replace(/^GONA : /, "") + " " : "") + text;
+    }
     const g = gen;
     const p = fetch("/api/live/tts", { method: "POST", headers: H, body: JSON.stringify({ text }) })
       .then(r => { if (!r.ok) throw new Error("tts " + r.status); return r.arrayBuffer(); })
-      .then(b => ctx.decodeAudioData(b)).catch(() => null);
-    queue.push({ p, g }); pump();
+      .then(b => { try { const sr = new DataView(b).getUint32(24, true); lastVoice = sr === 24000 ? "Estelle" : sr === 22050 ? "de repli" : sr + " Hz"; liveTrace("tts " + (sr === 24000 ? "Estelle" : sr === 22050 ? "repli Piper" : "voix " + sr) + " · " + sr + " Hz · " + text.length + " car."); } catch (_) {} return ctx.decodeAudioData(b); })
+      .catch(() => { voiceFailed(text); return null; });
+    queue.push({ p, g, text }); pump();
+  }
+  // Voix en échec (synthèse ou décodage) : jamais un silence — le texte reste affiché et un message visible le dit.
+  function voiceFailed(text) {
+    liveTrace("voix en échec · texte affiché dans le fil");
+    try { said.textContent = "GONA : " + text; $("chat-status").textContent = "Voix indisponible · la réponse est écrite dans le fil"; } catch (_) {}
   }
   async function pump() {
     if (pumping) return; pumping = true;
@@ -409,7 +479,7 @@ if (typeof document !== "undefined") (() => {
     const natif = window.AndroidLiveMic && typeof window.AndroidLiveMic.start === "function";
     if (!natif && !navigator.mediaDevices?.getUserMedia) { $("chat-status").textContent = "Micro indisponible dans ce navigateur"; return; }
     try { window.MCVoice && MCVoice.stopAll && MCVoice.stopAll(); } catch (_) {}
-    on = true; if (mute) mute.hidden = false; bar.hidden = false; setState("listening", "Ouverture du micro…");
+    on = true; liveTrace("appel démarré (voie B, Estelle)"); if (mute) mute.hidden = false; bar.hidden = false; setState("listening", "Ouverture du micro…");
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       ctx = new AC({ latencyHint: "interactive" });   // créé pendant le geste (autoplay), repris après le micro
@@ -467,7 +537,7 @@ if (typeof document !== "undefined") (() => {
   }
   function followSession(s) { if (on && typeof s === "string" && s && s !== esSid) openStream(s, true); }
   function teardown() {
-    on = false; gen++; stopSpeech();
+    on = false; gen++; stopSpeech(); clearWait(); pendingPrompt = null;
     try { es && es.close(); } catch (_) {} es = null; esSid = ""; adopt = false;
     try { proc && (proc.onaudioprocess = null, proc.disconnect()); src && src.disconnect(); } catch (_) {}
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch (_) {}

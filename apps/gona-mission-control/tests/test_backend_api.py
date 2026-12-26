@@ -27,6 +27,12 @@ class FakeHermes(http.server.BaseHTTPRequestHandler):
             run = FakeHermes.runs[self.path.split('/')[3]]
             if run['status'] != 'running': return self._json({'error': 'no'}, 409)
             run.setdefault('steers', []).append(body['input']); return self._json({'accepted': True})
+        if self.path.endswith('/approval'):
+            run = FakeHermes.runs[self.path.split('/')[3]]
+            run.setdefault('approvals', []).append(body)
+            if run.get('waiting'): run['waiting'].set()
+            return self._json({'object': 'hermes.run.approval_response', 'run_id': self.path.split('/')[3],
+                               'choice': body.get('choice'), 'resolved': 1})
         if self.path.endswith('/stop'):
             FakeHermes.runs[self.path.split('/')[3]]['status'] = 'cancelled'; FakeHermes.slow.set()
             return self._json({'status': 'stopping'})
@@ -39,6 +45,18 @@ class FakeHermes(http.server.BaseHTTPRequestHandler):
             def ev(o): self.wfile.write(('data: ' + json.dumps(o) + '\n\n').encode()); self.wfile.flush()
             ev({'event': 'tool.started', 'tool': 'search', 'preview': 'q'}); ev({'event': 'tool.completed', 'tool': 'search'})
             ev({'event': 'message.delta', 'delta': 'Bon'})
+            if run['input'].startswith('approbation'):   # demande d'autorisation (fichier protégé) : le tour attend la réponse
+                run['waiting'] = threading.Event()
+                ev({'event': 'approval.request', 'run_id': rid, 'request_id': 'req_1', 'description': 'Écrire dans un fichier protégé',
+                    'command': 'patch SOUL.md', 'choices': ['once', 'deny']})
+                run['status'] = 'waiting_for_approval'
+                run['waiting'].wait(8)                    # seule la réponse POST /approval (ou /stop) débloque le tour
+                ev({'event': 'approval.responded', 'request_id': 'req_1'})
+                choice = (run.get('approvals') or [{}])[-1].get('choice', 'deny')
+                out = ('Action autorisée' if choice in ('once', 'session', 'always') else 'Action refusée, je continue sans elle') + ' : ' + run['input']
+                ev({'event': 'message.delta', 'delta': out[:20]})
+                run['status'] = 'completed'; run['output'] = out
+                return
             if run['input'].startswith('lent'):
                 FakeHermes.slow.wait(5)
                 return

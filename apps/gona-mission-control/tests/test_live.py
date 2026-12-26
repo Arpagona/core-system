@@ -67,6 +67,22 @@ class PureClientTests(unittest.TestCase):
         self.assertNotIn('es = new EventSource("/api/stream?id=" + encodeURIComponent(MC.session()))', js)   # un seul point d'ouverture du flux
         self.assertIn('ROTATE', (ROOT / 'tests/e2e/live_e2e.mjs').read_text(encoding='utf-8'))   # banc navigateur du cas rotation
 
+    def test_live_wait_and_approval_are_spoken_never_silent(self):
+        # Silence du 26/12/2026 : autorisation en attente sans surface ni voix. Le Live dit ce qu'il attend,
+        # affiche visiblement une panne de voix, et ne compte pas ses phrases d'état comme la réponse du tour.
+        js = (ROOT / 'web/live.js').read_text(encoding='utf-8')
+        for token in ('function controlPhrase(prompt)', 'function waitPhrase(pendingControl)', 'function announce(text)',
+                      'd.type === "control"', 'd.type === "control_settled"', 'function voiceFailed(text)',
+                      'Voix indisponible · la réponse est écrite dans le fil', 'function waitTick()', 'WAIT_FIRST_MS = 12000',
+                      'enqueue(text, true)'):
+            self.assertIn(token, js)
+        self.assertNotIn("queue.push({ p, g }); pump();", js)   # une synthèse en échec ne disparaît plus en silence
+        r = self.run_js("process.stdout.write(JSON.stringify([m.controlPhrase({description:'Écrire dans un fichier protégé', command:'patch SOUL.md'}),"
+                        "m.controlPhrase({}), m.waitPhrase({}), m.waitPhrase(null)]))")
+        self.assertIn('Écrire dans un fichier protégé', r[0]); self.assertIn('Autoriser ou Refuser', r[0])
+        self.assertIn('J’ai besoin de ton accord', r[1]); self.assertIn('J’attends ton accord dans le fil', r[2])
+        self.assertIn('Je travaille encore', r[3])
+
     def test_native_pcm_base64_to_float(self):
         # PCM16 little-endian : 0, 16384, -16384, 32767, -32768 → micro natif Android (AndroidLiveMic.onPcm)
         import base64, struct

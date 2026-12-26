@@ -379,6 +379,10 @@ function controlCard(prompt) {
     row.append(input, b);
   }
   card.append(row);
+  if(prompt.timeout_s) {
+    const s = Number(prompt.timeout_s);
+    if(s > 0) card.append(node("p", "Sans réponse dans " + (s >= 60 ? Math.round(s / 60) + " min" : s + " s") + ", l’action est refusée et GONA continue sans elle.", "hint"));
+  }
   $("log").append(card);
   $("log").scrollTop = $("log").scrollHeight;
   return card;
@@ -405,12 +409,14 @@ function findControl(promptId) {
   return null;
 }
 
-function settleControls(kind, promptId) {
+function settleControls(kind, promptId, text) {
   for(const card of document.querySelectorAll(".control-card")) {
     if(card.dataset.kind !== kind) continue;
     if(promptId && card.dataset.prompt !== promptId) continue;
+    if(card.classList.contains("resolved")) continue;
     card.classList.add("resolved");
     card.querySelectorAll("button,input").forEach(el => el.disabled = true);
+    if(text && !card.querySelector(".control-settled")) card.append(node("p", text, "hint control-settled"));
   }
 }
 
@@ -484,7 +490,7 @@ function handleStream(data) {
     return;
   }
   if(data.type === "control_settled") {
-    settleControls(data.kind, data.prompt_id);
+    settleControls(data.kind, data.prompt_id, data.text || (data.auto ? "Sans réponse : action refusée." : ""));
     return;
   }
   // Statut en direct (« toujours en cours… ») : une ligne d'état, jamais une bulle dans le fil.

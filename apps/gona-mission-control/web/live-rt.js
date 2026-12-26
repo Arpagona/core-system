@@ -48,7 +48,12 @@ function forModel(t) {
     .replace(/https?:\/\/\S+/g, " ").replace(/[*_`#>|~]+/g, "").replace(/\s+/g, " ").trim().slice(0, 1500);
 }
 
-if (typeof module !== "undefined") module.exports = { BENIGN, fallbackReason, functionCalls, assistantText, forModel };
+// Promesse d'action sans outil : « je viens de lancer la vérification », « je te tiens au courant »… (constaté le 26/12/2026 :
+// la voix a annoncé une vérification lancée en réponse à « Mhm. » sans appeler delegate_to_hermes). Une telle réponse est un mensonge.
+const PROMISE_CLAIM = /\b(?:je (?:viens de |ai )?(?:lanc[ée]|v[ée]rifi[ée]|cherch[ée]|regard[ée]|enqu[êe]t[ée])|je (?:vais |suis en train de )(?:v[ée]rifier|chercher|lancer|regarder|enqu[êe]ter|faire)|j'ai (?:bien )?(?:re[çc]u|compris).{0,20}je (?:v[ée]rifie|regarde|lance)|je (?:v[ée]rifie|regarde|cherche|lance|m'en occupe)\b|je te (?:tiens au courant|pr[ée]viens|dis d[èe]s que|recontacte))/i;
+function promiseClaim(text) { return PROMISE_CLAIM.test(String(text || "")); }
+
+if (typeof module !== "undefined") module.exports = { BENIGN, fallbackReason, functionCalls, assistantText, forModel, promiseClaim };
 
 // ---- Session WebRTC -----------------------------------------------------------------------------------
 if (typeof window !== "undefined") (() => {
@@ -67,7 +72,7 @@ if (typeof window !== "undefined") (() => {
     try { pc && (pc.onconnectionstatechange = null, pc.ontrack = null, pc.close()); } catch (_) {} pc = null;
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch (_) {} stream = null;
     try { if (audio) { audio.pause(); audio.srcObject = null; } } catch (_) {} audio = null;
-    users = new Map(); said = ""; tool = null; turn = null;
+    users = new Map(); said = ""; tool = null; turn = null; promiseGuard = 0;
   }
   function fail(reason) { if (!active) return; const cb = o && o.onFail; cleanup(); if (cb) cb(reason); }
 
@@ -115,7 +120,7 @@ if (typeof window !== "undefined") (() => {
     if (why && !BENIGN.test(why)) return fail(why);   // quota, 401, 4xx/5xx, réponse en échec : voie B
     switch (ev.type) {
       case "input_audio_buffer.speech_started": {
-        newTurn(); if (playing) { turn.bargeIn = clock(); turn.wasPlaying = 1; playing = false; }
+        newTurn(); promiseGuard = 0; if (playing) { turn.bargeIn = clock(); turn.wasPlaying = 1; playing = false; }
         o.ui.state("hearing"); break;
       }
       case "input_audio_buffer.speech_stopped":
@@ -137,7 +142,7 @@ if (typeof window !== "undefined") (() => {
       case "response.done": onResponseDone(ev.response || {}); break;
     }
   }
-  let playing = false;
+  let playing = false, promiseGuard = 0;
 
   function onResponseDone(resp) {
     const calls = functionCalls(resp);
@@ -146,8 +151,22 @@ if (typeof window !== "undefined") (() => {
     // échange direct (politesse) : le fil et la session Hermes doivent le connaître
     const u = [...users.values()].join(" "), a = assistantText(resp);
     users = new Map();
+    if (a && promiseClaim(a)) {   // action annoncée sans appeler l'outil = mensonge : corrigé à voix haute, jamais écrit dans le fil
+      if (!promiseGuard) { promiseGuard = 1; fixPromise(); }
+      return;
+    }
     if (u && a) fetch("/api/live/rt/transcript", { method: "POST", headers: H, body: JSON.stringify({ id: o.session(), user: u, assistant: a, key: String(resp.id || Date.now()).replace(/[^A-Za-z0-9_.-]/g, "") }) })
       .then(() => { try { window.MC && MC.refresh().catch(() => {}); } catch (_) {} }).catch(() => {});
+  }
+
+  // Correction immédiate d'une promesse sans action : une seule fois par parole (jamais de boucle).
+  function fixPromise() {
+    o.ui.state("thinking", "Je corrige…");
+    const text = tool
+      ? "[Système] Hermes travaille encore sur la demande précédente. La réponse qui vient d'être dite a annoncé une action sans appeler d'outil : c'était faux. Dis-le en une phrase honnête : rien de nouveau n'a été lancé, le travail précédent continue. Ne promets aucun rappel."
+      : "[Système] La réponse qui vient d'être dite a annoncé une action sans appeler d'outil : c'était faux. Corrige-le à voix haute en une phrase honnête, sans rien inventer et sans promettre de rappel.";
+    send({ type: "conversation.item.create", item: { type: "message", role: "system", content: [{ type: "input_text", text }] } });
+    send({ type: "response.create" });
   }
 
   async function delegate(call) {
