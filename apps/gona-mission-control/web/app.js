@@ -1017,6 +1017,7 @@ function reportHead(rp, task, where) {
   if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
   else if(parts.state === "summary" && !(rp.simple && rp.simple.result)) nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
   const plain = reportEnClair(rp); if(plain) nodes.push(plain);
+  const docs = Suivi.documents(rp?.content); if(docs) nodes.push(docs);
   return nodes;
 }
 function renderReportCard(it) {
@@ -1096,6 +1097,7 @@ function paintReportsPage(d) {
   reportsState.total = d.total || 0;
   reportsState.items = d.items || [];
   list.replaceChildren(...reportsState.items.map(renderReportCard));
+  if(!Suivi.classic()) Suivi.reports(list, reportsState.items);
   renderReportFilters();
   const n = reportsState.items.length, next = page === 1 && !!d.next_cursor;
   let label = "";
@@ -1177,7 +1179,7 @@ async function openReportTarget(key) {
       }
     } catch(e) {}
   }
-  if(el) { try { el.scrollIntoView({ block: "center" }); } catch(e) {} el.classList.add("notif-cible"); setTimeout(() => el.classList.remove("notif-cible"), 3000); }
+  if(el) { if(!Suivi.classic()) Suivi.reveal(); el.hidden=false; try { el.scrollIntoView({ block: "center" }); } catch(e) {} el.classList.add("notif-cible"); setTimeout(() => el.classList.remove("notif-cible"), 3000); }
 }
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
@@ -1700,8 +1702,12 @@ if(typeof module!=='undefined')module.exports=Pilotage;
   function renderTracking() {
     const list = data.tasks.map(t => ({id:t.task, title:t.title, label:say(t), detail:why(t), state:t.state,
       closed: !active(t.state), progress:t.progress, closure:t.closure, result:t.result || ""}));
-    const next = JSON.stringify(list);
-    if(next !== trackingSig) { trackingSig = next; TaskTracking.list($("tracking-list"), list, openFiche); }
+    const next = JSON.stringify(data.tasks);
+    if(next !== trackingSig) {
+      trackingSig = next;
+      if(Suivi.classic()) TaskTracking.list($("tracking-list"), list, openFiche);
+      else Suivi.tasks($("tracking-list"), data.tasks);
+    }
     $("tracking-status").textContent = data.enabled ? "" : "Le suivi des tâches est désactivé.";
   }
   async function refresh() {
@@ -1745,7 +1751,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));
     $("task-comments").replaceChildren(...(t.comments || []).map(c => node("p", c.author + " · " + c.text)));
     const open = active(t.state);
-    $("task-stop").hidden = !open;
+    $("task-stop").hidden = !open || !(t.conv || t.origin || t.can_stop) || att.etat === "atoi";
   }
   async function openFiche(id) {
     if(submitting) return;
@@ -1756,8 +1762,9 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(ficheId === id && !$("task-dialog").open) $("task-dialog").showModal();
   }
   async function stopTask(id, btn) {
+    if(!confirm("Arrêter cette tâche définitivement ?")) return false;
     if(btn) btn.disabled = true;
-    try { await api("/api/task/stop", {task:id}); await refresh(); if($("task-dialog").open) await fillFiche(id); }
+    try { await api("/api/task/stop", {task:id}); await refresh(); if($("task-dialog").open) await fillFiche(id); return true; }
     catch(e) { $("task-error").textContent = e.message; $("chat-status").textContent = "⚠ " + e.message; }
     finally { if(btn) btn.disabled = false; }
   }
@@ -1766,7 +1773,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const known = () => get(ref.task);
     if(ref.type === "checkpoint") {
       const cont = node("button", "Continuer", "btn ghost"); cont.type = "button"; cont.onclick = () => row.remove();
-      const stop = node("button", "■ Stop", "btn danger"); stop.type = "button"; stop.onclick = async () => { await stopTask(ref.task, stop); row.remove(); };
+      const stop = node("button", "■ Stop", "btn danger"); stop.type = "button"; stop.onclick = async () => { if(await stopTask(ref.task, stop)) row.remove(); };
       row.append(cont, stop);
     }
     // Plus de « Répondre » depuis une notification de carte (règle À toi) : une décision se prend dans « À toi ».
@@ -1792,7 +1799,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     try { const r = await api("/api/task/threshold", {value: $("task-threshold").value}); $("task-threshold-msg").textContent = "✓ Seuil : " + r.threshold + " $"; }
     catch(e) { $("task-threshold-msg").textContent = "⚠ " + e.message; }
   };
-  window.Tasks = {repaintSpirit: () => paintSpirit(spiritUnknown), refresh, paint, noticeButtons, openFiche, target: () => targetTask, clearTarget, setTarget,
+  window.Tasks = {stopTask, repaintSpirit: () => paintSpirit(spiritUnknown), refresh, paint, noticeButtons, openFiche, target: () => targetTask, clearTarget, setTarget,
                   state: () => data};
   setInterval(refresh, 4000); setTimeout(refresh, 600);
 })();

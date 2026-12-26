@@ -204,6 +204,8 @@ const PdcaUI = (() => {
     const carte = el("div", null, "atoi-qcm-carte"); carte.dataset.item = cur.id; carte.dataset.set = cur.set;
     carte.append(el("span", cur.titre + " · " + cur.position + "/" + cur.total + " · ⏱ " + cur.duree, "atoi-quoi"),
       el("span", cur.question, "atoi-qtexte"));
+    const docs = Suivi.documents([cur.question,cur.aide].join("\n"));
+    if (docs) carte.append(docs);
     if (cur.aide) {
       const det = el("details", null, "atoi-qaide-det");
       det.append(el("summary", "Aide", "atoi-qaide-titre"), aideQuestion(String(cur.aide)));
