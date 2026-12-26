@@ -212,8 +212,8 @@ def goal_error(code):
         return 'Hermes n’a pas répondu à temps ; réessaie.'
     if code.startswith('goal_error:'):
         return 'Hermes a refusé : ' + code.split(':', 1)[1].strip()
-    if code in ('not_found', 'session_not_found'):
-        return 'Session Hermes introuvable ; ouvre /new puis réessaie.'
+    if 'not_found' in code:
+        return 'Session Hermes pas encore ouverte ; envoie d’abord un message puis réessaie.'
     return 'Hermes a refusé la commande (%s).' % (code or 'inconnu')
 
 
@@ -238,6 +238,7 @@ class ApiBackend:
         self._goal_epoch = {}   # conv -> compteur : /stop ou /goal annulent une relance d'objectif en attente
         self._goal_last = {}    # conv -> dernier tour terminé, pour le juge d'objectif (evaluate_after_turn)
         self._goal_state = {}   # conv -> dernier état d'objectif connu (affichage sans appel réseau)
+        self._goal_boot = {}    # conv -> objectif à poser dans Hermes après le premier tour (conversation sans session)
         self.script = ''     # chemin de mc_task.py donné à l'agent
         self.compta_script = ''   # chemin de mc_compta.py (devis à la voix) ; vide = pas de consigne
         self.mirror = None   # (kind, text, key, ref) -> miroir Telegram optionnel (telegram_sync) ; jamais bloquant
@@ -979,6 +980,8 @@ class ApiBackend:
         with self._db() as c:
             last = c.execute("select text from messages where conv=? and role='user' order by id desc limit 1", (sid,)).fetchone()
         res = self.goal.command(conv['hermes_session'], arg, last['text'] if last else '')
+        if not res.get('ok') and 'not_found' in str(res.get('error') or ''):
+            return self._goal_fresh(sid, arg)
         if not res.get('ok'):
             return {'ok': False, 'error': goal_error(res.get('error'))}
         state = res.get('state')
@@ -994,6 +997,31 @@ class ApiBackend:
             reply['started'] = True
         return reply
 
+    def _goal_fresh(self, sid, arg):
+        """Conversation sans session Hermes (aucun tour joué) : Hermes ne connaît pas encore l'objectif.
+        État, pause, effacement : réponse honnête. Texte libre : il devient le premier tour ; Hermes pose
+        l'objectif juste après ce tour (même état, même juge, aucune boucle parallèle)."""
+        word = (arg.split(' ', 2))[0].lower() if arg else ''
+        if arg == '--':
+            word, arg = '--', ''
+        if not arg or word in ('status', 'show'):
+            return {'ok': True, 'kind': 'goal', 'goal': None, 'text': 'Aucun objectif actif.'}
+        if word in ('pause', 'clear', 'stop', 'done'):
+            return {'ok': True, 'kind': 'goal', 'goal': None, 'text': 'Aucun objectif actif.'}
+        if word in ('resume', 'continue', 'unpause'):
+            return {'ok': False, 'error': 'Aucun objectif à reprendre.'}
+        text = arg.strip()
+        if text.startswith('--'):
+            text = text[2:].strip()
+        if not text:
+            return {'ok': False, 'error': 'Indique l’objectif : /goal <texte>.'}
+        self._goal_epoch[sid] = self._goal_epoch.get(sid, 0) + 1
+        self._goal_boot[sid] = {'text': text, 'epoch': self._goal_epoch[sid]}
+        state = {'goal': text, 'status': 'active', 'turns_used': 0, 'max_turns': 0}
+        self._goal_state[sid] = state
+        self._goal_turn(sid, text, state, kickoff=True)
+        return {'ok': True, 'kind': 'goal', 'goal': state, 'text': 'Objectif : ' + text[:200], 'started': True}
+
     def _goal_notice(self, sid, text, state=None):
         """Ligne d'objectif dans le fil (état, fin, pause), commune au direct et au rechargement."""
         ref = {'type': 'goal', 'state': (state or {}).get('status') or ''}
@@ -1006,8 +1034,12 @@ class ApiBackend:
         """Tour d'objectif (départ ou relance) : soumission normale, visible dans le fil, arrêtable par Stop."""
         state = state or {}
         goal = ' '.join(str(state.get('goal') or '').split())[:400]
-        meta = '%d / %d tours' % (int(state.get('turns_used') or 0), int(state.get('max_turns') or 0))
-        notice = ('🎯 Objectif : %s · %s maximum' % (goal, meta)) if kickoff else ('↻ Objectif en cours (%s) : %s' % (meta, goal))
+        max_turns = int(state.get('max_turns') or 0)
+        meta = '%d / %d tours' % (int(state.get('turns_used') or 0), max_turns) if max_turns else ''
+        if kickoff:
+            notice = '🎯 Objectif : %s' % goal + (' · %s maximum' % meta if meta else '')
+        else:
+            notice = '↻ Objectif en cours' + (' (%s)' % meta if meta else '') + ' : %s' % goal
         submission = 'goal-' + secrets.token_hex(8)
         ref = {'type': 'goal', 'state': state.get('status') or ''}
         with self._lock, self._db() as c:
@@ -1024,6 +1056,8 @@ class ApiBackend:
             return
         info = self._goal_last.pop(sid, None)
         if not info or info.get('status') != 'done' or not (info.get('output') or '').strip():
+            if self._goal_boot.pop(sid, None) is not None:   # premier tour interrompu ou en échec : pas d'objectif
+                self._goal_state.pop(sid, None)
             return
         if self._goal_epoch.get(sid, 0) != info.get('epoch'):
             return
@@ -1031,6 +1065,17 @@ class ApiBackend:
             conv = self._conv(sid)
         except ValueError:
             return
+        boot = self._goal_boot.pop(sid, None)
+        if boot is not None:
+            if boot.get('epoch') != info.get('epoch'):
+                self._goal_state.pop(sid, None)
+                return   # Stop ou commande /goal pendant le premier tour : aucun objectif posé
+            res = self.goal.command(conv['hermes_session'], boot['text'], '')
+            if not res.get('ok'):
+                self._goal_state.pop(sid, None)
+                self._goal_notice(sid, '⚠ Objectif : Hermes n’a pas enregistré l’objectif — ' + goal_error(res.get('error')), None)
+                return
+            self._goal_state[sid] = res.get('state')
         if sid not in self._goal_state:   # premier tour de la conversation : lit l'état Hermes (une seule fois)
             probe = self.goal.state(conv['hermes_session'])
             if not probe.get('ok'):
