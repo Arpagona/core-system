@@ -1000,7 +1000,7 @@ function reportMedia(rp, where) {
 // Texte en clair : une ou deux phrases de français courant. Les preuves, chiffres et diagnostics restent dans la carte.
 function reportEnClair(rp) {
   const s = rp && rp.simple;
-  const txt = s && s.result ? String(s.result).trim() : "";
+  const txt = s && s.result ? Suivi.plain(s.result) || "Compte rendu disponible dans la fiche." : "";
   if(!txt) return null;
   const box = node("section", "", "report-en-clair");
   box.setAttribute("aria-label", "Résultat");
@@ -1030,7 +1030,7 @@ function renderReportCard(it) {
   const t = node("time", stamp(it.ts), "report-time"); t.dateTime = new Date(it.ts * 1000).toISOString(); head.append(t);
   el.append(head);
   const title = (REPORT_ICONS[it.type] || "•") + " " + (it.title || it.source || REPORT_LABELS[it.type] || "Compte rendu");
-  el.append(node("h3", title, "report-title report-source"));
+  el.append(node("h3", Suivi.subject(title), "report-title report-source"));
   const row = node("div", "", "notice-actions report-actions");
   const rep = it.report;
   const ref = {key: it.key, title: it.title || it.source || REPORT_LABELS[it.type] || "Compte rendu", ts: it.ts, stamp: when(it.ts)};
@@ -1481,7 +1481,7 @@ async function openCard(id, toDecisions) {
     const task = result.task || result;
     selectedCard = id;
     $("create-card").hidden = true; $("card-detail").hidden = false;
-    $("card-title").textContent = task.title;
+    $("card-title").textContent = Suivi.subject(task.title);
     const rp = task.report, finished = task.status === "done" && rp;
     $("detail-body").textContent = finished ? "" : (task.body || "Sans description.");
     document.querySelectorAll("#card-detail .report-brief").forEach(n => n.remove());
@@ -1736,7 +1736,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const signature = JSON.stringify(t.progress);
     if(signature !== ficheSig) { ficheSig = signature; TaskTracking.detail($("task-plan"), t.progress, "fiche:" + t.task); }
     ficheDecision = null;   // règle À toi : aucune décision ne se répond dans la fiche
-    $("task-title").textContent = t.title;
+    $("task-title").textContent = Suivi.subject(t.title);
     $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
     $("task-done").textContent = t.done_when ? "Condition de fin : " + t.done_when : "";
     const att = t.atoi || {};

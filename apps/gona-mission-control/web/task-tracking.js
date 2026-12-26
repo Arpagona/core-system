@@ -146,6 +146,18 @@ const Suivi = (() => {
     unconfirmed: ['◌ Sans nouvelles','ambre'], partial: ['◐ Incomplètes','ambre'],
     failed: ['× Échecs','rose'], stopped: ['■ Arrêtées','gris']
   };
+  // Certains anciens titres recopient la demande de décision, et certains résumés son historique.
+  function subject(raw) {
+    const title=String(raw || '').replace(/^(?:🗂️ )?(?:À toi|Proposition acceptée|Décision du compte rendu)\s*[—:-]\s*/i,'');
+    if(!title.includes('?')) return title;
+    const topic=title.split(/(?:\.\s+|\s+[—·]\s+)/).find(part=>!part.includes('?'));
+    return topic || (/^(Activer|Ajouter|Créer|Publier|Lancer|Ouvrir) /i.test(title) ? title.split('?')[0].trim() : 'Décision dans À toi');
+  }
+  function plain(raw) {
+    return String(raw || '').split(/(?<=[.!?])\s+/).filter(line=>
+      !/[?]|répondre «|\b(?:ton oui|ton non|choix oui|choix non|worktree|gpt5|board gona|worker|t_?[a-f0-9]{8}|atoi-[a-f0-9]+)\b|\/home\/|~\//i.test(line)
+    ).join(' ').replace(/\s*\(preuve relue\s*:[^)]*\)/gi,'').trim();
+  }
   const views = new Map();
   const classic = () => localStorage.getItem('mc.classique') === '1';
   const pref = button('', () => {
@@ -347,9 +359,9 @@ const Suivi = (() => {
     const s=views.get('tasks') || mount('tasks',root);
     const snap=TaskTracking.flipStart(root,'.sv-open',b=>b.dataset.id);
     const selected=s.chosen, changed=selected && JSON.stringify(s.items.find(x=>x.task===selected))!==JSON.stringify(items.find(x=>x.task===selected));
-    s.items=items; draw(s);
+    s.items=items.map(x=>({...x,title:subject(x.title),result:plain(x.result)})); draw(s);
     if(changed && s.chosen) {
-      const current=items.find(x=>x.task===selected);
+      const current=s.items.find(x=>x.task===selected);
       const row=[...root.querySelectorAll('.sv-open')].find(n=>n.dataset.id===selected);
       if(current && row) preview(s,current,row,false,true);
     }
@@ -360,7 +372,7 @@ const Suivi = (() => {
     s.items=[...root.querySelectorAll('article.report')];
     s.items.forEach((card,i)=>{
       const x=data[i], b=button('Aperçu',e=>preview(s,x,b,e.detail),'sv-open');
-      b.dataset.id=x.task || x.key; b.dataset.name=x.title || x.source || 'Compte rendu';card.querySelector('.report-head').append(b);
+      b.dataset.id=x.task || x.key; b.dataset.name=subject(x.title || x.source || 'Compte rendu');card.querySelector('.report-head').append(b);
       if(!x.report){const docs=documents(x.text);if(docs) card.append(docs);}
     });
     draw(s);
@@ -369,5 +381,5 @@ const Suivi = (() => {
     }
   }
   if(typeof document!=='undefined') {settings();document.addEventListener('keydown',shortcuts);}
-  return {tasks,reports,classic,documents,reveal(){const s=views.get('reports');if(s){close(s);reset(s);}}};
+  return {tasks,reports,classic,documents,plain,subject,reveal(){const s=views.get('reports');if(s){close(s);reset(s);}}};
 })();
