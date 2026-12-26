@@ -18,12 +18,13 @@ Le chat Mission Control utilise désormais le flux natif du gateway Hermes : str
 | Reprise après coupure SSE | `EventSource` + polling | Fait | Reconnexion automatique ; repli sur `/api/channel/messages` toutes les 5 s après erreur. |
 | Markdown | `web/markdown.js` | Fait | Titres, listes, citations, code inline/bloc, gras, italique, barré, liens `http(s)`. Échappement HTML systématique, pas de HTML brut. |
 | Images `MEDIA:/chemin` | `GET /api/media?path=…` | Fait | Images PNG/JPEG/GIF/WebP/BMP, extension et racine autorisées, taille max 12 Mo, noms sensibles refusés. |
-| Menu `/` cliquable | `GET /api/commands` + menu | Fait | `/status /model /reasoning /stop /new /restart /help`, filtrage à la frappe, Tab/Entrée/clic. |
+| Menu `/` cliquable | `GET /api/commands` + menu | Fait | `/status /model /reasoning /goal /seuil /stop /new /restart /help`, filtrage à la frappe, Tab/Entrée/clic. |
 | `/model` | Boutons fournisseur/modèle | Fait | Données `model.options`, changement par la commande native `/model <id>`, confirmation si requise. |
 | `/reasoning` | Boutons low/medium/high/xhigh/reset | Fait | Niveaux exposés par `/api/command` et état courant affiché. |
 | Clarify | Cartes de choix + RPC natif | Fait (code + tests) | `clarify.respond(session_id, execution_generation, prompt_id, answer)`. Pas de clarify réel observé pendant la capture. |
 | Approbations | Boutons Approuver/Refuser | Fait (code + tests) | `approval.respond(session_id, execution_generation, prompt_id, choice)`, choix limités à `once/deny/session/always`. Pas d'approbation réelle observée pendant la capture. |
 | `/stop` | `session.interrupt` | Fait | Bouton Stop + commande native, lié à la génération du tour courant. |
+| `/goal` | `session.automation` (`kind=goal`) | Fait (26/12/2026) | Objectif persistant natif Hermes : définir, état, pause, reprise, effacement ; tours de relance visibles dans le fil, Stop efficace. Voir « Objectif persistant » ci-dessous. |
 | Voix, Kanban, portail de décision | Routes existantes | Fait | Aucune route ni interaction modifiée ; tests de non-régression verts. |
 
 ## Architecture
@@ -162,6 +163,27 @@ snapshot                running=false, model=claude-opus-5-5, reasoning=medium
 ```
 
 Le code `124` observé en fin de smoke est le timeout volontaire du serveur de test.
+
+## Objectif persistant (`/goal`) — 26/12/2026
+
+`/goal` du chat Mission Control réutilise **le `/goal` natif de Hermes** : Hermes parse la commande, garde l'état de l'objectif (`state_meta`, clé `goal:<session_id>`) et exécute le juge (modèle auxiliaire du profil). Mission Control n'écrit jamais cet état et ne tient aucune boucle d'objectif parallèle.
+
+| Élément | Fichier | Rôle |
+|---|---|---|
+| Menu `/` | `server.py` (`COMMANDS`), `web/app.js` (`selectCommand`) | Entrée `/goal` (« Objectif poursuivi tour après tour (pause, reprise, effacement) »). La choisir laisse le champ ouvert avec `/goal ` pour taper l'objectif. |
+| Validation | `server.py` (`valid_command`) | `/goal` accepte un texte libre (accents, ponctuation, 1 000 caractères max, une ligne) ; les autres commandes gardent leur filtre strict. |
+| Commande | `backend_api.py` (`_goal_command`, `_goal_parse`) | Sous-commandes acceptées : état (`/goal`, `status`, `show`), `pause`, `resume` (`continue`, `unpause`), `clear` (`stop`, `done`), texte libre, `/goal -- texte`. Refusées avec message clair : `gate` (lance une commande shell), `wait`, `draft` (modèle auxiliaire), `add`/`remove`/`subgoals` (réservés à Telegram). |
+| Passerelle | `goal_client.py`, `goal_rpc.py` | Sous-processus dans l'environnement du gateway (`HERMES_HOME` du profil, `PYTHONPATH` source Hermes) : `session.resume(omit_messages=True)` puis RPC `session.automation` `kind=goal` (`command`, `state`, `evaluate_after_turn`). Erreurs rendues en phrases françaises (passerelle injoignable, délai, refus). |
+| Tours d'objectif | `backend_api.py` (`_goal_turn`) | Le prompt fourni par Hermes devient une soumission normale (`origin='goal'`) : le tour passe par `/v1/runs`, s'affiche en streaming dans le fil, et le bouton **Stop** l'interrompt comme un autre tour. |
+| Juge après tour | `backend_api.py` (`_goal_after_turn`), boucle `_worker` | Après un tour **réussi** (état `done`, texte non vide), `evaluate_after_turn` est appelé. `should_continue` → tour de relance ; `done` → ligne « ✓ Objectif atteint (n / m tours) » ; `needs_user/blocked` ou budget atteint → ligne « ⏸ Objectif en pause… /goal resume ». Un tour interrompu, en échec ou sans texte ne relance jamais. Un message de Thibaud en attente passe avant la relance. |
+| Stop et course | `backend_api.py` (`_goal_epoch`) | `/stop` et toute commande `/goal` incrémentent un compteur par conversation : une vérification de juge déjà en cours ne peut pas relancer un tour après un Stop, une pause ou un effacement. |
+| Fil | `web/app.js` (`goalCard`), `web/alpha.css` | Carte d'état (actif / en pause / atteint, compteur de tours) avec boutons Pause, Reprendre, État, Effacer. Lignes d'objectif `role=notice`, `kind=goal` : affichées dans le fil, conservées au rechargement, jamais envoyées à l'agent comme contexte (`_notices_for_agent` exclut `kind='goal'`). |
+| Rotation | `backend_api.py` (`_maybe_rotate`) | Pas de rotation de session tant que l'objectif est actif ou en pause (il vit dans sa session Hermes). |
+| Coupure | `GONA_MC_GOAL=0` | Désactive le crochet `/goal` (bancs de test, diagnostic). Sans crochet, `/goal` répond une erreur honnête, jamais un faux succès. |
+
+Limites connues : les sous-objectifs, portes (`gate`), attentes (`wait`) et brouillons de contrat (`draft`) restent à Telegram ; `/new` ouvre un fil sans objectif (l'objectif appartient à la session Hermes) ; en mode passerelle (Telegram), `/goal` est transmis tel quel au gateway qui le traite nativement.
+
+Tests : `tests/test_goal.py` (client, refus, boucle, Stop pendant le juge, erreurs lisibles, rotation bloquée), `tests/e2e/goal_menu_e2e.mjs` (menu, carte, boucle à deux tours, pause en plein tour, reprise, effacement, rechargement ; bureau 1440×900, Pixel Fold ouvert 841×900, mobile 390×844), banc `tests/e2e/sandbox.py` avec `FakeGoal` en mémoire (aucun appel au vrai gateway), `node --check web/app.js`.
 
 ## Déploiement
 

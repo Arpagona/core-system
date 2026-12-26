@@ -80,6 +80,9 @@ if config.BACKEND == 'api':
     API = backend_api.ApiBackend(config.DATA_DIR / 'chat.db',
                                  backend_api.HermesClient(config.HERMES_URL, config.HERMES_KEY_FILE), config.PROFILE_NAME)
     API.resolver = lambda name, prov: MODEL_ALIASES.get(name.lower(), (name, prov)) if not prov else (name, prov)
+    if os.environ.get('GONA_MC_GOAL', '1') != '0':   # /goal natif Hermes via la passerelle (coupure : GONA_MC_GOAL=0)
+        import goal_client
+        API.goal = goal_client.GoalClient(PROFILE, HERMES, HERMES_PY)
 
     def _model_list(sid, text):
         # liste des fournisseurs/modèles : lue sur la passerelle (catalogue), le réglage reste local à Agent Core
@@ -206,6 +209,7 @@ COMMANDS = [
     {'command': '/status', 'description': 'Modèle, réflexion et état du fil', 'arg': False},
     {'command': '/model', 'description': 'Choisir le fournisseur puis le modèle', 'arg': False},
     {'command': '/reasoning', 'description': 'Niveau de réflexion (low → xhigh)', 'arg': False},
+    {'command': '/goal', 'description': 'Objectif poursuivi tour après tour (pause, reprise, effacement)', 'arg': True},
     {'command': '/seuil', 'description': 'Seuil de point d’étape de coût par tâche (en $)', 'arg': True},
     {'command': '/stop', 'description': 'Interrompre le tour en cours', 'arg': False},
     {'command': '/new', 'description': 'Ouvrir une nouvelle conversation', 'arg': False},
@@ -645,6 +649,14 @@ def rotate_if_due(sid):
         return new, why
     except Exception:
         return sid, None
+
+
+def valid_command(text):
+    """Commande acceptée : commande courte connue, ou /goal suivi d'un texte libre (accents, ponctuation, 1000 car. max)."""
+    text = text.strip()
+    if re.fullmatch(r'/goal(?:[ \t][^\x00-\x1f\x7f]{0,1000})?', text, flags=re.I):
+        return True
+    return bool(re.fullmatch(r'/[a-z]{2,20}( [A-Za-z0-9._:/@ -]{0,200})?', text))
 
 
 def command(sid, text):
@@ -1681,7 +1693,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/command':
                 sid = valid_session(b.get('id'))
                 text = b.get('command')
-                if not isinstance(text, str) or not re.fullmatch(r'/[a-z]{2,20}( [A-Za-z0-9._:/@ -]{0,200})?', text.strip()):
+                if not isinstance(text, str) or not valid_command(text):
                     raise ValueError('Commande invalide')
                 return self.send(200, command(sid, text))
             if self.path == '/api/control/respond':

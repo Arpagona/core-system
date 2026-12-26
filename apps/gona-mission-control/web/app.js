@@ -700,6 +700,36 @@ function reasoningPicker(box, out) {
   box.append(list);
 }
 
+// /goal : objectif persistant (géré par Hermes). Carte d'état + gestes utiles : pause, reprise, effacement.
+// `out.goal` est l'état Hermes (status active | paused | done, turns_used / max_turns) ; aucun objectif -> null/cleared.
+function goalCard(box, out) {
+  const g = out.goal || {};
+  if(!g.goal || g.status === "cleared") {
+    box.append(node("p", "Aucun objectif en cours.", "hint"));
+    box.append(node("p", "Écris /goal suivi de ton objectif. Exemple : /goal trie mes notes de frais de décembre.", "hint"));
+    return;
+  }
+  const st = g.status || "active";
+  const label = st === "active" ? "Objectif actif" : st === "paused" ? "Objectif en pause" : st === "done" ? "Objectif atteint" : "Objectif";
+  const line = node("p", "", "goal-line");
+  line.append(node("strong", label));
+  if(g.max_turns) line.append(document.createTextNode(" · " + (g.turns_used || 0) + " / " + g.max_turns + " tours"));
+  box.append(line);
+  box.append(node("p", g.goal, "goal-text"));
+  if(st === "paused" && g.paused_reason) box.append(node("p", "Motif : " + g.paused_reason, "hint"));
+  if(out.started) box.append(node("p", "GONA s'y met maintenant.", "hint ok"));
+  const row = node("div", "", "picker-list goal-actions");
+  const add = (txt, cmd, primary) => {
+    const b = node("button", txt, "btn" + (primary ? " primary" : ""));
+    b.type = "button"; b.onclick = () => runCommand(cmd); row.append(b);
+  };
+  if(st === "active") add("⏸ Pause", "/goal pause");
+  if(st === "paused") add("▶ Reprendre", "/goal resume", true);
+  if(st === "active" || st === "paused" || st === "done") add("🗑 Effacer", "/goal clear");
+  if(st === "paused") add("↻ État", "/goal");
+  if(row.children.length) box.append(row);
+}
+
 async function runCommand(text) {
   setBusy(true, "Commande " + text.split(" ")[0] + "…");
   let out;
@@ -741,6 +771,8 @@ async function runCommand(text) {
   } else if(out.kind === "reasoning") {
     b.append(node("p", "Niveau de réflexion actuel : " + (out.current || "profil"), "hint"));
     reasoningPicker(b, out);
+  } else if(out.kind === "goal") {
+    goalCard(b, out);
   } else if(out.kind === "confirm") {
     b.append(node("pre", out.text || "Confirmation requise."));
     const btn = node("button", "Confirmer", "btn primary");
@@ -786,7 +818,7 @@ function hideCommandMenu() {
 function selectCommand(command) {
   const ta = $("text");
   hideCommandMenu();
-  if(["/model", "/reasoning"].includes(command.command)) {
+  if(["/model", "/reasoning", "/goal"].includes(command.command)) {
     ta.value = command.command + " ";
     ta.focus();
     return;

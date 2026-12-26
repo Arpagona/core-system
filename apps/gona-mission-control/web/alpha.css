@@ -636,6 +636,21 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
   .composer-menu{min-width:min(280px,calc(100vw - 24px))}
 }
 
+/* /goal (26/12/2026) : carte d'état de l'objectif dans le fil et gestes (pause, reprise, effacement).
+   Cibles tactiles ≥ 40 px (48 px sur téléphone), press state 160 ms ease-out, survol seulement au pointeur fin. */
+.msg.cmd .goal-line{margin:2px 0 0}
+.msg.cmd .goal-text{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
+.goal-actions{margin-top:8px}
+.goal-actions .btn{min-height:40px}
+@media (max-width:720px){.goal-actions .btn{min-height:48px;flex:1 1 auto}}
+@media (hover:hover) and (pointer:fine){.goal-actions .btn:hover{filter:brightness(1.08)}}
+@media (prefers-reduced-motion:no-preference){
+  .goal-actions .btn{transition:transform 160ms cubic-bezier(.23,1,.32,1),filter 160ms cubic-bezier(.23,1,.32,1)}
+  .goal-actions .btn:active{transform:scale(.97)}
+}
+@media (prefers-reduced-motion:reduce){.goal-actions .btn{transition:none}.goal-actions .btn:active{transform:none}}
+.msg.notice.active{border-left-color:#7c9cff}
+
 /* Toutes largeurs et toutes interfaces (05/12, retour Thibaud : Pixel Fold ouvert + iMac) : sous le champ de saisie, seulement 3 éléments —
  ＋, 📞 Live, Envoyer (rond, avion en papier). Le micro disparaît partout. Boutons espacés entre eux et de la zone de saisie. 📞 inchangé.
  Avant : la règle ne valait que ≤ 720 px ; le Pixel Fold ouvert (≈ 841 px) et le bureau retombaient sur l'ancien rendu à 4 boutons. */
