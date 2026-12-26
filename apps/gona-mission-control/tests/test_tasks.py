@@ -10,6 +10,7 @@ K = """create table tasks(id text primary key, title text, body text, assignee t
   idempotency_key text, session_id text, current_run_id integer, worker_pid integer, last_heartbeat_at integer);
 create table task_events(id integer primary key autoincrement, task_id text, run_id integer, kind text, payload text, created_at integer);
 create table task_comments(id integer primary key, task_id text, author text, body text, created_at integer);
+create table task_links(id integer primary key autoincrement, parent_id text, child_id text);
 create table task_runs(id integer primary key, task_id text, claim_lock text, worker_pid integer);"""
 
 
@@ -94,7 +95,9 @@ class TasksTests(unittest.TestCase):
         snap = self.tb.snapshot(); st = {t['task']: t for t in snap['tasks']}
         self.assertEqual((st[a]['state'], st[b]['state']), ('running', 'waiting'))
         self.assertEqual(st[b]['question'], '')   # règle À toi : la question vit dans « À toi » seulement
-        self.assertEqual(st[b]['label'], 'décision dans À toi'); self.assertNotIn('attend', st[b]['label'])
+        self.assertEqual(st[b]['label'], 'attend ton geste'); self.assertEqual(st[b]['who'], 'toi')
+        self.assertEqual(st[b]['detail'], 'ta réponse dans l’onglet À toi')
+        self.assertEqual(st[a]['label'], 'en cours'); self.assertEqual(st[a]['detail'], 'démarrage')
         self.assertEqual(st[b]['atoi']['etat'], 'atoi')
         self.assertEqual((snap['running'], snap['waiting']), (1, 1))
         self.sql("update tasks set status='done', result='Fini' where id=?", a)
@@ -102,41 +105,45 @@ class TasksTests(unittest.TestCase):
         self.sql("update tasks set status='blocked' where id=?", a); self.sql("update tasks set status='done' where id=?", a)
 
     def test_blocage_technique_ou_capacite_n_est_jamais_t_attend(self):
-        # Carte bloquée pour budget de tour (transient) : statut neutre « en pause », aucune question dans le champ
-        # question, aucune attente comptée. Règle À toi : « t’attend » = uniquement une vraie décision (needs_input).
+        # Carte bloquée côté GONA (budget de tour, capacité, garde de preuve) : état distinct « bloquée côté GONA »,
+        # qui agit = GONA, raison en une phrase de français simple, aucune attente comptée pour Thibaud.
+        # Règle À toi : « attend ton geste » = uniquement une vraie décision ouverte dans « À toi ».
         t = self.start('Budget', 's-bud')
         self.sql("update tasks set status='blocked', block_kind='transient' where id=?", t)
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", t, 'blocked',
                  json.dumps({'kind': 'transient', 'reason': 'Budget de tour épuisé : reste la fusion et la clôture.'}), 1)
         item = self.tb.get(t)
-        self.assertEqual((item['state'], item['label'], item['question']), ('paused', 'en pause', ''))
+        self.assertEqual((item['state'], item['label'], item['who'], item['question']), ('blocked', 'bloquée côté GONA', 'GONA', ''))
+        self.assertEqual(item['detail'], 'budget de tours épuisé, GONA reprendra la suite')
+        self.assertNotIn('attend', item['label'] + item['detail'])
         self.assertEqual(item['atoi']['texte'], '')
         snap = self.tb.snapshot()
-        self.assertEqual((snap['waiting'], snap['paused']), (0, 1))
-        # Blocage capability : même statut neutre, jamais « t’attend ».
+        self.assertEqual((snap['waiting'], snap['blocked'], snap['paused']), (0, 1, 1))
+        # Blocage capability : même état, jamais « attend ton geste ».
         self.sql("update tasks set status='blocked', block_kind='capability' where id=?", t)
-        self.assertEqual((self.tb.get(t)['state'], self.tb.get(t)['question']), ('paused', ''))
+        self.assertEqual((self.tb.get(t)['state'], self.tb.get(t)['question']), ('blocked', ''))
         self.assertEqual(self.tb.snapshot()['waiting'], 0)
-        # Un needs_input SANS décision ouverte dans « À toi » n'est jamais « t’attend » : statut neutre + raison.
+        # Un needs_input SANS décision ouverte dans « À toi » n'est jamais « attend ton geste » : bloquée côté GONA + raison claire.
         self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", t)
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", t, 'blocked',
-                 json.dumps({'kind': 'needs_input', 'reason': 'Travail fini, garde de plan sans preuves.'}), 2)
+                 json.dumps({'kind': 'needs_input', 'reason': 'Travail fini (PR 271 fusionnée commit 4c647e6), garde de plan sans preuve à l’étape 1.'}), 2)
         item = self.tb.get(t)
-        self.assertEqual((item['state'], item['label'], item['question']), ('paused', 'en pause', ''))
-        self.assertNotIn('attend', item['label'] + item['reason'])
-        self.assertIn('contrôle interne', item['reason']); self.assertIn('sans décision', item['reason'])
-        self.assertEqual(self.tb.snapshot()['waiting'], 0); self.assertEqual(self.tb.snapshot()['paused'], 1)
+        self.assertEqual((item['state'], item['label'], item['question']), ('blocked', 'bloquée côté GONA', ''))
+        self.assertNotIn('attend', item['label'] + item['detail'])
+        self.assertEqual(item['detail'], 'clôture refusée : une preuve manque, GONA la refait')   # une phrase, sans jargon
+        self.assertNotIn('PR', item['detail']); self.assertNotIn('4c647e6', item['detail'])
+        self.assertEqual(self.tb.snapshot()['waiting'], 0); self.assertEqual(self.tb.snapshot()['blocked'], 1)
         # Avec une décision RÉELLEMENT ouverte dans « À toi » (lot QCM), c'est une vraie attente de réponse.
         atoi.demander(t, 'Valider le budget de tour restant ?', contexte='Oui = continue ; non = arrête.', recommandation='oui')
         item = self.tb.get(t)
-        self.assertEqual(item['state'], 'waiting'); self.assertEqual(item['label'], 'décision dans À toi')
+        self.assertEqual(item['state'], 'waiting'); self.assertEqual(item['label'], 'attend ton geste')
         self.assertEqual(self.tb.snapshot()['waiting'], 1)
         self.assertEqual(item['question'], '')   # la question reste dans « À toi », jamais ici
 
     def test_never_counts_queue_triage_or_lost_signal_as_running(self):
         task = self.start()
-        for status, expected in [('ready', 'queued'), ('todo', 'queued'), ('triage', 'paused'),
-                                 ('review', 'paused'), ('scheduled', 'paused'), ('running', 'unconfirmed')]:
+        for status, expected in [('ready', 'queued'), ('todo', 'queued'), ('triage', 'blocked'),
+                                 ('review', 'blocked'), ('scheduled', 'blocked'), ('running', 'unconfirmed')]:
             with self.subTest(status=status):
                 self.sql('update tasks set status=? where id=?', status, task)
                 snap = self.tb.snapshot()
@@ -145,11 +152,12 @@ class TasksTests(unittest.TestCase):
                 self.assertIsNone(self.tb.get(task)['decision'])
         self.sql("update tasks set current_run_id=17, worker_pid=123, last_heartbeat_at=? where id=?", int(time.time()) - 600, task)
         self.assertEqual(self.tb.get(task)['state'], 'unconfirmed')
+        self.assertEqual(self.tb.get(task)['detail'], 'plus de nouvelles depuis trois minutes')
         self.sql("update tasks set last_heartbeat_at=? where id=?", int(time.time()), task)
         self.assertEqual(self.tb.get(task)['state'], 'running')
         self.sql("update tasks set status='ready' where id=?", task)
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", task, 'respawn_guarded', '{}', 13)
-        self.assertEqual(self.tb.get(task)['state'], 'paused')
+        self.assertEqual(self.tb.get(task)['state'], 'blocked')
 
     def test_presence_separates_work_wait_stale_queue_and_rest_without_duplicates(self):
         now = int(time.time())
@@ -165,20 +173,25 @@ class TasksTests(unittest.TestCase):
         p = self.tb.snapshot()['presence']
         self.assertEqual((p['mode'], p['count'], p['waiting']), ('waiting', 1, 1))
         self.sql("update tasks set last_heartbeat_at=? where id=?", now, c)
-        # une carte liée au chat ET lue « en cours » n'est comptée qu'une fois ; une carte non liée avec signal frais s'ajoute
+        # Cartes nées d'une décision (jamais liées au chat) : la liste du board les voit, sans doublon avec les cartes liées.
         self.sql("insert into tasks(id,title,status,assignee,tenant,current_run_id,worker_pid,last_heartbeat_at) values('t_aaaaaaaa','Cron GONA','running','gpt5','arpagona',5,7,?)", now)
         self.sql("insert into tasks(id,title,status,assignee,tenant,current_run_id,worker_pid,last_heartbeat_at) values('t_bbbbbbbb','Signal perdu','running','gpt5','arpagona',5,7,?)", now - 900)
         self.sql("insert into tasks(id,title,status,assignee,tenant) values('t_cccccccc','Sans run','running','gpt5','arpagona')")
         self.sql("insert into tasks(id,title,status,assignee,tenant,current_run_id,worker_pid,last_heartbeat_at) values('t_dddddddd','Autre tenant','running','gpt5','lab3d',5,7,?)", now)
         snap = self.tb.snapshot(); p = snap['presence']
-        self.assertEqual((p['mode'], p['count'], p['working'], p['waiting'], p['queued'], p['stale']), ('working', 2, 2, 1, 3, 0))
+        self.assertEqual((p['mode'], p['count'], p['working'], p['waiting'], p['queued'], p['stale']), ('working', 2, 2, 1, 3, 2))
         self.assertEqual(sorted(p['tasks']['working']), sorted([c, 't_aaaaaaaa']))
-        self.assertEqual([x['task'] for x in snap['extra']], ['t_aaaaaaaa'])
+        shown = {x['task']: x['state'] for x in snap['tasks']}
+        self.assertEqual((shown['t_aaaaaaaa'], shown['t_bbbbbbbb'], shown['t_cccccccc']), ('running', 'unconfirmed', 'unconfirmed'))
+        self.assertNotIn('t_dddddddd', shown)   # autre tenant : hors de cette liste
+        self.assertEqual(snap['extra'], [])      # plus de liste séparée : tout est dans tasks
+        self.assertEqual(snap['tasks'][0]['task'], d)   # ce qui attend Thibaud vient en tête
         self.assertEqual(len(set(sum(p['tasks'].values(), []))), sum(len(v) for v in p['tasks'].values()))   # aucun doublon entre groupes
         self.sql("update tasks set status='archived' where id in (?,?,?,?,?)", a, b, c, d, e)
-        self.sql("update tasks set status='done' where id='t_aaaaaaaa'")
+        self.sql("update tasks set status='archived' where id in ('t_bbbbbbbb','t_cccccccc')")
+        self.sql("update tasks set status='done', result='fini' where id='t_aaaaaaaa'")
         p = self.tb.snapshot()['presence']
-        self.assertEqual((p['mode'], p['count'], p['working'] + p['waiting'] + p['queued'] + p['stale']), ('rest', 0, 0))   # archivée = plus rien sous le chat
+        self.assertEqual((p['mode'], p['count'], p['working'] + p['waiting'] + p['blocked'] + p['queued'] + p['stale']), ('rest', 0, 0))   # archivée = plus rien sous le chat
 
     def test_explicit_plan_and_decision_only_in_a_toi_card(self):
         task = self.start(); plan = {'steps': [{'label': 'Écrire', 'done': False}], 'next': 'Écrire'}
@@ -297,7 +310,8 @@ class TasksTests(unittest.TestCase):
         sid = self.be.active_id(); self.be.send(sid, 'Option B', 'imac-mc-s2'); time.sleep(1.2)
         ctx = self.stub.inputs[-1]
         self.assertIn('Tâches de fond ouvertes', ctx); self.assertIn(a, ctx)
-        self.assertIn('réponse dans À toi', ctx); self.assertNotIn('Budget ?', ctx)   # jamais la question dans le chat
+        self.assertIn('attend ton geste', ctx); self.assertIn('ta réponse dans l’onglet À toi', ctx)
+        self.assertNotIn('Budget ?', ctx)   # jamais la question dans le chat
         self.assertIn('/x/mc_task.py start', self.stub.instr[-1]); self.assertIn('reply <t_id>', self.stub.instr[-1])
         self.assertIn("ne lit ses questions QUE dans l'onglet « À toi »", self.stub.instr[-1])
         self.assertIn("n'utilise pas reply pour répondre à une décision", self.stub.instr[-1])
@@ -320,7 +334,8 @@ class TasksTests(unittest.TestCase):
         self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'completed', '{}', int(time.time()))
         snap = self.tb.snapshot(); item = snap['tasks'][0]
         self.assertEqual(item['state'], 'partial')
-        self.assertEqual(item['label'], 'clôturée · plan incomplet')
+        self.assertEqual(item['label'], 'clôture incomplète'); self.assertEqual(item['who'], '')
+        self.assertIn('2 étapes restantes', item['detail'])
         self.assertEqual(item['closure']['remaining'], ['étape 5', 'étape 6'])
         self.assertIn('4/6', item['closure']['text']); self.assertEqual(snap['partial'], 1)
 
@@ -350,7 +365,7 @@ class TasksTests(unittest.TestCase):
         self.sql("update tasks set status='done', result='ok' where id=?", a)
         self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 552, 'completed', '{}', int(time.time()))
         snap = self.tb.snapshot(); item = snap['tasks'][0]
-        self.assertEqual((item['state'], item['label']), ('done', 'terminé'))
+        self.assertEqual((item['state'], item['label'], item['who']), ('done', 'terminée', ''))
         self.assertIsNone(item['closure']); self.assertEqual(snap['partial'], 0)
 
     # -- clôture partielle : acquittement traçable (commentaire marqueur), jamais d'effacement ni de verdict réécrit ----
@@ -388,6 +403,84 @@ class TasksTests(unittest.TestCase):
         self.assertEqual((snap['tasks'][0]['state'], snap['partial']), ('partial', 1))
         self.sql("insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)", a, 'gpt5', 'MC_CLOTURE_REGULARISEE {pas du json', 4000)
         self.assertEqual(self.tb.snapshot()['partial'], 1)                    # marqueur illisible ou sans « by » : ignoré
+
+    # -- clarté de la liste (demande Thibaud 26/12/2026) ------------------------------------------------
+    def test_card_born_from_a_decision_is_visible_and_done_24h_only(self):
+        # 1. carte née d'un « oui » dans À toi : jamais liée au chat (aucune ligne bg_tasks) → visible quand même.
+        now = int(time.time())
+        self.sql("insert into tasks(id,title,status,assignee,tenant,created_at,current_run_id,worker_pid,last_heartbeat_at) "
+                 "values('t_600d0001','GONA — Étude de marché',?,'gpt5','arpagona',?,3,8,?)", 'running', now - 60, now)
+        # 2. terminée des dernières 24 h : visible ; terminée d'avant-hier : absente.
+        self.sql("insert into tasks(id,title,status,assignee,tenant,created_at,completed_at,result) "
+                 "values('t_600d0002','GONA — Travail du jour','done','gpt5','arpagona',?,?,?)", now - 3600, now - 120, '## En clair\nFini aujourd’hui.')
+        self.sql("insert into tasks(id,title,status,assignee,tenant,created_at,completed_at,result) "
+                 "values('t_600d0003','GONA — Travail d’hier','done','gpt5','arpagona',?,?,?)", now - 200000, now - 150000, 'vieux')
+        snap = self.tb.snapshot(); st = {t['task']: t for t in snap['tasks']}
+        self.assertIn('t_600d0001', st); self.assertEqual((st['t_600d0001']['state'], st['t_600d0001']['label']), ('running', 'en cours'))
+        self.assertEqual(st['t_600d0001']['title'], 'Étude de marché')          # titre lisible, sans préfixe machine
+        self.assertIn('t_600d0002', st); self.assertEqual((st['t_600d0002']['state'], st['t_600d0002']['label']), ('done', 'terminée'))
+        self.assertEqual(st['t_600d0002']['result'], 'Fini aujourd’hui.')        # bloc « En clair » du résultat
+        self.assertNotIn('t_600d0003', st)                                      # plus de 24 h : hors liste
+        self.assertEqual(snap['done_recent'], 1)
+        self.assertEqual(self.tb.get('t_600d0001')['state'], 'running')          # fiche accessible sans lien chat
+        self.assertEqual(snap['presence']['working'], 1)
+
+    def test_queued_says_behind_which_card_and_triage_decision_waits_for_me(self):
+        parent = self.start('Parent', 's-par')
+        child = self.start('Enfant', 's-enf')
+        self.sql("insert into task_links(parent_id,child_id) values(?,?)", parent, child)
+        self.sql("update tasks set status='blocked', block_kind='capability' where id=?", parent)
+        item = self.tb.get(child)
+        self.assertEqual((item['state'], item['label'], item['who']), ('queued', 'attend son tour', 'GONA'))
+        self.assertEqual(item['detail'], 'derrière « Parent »')
+        self.assertEqual(item['parents'], [parent])
+        # triage + décision RÉELLEMENT ouverte dans À toi : c'est Thibaud qui doit agir, pas GONA.
+        tri = self.start('Triage', 's-tri')
+        self.sql("update tasks set status='triage', block_kind='needs_input' where id=?", tri)
+        self.assertEqual(self.tb.get(tri)['state'], 'blocked')
+        atoi.demander(tri, 'Peux-tu faire le geste ?', contexte='Oui = fait ; non = abandonne.', recommandation='oui')
+        item = self.tb.get(tri)
+        self.assertEqual((item['state'], item['label'], item['who']), ('waiting', 'attend ton geste', 'toi'))
+        self.assertEqual(item['question'], '')   # la question reste dans À toi
+        snap = self.tb.snapshot()
+        self.assertEqual(snap['tasks'][0]['task'], tri)   # ce qui attend Thibaud est en tête de liste
+
+    def test_running_shows_step_and_plain_reason_never_jargon(self):
+        a = self.start('Étude', 's-etp')
+        self.plan_event(a, 2, 5)
+        self.sql("update tasks set status='running', current_run_id=4, worker_pid=11, last_heartbeat_at=? where id=?", int(time.time()), a)
+        item = self.tb.get(a)
+        self.assertEqual((item['state'], item['detail']), ('running', 'étape 3 sur 5'))
+        # raison d'un blocage : une phrase, sans empreinte, sans chemin, sans nom d'outil.
+        self.sql("update tasks set status='blocked', block_kind='capability' where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'blocked', json.dumps(
+            {'reason': 'Nouvelle session graphique GNOME arrêtée. Session graphique GNOME terminée vers 12:08 (GDM, '
+                       'trousseau verrouillé, CDP 9225 fermé) : /home/thibaud/x et commit a1b2c3d4e5.'}), 3)
+        item = self.tb.get(a)
+        self.assertEqual(item['state'], 'blocked')
+        self.assertEqual(item['detail'], 'session de l’ordinateur fermée, GONA attend qu’elle revienne')
+        self.assertNotIn('/', item['detail']); self.assertNotIn('a1b2c3d4e5', item['detail'])
+
+    def test_arret_par_thibaud_et_raison_en_code_ne_sont_jamais_bloques_cote_gona(self):
+        a = self.start('Arrêtée', 's-arr')
+        self.sql("update tasks set status='blocked', block_kind='capability' where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'blocked',
+                 json.dumps({'reason': 'Arrêtée par Thibaud depuis le chat'}), 5)
+        item = self.tb.get(a)
+        self.assertEqual((item['state'], item['label'], item['detail'], item['who']), ('stopped', 'arrêtée', 'arrêtée par Thibaud', ''))
+        b = self.start('Code', 's-cod')
+        self.sql("update tasks set status='blocked', block_kind='capability' where id=?", b)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", b, 'blocked',
+                 json.dumps({'reason': 'Initial_status'}), 6)
+        item = self.tb.get(b)
+        self.assertEqual(item['detail'], 'GONA doit reprendre')   # jamais un code brut à l'écran
+
+    def test_titles_and_reasons_helpers(self):
+        self.assertEqual(tasks.readable_title('À toi — Débloquer les 5 candidatures (version a1b2c3d4)'), 'Débloquer les 5 candidatures')
+        self.assertEqual(tasks.readable_title('GONA — ' + 'mot ' * 40).endswith('…'), True)
+        self.assertLessEqual(len(tasks.readable_title('GONA — ' + 'mot ' * 40)), 90)
+        self.assertEqual(tasks.plain_sentence('PR 271 fusionnée commit 4c647e6 : /home/thibaud/x est servie. Autre phrase.'), 'La mise en ligne fusionnée la version en ligne : le fichier est servie')
+        self.assertEqual(tasks.plain_result('## En clair\nDeux phrases. Point.\n\n## Détails\nt_12345678'), 'Deux phrases. Point.')
 
     def test_refused_closure_keeps_card_open_and_names_the_remainder(self):
         a = self.start('A', 's-clo4'); self.plan_event(a, 4, 6)

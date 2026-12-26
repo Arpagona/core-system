@@ -64,10 +64,10 @@ try {
     await SET(p, pay([task("t_00000001", "running", "Étude A", { progress: plan(2) }), task("t_00000002", "waiting", "Étude B", { decision: { id: "d1", question: "A ou B ?" } })], "waiting"));
     await sleep(500);
     check(name + " : une carte qui change de groupe (En cours → À confirmer) est animée par transform", await p.eval(`window.__f>0`), await p.eval(`String(window.__f)`));
-    check(name + " : groupes affichés dans l'ordre À confirmer puis Tâches ouvertes", await p.eval(`[...document.querySelectorAll("#tracking-list h3")].map(h=>h.textContent).join("|")==="À confirmer|Tâches ouvertes"`));
+    check(name + " : groupes affichés dans l'ordre En cours puis Attend ton geste", await p.eval(`[...document.querySelectorAll("#tracking-list h3")].map(h=>h.textContent).join("|")==="En cours|Attend ton geste"`));
     await SET(p, pay([task("t_00000001", "done", "Étude A", { progress: plan(3) }), task("t_00000002", "waiting", "Étude B", { decision: { id: "d1", question: "A ou B ?" } })], "waiting"));
     await sleep(500);
-    check(name + " : En cours → Terminé : carte passée dans « Historique récent »", await p.eval(`!!document.querySelector('#tracking-list section:last-child h3')&&document.querySelector('#tracking-list section:last-child h3').textContent==="Historique récent"&&!!document.querySelector('#tracking-list section:last-child [data-card="t_00000001"]')`));
+    check(name + " : En cours → Terminé : carte passée dans « Terminées (24 h) »", await p.eval(`!!document.querySelector('#tracking-list section:last-child h3')&&document.querySelector('#tracking-list section:last-child h3').textContent==="Terminées (24 h)"&&!!document.querySelector('#tracking-list section:last-child [data-card="t_00000001"]')`));
     check(name + " : pas de débordement horizontal", await p.eval(`document.documentElement.scrollWidth<=innerWidth`));
     await p.shot(`${OUT}/${name}-groupes.png`);
     await p.eval(`window.__pay=null; Tasks.refresh()`);
