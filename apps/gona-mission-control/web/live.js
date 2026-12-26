@@ -299,6 +299,9 @@ if (typeof document !== "undefined") (() => {
     if (!on) return;
     if (!text) { back(); return; }   // bruit sans parole
     if (text.startsWith("/")) text = "(dicté) " + text;   // jamais une commande par la voix
+    // Un nouvel envoi remplace le reste de la voix du tour précédent (encore en file ou en cours de lecture) :
+    // sinon elle relance l'état « speaking » et la parole suivante croit interrompre GONA (arrêt du tour, 21/12/2026).
+    stopSpeech();
     heard.textContent = "Toi : " + text; said.textContent = "";
     t.text = text; setState("thinking");
     turn = t; spoken = false; buf = ""; first = true; sinceTool = true; t.id = id; turnSaid = "";
@@ -450,7 +453,7 @@ if (typeof document !== "undefined") (() => {
             if (r === "ok") {
               sources.add(s); spkEnd.set(id, s);
               if (turn && !turn.firstAudio) turn.firstAudio = clock();
-              if (st !== "hearing") setState("speaking");
+              if (st !== "hearing" && st !== "transcribing") setState("speaking");
               s.onended = () => { checkDone(); };
               continue;
             }
@@ -462,7 +465,7 @@ if (typeof document !== "undefined") (() => {
         const at = Math.max(ctx.currentTime + 0.03, nextAt); s.start(at); nextAt = at + buffer.duration;
         sources.add(s);
         if (turn && !turn.firstAudio) turn.firstAudio = clock() + (at - ctx.currentTime) * 1000;
-        if (st !== "hearing") setState("speaking");
+        if (st !== "hearing" && st !== "transcribing") setState("speaking");
         s.onended = () => { sources.delete(s); checkDone(); };
       }
     } finally { pumping = false; }

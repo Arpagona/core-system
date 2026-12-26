@@ -34,6 +34,23 @@ def choice_label(choice):
             'always': 'toujours autorisé'}.get(choice, str(choice))
 
 
+INTERRUPT_NOTICE_WORDS = ('interrupted', 'interrompu', 'interrump', 'unterbrochen', 'прерван', 'перерван')
+
+
+def is_interrupt_notice(text):
+    """Texte d'un tour annulé avant traitement (« /stop récent ») : jamais une réponse de GONA.
+
+    Cas réel 21/12/2026 : un barge-in du Live a arrêté le tour pendant le rappel Hindsight (api_calls=0) ; Hermes a
+    rendu « ⚠️ Your message was interrupted before processing started (likely by a recent /stop)… », que le fil
+    affichait comme la réponse. On le remplace par un état neutre en français."""
+    t = ' '.join(str(text or '').replace('⚠️', ' ').replace('⚠', ' ').split()).lower()
+    if not t:
+        return False
+    if t.startswith('your request was not processed'):
+        return True
+    return '/stop' in t and any(w in t for w in INTERRUPT_NOTICE_WORDS)
+
+
 def prompt_from_event(ev):
     """Événement `approval.request` d'un tour Hermes → prompt affichable (même contrat que gateway_live._prompt).
 
@@ -818,15 +835,18 @@ class ApiBackend:
             except Exception:
                 self._finish(sid, submission, 'Le tour a échoué ; renvoie le message.', 'failed')
 
-    def _finish(self, sid, submission, text, state, steered=()):
+    def _finish(self, sid, submission, text, state, steered=(), answers=None):
         now = time.time()
         epoch = (self._live.get(sid) or {}).get('goal_epoch', self._goal_epoch.get(sid, 0))
+        pairs = list(answers) if answers is not None else ([(submission, text)] if text else [])
         with self._lock, self._db() as c:
             c.execute('update submissions set state=? where submission=?', (state, submission))
             for s in steered:   # messages ajoutés pendant le tour : répondus par ce tour
                 c.execute("update submissions set state=? where submission=? and state='steered'", (state, s))
-            if text:
-                c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)', (sid, 'assistant', text, now, submission))
+            for sub_i, txt_i in pairs:   # une réponse par message, chacune rattachée à son message
+                if txt_i:
+                    c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)',
+                              (sid, 'assistant', txt_i, now, sub_i))
             self._live[sid] = {'running': False, 'text': '', 'run_id': None}
         if state in ('done', 'cancelled', 'failed'):
             # Seul un tour réussi et non interrompu alimente le juge d'objectif (même règle que le flux Telegram).
@@ -904,10 +924,23 @@ class ApiBackend:
 
     MAX_TURN_S = 4 * 3600
 
+    @staticmethod
+    def _split_answers(submission, steered, done, final):
+        """Réponses d'un tour où des messages ont rejoint le tour en cours (steer).
+
+        Hermes ne rend que la dernière réponse dans `output` ; les réponses déjà dites avant un outil ne sont que
+        dans le flux. Cas réel 23/12/2026 : la réponse au 1er message (266 car.) était perdue, la finale (220 car.)
+        écrasait tout. Chaque réponse retrouve le message qu'elle a répondu."""
+        if not steered or not done:
+            return None
+        subs = [submission] + list(steered)
+        parts = [t for t in done if t] + ([final] if final else [])
+        return [(subs[min(i, len(subs) - 1)], parts[i]) for i in range(max(len(subs), len(parts))) if i < len(parts)]
+
     def _watch(self, sid, submission, run_id):
         """Suit un tour jusqu'à son état final. Le flux SSE sert l'affichage en direct ; s'il tombe
         (outil silencieux > 10 min, redémarrage réseau), on continue par l'état du tour, sans limite courte."""
-        acc, allacc = [], []   # acc = texte depuis le dernier outil (réponse) ; allacc = tout (repli)
+        acc, allacc, done = [], [], []   # acc = texte depuis le dernier outil ; done = réponses finies avant un outil
         try:
             for ev in self.client.events(run_id):
                 kind = ev.get('event', '')
@@ -918,6 +951,9 @@ class ApiBackend:
                         self._live[sid]['text'] = ''.join(acc)
                         self._publish(sid, {'type': 'delta', 'text': d})
                 elif kind == 'tool.started':
+                    seg = ''.join(acc).strip()
+                    if seg:
+                        done.append(seg)   # réponse complète dite avant l'outil (à garder si un message a rejoint le tour)
                     acc = []   # le texte écrit avant un outil est intermédiaire : il ne doit pas revenir au rattrapage
                     self._live[sid]['text'] = ''
                     self._publish(sid, {'type': 'tool', 'name': str(ev.get('tool', '')), 'preview': str(ev.get('preview', ''))[:200]})
@@ -950,9 +986,14 @@ class ApiBackend:
                 self._set_state(s, 'queued'); self._enqueue(sid, ('run', s, None))
             steered = []
         if status == 'completed':
-            self._finish(sid, submission, output or ''.join(acc) or ''.join(allacc), 'done', steered)
+            final = output or ''.join(acc).strip() or ''.join(allacc).strip()
+            self._finish(sid, submission, final, 'done', steered,
+                         answers=self._split_answers(submission, steered, [s for s in done if s != final], final))
         elif status == 'cancelled':
-            self._finish(sid, submission, output or ''.join(acc) or 'Tour interrompu.', 'cancelled', steered)
+            txt = output or ''.join(acc).strip() or ''.join(allacc).strip()
+            if not txt or is_interrupt_notice(txt):
+                txt = 'Tour interrompu.'   # jamais le message anglais « interrupted before processing started »
+            self._finish(sid, submission, txt, 'cancelled', steered)
         elif output:
             # Tour arrêté par une limite (budget d'itérations, etc.) mais avec un bilan : on le montre.
             self._finish(sid, submission, output, 'done', steered)

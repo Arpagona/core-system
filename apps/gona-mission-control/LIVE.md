@@ -150,3 +150,24 @@ sans réponse audible jusqu'au timeout de 18:08.
   pendant l'attente = deux réponses, route HTTP et snapshot) ; `tests/test_live.py` (phrases d'état, voix en échec) ;
   `tests/test_live_rt.py` (`promiseClaim`, consigne). Cas rejoué : `tests/rejoue_approbation_26-12.py` (avant : fil bloqué, aucune surface ;
   après : prompt visible, choix transmis, tour répondu en 0,1 s).
+
+## Messages rapprochés et arrêt d'un tour (26/12/2026 — cas des 23/12 et 21/12)
+
+Deux séries plus anciennes n'avaient pas la cause du 26/12 (autorisation) :
+
+- **23/12 12:42** — trois messages vocaux en 26 s. Les 2e et 3e rejoignent le tour en cours (`steer`). Hermes répond au
+  1er message (266 car.) puis livre cette réponse par un `send()` que l'API server ne porte pas
+  (`Queued-lane final send … failed: API server uses HTTP request/response, not send()`). La réponse intermédiaire
+  était perdue ; seule la sortie finale du run (220 car.) revenait au backend, rattachée au 1er message, les deux
+  messages suivants sans réponse propre. **Correctif (`backend_api.py`)** : quand un message a rejoint le tour, le texte
+  déjà dit avant un outil est gardé, et chaque réponse retrouve le message qu'elle a répondu (`_split_answers`). Sans
+  steer, rien ne change : la sortie finale reste la seule réponse du tour.
+- **21/12 08:25** — un barge-in du Live arrête le tour pendant le rappel Hindsight (8 s, `api_calls=0`) ; Hermes rend
+  « ⚠️ Your message was interrupted before processing started (likely by a recent /stop)… », que le fil affichait et
+  lisait comme la réponse de GONA. **Correctif** : ce texte n'est jamais une réponse (`is_interrupt_notice`) ; le fil
+  montre « Tour interrompu. ». **Live (`web/live.js`)** : un nouvel énoncé coupe le reste de la voix du tour précédent
+  (`stopSpeech()` avant l'envoi) et la lecture audio ne repasse plus l'état « speaking » depuis « transcribing » :
+  elle ne déclenche plus un faux barge-in qui arrêtait le tour qui venait de démarrer. Un vrai barge-in pendant la
+  réponse reste inchangé (état « speaking » → `/api/live/interrupt`).
+- **Tests** : `tests/test_live_echecs_anciens.py` (réponses réelles des 23/12 et 21/12 rejouées sur faux moteur, avis
+  d'interruption en flux et en sortie, garde de `live.js`).
