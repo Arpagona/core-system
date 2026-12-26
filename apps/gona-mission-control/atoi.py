@@ -1059,6 +1059,13 @@ def balayer(boards=('gona',), reprendre=True):
                         continue
                     if attend:
                         continue
+                    # Fenêtre de course (essai C, 26/12/2026, t_694aa011) : un worker qui vient de créer son lot
+                    # n'a pas encore appelé kanban_block ; la carte est encore `running`. Fermer ce lot neuf
+                    # efface la vraie question et le balayage recrée ensuite un doublon « En attente de ta
+                    # réponse dans À toi (lot …) » que Thibaud seul peut voir. On laisse au worker le temps
+                    # de bloquer (1 h : durée p90 d'un passage = 43 min).
+                    if etat == 'running' and (int(time.time()) - int(v.get('ts') or 0)) < 3600:
+                        continue
                     s = etat_lot(v['lot']) or {}
                     motif = ('réponse dans À toi traitée ; carte plus en attente (%s)' if (s.get('ferme') or qcm._complet(s))
                              else 'carte plus en attente (%s)') % _etat_lisible(etat, kind)

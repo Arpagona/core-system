@@ -399,6 +399,36 @@ class FermetureEtInventaire(Base):
         self.assertEqual(atoi.balayer()['ferme'], [])
 
 
+class FenetreDeCourseLotNeuf(Base):
+    """Essai C du 26/12/2026 (t_694aa011) : un lot neuf d'un worker encore en cours ne doit pas être fermé."""
+
+    def test_lot_neuf_d_un_worker_en_cours_n_est_pas_ferme_et_ne_cree_pas_de_doublon(self):
+        self.k.carte(status='running', kind='needs_input', events=[('created', None), ('claimed', None)])
+        res = atoi.demander(CARD, QUESTION, contexte=CONSEQ)
+        self.assertFalse(res['deja'])
+        out = atoi.balayer()
+        self.assertEqual((out['cree'], out['ferme']), ([], []))          # le lot neuf survit pendant le run
+        self.assertFalse(atoi.etat_lot(res['lot']).get('ferme'))
+        self.assertEqual([i['set'] for i in qcm.snapshot()['items']], [res['lot']])
+        # le worker bloque ensuite avec le motif neutre qui cite son lot : aucun second lot n'est créé
+        self.k.set(status='blocked', block_kind='needs_input')
+        self.k.ev(kind='blocked', payload={'kind': 'needs_input', 'recurrences': 1,
+                                           'reason': 'En attente de ta réponse dans À toi (lot %s)' % res['lot']})
+        out2 = atoi.balayer()
+        self.assertEqual(out2['cree'], [])
+        self.assertEqual([i['set'] for i in qcm.snapshot()['items']], [res['lot']])
+
+    def test_lot_deja_ferme_d_une_carte_finie_reste_range(self):
+        self.k.carte(events=bloquee())
+        atoi.balayer(); lot = self.lot_de(CARD)['lot']
+        self.k.set(status='running')                                    # run ancien : le lien a plus d'une heure
+        liens = atoi._liens(); liens[atoi.cle_carte(CARD, QUESTION)]['ts'] = int(time.time()) - 7200
+        atoi._ecrire(atoi._fichier_liens(), liens)
+        self.k.set(status='done'); self.k.ev(kind='completed', payload={'summary': 'fini'})
+        out = atoi.balayer()
+        self.assertEqual(out['ferme'], [lot])
+
+
 class DeclenchementEtClotureQuestions(Base):
     def test_lot_de_carte_ne_lance_jamais_de_mission_en_double(self):
         r = atoi.demander(CARD, QUESTION)
