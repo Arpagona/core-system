@@ -75,12 +75,22 @@ LIVE = ROOT / 'gateway_live.py'
 MODEL_ALIASES = {'astra': ('gpt-6.3-astra', 'openai-codex'),
                  'deepseek': ('deepseek-v4.1-flash', 'opencode-go'),
                  'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3')}
+
+
+def hermes_goal_ready():
+    """Vrai seulement si l'interpréteur du Hermes local est lisible (instance durcie : $HOME interdit -> OSError)."""
+    try:
+        return HERMES_PY.is_file()
+    except OSError:
+        return False
+
+
 API = None
 if config.BACKEND == 'api':
     API = backend_api.ApiBackend(config.DATA_DIR / 'chat.db',
                                  backend_api.HermesClient(config.HERMES_URL, config.HERMES_KEY_FILE), config.PROFILE_NAME)
     API.resolver = lambda name, prov: MODEL_ALIASES.get(name.lower(), (name, prov)) if not prov else (name, prov)
-    if os.environ.get('GONA_MC_GOAL', '1') != '0' and HERMES_PY.is_file():   # /goal natif Hermes via la passerelle (coupure : GONA_MC_GOAL=0)
+    if os.environ.get('GONA_MC_GOAL', '1') != '0' and hermes_goal_ready():   # /goal natif Hermes via la passerelle (coupure : GONA_MC_GOAL=0)
         import goal_client
         API.goal = goal_client.GoalClient(PROFILE, HERMES, HERMES_PY)
 

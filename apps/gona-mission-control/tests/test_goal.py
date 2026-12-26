@@ -172,6 +172,19 @@ class GoalBackendTests(unittest.TestCase):
         finally:
             self.be.goal = saved
 
+    def test_hermes_goal_ready_survives_unreadable_home(self):
+        tmp = Path(self.tmp.name) / 'cache'
+        tmp.mkdir(); (tmp / 'venv').mkdir(); (tmp / 'venv' / 'bin').mkdir()
+        py = tmp / 'venv' / 'bin' / 'python'; py.write_text('')
+        with patch.object(server, 'HERMES_PY', py):
+            self.assertTrue(server.hermes_goal_ready())
+        tmp.chmod(0o000)
+        try:
+            with patch.object(server, 'HERMES_PY', py):
+                self.assertFalse(server.hermes_goal_ready())   # $HOME caché (ProtectHome) : pas de crash
+        finally:
+            tmp.chmod(0o755)
+
     def test_status_and_set_launch_kickoff_turn_then_judge(self):
         sid = self.be.active_id(); conv = self.be._conv(sid)
         idle = self.be.command(sid, '/goal')
