@@ -335,6 +335,18 @@ def _nettoyer_choix(choix, recommandation):
     return out
 
 
+def _titre_resultat(question, nom):
+    """Libellé de présentation seulement, jamais la clé ni la question transmise."""
+    q = question.casefold()
+    if 'faire le geste du coffre' in q and 'coffre et mots de passe' in q:
+        return 'Mettre tes mots de passe à l’abri'
+    if q.startswith('peux-tu reconnecter github sur le ryzen'):
+        return 'Rétablir l’accès à GitHub sur le Ryzen'
+    if 'peux-tu rouvrir ta session' in q and 'reconnecter youtube et tiktok' in q:
+        return 'Rétablir l’accès à YouTube et TikTok'
+    return nom
+
+
 def demander(card, question, board='gona', contexte='', recommandation=None, choix=None, libelles=None,
              duree='20 s', titre=None, origine='carte', ref=None, carte_titre='', exige_point=True, genre=None):
     """Crée (ou retrouve) LA décision « À toi » d’une attente. Idempotent : même carte + même question → même lot.
@@ -377,6 +389,7 @@ def demander(card, question, board='gona', contexte='', recommandation=None, cho
             raise AtoiError('Cette carte est close dans À toi (%s)' % ((liens.get('carte:%s' % card) or {}).get('motif') or ''))
         lot = _lot_id(cle, card)
         nom = re.sub(r'\bt_[0-9a-f]{8,32}\b', '', str(titre or carte_titre or '')).strip(' —:-')
+        nom = _titre_resultat(q, nom)
         if len(nom) > MAX_TITRE:
             nom = nom[:MAX_TITRE - 1].rsplit(' ', 1)[0] + '…'
         if nom.lower() in ('', 'décision', 'question'):

@@ -126,6 +126,7 @@ const PdcaUI = (() => {
     return ap;
   }
 
+  const answerLabel = c => c.id === 'non' ? c.label.replace(/^Pas maintenant(?= : | — )/i,'Refuser') : c.label;
   function carteQuestion(cur, modern = false) {
     const cle = cur.set + "/" + cur.id;
     const carte = el(modern ? "article" : "div", null, "atoi-qcm-carte"); carte.dataset.item = cur.id; carte.dataset.set = cur.set;
@@ -154,7 +155,7 @@ const PdcaUI = (() => {
         const sansEffet = !!(rep && rep.etat && rep.etat !== "faite");
         const launch = r?.declenchement;
         const task = describe(cur).project;
-        qcmMsg = task + ' · Réponse enregistrée : ' + c.label + '. ' +
+        qcmMsg = task + ' · Réponse enregistrée : ' + answerLabel(c) + '. ' +
           (rep?.msg || (r?.restant ? 'Encore ' + r.restant + ' à traiter.' : '')) +
           (launch?.etat === 'lance' ? ' Tâche lancée.' : launch?.etat === 'planifie' ? ' Lancement prévu.' : launch?.etat === 'echec' ? ' Échec du lancement.' : '');
         qcmMsgErr = (sansEffet && rep.etat !== 'planifiee') || launch?.etat === 'echec';
@@ -191,11 +192,15 @@ const PdcaUI = (() => {
         choix.append(b, f);
       } else {
         const b = el("button", c.label, "btn atoi-choix" + (c.reco ? " reco" : "")); b.type = "button"; b.dataset.choice = c.id;
-        if (c.reco) { const t = el("span", modern && describe(cur).gesture && c.id === "oui" ? "Conseil · après le geste" : "Recommandé", "atoi-reco"); b.prepend(t); }
+        const done = modern && describe(cur).gesture && c.id === 'oui' && /^(?:Oui(?:, c[’']est fait)?|C[’']est fait)(?: : | — |$)/i.test(c.label);
+        if (c.reco && !done) b.prepend(el('span','Recommandé','atoi-reco'));
         b.addEventListener("click", () => choose(c));
         if (modern) {
-          const split = c.label.match(/^(.{2,64}?)(?: : | — )(.+)$/);
-          if (split) {
+          const split = answerLabel(c).match(/^(.{2,64}?)(?: : | — )(.+)$/);
+          if (done) {
+            b.replaceChildren(el('strong','C’est fait, continue →'));
+            if (split) b.append(el('small',split[2]));
+          } else if (split) {
             b.lastChild.remove(); b.append(el('strong',split[1]),el('small',split[2]));
           } else if (cur.genre === 'geste' && c.id === 'oui') b.append(el('small','GONA vérifie et reprend l’action validée.'));
           else if (/^(Oui|Non)$/i.test(c.label)) b.append(el('small', c.label.toLowerCase() === 'oui' ? 'Donner mon accord' : 'Ne pas donner mon accord'));
@@ -368,11 +373,12 @@ const PdcaUI = (() => {
   const today = () => new Date().toLocaleDateString('sv-SE');
   const plain = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const keyOf = c => c.set + '/' + c.id;
+  let selected = '', step = () => {};
   let pending = null, filter = '', later = false, listening = null;
   const busy = new Set();
   function describe(c) {
     const q = c.question.trim(), a = c.aide || '';
-    const gesture = c.genre === 'geste' || c.choices.some(x => /c[’']est fait/i.test(x.label)) || /peux-tu (?:créer les|reconnecter|rouvrir ta session|connecter|faire le geste)/i.test(q);
+    const gesture = ['geste','publication'].includes(c.genre) || c.choices.some(x => /c[’']est fait/i.test(x.label)) || /peux-tu (?:créer les|reconnecter|rouvrir ta session|connecter|faire le geste)/i.test(q);
     const title = (c.titre || '').replace(/^(Décision|Action validée)\s*[—:-]\s*/i, '').replace(/\bt_[a-f0-9]{8,32}\b/gi, '').trim();
     const project = title && title !== q && title !== c.set ? title.split(' — ')[0] : q.match(/\b(GitHub|TikTok|Etsy|LAB3D|ARPAGONA|UIMM|Matchers)\b/i)?.[0] || 'GONA';
     const [request, purpose] = q.replace(/\s*\?$/, '').split(/,? pour que je (.*)/);
@@ -397,10 +403,30 @@ const PdcaUI = (() => {
         if (!purpose && title.includes(' — ')) why = title.split(' — ').slice(1).join(' — ') + '. ' + why;
       }
     }
+    const ryzen = gesture && /\bRyzen\b/i.test(q);
+    let order = 4, subject = headline;
+    if (gesture && /faire le geste du coffre/i.test(q) && /coffre et mots de passe/i.test(q)) {
+      order = 0; subject = 'Protéger les mots de passe'; headline = 'Mettre tes mots de passe à l’abri';
+      if (mode && /Garde la phrase [^.]+\./.test(a)) {
+        steps.push(a.match(/Garde la phrase [^.]+\./)[0]);
+        why = 'Le coffre et les sauvegardes seront chiffrés. Rien ne sera effacé.';
+      }
+    } else if (gesture && /^Peux-tu reconnecter GitHub sur le Ryzen/i.test(q)) {
+      order = 1; subject = 'GitHub · Reconnecter le compte'; headline = 'Rétablir l’accès à GitHub sur le Ryzen';
+    } else if (gesture && /reconnecter YouTube et TikTok/i.test(q)) {
+      order = 2; subject = /GP-06/.test(a) ? 'GP-06 · YouTube et TikTok' : 'YouTube et TikTok';
+      headline = 'Rétablir l’accès à YouTube et TikTok';
+    } else if (gesture && /connecter ton compte TikTok/i.test(q) && /IND-05/.test(q)) {
+      order = 3; subject = 'IND-05 · TikTok'; headline = 'Reconnecter TikTok pour IND-05';
+      if (/nouvelle validation/.test(a)) why = 'La vidéo a changé. Il faudra la valider à nouveau avant publication.';
+      steps = [request.split(/ : peux-tu /i)[0], 'Connecte ton compte TikTok dans cette fenêtre.'];
+    } else if (gesture && /sur ton iMac, peux-tu créer les 3 comptes/i.test(q) && /Free-Work/.test(q)) {
+      headline = 'Rétablir les accès pour tes candidatures'; subject = 'iMac · Comptes de candidature';
+    }
     const dateDue = /^\d{4}-\d\d-\d\d$/.test(c.echeance) ? c.echeance : '';
     const money = /€|\b(?:paiement|acompte|devis|facture|budget|encaisser|payer|remboursement|euros?)\b/i.test(q+' '+title+' '+why);
     const deadline = dateDue || /\b(?:avant le \d|aujourd’hui|aujourd'hui|demain|échéance|ce soir)\b/i.test(q);
-    return {project, gesture, headline, why: why.length <= 240 ? why : '', steps, dateDue, money, deadline,
+    return {project, gesture, headline, subject, ryzen, order, why: why.length <= 240 ? why : '', steps, dateDue, money, deadline,
       rank: money || deadline ? 0 : c.card || /bloqu/i.test(a) ? 1 : 2};
   }
   function dictate(input, msg, button) {
@@ -450,19 +476,13 @@ const PdcaUI = (() => {
     const cancel = () => { clearTimeout(pending?.timer); pending = null; box.remove(); card.inert = false; card.focus(); };
     if (document.activeElement?.matches(':focus-visible')) box.classList.add('from-keys');
     const undo = btn('Annuler', cancel);
-    box.append(el('span', 'Dans 4 s · ' + c.label), undo); card.after(box); card.inert = true;
+    box.append(el('span', 'Dans 4 s · ' + answerLabel(c)), undo); card.after(box); card.inert = true;
     pending = {cancel, timer:setTimeout(async () => {
       if (!card.isConnected || card.closest('[hidden]') || document.hidden) return cancel();
       pending = null; box.remove(); card.inert = false; busy.add(card.dataset.set + '/' + card.dataset.item);
       try { await submit(); } finally { busy.clear(); }
     }, 4000)};
     undo.focus(); box.scrollIntoView({block:'nearest'});
-  }
-  function step(dir) {
-    const list = [...document.querySelectorAll('#atoi-qcm article:not([hidden])')];
-    const idx = list.indexOf(document.activeElement.closest('article'));
-    const target = list[idx < 0 ? (dir > 0 ? 0 : list.length - 1) : (idx + dir + list.length) % list.length];
-    target?.focus({preventScroll:true}); target?.scrollIntoView({block:'start'});
   }
   function focusCard(c, info) {
     const card = carteQuestion(c, true), key = keyOf(c);
@@ -498,9 +518,8 @@ const PdcaUI = (() => {
       render();
     };
     picker.append('Sur cet appareil',when,btn('Reporter',()=>{when.min=tomorrow();when.required=true;if(when.reportValidity()) defer(when.value);}));
-    foot.append(later ? btn('Revoir maintenant · '+date(stored(key)),()=>defer('')) : btn('Plus tard',()=>{picker.hidden=!picker.hidden;if(!picker.hidden)when.focus();}),
-      btn('Suivante ↓',()=>step(1)));
-    card.prepend(body); card.append(foot,picker); card.dataset.search=plain([c.titre,c.question,c.aide,...c.choices.map(x=>x.label)].join(' '));
+    foot.append(later ? btn('Revoir maintenant · '+date(stored(key)),()=>defer('')) : btn('Reporter sur cet appareil',()=>{picker.hidden=!picker.hidden;if(!picker.hidden)when.focus();}));
+    card.prepend(body); card.append(foot,picker);
     return card;
   }
   function inbox(root) {
@@ -519,7 +538,12 @@ const PdcaUI = (() => {
       btn('Afficher l’ancienne vue',()=>{if(store('classic','1')) render();}));
     const toggle = (label,what) => { const b=btn(label,()=>{what.hidden=!what.hidden;b.setAttribute('aria-expanded',String(!what.hidden));});b.setAttribute('aria-expanded','false');return b; };
     const history=toggle('Historique',hist), settings=toggle('?',help);settings.setAttribute('aria-label','Raccourcis et réglages');
-    bar.append(search,history,settings);
+    const compact = all.length < 9;
+    const lens = btn('',()=>{ search.hidden=false; lens.hidden=true; search.focus(); },'at-lens');
+    lens.setAttribute('aria-label','Rechercher');
+    search.hidden=compact && !filter; lens.hidden=!search.hidden;
+    search.onblur=()=>{if(compact && !search.value){search.hidden=true;lens.hidden=false;}};
+    bar.append(lens,search,history,settings);
     const main=el('div',null,'at-main');main.id='atoi-qcm';
     root.append(bar,help,hist,main);
     if(qcmMsg) main.append(el('p',qcmMsg,qcmMsgErr?'error':'at-ok'));
@@ -527,28 +551,56 @@ const PdcaUI = (() => {
     for(const error of [qcm.erreur,questions.erreur,data.gestes?.erreur,questions.brut]) if(error) main.append(el('p',error,'error'));
     const alerts=aCompleter(true); if(alerts?.childElementCount) main.append(alerts);
     if(n)main.append(btn(later?'← Maintenant ('+(all.length-n)+')':'Reportées ('+n+')',()=>{later=!later;render();}));
-    const cards=all.filter(x=>x.deferred===later).sort((a,b)=>a.info.rank-b.info.rank || (a.info.dateDue || 'z').localeCompare(b.info.dateDue || 'z')).map(x=>focusCard(x.c,x.info));
-    main.append(...cards);
+    const entries=all.filter(x=>x.deferred===later).sort((a,b)=>a.info.rank-b.info.rank ||
+      (a.info.dateDue || 'z').localeCompare(b.info.dateDue || 'z') || Number(b.info.ryzen)-Number(a.info.ryzen) || a.info.order-b.info.order)
+      .map(({c,info})=>({key:keyOf(c),info,build:()=>focusCard(c,info),
+        text:[info.headline,info.subject,c.titre,c.question,c.aide,...c.choices.map(x=>x.label)].join(' ')}));
+    const deck=el('div',null,'at-deck'); main.append(deck);
     if(!later){
-      const ul=el('ul',null,'at-others');
-      for(const q of questions.items || []) ul.append(question(q));
+      const add=(key,li,subject,gesture)=>entries.push({key,text:li.textContent,info:{subject,gesture},build:()=>{
+        const ul=el('ul',null,'at-others');ul.tabIndex=0;ul.append(li);return ul;
+      }});
+      for(const q of questions.items || []) add('q:'+q.num,question(q),q.texte,false);
       const seen=new Set(all.map(x=>x.c.card));
       for(const group of data.gestes?.groupes || []) for(const g of group.gestes) if(!seen.has(g.id)) {
-        const row=geste(g); row.prepend(el('strong','À faire · '+group.libelle)); ul.append(row);seen.add(g.id);
+        add('g:'+g.id,geste(g),group.libelle+' · '+g.geste,true);seen.add(g.id);
       }
       const projects=Object.values(data.domaines || {}).flatMap(x=>x.projets || []).filter(p=>p.carte?.attend_thibaud).map(p=>({...p.carte,quoi:p.prochaine?.action}));
-      for(const d of [...(data.gestes?.decisions || []),...projects]) if(!seen.has(d.id)) { ul.append(decisionCarte(d));seen.add(d.id); }
-      if(ul.childElementCount){main.append(ul);cards.push(...ul.children);}
+      for(const d of [...(data.gestes?.decisions || []),...projects]) if(!seen.has(d.id)) {add('d:'+d.id,decisionCarte(d),d.titre,false);seen.add(d.id);}
       if(argent){const ag=argentEnAttente();if(ag) main.append(fold('Suivi financier · '+[(argent.relances || 0)+' relances', (argent.dossiers || 0)+' dossiers'].join(' · '), ag));}
     }
-    const empty=el('div',null,'at-empty');main.append(empty);
-    const apply=()=>{
-      filter=search.value;
-      for(const card of cards)card.hidden=!plain(card.dataset.search || card.textContent).includes(plain(filter.trim()));
-      empty.hidden=cards.some(x=>!x.hidden) || !!main.querySelector('.error');
-      empty.textContent=filter?'Aucun résultat':n?'Rien d’autre pour le moment.':'✓  Aucune réponse en attente.';
+    const apply=(target)=>{
+      if(busy.size && deck.childElementCount){search.value=filter;return;}
+      pending?.cancel();listening?.();filter=search.value;
+      const visible=entries.filter(x=>plain(x.text).includes(plain(filter.trim())));
+      deck.replaceChildren();step=()=>{};
+      const active=visible.find(x=>x.key===(target || selected)) || visible[0];
+      if(!active){
+        if(!main.querySelector('.error')) deck.append(el('div',filter?'Aucun résultat':n?'Rien d’autre pour le moment.':'✓  Aucune réponse en attente.','at-empty'));
+        return;
+      }
+      selected=active.key;
+      const group=visible.filter(x=>x.info.ryzen), label='Tant que tu es devant le Ryzen';
+      const heading=()=>el('h3',label+' · ordre conseillé','at-group');
+      if(active.info.ryzen && group.length>1) deck.append(heading());
+      const card=active.build();deck.append(card);
+      if(active.info.ryzen && group.length>1)card.querySelector('.at-head strong').textContent='À faire · '+(group.indexOf(active)+1)+'/'+group.length;
+      const queue=el('div',null,'at-queue');
+      for(const x of visible){
+        if(x===active)continue;
+        if(!active.info.ryzen && x===group[0] && group.length>1)queue.append(heading());
+        const row=btn('',()=>apply(x.key),'at-row');
+        const prefix=x.info.ryzen && group.length>1 ? (group.indexOf(x)+1)+' · ' : '';
+        row.append(el('span',prefix+x.info.subject),el('small',x.info.gesture?'À faire':'À décider'));
+        queue.append(row);
+      }
+      if(queue.childElementCount)deck.append(queue);
+      if(group.some(x=>x.info.subject.startsWith('GP-06')) && group.some(x=>x.info.subject.startsWith('IND-05')))
+        deck.append(el('p','GP-06 et IND-05 partagent la connexion TikTok. Réponds séparément pour chaque vidéo.','at-note'));
+      step=dir=>apply(visible[(visible.indexOf(active)+dir+visible.length)%visible.length].key);
+      if(target){card.focus({preventScroll:true});root.scrollIntoView({block:'start'});}
     };
-    search.oninput=apply;apply();
+    search.oninput=()=>apply();apply();
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange',()=>{if(document.hidden){pending?.cancel();listening?.();}});
@@ -562,7 +614,7 @@ const PdcaUI = (() => {
       if(e.target.closest('input,textarea,select,[contenteditable]') || pending)return;
       if(e.key==='/' || e.key==='?' || e.key==='j' || e.key==='k'){
         e.preventDefault();
-        if(e.key==='/') $p('pdca-root').querySelector('input').focus();
+        if(e.key==='/') $p('pdca-root').querySelector('.at-lens').click();
         else if(e.key==='?') $p('pdca-root').querySelector('.at-bar button:last-child').click();
         else step(e.key==='j'?1:-1);
       }

@@ -186,3 +186,20 @@
  #pdca-root.at .atoi-choix{transition:transform 130ms var(--sillage-arrivee,cubic-bezier(.23,1,.32,1))}
  #pdca-root.at .atoi-choix:active:not(:focus-visible){transform:scale(.97)}
 }
+/* Un cadre calme uniquement pendant la lecture de la file. */
+body.app-on:has(#view-pdca:not([hidden]) #pdca-root.at){--bandeau-w:128px}
+body:has(#view-pdca:not([hidden]) #pdca-root.at) :is(#clock,#quota-box){display:none!important}
+#pdca-root.at{scroll-margin-top:62px}
+.at-bar{flex-wrap:nowrap;justify-content:flex-end;margin-bottom:8px}
+.at-bar [hidden]{display:none!important}
+.at-lens:before,.at-lens:after{content:'';display:block}
+.at-lens:before{width:13px;height:13px;border:2px solid currentColor;border-radius:50%;margin:0 auto}
+.at-lens:after{height:2px;width:8px;background:currentColor;transform:translate(12px,-1px) rotate(45deg)}
+.at-group{font-size:.98rem;color:#c4cdee;margin:0 0 12px}
+.at-queue{margin-top:12px}.at-queue .at-group{margin:12px 0}
+#pdca-root .at-row{display:flex;width:100%;justify-content:space-between;align-items:center;gap:12px;background:none;border:0;border-bottom:1px solid #293953;border-radius:0;color:#d4def0;text-align:left;min-height:46px;font-weight:500;padding:8px}
+.at-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.at-row small,.at-note{font-size:.86rem;color:#aabed8;white-space:nowrap}
+.at-note{white-space:normal;margin:12px 8px 0}
+@media (hover:hover) and (pointer:fine){#pdca-root .at-row:hover{background:#162741}}
+@container (max-width:390px){.at-bar{gap:4px}.at-bar .sv-btn{padding-inline:9px}.at-group{font-size:.9rem}}

@@ -7,7 +7,7 @@ import {createServer} from 'node:http';
 const web=f=>readFileSync(new URL('../../web/'+f,import.meta.url),'utf8');
 const page=`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><style>${['style.css','alpha.css','pdca.css','task-tracking.css'].map(web).join('\n')}</style>
 <section id=view-pdca><div id=pdca-root></div></section><script>${web('task-tracking.js')}</script><script>${web('pdca-ui.js')}</script><script>
-const choices=[{id:'oui',label:'Valider : lancer la préparation',reco:true},{id:'non',label:'Garder en réserve'},{id:'autre',label:'Préciser',other:true}];
+const choices=[{id:'oui',label:'Valider : lancer la préparation',reco:true},{id:'non',label:'Pas maintenant : ne rien installer'},{id:'autre',label:'Préciser',other:true}];
 let calls=[],audio=0,items=['Lire le dossier ?','Accepter le devis de 40 € ?'].map((question,i)=>({set:'essai',id:'q'+i,question,choices,titre:'Décision — t_00000000',aide:'Voir reports/essai.pdf'}));
 window.fetch=async path=>{if(path==='/api/voice/transcribe')audio++;return Response.json(path==='/api/qcm'?{items,lots:[]}:{text:'dictée témoin'})};
 async function api(path,body){calls.push([path,body]);items=items.filter(c=>c.id!==body.item);return {reprise:{etat:'faite',msg:'Essai repris.'}}}
@@ -25,9 +25,14 @@ try {
  assert.deepEqual(errors,[]);
  assert.equal(await p.evaluate(`document.querySelector('article').dataset.item`),'q1');
  assert.ok(await p.evaluate(`document.querySelector('article a').href.includes('/api/file?') && !/PDCA|t_00000000/.test(document.body.innerText)`));
- await key('j');await key('j');assert.equal(await p.evaluate('document.activeElement.dataset.item'),'q0');await key('k');
+ assert.equal(await p.locator('article').count(),1);
+ assert.equal(await p.locator('.at-row').count(),1);
+ await tap('.at-row');assert.equal(await p.locator('article').getAttribute('data-item'),'q0');
+ await key('k');await key('j');assert.equal(await p.evaluate('document.activeElement.dataset.item'),'q0');await key('k');
  for(let n=0;n<10&&!await p.evaluate(`document.activeElement.matches('.reco')`);n++)await key('Tab');
  await key('Enter');assert.ok(await p.evaluate(`!!document.querySelector('.at-undo')`));await key('Escape');
+ await tap('article [data-choice=non]');assert.match(await p.locator('.at-undo').innerText(),/Refuser : ne rien installer/);
+ await tap('.at-row');assert.equal(await p.locator('.at-undo').count(),0);await tap('.at-row');
  await key('/');assert.equal(await p.evaluate('document.activeElement.type'),'search');
  await tap('article .at-foot button');await p.evaluate(`document.querySelector('input[type=date]').value='2099-01-01'`);await tap('article .at-picker button');
  assert.equal(await p.evaluate(`document.querySelector('article').dataset.item`),'q0');await tap('.at-main > button');await tap('article .at-foot button');
