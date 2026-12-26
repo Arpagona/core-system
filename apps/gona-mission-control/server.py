@@ -80,7 +80,7 @@ if config.BACKEND == 'api':
     API = backend_api.ApiBackend(config.DATA_DIR / 'chat.db',
                                  backend_api.HermesClient(config.HERMES_URL, config.HERMES_KEY_FILE), config.PROFILE_NAME)
     API.resolver = lambda name, prov: MODEL_ALIASES.get(name.lower(), (name, prov)) if not prov else (name, prov)
-    if os.environ.get('GONA_MC_GOAL', '1') != '0':   # /goal natif Hermes via la passerelle (coupure : GONA_MC_GOAL=0)
+    if os.environ.get('GONA_MC_GOAL', '1') != '0' and HERMES_PY.is_file():   # /goal natif Hermes via la passerelle (coupure : GONA_MC_GOAL=0)
         import goal_client
         API.goal = goal_client.GoalClient(PROFILE, HERMES, HERMES_PY)
 
@@ -216,6 +216,15 @@ COMMANDS = [
     {'command': '/restart', 'description': 'Redémarrer le gateway quand il est inactif', 'arg': False},
     {'command': '/help', 'description': 'Lister les commandes disponibles', 'arg': False},
 ]
+
+
+def menu_commands():
+    """Menu « / » : /goal n'est proposé que s'il peut réellement fonctionner (crochet natif présent)."""
+    if config.BACKEND == 'api' and not (API is not None and getattr(API, 'goal', None)):
+        return [c for c in COMMANDS if c['command'] != '/goal']
+    return list(COMMANDS)
+
+
 MEDIA_ROOTS = (ROOT, config.HOME / 'projects', config.HOME / 'Pictures', config.HOME / 'Downloads',
                config.HOME / 'Desktop', Path('/tmp'), PROFILE / 'cache') + config.MEDIA_EXTRA
 IMAGE_EXT = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -1413,7 +1422,7 @@ class Handler(BaseHTTPRequestHandler):
                 valid_session(sid)
                 return self.send(200, {'idle': idle_state(sid)})
             if u.path == '/api/commands':
-                return self.send(200, {'commands': COMMANDS})
+                return self.send(200, {'commands': menu_commands()})
             if u.path == '/api/stream':
                 sid = q.get('id', [''])[0]
                 valid_session(sid)

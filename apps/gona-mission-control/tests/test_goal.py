@@ -161,6 +161,17 @@ class GoalBackendTests(unittest.TestCase):
         r = self.be.command(self.be.active_id(), '/goal faire')
         self.assertFalse(r['ok']); self.assertIn('indisponible', r['error'])
 
+    def test_menu_shows_goal_only_when_it_can_work(self):
+        self.assertIn('/goal', [c['command'] for c in server.menu_commands()])
+        saved = self.be.goal
+        try:
+            with patch.object(server.config, 'BACKEND', 'api'), patch.object(server, 'API', self.be):
+                self.assertIn('/goal', [c['command'] for c in server.menu_commands()])
+                self.be.goal = None
+                self.assertNotIn('/goal', [c['command'] for c in server.menu_commands()])
+        finally:
+            self.be.goal = saved
+
     def test_status_and_set_launch_kickoff_turn_then_judge(self):
         sid = self.be.active_id(); conv = self.be._conv(sid)
         idle = self.be.command(sid, '/goal')

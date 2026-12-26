@@ -180,11 +180,11 @@ Le code `124` observé en fin de smoke est le timeout volontaire du serveur de t
 | Stop et course | `backend_api.py` (`_goal_epoch`) | `/stop` et toute commande `/goal` incrémentent un compteur par conversation : une vérification de juge déjà en cours ne peut pas relancer un tour après un Stop, une pause ou un effacement. |
 | Fil | `web/app.js` (`goalCard`), `web/alpha.css` | Carte d'état (actif / en pause / atteint, compteur de tours) avec boutons Pause, Reprendre, État, Effacer. Lignes d'objectif `role=notice`, `kind=goal` : affichées dans le fil, conservées au rechargement, jamais envoyées à l'agent comme contexte (`_notices_for_agent` exclut `kind='goal'`). |
 | Rotation | `backend_api.py` (`_maybe_rotate`) | Pas de rotation de session tant que l'objectif est actif ou en pause (il vit dans sa session Hermes). |
-| Coupure | `GONA_MC_GOAL=0` | Désactive le crochet `/goal` (bancs de test, diagnostic). Sans crochet, `/goal` répond une erreur honnête, jamais un faux succès. |
+| Coupure | `GONA_MC_GOAL=0`, `HERMES_PY` absent | Désactive le crochet `/goal` (bancs de test, diagnostic). En mode api sans crochet, `/goal` disparaît du menu `/` (`server.menu_commands`) et répond une erreur honnête, jamais un faux succès. |
 
 Limites connues : les sous-objectifs, portes (`gate`), attentes (`wait`) et brouillons de contrat (`draft`) restent à Telegram ; `/new` ouvre un fil sans objectif (l'objectif appartient à la session Hermes) ; en mode passerelle (Telegram), `/goal` est transmis tel quel au gateway qui le traite nativement.
 
-Tests : `tests/test_goal.py` (19 tests : client, refus, boucle, Stop pendant le juge, erreurs lisibles, rotation bloquée, conversation vierge), `tests/e2e/goal_menu_e2e.mjs` (menu, carte, boucle à deux tours, pause en plein tour, reprise, effacement, rechargement ; bureau 1440×900, Pixel Fold ouvert 841×900, mobile 390×844), banc `tests/e2e/sandbox.py` avec `FakeGoal` en mémoire (aucun appel au vrai gateway), `node --check web/app.js`.
+Tests : `tests/test_goal.py` (20 tests : client, refus, boucle, Stop pendant le juge, erreurs lisibles, rotation bloquée, conversation vierge), `tests/e2e/goal_menu_e2e.mjs` (menu, carte, boucle à deux tours, pause en plein tour, reprise, effacement, rechargement ; bureau 1440×900, Pixel Fold ouvert 841×900, mobile 390×844), banc `tests/e2e/sandbox.py` avec `FakeGoal` en mémoire (aucun appel au vrai gateway), `node --check web/app.js`.
 
 ## Déploiement
 
