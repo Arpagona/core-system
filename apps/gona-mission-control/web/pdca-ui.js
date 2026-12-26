@@ -39,7 +39,7 @@ const PdcaUI = (() => {
     if (plan.note) planKids.push(el("p", plan.note, "hint"));
     grille.append(bloc("Plan", "P", ...planKids));
     const faire = p.do.length ? liste(p.do.map((c) => {
-      const li = el("li"); li.append(boutonCarte(c, c.titre, "pdca-lien"), c.attend_thibaud ? el("span", " · attend ta décision", "tag") : "");
+      const li = el("li"); li.append(boutonCarte(c, c.titre, "pdca-lien"), c.attend_thibaud ? el("span", " · décision dans À toi", "tag") : "");
       return li;
     })) : el("p", "Aucune carte en cours pour ce projet.", "hint");
     grille.append(bloc("Do · en cours", "D", faire));
@@ -333,7 +333,7 @@ const PdcaUI = (() => {
     sec.append(titreBloc("atoi-d", "À décider", n ? n + (n > 1 ? " décisions" : " décision") : (questions && questions.brut ? "à lire" : "rien en attente")));
     if (questions && questions.erreur) sec.append(el("p", questions.erreur, "hint atoi-qerreur"));
     if (questions && questions.brut) { const pre = el("pre", questions.brut, "decision-text"); sec.append(pre); }
-    if (!n) { if (!(questions && questions.brut)) sec.append(el("p", "Aucune décision ne t'attend.", "hint")); return sec; }
+    if (!n) { if (!(questions && questions.brut)) sec.append(el("p", "Aucune décision ouverte.", "hint")); return sec; }
     const ul = el("ul", null, "atoi-liste");
     lignes.forEach((li, i) => { if (!toutVoir && i >= LIMITE) li.hidden = true; ul.append(li); });
     sec.append(ul);

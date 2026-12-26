@@ -103,7 +103,8 @@ class FeedTests(unittest.TestCase):
         self.assertIn('terminée', got[0]['text']); self.assertIn('Carte de test', got[0]['text'])
         self.assertNotIn('t_aaaaaaaa', got[0]['text'])   # règle 24/12 : aucun identifiant technique affiché dans le fil
         self.assertEqual(got[0]['ref'], {'type': 'kanban', 'task': 't_aaaaaaaa', 'board': 'default', 'title': 'Carte de test', 'state': 'done'})
-        self.assertIn('Réponse dans « À toi »', got[1]['text']); self.assertNotIn('question', got[1]['text']); self.assertEqual((got[1]['ref']['state'], got[1]['ref']['atoi']), ('waiting', True))
+        self.assertIn('Décision ouverte dans « À toi »', got[1]['text']); self.assertNotIn('question', got[1]['text']); self.assertEqual((got[1]['ref']['state'], got[1]['ref']['atoi']), ('waiting', True))
+        self.assertNotIn('attend', got[1]['text'].lower())
         self.start()                       # redémarrage du service
         self.assertEqual(self.feed.poll_once(), 0)
         self.assertEqual(len(self.notices()), 2)
@@ -234,6 +235,27 @@ class ClosureNoticeTests(FeedTests):
         ok = feed.kanban_notice('default', row, 'completed', '{}', 9, None)
         self.assertIn('terminée', json.dumps(ok, ensure_ascii=False))
 
+
+
+class WaitOnlyWithRealDecisionTests(unittest.TestCase):
+    def test_needs_input_without_a_toi_decision_is_neutral_blocked(self):
+        import qcm
+        with tempfile.TemporaryDirectory() as d:
+            old = qcm.QCM_DIR; qcm.QCM_DIR = Path(d)
+            try:
+                row = {'id': 't_6d937a03', 'title': '/goal', 'result': 'fini', 'status': 'blocked',
+                       'body': '', 'block_kind': 'needs_input'}
+                n = feed.kanban_notice('gona', row, 'blocked',
+                                       {'kind': 'needs_input', 'reason': 'Travail fini, garde de plan sans preuves.'}, 12)
+                self.assertEqual(n['state'], 'blocked'); self.assertEqual(n['ref']['state'], 'blocked')
+                self.assertNotIn('atoi', n['ref'])
+                self.assertNotIn('attend', n['text'].lower()); self.assertIn('Travail fini', n['text'])
+                # Board Pilotage : la carte en attente EST listée dans « À décider » de l'onglet « À toi ».
+                n2 = feed.kanban_notice('default', row, 'blocked', {'kind': 'needs_input', 'reason': 'Travail fini.'}, 13)
+                self.assertEqual((n2['state'], n2['ref'].get('atoi')), ('waiting', True))
+                self.assertNotIn('attend', n2['text'].lower())
+            finally:
+                qcm.QCM_DIR = old
 
 
 if __name__ == '__main__':

@@ -18,6 +18,7 @@ from contextlib import closing
 from pathlib import Path
 
 from closure import closure as closure_of
+import atoi
 import config
 import report_images
 import report_net
@@ -187,9 +188,16 @@ def kanban_notice(board, task, kind, payload, event_id, closed=None):
         detail = _sans_question(one_line(plain or raw or payload.get('summary')))
     elif kind == 'blocked':
         if payload.get('kind') == 'needs_input' or (task or {}).get('block_kind') == 'needs_input':
-            state, head = 'waiting', '⏳ Carte en attente'
-            detail = 'Réponse dans « À toi »'          # statut neutre : la question n'est jamais recopiée ici
-            atoi_ref = True
+            # Source unique : une décision réellement ouverte dans « À toi ». Board Pilotage (default) : la carte
+            # en attente EST listée dans « À décider » de l'onglet « À toi ». Board gona : un lot ouvert lié.
+            ouvert = (board == 'default') or atoi.decision_ouverte(tid, board)
+            if ouvert:
+                state, head = 'waiting', '⏳ Décision dans À toi'
+                detail = 'Décision ouverte dans « À toi »'    # statut neutre : la question n'est jamais recopiée ici
+                atoi_ref = True
+            else:
+                state, head = 'blocked', '⛔ Carte bloquée'
+                detail = _sans_question(one_line(payload.get('reason') or 'Contrôle interne, sans décision dans « À toi »'))
         else:
             state, head = 'blocked', '⛔ Carte bloquée'
             detail = _sans_question(one_line(payload.get('reason')))

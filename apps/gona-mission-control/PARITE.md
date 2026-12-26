@@ -215,3 +215,24 @@ Pas de données migrées : le rollback est un retour de code suivi d'un redémar
 3. Vérifier que la page et `/api/channel/messages` répondent à nouveau.
 
 Le polling existant reste le filet de sécurité : une panne du flux SSE ne bloque pas l'envoi des messages ni l'historique. Les routes voix, Kanban et décision n'ont pas été modifiées.
+
+## Décision réelle dans « À toi » uniquement (26/12/2026)
+
+Chantier : plus aucune mention « t’attend » hors de l’onglet « À toi ». Une carte n’affiche « décision dans À toi »
+que si une décision est RÉELLEMENT ouverte et répondable dans « À toi » ; sinon statut neutre « en pause » avec sa
+raison en français simple.
+
+| Sujet | Où | Comportement |
+|---|---|---|
+| Source unique | `tasks.py` (`pill_state`, `view`) | `waiting` exige `atoi.decision_ouverte` (lot QCM ouvert non répondu pour board gona ; carte blocked+needs_input listée dans « À décider » pour board default). Un `needs_input` sans décision rend `paused` + `reason` (« Arrêtée sur un contrôle interne, sans décision dans À toi : … »). |
+| Libellés | `tasks.py`, `web/app.js`, `web/pdca-ui.js`, `web/report-decisions.js`, `web/proto.css`, `web/index.html`, `mc_task.py` | « t’attend / attend ta réponse / t’attendent » supprimés ; libellé neutre « décision dans À toi » (lien vers À toi), raison affichée dans la pastille (title) et la fiche (`task-question`). Android = WebView, donc couvert. |
+| Fil et notifications | `feed.py` (`kanban_notice`) | Board gona : `blocked` + `needs_input` sans décision ouverte → « ⛔ Carte bloquée » avec la raison, pas « waiting ». Comptes rendus : `server.with_decisions` → « Décision ouverte dans À toi ». |
+| Source du blocage | `plugins/arpagona-closure-gate` (hook `pre_tool_call` sur `kanban_block`) | `needs_input` sans décision ouverte → requalifié `kind='capability'` (blocage technique) avec motif utile au worker. `needs_input` avec décision ouverte → inchangé. |
+| Refus de preuves | `plugins/arpagona-closure-gate` | Preuves acceptées par `metadata.proofs` OU par commentaire `MC_PROOF_V1 {"step": N, "refs": [...]}` posté pendant le run (vérifié : fichier/comment/événement du run). Après 4 refus identiques dans un run : la carte passe en blocage technique `capability` pour GONA, message statique ensuite (aucune boucle). Message de refus réécrit (plus de renvoi vers `needs_input`, qui exige une décision À toi). |
+| Pastille fausse | `closure.py` | Une clôture par un run sans worker (coordinateur, revue, humain) d’un plan COMPLET reste `done`, jamais « clôturée · plan incomplet ». Seule une clôture par un run worker sans plan propre reste `partial`. |
+| Fichiers de rapport cités | `server.py` (`FILE_ROOTS`) | `~/reports` et `PROFILE/refonte/reports` ajoutés : un rapport cité dans un compte rendu s’ouvre au geste depuis le téléphone. Refus existants conservés (mots sensibles, extensions). |
+
+Tests : `tests/test_tasks.py` (source unique needs_input sans/avec décision, rejeu t_6d937a03, clôture coordinateur 7/7),
+`tests/test_feed.py` (notification neutre), `tests/test_server.py` (rapports `~/reports` et `refonte/reports` + refus),
+`tests/test_atoi_affichage.py`, `tests/test_report_net.py`, `plugins/arpagona-closure-gate/tests/test_blocage_et_boucle.py`
+(10 tests : décision ouverte/fermée, requalification needs_input, preuves par commentaire pendant le run, boucle stoppée).

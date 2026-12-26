@@ -420,6 +420,28 @@ def carte_attend(conn, card):
     return (statut in ('blocked', 'triage') and kind == 'needs_input'), statut, kind
 
 
+def decision_ouverte(card, board='gona', conn=None):
+    """Vrai si la carte a une décision RÉELLEMENT ouverte et répondable dans « À toi » (source unique).
+
+    - board `gona` (tâches du chat) et autres : un lot « À toi » ouvert et non répondu lié à la carte
+      (`etat_carte` = `atoi`). Un simple `needs_input` sans décision ne compte pas.
+    - board `default` (Pilotage) : la carte elle-même est dans le bloc « À décider » de « À toi »
+      (statut blocked/triage ET block_kind needs_input). `conn` est alors requis.
+    """
+    if board == 'default':
+        if conn is None:
+            return False
+        try:
+            row = conn.execute('select status, block_kind from tasks where id=?', (card,)).fetchone()
+        except sqlite3.Error:
+            return False
+        return bool(row and row[0] in ('blocked', 'triage') and (row[1] or '') == 'needs_input')
+    try:
+        return etat_carte(card, board).get('etat') == 'atoi'
+    except Exception:
+        return False
+
+
 def _etat_lisible(statut, kind):
     return (statut or 'introuvable') + ('/' + kind if kind else '')
 

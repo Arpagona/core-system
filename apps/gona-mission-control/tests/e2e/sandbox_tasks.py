@@ -112,6 +112,14 @@ class Ctl(http.server.BaseHTTPRequestHandler):
             elif d['status'] == 'blocked':
                 c.execute("update tasks set status='blocked', block_kind='needs_input' where id=?", (t,))
                 c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (t, 'blocked', json.dumps({'reason': d.get('reason', 'Quelle option ?'), 'kind': 'needs_input'}), int(now)))
+                qd = prof / 'refonte/qcm'; (qd / 'sets').mkdir(parents=True, exist_ok=True)
+                lot = 'banc-' + t
+                lp = qd / 'liens.json'
+                try: liens = json.loads(lp.read_text())
+                except (OSError, ValueError): liens = {}
+                liens['carte:' + t] = {'cle': 'carte:' + t, 'lot': lot, 'carte': t, 'board': 'gona', 'etat': 'ouvert'}
+                lp.write_text(json.dumps(liens))
+                (qd / 'sets' / (lot + '.json')).write_text(json.dumps({'id': lot, 'items': [{'id': 'q1', 'question': d.get('reason', 'Quelle option ?')}]}))
             elif d['status'] == 'done':
                 c.execute("update tasks set status='done', result=? where id=?", (d.get('result', 'Terminé.'), t))
                 c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (t, 'completed', '{}', int(now)))

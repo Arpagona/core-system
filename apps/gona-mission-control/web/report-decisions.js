@@ -42,7 +42,7 @@
     sec.dataset.open = att ? "1" : "0";
     if (opts.compact) sec.classList.add("rd-compact");
     if (!att && !n) return sec;
-    sec.append(node("h3", att ? "Une question t’attend dans À toi" : "Décision prise dans À toi", "rd-title"));
+    sec.append(node("h3", att ? "Décision ouverte dans À toi" : "Décision prise dans À toi", "rd-title"));
     if (att) {
       const b = node("button", "Répondre dans À toi", "btn primary rd-atoi"); b.type = "button";
       b.onclick = () => { if (window.MCOpen) window.MCOpen({view: "pdca", item: "qcm"}); else { const t = document.querySelector('.tab[data-view="pdca"]'); if (t) t.click(); } };

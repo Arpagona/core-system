@@ -242,7 +242,7 @@ class WriterAndHook(Base):
         self.assertNotIn('## Question', src)       # règle À toi (24/12/2026) : aucune question dans le compte rendu
         self.assertIn('RÈGLE À TOI', src)          # la décision se crée dans « À toi » AVANT le blocage
         self.assertIn('demander --carte', src)     # avec l'appel atoi.py exact
-        self.assertIn('Une question t’attend dans À toi', src)   # phrase neutre, sans question
+        self.assertIn('Décision ouverte dans À toi', src)   # phrase neutre, sans question
         self.assertIn('MEDIA:', src)               # livrable visuel montré en tête (vidéo ou image)
         self.assertIn('## Détails', src)           # le technique reste, interne
         self.assertNotIn('RAPPORT COMPLET : Thibaud lit les cartes', src)   # plus de rapport technique à afficher

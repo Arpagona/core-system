@@ -369,7 +369,7 @@ def corps_mission(spec, ctx, base, cle):
         '`En attente de ta réponse dans À toi (lot <lot>)`. Jamais de décision pour un budget de tour ou un blocage technique '
         'récupérable ; jamais lever un verrou de sécurité ni relancer une carte arrêtée par Thibaud ; ne jamais approuver à sa place.',
         '- Clôture : `kanban_complete(result=…)` avec le rapport complet (ce qui est fait, preuve relue sur la cible, limites). '
-        'Aucune question dans le résultat : au plus « Une question t\'attend dans À toi ».',
+        'Aucune question dans le résultat : au plus « Décision ouverte dans À toi ».',
         '',
         '_Source : Mission Control · lot `%s` · question `%s` · empreinte `%s`._' % (ctx.get('ref', ''), ctx.get('item', ''), base),
     ]

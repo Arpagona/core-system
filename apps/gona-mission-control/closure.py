@@ -72,6 +72,20 @@ def regularisation(c, task):
     return None
 
 
+def _closing_is_worker(c, run_id):
+    """Vrai si le run qui a clôturé est un run worker (claim/pid) ; faux pour un coordinateur, une revue ou
+    un humain (run sans worker). Table absente ou run inconnu : prudence, on garde le signalement."""
+    if run_id is None:
+        return True
+    try:
+        row = c.execute("select claim_lock, worker_pid from task_runs where id=?", (run_id,)).fetchone()
+    except sqlite3.Error:
+        return True
+    if row is None:
+        return True
+    return bool(row[0] or row[1])
+
+
 def closure(c, card):
     """card : ligne `tasks` (dict avec id, status, body). Renvoie None ou {'verdict', 'code', 'done', 'total', 'remaining', 'text'}."""
     task, status = card['id'], card.get('status')
@@ -93,6 +107,11 @@ def closure(c, card):
             return _out('partial', 'plan_incomplete', done, total, remaining,
                         'Clôturée avec un plan à %d/%d. Reste : %s.' % (done, total, _list_text(remaining)), reg)
         if crun is not None and info['run'] != crun:
+            # Un plan complet publié par le worker vaut aussi quand la carte est close par un coordinateur,
+            # une revue ou un humain (run sans worker). Seule une clôture par un run worker sans plan propre
+            # reste signalée « plan incomplet ».
+            if not _closing_is_worker(c, crun):
+                return None
             return _out('partial', 'stale_plan', done, total, [], 'Clôturée sans plan publié par le run final (le plan %d/%d date d’un autre essai).' % (done, total), reg)
         return None
     if status in ('running', 'blocked', 'review', 'ready', 'scheduled', 'todo', 'triage'):
