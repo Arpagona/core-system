@@ -174,7 +174,8 @@ const Suivi = (() => {
     const paths=new Set(), links=make('div','sv-tools sv-docs');
     const re=/(?:^|[\s`('"«:])((?:~\/|\/home\/[^/\s]+\/|reports\/)[^\n`<>"|?*]{1,450}?\.(?:pdf|md|txt|docx|xlsx|pptx|csv|zip|stl|3mf|step|mp4|mp3))(?=$|[\s`,;:)'"»\].])/gi;
     for(const m of String(text || '').matchAll(re)) {
-      const path=m[1];
+      // Une référence peut être écrite « dossier/ (fichier.md, …) ».
+      const path=m[1].replace(/\/\s+\((?=[^/]+$)/,'/');
       if(paths.has(path) || path.includes('/../')) continue;
       paths.add(path);
       const name=path.split('/').pop(), url='/api/file?path='+encodeURIComponent(path);
