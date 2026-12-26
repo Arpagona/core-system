@@ -24,6 +24,8 @@ try {
     const mobile = !!vp.mobile;
     const p = await newPage(b.port, vp);
     await p.goto(BASE + "/?t=sandbox-token", 2500);
+    // Contrat de la vue historique ; la nouvelle vue est testée dans suivi_sillage.mjs.
+    await p.eval(`localStorage.setItem('mc.classique','1')`);
     check(name + " : appli chargée", await p.waitFor(`!document.getElementById("app-view").hidden`, 10000));
     await p.eval(MOCK);
     check(name + " : aucun message en .msg-arrive au chargement (historique non animé)", await p.eval(`!document.querySelector(".msg-arrive")`));
@@ -64,10 +66,10 @@ try {
     await SET(p, pay([task("t_00000001", "running", "Étude A", { progress: plan(2) }), task("t_00000002", "waiting", "Étude B", { decision: { id: "d1", question: "A ou B ?" } })], "waiting"));
     await sleep(500);
     check(name + " : une carte qui change de groupe (En cours → À confirmer) est animée par transform", await p.eval(`window.__f>0`), await p.eval(`String(window.__f)`));
-    check(name + " : groupes affichés dans l'ordre À confirmer puis Tâches ouvertes", await p.eval(`[...document.querySelectorAll("#tracking-list h3")].map(h=>h.textContent).join("|")==="À confirmer|Tâches ouvertes"`));
+    check(name + " : groupes affichés dans l'ordre Attend ton geste puis En cours (ce qui attend Thibaud d'abord)", await p.eval(`[...document.querySelectorAll("#tracking-list h3")].map(h=>h.textContent).join("|")==="Attend ton geste|En cours"`));
     await SET(p, pay([task("t_00000001", "done", "Étude A", { progress: plan(3) }), task("t_00000002", "waiting", "Étude B", { decision: { id: "d1", question: "A ou B ?" } })], "waiting"));
     await sleep(500);
-    check(name + " : En cours → Terminé : carte passée dans « Historique récent »", await p.eval(`!!document.querySelector('#tracking-list section:last-child h3')&&document.querySelector('#tracking-list section:last-child h3').textContent==="Historique récent"&&!!document.querySelector('#tracking-list section:last-child [data-card="t_00000001"]')`));
+    check(name + " : En cours → Terminé : carte passée dans « Terminées (24 h) »", await p.eval(`!!document.querySelector('#tracking-list section:last-child h3')&&document.querySelector('#tracking-list section:last-child h3').textContent==="Terminées (24 h)"&&!!document.querySelector('#tracking-list section:last-child [data-card="t_00000001"]')`));
     check(name + " : pas de débordement horizontal", await p.eval(`document.documentElement.scrollWidth<=innerWidth`));
     await p.shot(`${OUT}/${name}-groupes.png`);
     await p.eval(`window.__pay=null; Tasks.refresh()`);
@@ -75,10 +77,10 @@ try {
     // 3. présence : « réfléchit » seulement quand un tour de chat est réellement en cours
     await openTab(p, mobile, "chat"); await sleep(300);
     await SET(p, pay([], "rest"));
-    const st = () => p.eval(`(()=>{const e=document.getElementById("spirit"); return {s:e.dataset.state,l:e.getAttribute("aria-label"),a:getComputedStyle(e.querySelector(".sp-halo")).animationName}})()`);
+    const st = () => p.eval(`(()=>{const e=document.getElementById("spirit"); const n=e.querySelector(".sp-network path"); return {s:e.dataset.state,l:e.getAttribute("aria-label"),a:getComputedStyle(n).animationName,p:getComputedStyle(n).animationPlayState}})()`);
     const s0 = await st(); check(name + " : repos sans tour en cours", s0.s === "rest", JSON.stringify(s0));
     await p.eval(`setBusy(true,"GONA travaille…")`); await sleep(100);
-    const s1 = await st(); check(name + " : tour en cours → « thinking », libellé accessible « GONA réfléchit à ta demande », halo animé", s1.s === "thinking" && /réfléchit/.test(s1.l) && s1.a === "sp-think", JSON.stringify(s1));
+    const s1 = await st(); check(name + " : tour en cours → « thinking », libellé accessible « GONA réfléchit à ta demande », halo animé", s1.s === "thinking" && /réfléchit/.test(s1.l) && s1.a === "sp-run" && s1.p === "running", JSON.stringify(s1));
     await p.shot(`${OUT}/${name}-gona-reflechit.png`);
     await SET(p, pay([task("t_00000001", "running", "Étude A")], "working"));
     const s2 = await st(); check(name + " : une tâche réellement en cours l'emporte sur « thinking »", s2.s === "working", JSON.stringify(s2));
@@ -117,7 +119,7 @@ try {
       && await p.eval(`getComputedStyle(document.querySelector('[data-card="t_00000001"] .tracking-bar i')).transitionDuration==="0s"`));
     await openTab(p, mobile, "chat"); await sleep(200);
     await p.eval(`setBusy(true,"")`); await sleep(100);
-    check(name + " : mouvement réduit → « thinking » statique (aucune animation)", await p.eval(`getComputedStyle(document.querySelector("#spirit .sp-halo")).animationName==="none"`));
+    check(name + " : mouvement réduit → « thinking » statique (aucune animation)", await p.eval(`getComputedStyle(document.querySelector("#spirit .sp-network path")).animationName==="none"`));
     await p.eval(`setBusy(false,"")`);
     await p.cmd("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
     await p.close();

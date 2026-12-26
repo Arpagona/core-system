@@ -160,7 +160,7 @@ def _vue_declenche(set_id):
 def snapshot():
     """Questions en attente (ordre du lot, puis `ordre`) et compteurs par lot."""
     done = _answers()
-    items, lots = [], []
+    items, lots, historique = [], [], []
     for s in _sets():
         its = sorted((i for i in s['items'] if isinstance(i, dict) and ID_RE.fullmatch(str(i.get('id', '')))),
                      key=lambda i: (i.get('ordre', 0), i['id']))
@@ -168,9 +168,17 @@ def snapshot():
         lots.append({'id': s['id'], 'titre': s.get('titre', s['id']), 'card': s.get('card'),
                      'total': len(its), 'repondues': len(its) - len(reste), 'maj': _etat_hook(s['id']),
                      'reprise': _vue_reprise(s['id']), 'declenche': _vue_declenche(s['id'])})
+        for i in its:
+            rep = done.get((s['id'], i['id']))
+            if rep:
+                # Jamais de texte libre ni de détail technique dans l’historique.
+                label = next((c['label'] for c in i['choices'] if c['id'] == rep.get('choice')), 'Réponse enregistrée')
+                historique.append({'ts': rep.get('ts', ''), 'question': i['question'], 'label': label})
         for i in reste:
             items.append({'set': s['id'], 'id': i['id'], 'ordre': i.get('ordre', 0), 'titre': s.get('titre', s['id']),
                           'card': s.get('card'), 'question': i['question'], 'aide': i.get('aide', ''),
+                          'genre': s.get('genre', ''), 'origine': s.get('origine', ''),
+                          'echeance': i.get('echeance') or s.get('echeance', ''),
                           'duree': i.get('duree', '20 s'), 'num': i.get('num', ''),
                           'apercu': _apercu(i.get('apercu')),
                           'choices': [_public_choice(c) for c in i['choices']],
@@ -179,7 +187,8 @@ def snapshot():
         suivi = declencheur.vue(None, 8)
     except Exception:   # noqa: BLE001
         suivi = []
-    return {'items': items, 'lots': lots, 'declenchements': suivi}
+    return {'items': items, 'lots': lots, 'declenchements': suivi,
+            'historique': sorted(historique, key=lambda x: str(x['ts']), reverse=True)[:30]}
 
 
 def _cli(*args):
@@ -241,13 +250,13 @@ def _diag_geste(board, card):
 
 
 def _genre_geste(s):
-    """Vrai si le lot est une question « geste » (action validée qui attend un geste de Thibaud)."""
-    if str(s.get('genre') or '') == 'geste':
+    """Vrai si le lot est une question « geste » ou « publication » (action validée qui attend un geste de Thibaud)."""
+    if str(s.get('genre') or '') in ('geste', 'publication'):
         return True
     try:
         import atoi
         for v in atoi._liens().values():
-            if v.get('lot') == s.get('id') and v.get('genre') == 'geste':
+            if v.get('lot') == s.get('id') and v.get('genre') in ('geste', 'publication'):
                 return True
     except Exception:   # noqa: BLE001 — un lien illisible ne change pas le cours de la reprise
         return False

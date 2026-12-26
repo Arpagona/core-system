@@ -677,6 +677,14 @@ def download_file(raw):
     if not isinstance(raw, str) or not raw or len(raw) > 4096 or '\x00' in raw:
         raise ValueError('Chemin invalide')
     p = Path(os.path.expanduser(raw))
+    # « reports/… » désigne le profil de cette installation, jamais le répertoire courant.
+    if raw.startswith('reports/'):
+        if '..' in p.parts:
+            raise ValueError('Chemin invalide')
+        root = (PROFILE / 'reports').resolve(strict=True)
+        p = (PROFILE / p).resolve(strict=True)
+        if root not in p.parents:
+            raise ValueError('Chemin refusé')
     if not p.is_absolute():
         raise ValueError('Chemin invalide')
     p = p.resolve(strict=True)

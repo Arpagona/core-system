@@ -1000,7 +1000,7 @@ function reportMedia(rp, where) {
 // Texte en clair : une ou deux phrases de français courant. Les preuves, chiffres et diagnostics restent dans la carte.
 function reportEnClair(rp) {
   const s = rp && rp.simple;
-  const txt = s && s.result ? String(s.result).trim() : "";
+  const txt = s && s.result ? Suivi.plain(s.result) || "Compte rendu disponible dans la fiche." : "";
   if(!txt) return null;
   const box = node("section", "", "report-en-clair");
   box.setAttribute("aria-label", "Résultat");
@@ -1017,6 +1017,7 @@ function reportHead(rp, task, where) {
   if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
   else if(parts.state === "summary" && !(rp.simple && rp.simple.result)) nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
   const plain = reportEnClair(rp); if(plain) nodes.push(plain);
+  const docs = Suivi.documents(rp?.content); if(docs) nodes.push(docs);
   return nodes;
 }
 function renderReportCard(it) {
@@ -1029,7 +1030,7 @@ function renderReportCard(it) {
   const t = node("time", stamp(it.ts), "report-time"); t.dateTime = new Date(it.ts * 1000).toISOString(); head.append(t);
   el.append(head);
   const title = (REPORT_ICONS[it.type] || "•") + " " + (it.title || it.source || REPORT_LABELS[it.type] || "Compte rendu");
-  el.append(node("h3", title, "report-title report-source"));
+  el.append(node("h3", Suivi.subject(title), "report-title report-source"));
   const row = node("div", "", "notice-actions report-actions");
   const rep = it.report;
   const ref = {key: it.key, title: it.title || it.source || REPORT_LABELS[it.type] || "Compte rendu", ts: it.ts, stamp: when(it.ts)};
@@ -1096,6 +1097,7 @@ function paintReportsPage(d) {
   reportsState.total = d.total || 0;
   reportsState.items = d.items || [];
   list.replaceChildren(...reportsState.items.map(renderReportCard));
+  if(!Suivi.classic()) Suivi.reports(list, reportsState.items);
   renderReportFilters();
   const n = reportsState.items.length, next = page === 1 && !!d.next_cursor;
   let label = "";
@@ -1177,7 +1179,7 @@ async function openReportTarget(key) {
       }
     } catch(e) {}
   }
-  if(el) { try { el.scrollIntoView({ block: "center" }); } catch(e) {} el.classList.add("notif-cible"); setTimeout(() => el.classList.remove("notif-cible"), 3000); }
+  if(el) { if(!Suivi.classic()) Suivi.reveal(); el.hidden=false; try { el.scrollIntoView({ block: "center" }); } catch(e) {} el.classList.add("notif-cible"); setTimeout(() => el.classList.remove("notif-cible"), 3000); }
 }
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
@@ -1479,7 +1481,7 @@ async function openCard(id, toDecisions) {
     const task = result.task || result;
     selectedCard = id;
     $("create-card").hidden = true; $("card-detail").hidden = false;
-    $("card-title").textContent = task.title;
+    $("card-title").textContent = Suivi.subject(task.title);
     const rp = task.report, finished = task.status === "done" && rp;
     $("detail-body").textContent = finished ? "" : (task.body || "Sans description.");
     document.querySelectorAll("#card-detail .report-brief").forEach(n => n.remove());
@@ -1600,37 +1602,43 @@ if(typeof module!=='undefined')module.exports=Pilotage;
 
 // Tâches de fond (fil vivant T2) : pastille sous le message d'origine, ligne d'état, fiche, réponse ciblée.
 (function(){
-  const LABEL = {running:"en cours", waiting:"décision dans À toi", done:"terminé", failed:"échec", stopped:"arrêtée",
-    queued:"en file", paused:"en pause", unconfirmed:"activité non confirmée", partial:"clôturée · plan incomplet"};
-  const ICON = {running:"⏳", waiting:"📩", done:"✅", failed:"❌", stopped:"⏹", queued:"⌛", paused:"⏸", unconfirmed:"⚠", partial:"⚠"};
-  const active = s => ["running", "waiting", "queued", "paused", "unconfirmed"].includes(s);
+  const LABEL = {running:"en cours", waiting:"attend ton geste", blocked:"bloquée côté GONA", queued:"attend son tour",
+    done:"terminée", failed:"échec", stopped:"arrêtée", unconfirmed:"signal perdu", partial:"clôture incomplète"};
+  const ICON = {running:"⏳", waiting:"👉", blocked:"⛔", queued:"⌛", done:"✅", failed:"❌", stopped:"⏹", unconfirmed:"⚠", partial:"⚠"};
+  const active = s => ["running", "waiting", "blocked", "queued", "unconfirmed"].includes(s);
+  const say = t => t.label || LABEL[t.state] || t.state;
+  const why = t => t.detail || t.reason || "";
   let data = {tasks:[], running:0, waiting:0, threshold:0, enabled:false}, sig = "", targetTask = null, ficheId = null, ficheDecision = null;
   let requestNo = 0, refreshing = false, trackingSig = null, ficheSig = null, submitting = false;
   const get = id => data.tasks.find(t => t.task === id);
   function pluralLine(d) {
     const parts = [], q = d.presence;   // mêmes nombres que la puce : une seule source (présence serveur, sans doublon)
-    const run = q ? q.working : d.running, wait = q ? q.waiting : d.waiting, que = q ? q.queued : (d.queued || 0) + (d.paused || 0),
+    const run = q ? q.working : d.running, wait = q ? q.waiting : d.waiting,
+      blk = q ? (q.blocked || 0) : (d.blocked || d.paused || 0), que = q ? (q.queued || 0) : d.queued,
       stale = q ? q.stale : d.unconfirmed;
     if(run) parts.push(run + (run > 1 ? " tâches en cours" : " tâche en cours"));
-    if(wait) parts.push(wait + (wait > 1 ? " décisions dans À toi" : " décision dans À toi"));
-    if(que) parts.push(que + " en file");
+    if(wait) parts.push(wait + (wait > 1 ? " attendent" : " attend") + " ton geste");
+    if(blk) parts.push(blk + (blk > 1 ? " bloquées" : " bloquée") + " côté GONA");
+    if(que) parts.push(que + (que > 1 ? " attendent" : " attend") + " son tour");
     if(d.partial) parts.push(d.partial + (d.partial > 1 ? " clôtures incomplètes" : " clôture incomplète"));
-    if(stale) parts.push(stale + (stale > 1 ? " activités non confirmées" : " activité non confirmée"));
+    if(stale) parts.push(stale + (stale > 1 ? " signaux perdus" : " signal perdu"));
     return parts.join(" · ");
   }
   // Esprit de GONA (en-tête du chat) : UN état issu de data.presence (calculé côté serveur, sans doublon).
-  const NONE = {mode:"rest", count:0, working:0, waiting:0, queued:0, stale:0, tasks:{}};
+  const NONE = {mode:"rest", count:0, working:0, waiting:0, blocked:0, queued:0, stale:0, tasks:{}};
   let spiritOpen = false, spiritSig = "";
   const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
   function spiritSentence(p, unknown) {
     if(unknown) return "GONA : état inconnu (actualisation indisponible)";
     const parts = [];
     if(p.working) parts.push(plural(p.working, "tâche en cours", "tâches en cours"));
-    if(p.waiting) parts.push(plural(p.waiting, "décision dans À toi", "décisions dans À toi"));
+    if(p.waiting) parts.push(plural(p.waiting, "attend ton geste", "attendent ton geste"));
+    if(p.blocked) parts.push(plural(p.blocked, "bloquée côté GONA", "bloquées côté GONA"));
     if(p.stale) parts.push(plural(p.stale, "signal perdu", "signaux perdus"));
-    if(p.queued) parts.push(plural(p.queued, "en file", "en file"));
-    const head = {rest:"GONA est au repos", working:"GONA travaille", waiting:"GONA : décision dans À toi",
-                  stale:"Activité non confirmée (signal perdu)", queued:"GONA : rien ne tourne, des tâches sont en file"}[p.mode] || "GONA";
+    if(p.queued) parts.push(plural(p.queued, "attend son tour", "attendent leur tour"));
+    const head = {rest:"GONA est au repos", working:"GONA travaille", waiting:"À toi de jouer",
+                  blocked:"GONA est bloqué de son côté, il reprend la main",
+                  stale:"Activité non confirmée (signal perdu)", queued:"GONA : rien ne tourne, des tâches attendent leur tour"}[p.mode] || "GONA";
     return parts.length ? head + " — " + parts.join(" · ") : head;
   }
   function paintSpirit(unknown) {
@@ -1665,7 +1673,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     rest.hidden = p.mode !== "rest";
   }
   function pill(t) {
-    const b = node("button", ICON[t.state] + " Tâche · " + t.title + " — " + LABEL[t.state] + (t.reason ? " · " + t.reason : ""), "task-pill " + t.state);
+    const b = node("button", ICON[t.state] + " Tâche · " + t.title + " — " + say(t) + (why(t) ? " · " + why(t) : ""), "task-pill " + t.state);
     b.type = "button"; b.dataset.task = t.task; b.title = "Ouvrir la fiche de la tâche";
     b.onclick = () => openFiche(t.task);
     return b;
@@ -1674,6 +1682,11 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const line = $("tasks-line"); if(!line) return;
     const panel = $("tasks-panel"); panel.replaceChildren();
     for(const t of data.tasks.filter(x => active(x.state))) panel.append(pill(t));
+    const done = data.tasks.filter(x => x.state === "done" || x.state === "partial");   // terminées des dernières 24 h
+    if(done.length) {
+      const sep = node("p", "Terminées (24 h)", "hint tasks-done-sep"); sep.classList.add("tasks-done-sep"); panel.append(sep);
+      for(const t of done) panel.append(pill(t));
+    }
     for(const e of data.extra || []) {   // signaux récents de GONA hors chat : lisibles, sans fiche
       const b = node("span", ICON.running + " Carte · " + e.title + " — " + LABEL.running, "task-pill running extra"); b.dataset.task = e.task; panel.append(b);
     }
@@ -1687,10 +1700,14 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     }
   }
   function renderTracking() {
-    const list = data.tasks.map(t => ({id:t.task, title:t.title, label:(t.atoi && t.atoi.etat === 'atoi') ? 'Décision dans À toi' : LABEL[t.state],
-      closed: !active(t.state), progress:t.progress, decision:t.decision, closure:t.closure}));
-    const next = JSON.stringify(list);
-    if(next !== trackingSig) { trackingSig = next; TaskTracking.list($("tracking-list"), list, openFiche); }
+    const list = data.tasks.map(t => ({id:t.task, title:t.title, label:say(t), detail:why(t), state:t.state,
+      closed: !active(t.state), progress:t.progress, closure:t.closure, result:t.result || ""}));
+    const next = JSON.stringify(data.tasks);
+    if(next !== trackingSig) {
+      trackingSig = next;
+      if(Suivi.classic()) TaskTracking.list($("tracking-list"), list, openFiche);
+      else Suivi.tasks($("tracking-list"), data.tasks);
+    }
     $("tracking-status").textContent = data.enabled ? "" : "Le suivi des tâches est désactivé.";
   }
   async function refresh() {
@@ -1701,7 +1718,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     finally { refreshing = false; }
     spiritUnknown = false;
     if($("app-view").dataset.view === 'tasks') renderTracking();
-    const s = JSON.stringify([data.tasks.map(t => [t.task, t.state, t.title, t.origin]), (data.extra || []).map(e => e.task)]);
+    const s = JSON.stringify([data.tasks.map(t => [t.task, t.state, t.title, t.origin, t.detail, t.label]), (data.extra || []).map(e => e.task)]);
     if(s !== sig || !document.querySelector("#log .task-pills") && data.tasks.some(t => t.origin)) { sig = s; paint(); }
     else { paintLine(); paintSpirit(false); }
     if(!$("task-threshold").matches(":focus") && data.threshold) $("task-threshold").value = data.threshold;
@@ -1719,11 +1736,11 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const signature = JSON.stringify(t.progress);
     if(signature !== ficheSig) { ficheSig = signature; TaskTracking.detail($("task-plan"), t.progress, "fiche:" + t.task); }
     ficheDecision = null;   // règle À toi : aucune décision ne se répond dans la fiche
-    $("task-title").textContent = t.title;
+    $("task-title").textContent = Suivi.subject(t.title);
     $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
     $("task-done").textContent = t.done_when ? "Condition de fin : " + t.done_when : "";
     const att = t.atoi || {};
-    const neutral = att.texte || ((t.state === "paused" && t.reason) ? t.reason : "");
+    const neutral = att.texte || why(t);
     $("task-question").hidden = !neutral; $("task-question").textContent = neutral;
     $("task-consequences").hidden = true; $("task-consequences").textContent = "";
     $("task-atoi-box").hidden = !(att.etat === "atoi" || att.etat === "repondu");
@@ -1734,7 +1751,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));
     $("task-comments").replaceChildren(...(t.comments || []).map(c => node("p", c.author + " · " + c.text)));
     const open = active(t.state);
-    $("task-stop").hidden = !open;
+    $("task-stop").hidden = !open || !(t.can_stop ?? (t.conv || t.origin)) || att.etat === "atoi";
   }
   async function openFiche(id) {
     if(submitting) return;
@@ -1745,8 +1762,9 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(ficheId === id && !$("task-dialog").open) $("task-dialog").showModal();
   }
   async function stopTask(id, btn) {
+    if(!confirm("Arrêter cette tâche définitivement ?")) return false;
     if(btn) btn.disabled = true;
-    try { await api("/api/task/stop", {task:id}); await refresh(); if($("task-dialog").open) await fillFiche(id); }
+    try { await api("/api/task/stop", {task:id}); await refresh(); if($("task-dialog").open) await fillFiche(id); return true; }
     catch(e) { $("task-error").textContent = e.message; $("chat-status").textContent = "⚠ " + e.message; }
     finally { if(btn) btn.disabled = false; }
   }
@@ -1755,7 +1773,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const known = () => get(ref.task);
     if(ref.type === "checkpoint") {
       const cont = node("button", "Continuer", "btn ghost"); cont.type = "button"; cont.onclick = () => row.remove();
-      const stop = node("button", "■ Stop", "btn danger"); stop.type = "button"; stop.onclick = async () => { await stopTask(ref.task, stop); row.remove(); };
+      const stop = node("button", "■ Stop", "btn danger"); stop.type = "button"; stop.onclick = async () => { if(await stopTask(ref.task, stop)) row.remove(); };
       row.append(cont, stop);
     }
     // Plus de « Répondre » depuis une notification de carte (règle À toi) : une décision se prend dans « À toi ».
@@ -1781,7 +1799,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     try { const r = await api("/api/task/threshold", {value: $("task-threshold").value}); $("task-threshold-msg").textContent = "✓ Seuil : " + r.threshold + " $"; }
     catch(e) { $("task-threshold-msg").textContent = "⚠ " + e.message; }
   };
-  window.Tasks = {repaintSpirit: () => paintSpirit(spiritUnknown), refresh, paint, noticeButtons, openFiche, target: () => targetTask, clearTarget, setTarget,
+  window.Tasks = {stopTask, repaintSpirit: () => paintSpirit(spiritUnknown), refresh, paint, noticeButtons, openFiche, target: () => targetTask, clearTarget, setTarget,
                   state: () => data};
   setInterval(refresh, 4000); setTimeout(refresh, 600);
 })();

@@ -236,8 +236,24 @@ class GestesTests(Base):
                      motif="Aucune session TikTok active : redirige vers la page de connexion (QR code ou 2FA). Rien n'a été publié.")
         elig, _ = atoi.actions_avec_geste(sqlite3.connect(self.k.path), 'gona')
         q = atoi.question_geste(elig[0])[0]
-        self.assertEqual(q, 'Sur ton iMac, dans Firefox : peux-tu connecter ton compte dans le navigateur pour que je puisse publier IND-05 sur TikTok ?')
+        self.assertEqual(q, 'Sur ton Ryzen, ouvre ta session puis le raccourci « YouTube et TikTok ARPAGONA » du Bureau : '
+                            'peux-tu connecter ton compte dans cette fenêtre pour que je puisse publier IND-05 sur TikTok ?')
         self.assertEqual(elig[0]['sujet'], 'Publier IND-05 sur TikTok')
+
+    def test_question_publication_jamais_imac_ni_coffre(self):
+        # Correction 26/12/2026 (t_7501d8a1) : la publication vit dans le Chrome social du Ryzen, pas Firefox sur l'iMac.
+        self.k.carte(T1, titre='Publier GP-06 sur YouTube Shorts et TikTok (version 0bb25e3e914f)',
+                     motif="Aucune session TikTok active : tiktok.com/tiktokstudio/upload redirige vers la page de connexion "
+                           "(QR code ou identifiants).")
+        elig, _ = atoi.actions_avec_geste(sqlite3.connect(self.k.path), 'gona')
+        q, aide, _lib, _t = atoi.question_geste(elig[0])
+        self.assertTrue(q.startswith('Sur ton Ryzen, ouvre ta session puis le raccourci « YouTube et TikTok ARPAGONA » du Bureau : '), q)
+        self.assertIn('connecter ton compte TikTok dans cette fenêtre', q)
+        self.assertNotIn('iMac', q)
+        self.assertNotIn('coffre', q)
+        self.assertIn('Où faire le geste : Sur ton Ryzen', aide)
+        self.assertIn("pas Firefox sur l'iMac", aide)
+        self.assertIn('aucun mot de passe à enregistrer dans le coffre', aide)
 
     def test_validation_par_reponse_qcm(self):
         # Corps sans « Validée par Thibaud » : c'est le commentaire de la réponse « Oui » de Thibaud qui fait foi.
