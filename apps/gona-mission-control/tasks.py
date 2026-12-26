@@ -498,6 +498,9 @@ class TaskBoard:
                 'done_when': link.get('done_when') or '', 'origin': link.get('origin'), 'conv': link.get('conv'),
                 'created': link.get('created') or (card or {}).get('created_at'),
                 'closed_at': (card or {}).get('completed_at'),
+                'last_heartbeat_at': (card or {}).get('last_heartbeat_at'),
+                'can_stop': 'stopped' in link and state in OPEN_STATES and not decision_open and att.get('etat') != 'securite',
+                'can_retry': (card or {}).get('status') == 'scheduled' and state == 'blocked' and att.get('etat') == 'aucune',
                 'state': state, 'label': LABELS[state], 'who': WHO.get(state, ''), 'status': (card or {}).get('status'),
                 'question': '',   # règle À toi : la question n'est jamais affichée hors de « À toi »
                 'detail': detail_text, 'reason': detail_text,
@@ -700,6 +703,17 @@ class TaskBoard:
         card, last, reason = self._card(board, task)
         if card is None:
             raise TaskError('Carte introuvable.')
+        # La carte a pu changer depuis l’ouverture du brouillon de consigne.
+        with self.be._db() as c:
+            stopped = c.execute('select stopped from bg_tasks where task=?', (task,)).fetchone()
+        if (stopped and stopped[0]) or card.get('status') in ('done', 'cancelled', 'archived'):
+            raise TaskError('Cette tâche est arrêtée ou terminée.')
+        if card.get('status') in ('blocked', 'scheduled'):
+            gate = atoi.etat_carte(task, board).get('etat')
+            if gate == 'securite' or STOPPED_BY_HUMAN_RE.search(reason or ''):
+                raise TaskError('Cette tâche est arrêtée. Aucune reprise autorisée.')
+            if gate == 'atoi':
+                raise TaskError('Cette carte attend une réponse dans « À toi ».')
         if decision_id is not None:
             decision = self._decision(card, pill_state(card, last, link['stopped'] if link else 0), reason)
             if decision is None or decision['id'] != decision_id:

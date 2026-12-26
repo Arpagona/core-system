@@ -15,6 +15,8 @@ try {
   for (const [name, vp] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 390, height: 844, mobile: true }]].filter(x => !process.env.VP || x[0] === process.env.VP)) {
     const p = await newPage(b.port, vp);
     await p.goto(BASE + "/?t=sandbox-token", 2500);
+    // Contrat de la vue historique ; la nouvelle vue est testée dans suivi_sillage.mjs.
+    await p.eval(`localStorage.setItem('mc.classique','1')`);
     check(name + " : appli chargée", await p.waitFor(`!document.getElementById("app-view").hidden`, 8000));
     const tag = name === "desktop" ? "D" : "M";
     // 1. deux tâches lancées depuis le chat (l'agent appelle l'outil)
@@ -88,7 +90,9 @@ try {
     await p.eval(`document.querySelector('.task-pill[data-task="${t2.task}"]').click()`);
     check(name + " : fiche ouverte (titre, étapes, Stop, Répondre)", await p.waitFor(`document.getElementById("task-dialog").open && document.getElementById("task-title").textContent==="Étude ${tag}2" && document.querySelectorAll("#task-steps li").length>=1 && !document.getElementById("task-stop").hidden && !!document.getElementById("task-reply-form")`, 8000));
     await p.shot(`${OUT}/${name}-22-fiche.png`);
-    await p.eval(`document.getElementById("task-stop").click()`);
+    await p.eval(`window.confirm=()=>false;document.getElementById("task-stop").click()`);
+    check(name + " : arrêt annulable", await p.eval(`!document.getElementById("task-stop").disabled`));
+    await p.eval(`window.confirm=()=>true;document.getElementById("task-stop").click()`);
     check(name + " : Stop → pastille « arrêtée », ligne mise à jour", await p.waitFor(`!!document.querySelector('.task-pill.stopped') && !/Étude ${tag}2/.test(document.getElementById("tasks-panel").textContent)`, 15000));
     await p.eval(`document.getElementById("task-dialog").close()`);
     // 6. point d'étape de coût

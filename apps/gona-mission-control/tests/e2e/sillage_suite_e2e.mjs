@@ -24,6 +24,8 @@ try {
     const mobile = !!vp.mobile;
     const p = await newPage(b.port, vp);
     await p.goto(BASE + "/?t=sandbox-token", 2500);
+    // Contrat de la vue historique ; la nouvelle vue est testée dans suivi_sillage.mjs.
+    await p.eval(`localStorage.setItem('mc.classique','1')`);
     check(name + " : appli chargée", await p.waitFor(`!document.getElementById("app-view").hidden`, 10000));
     await p.eval(MOCK);
     check(name + " : aucun message en .msg-arrive au chargement (historique non animé)", await p.eval(`!document.querySelector(".msg-arrive")`));

@@ -242,11 +242,11 @@ const Suivi = (() => {
       side.append(make('h3','',x.title),actions);
       if(x.atoi?.etat==='atoi' || x.state==='waiting') actions.append(button('Ouvrir À toi',ouvrirAtoi));
       else if(['running','queued','blocked','paused','unconfirmed'].includes(x.state)) {
-        const retry=x.status==='scheduled' && !/sécurité|arrêt/i.test(x.detail || '');
+        const retry=x.can_retry===true;
         if(x.state==='running' || retry) actions.append(button(retry?'Relancer avec une consigne':'Donner une consigne',()=>{
           openView('chat',false); Tasks.setTarget(x.task,x.title);
         }));
-        if(x.conv || x.origin || x.can_stop) actions.append(button('Arrêter',async e=>{
+        if(x.can_stop ?? (x.conv || x.origin)) actions.append(button('Arrêter',async e=>{
           const ok=await Tasks.stopTask(x.task,e.currentTarget);
           if(ok) close(s);
           else if(ok!==false) side.append(make('p','','Arrêt non confirmé. Actualise la liste.'));

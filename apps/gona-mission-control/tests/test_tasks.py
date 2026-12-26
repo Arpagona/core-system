@@ -224,6 +224,16 @@ class TasksTests(unittest.TestCase):
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'gave_up', '{}', 1)
         self.assertEqual(self.tb.snapshot()['tasks'][0]['state'], 'failed')
 
+    def test_old_instruction_cannot_restart_a_human_stop(self):
+        task = self.start()
+        self.sql("update tasks set status='blocked' where id=?", task)
+        self.sql('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)',
+                 task, 'blocked', json.dumps({'reason': 'Arrêtée par Thibaud'}), 1)
+        with self.assertRaises(tasks.TaskError):
+            self.tb.reply(task, 'Consigne préparée avant l’arrêt')
+        self.assertEqual(self.sql('select status from tasks where id=?', task)[0][0], 'blocked')
+        self.assertFalse(self.sql('select body from task_comments where task_id=?', task))
+
     def test_reply_unblocks_only_the_targeted_card(self):
         a, b = self.start('A', 's-a1'), self.start('B', 's-b1')
         for x in (a, b): self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", x)

@@ -1751,7 +1751,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));
     $("task-comments").replaceChildren(...(t.comments || []).map(c => node("p", c.author + " · " + c.text)));
     const open = active(t.state);
-    $("task-stop").hidden = !open || !(t.conv || t.origin || t.can_stop) || att.etat === "atoi";
+    $("task-stop").hidden = !open || !(t.can_stop ?? (t.conv || t.origin)) || att.etat === "atoi";
   }
   async function openFiche(id) {
     if(submitting) return;
