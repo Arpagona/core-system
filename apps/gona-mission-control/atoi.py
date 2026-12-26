@@ -69,6 +69,18 @@ DELAI_GESTE_H = 24
 MAX_QUESTIONS_GESTE = 3
 # Où faire le geste : le seul écran que Thibaud a sous la main (iMac, Firefox ; vérifié joignable : tiktok.com, hellowork.com…).
 LIEU_GESTE = 'Sur ton iMac, dans Firefox'
+# Publication TikTok/YouTube (correction 26/12/2026, carte t_7501d8a1) : la session de publication vit dans le Chrome
+# social du Ryzen (profil ~/.config/arpagona-social-chrome, CDP 9225), ouvert par le raccourci Bureau
+# « YouTube et TikTok ARPAGONA ». Jamais Firefox sur l'iMac : il n'a ni ce profil ni ces cookies.
+LIEU_PUBLICATION = ('Sur ton Ryzen, ouvre ta session puis le raccourci « YouTube et TikTok ARPAGONA » du Bureau')
+NOTE_PUBLICATION = ('Le navigateur de publication est le Chrome du Ryzen (raccourci « YouTube et TikTok ARPAGONA »), '
+                    'pas Firefox sur l\'iMac ; aucun mot de passe à enregistrer dans le coffre.')
+SITES_PUBLICATION = ('tiktok.com', 'youtube.com')
+# Lots « publication » : demandes créées par la veille des publications validées non faites (26/12/2026, t_7501d8a1).
+# Ils ne sont JAMAIS rangés par un balayage (ni `balayer` ni `balayer_gestes`) : seule une réponse de Thibaud
+# (qcm.reprendre) ou une clôture explicite les ferme. « La demande ne doit pas se refermer seule. »
+GENRE_PUBLICATION = 'publication'
+GENRES_PERMANENTS = (GENRE_PUBLICATION,)
 # Offre fermée (retirée du site, HTTP 410…) : jamais une question « geste », l'action est close.
 OFFRE_FERMEE = re.compile(r"offre (?:ferm[ée]e|close|expir[ée]e|retir[ée]e|annul[ée]e|supprim[ée]e|n[’']?existe plus|"
                           r"n[’']?est plus (?:en ligne|disponible))|n[’']?accepte plus de candidatures|"
@@ -811,19 +823,44 @@ def _avec_site(phrase, site):
     return '%s sur %s' % (phrase, site)
 
 
+def est_geste_publication(ent):
+    """Vrai si le geste porte sur la publication TikTok/YouTube (site tiktok.com/youtube.com ou action « publier … »)."""
+    site = str(ent.get('site') or '').lower()
+    if any(site == s or site.endswith('.' + s) for s in SITES_PUBLICATION):
+        return True
+    return str(ent.get('action') or '').lower().startswith('publier')
+
+
+def _geste_publication(ent):
+    """Phrase du geste de publication, sans coffre : la session vit dans le Chrome social du Ryzen."""
+    site = str(ent.get('site') or '').lower()
+    if 'tiktok' in site:
+        return 'connecter ton compte TikTok dans cette fenêtre'
+    if 'youtube' in site:
+        return 'connecter la chaîne YouTube ARPAGONA dans cette fenêtre'
+    return 'connecter ton compte dans cette fenêtre'
+
+
 def question_geste(ent):
     """(question, aide, libelles, titre) d'une action validée qui attend un geste de Thibaud. Français simple.
 
-    La question dit OÙ faire le geste : sur l'iMac, dans Firefox (le seul navigateur que Thibaud a sous la main, vérifié
-    joignable). « Oui » veut dire « geste fait » ; la carte reprend alors toute seule.
+    La question dit OÙ faire le geste. Publication TikTok/YouTube : sur le Ryzen, raccourci Bureau « YouTube et TikTok
+    ARPAGONA » (Chrome social, CDP 9225) — jamais Firefox sur l'iMac (correction 26/12/2026, t_7501d8a1). Les autres
+    gestes : sur l'iMac, dans Firefox. « Oui » veut dire « geste fait » ; la carte reprend alors toute seule.
     """
     site = ent.get('site') or ''
-    geste = _avec_site(ent['geste'], site)
+    publication = est_geste_publication(ent)
+    if publication:
+        lieu = LIEU_PUBLICATION
+        geste = _geste_publication(ent)
+    else:
+        lieu = LIEU_GESTE
+        geste = _avec_site(ent['geste'], site)
     if ent.get('action'):
-        q = '%s : peux-tu %s pour que je puisse %s ?' % (LIEU_GESTE, geste, ent['action'])
+        q = '%s : peux-tu %s pour que je puisse %s ?' % (lieu, geste, ent['action'])
         titre = 'Action validée — %s' % ent['action']
     else:
-        q = '%s : peux-tu %s pour que je termine le dossier « %s » ?' % (LIEU_GESTE, geste, ent['sujet'])
+        q = '%s : peux-tu %s pour que je termine le dossier « %s » ?' % (lieu, geste, ent['sujet'])
         titre = 'Action validée — %s' % ent['sujet']
     q = ' '.join(q.split())
     if len(q) > MAX_Q:
@@ -831,11 +868,12 @@ def question_geste(ent):
     if not q.endswith('?'):
         q = q[:MAX_Q - 1].rsplit(' ', 1)[0] + ' ?'
     page = ent.get('page') or ''
-    aide = ('Action validée par toi il y a %d jour%s et pas encore exécutée. Où faire le geste : %s%s. Ce qui bloque : %s '
+    aide = ('Action validée par toi il y a %d jour%s et pas encore exécutée. Où faire le geste : %s%s. %sCe qui bloque : %s '
             'Réponds « Oui, c’est fait » quand le geste est terminé : la carte reprend et je relance l’action. '
             'Réponds « Non » pour arrêter cette action.' % (
-                ent['jours'], 's' if ent['jours'] > 1 else '', LIEU_GESTE,
-                (' — page à ouvrir : %s' % page) if page else '', ent['motif']))
+                ent['jours'], 's' if ent['jours'] > 1 else '', lieu,
+                (' — page à ouvrir : %s' % page) if page else '',
+                (NOTE_PUBLICATION + ' ') if publication else '', ent['motif']))
     aide = ' '.join(aide.split())[:MAX_AIDE]
     libelles = {'oui': "Oui, c’est fait", 'non': 'Non, arrêter cette action'}
     return q, aide, libelles, titre[:MAX_TITRE]
@@ -864,6 +902,8 @@ def balayer_gestes(conn, board='gona', maintenant=None):
     for k, v in list(_liens().items()):
         if v.get('etat') != 'ouvert' or v.get('genre') != 'geste' or v.get('board') != board or not v.get('lot'):
             continue
+        if v.get('genre') in GENRES_PERMANENTS:
+            continue        # jamais rangé par un balayage (publication : seule une réponse de Thibaud le ferme)
         card = v.get('carte')
         st = statuts.get(card)
         s = etat_lot(v['lot']) or {}
@@ -885,7 +925,8 @@ def balayer_gestes(conn, board='gona', maintenant=None):
     ouverts = [v for v in liens.values() if v.get('genre') == 'geste' and v.get('board') == board
                and v.get('etat') == 'ouvert' and v.get('lot') and _lot_existe(v['lot'])
                and not _est_ferme(v['lot']) and not qcm._complet(etat_lot(v['lot']))]
-    deja = {v.get('carte') for v in liens.values() if v.get('genre') == 'geste' and v.get('board') == board}
+    deja = {v.get('carte') for v in liens.values()
+            if v.get('genre') in ('geste',) + GENRES_PERMANENTS and v.get('board') == board}
     places = max(0, MAX_QUESTIONS_GESTE - len(ouverts))
     for ent in eligibles:
         if ent['carte'] in deja:
@@ -1050,7 +1091,7 @@ def balayer(boards=('gona',), reprendre=True):
                 for k, v in list(_liens().items()):
                     if v.get('etat') != 'ouvert' or not v.get('lot') or v.get('board') != board or v.get('origine') != 'carte':
                         continue
-                    if v.get('genre') == 'geste':
+                    if v.get('genre') in ('geste',) + GENRES_PERMANENTS:
                         continue
                     try:
                         attend, etat, kind = carte_attend(conn, v.get('carte'))
@@ -1117,16 +1158,18 @@ def inventaire(boards=('gona',)):
                     attentes.append(ent)
         except sqlite3.Error as e:
             orphelins.append({'board': board, 'motif': 'base illisible : %s' % str(e)[:120]})
-    # lots « geste » (action validée non exécutée, geste de Thibaud) : carte bloquée capability/transient, pas
-    # needs_input ; même règle d'unicité et même contrôle d'orphelin que les autres décisions de carte.
+    # lots « geste » (action validée non exécutée, geste de Thibaud) et lots « publication » (publication validée non
+    # faite, permanente jusqu'à réponse de Thibaud) : même règle d'unicité que les autres décisions de carte. Un lot
+    # « publication » n'est jamais compté orphelin parce que la carte a bougé : seule une réponse le ferme.
     for k, v in liens.items():
-        if v.get('etat') != 'ouvert' or v.get('genre') != 'geste' or not v.get('lot'):
+        if v.get('etat') != 'ouvert' or v.get('genre') not in ('geste',) + GENRES_PERMANENTS or not v.get('lot'):
             continue
         if not _lot_existe(v['lot']):
             orphelins.append({'lot': v['lot'], 'motif': 'fichier du lot introuvable'})
             continue
         s = etat_lot(v['lot']) or {}
         etat = 'repondu' if qcm._complet(s) else ('ferme' if s.get('ferme') else 'atoi')
+        genre = v.get('genre')
         actif = True
         try:
             with _ro(db_path(v.get('board') or 'gona')) as c2:
@@ -1134,10 +1177,10 @@ def inventaire(boards=('gona',)):
                 actif = bool(r2 and r2[0] in ('blocked', 'triage'))
         except sqlite3.Error:
             actif = True
-        if etat != 'repondu' and not actif and not _est_ferme(v['lot']):
+        if genre == 'geste' and etat != 'repondu' and not actif and not _est_ferme(v['lot']):
             orphelins.append({'lot': v['lot'], 'carte': v.get('carte'), 'motif': 'lot ouvert alors que la carte n’attend plus'})
         attentes.append({'carte': v.get('carte'), 'board': v.get('board'), 'titre': str(v.get('question') or '')[:90],
-                         'statut': 'blocked', 'etat': etat, 'lot': v['lot'], 'genre': 'geste'})
+                         'statut': 'blocked', 'etat': etat, 'lot': v['lot'], 'genre': genre})
     # orphelins : liens ouverts dont le lot a disparu, lien ouvert dont le lot est déjà rangé, ou lot « carte »
     # ouvert alors que la carte n’attend plus (critère unique : blocked/triage ET needs_input)
     for k, v in liens.items():

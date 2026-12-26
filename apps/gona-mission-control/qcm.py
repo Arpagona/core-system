@@ -241,13 +241,13 @@ def _diag_geste(board, card):
 
 
 def _genre_geste(s):
-    """Vrai si le lot est une question « geste » (action validée qui attend un geste de Thibaud)."""
-    if str(s.get('genre') or '') == 'geste':
+    """Vrai si le lot est une question « geste » ou « publication » (action validée qui attend un geste de Thibaud)."""
+    if str(s.get('genre') or '') in ('geste', 'publication'):
         return True
     try:
         import atoi
         for v in atoi._liens().values():
-            if v.get('lot') == s.get('id') and v.get('genre') == 'geste':
+            if v.get('lot') == s.get('id') and v.get('genre') in ('geste', 'publication'):
                 return True
     except Exception:   # noqa: BLE001 — un lien illisible ne change pas le cours de la reprise
         return False
