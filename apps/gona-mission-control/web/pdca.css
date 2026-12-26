@@ -154,3 +154,35 @@
 #pdca-root .atoi-apercu video{width:100%;max-width:320px;aspect-ratio:9/16;max-height:60vh;background:#000;border-radius:10px;align-self:center}
 #pdca-root .atoi-apercu-ver{font-size:.8rem;color:var(--muted,#9aa3b2)}
 #pdca-root .atoi-apercu-legende{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.85rem;margin:0;max-height:10rem;overflow:auto}
+/* À toi · surfaces et couleurs Sillage */
+#pdca-root.at {container-type:inline-size;overflow-wrap:anywhere;line-height:1.45}
+#pdca-root.at [hidden]{display:none!important}
+.at-bar,.at-foot,.at-head,.at-picker,.at-undo{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.at-bar{margin:0 0 16px}.at-bar .sv-search{flex:1 1 90px;min-width:0;width:0;font-size:16px}
+.at-bar .sv-btn{min-width:44px}.at-main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+#pdca-root.at .at-card,.at-history,.at-others>li{position:relative;padding:clamp(14px,3cqi,26px);border:1px solid #344360;border-radius:20px;background:#101b30;scroll-margin-top:68px}
+#pdca-root.at .at-card{display:grid;grid-template-columns:minmax(0,1fr);gap:10px 24px;background:linear-gradient(112deg,color-mix(in srgb,var(--tone) 7%,#101b30),#101b30 58%);border-top:2px solid var(--tone)}
+.at-head{font-size:.88rem;color:#d4deed;font-weight:600}.at-head strong{font-size:.75rem;letter-spacing:.07em;text-transform:uppercase;color:var(--tone)}.at-head b{color:#ffcf77}
+#pdca-root.at h3{margin:12px 0 8px;font-size:clamp(1.15rem,3cqi,1.52rem);font-weight:680;line-height:1.23;color:#f5f8ff;text-wrap:pretty;letter-spacing:-.02em;text-transform:none}
+#pdca-root.at .atoi-qaide,.at-copy ol{font-size:.97rem;color:#c7d4e9}.at-copy ol{margin:10px 0;padding-left:22px}.at-copy li::marker{font-weight:bold;color:var(--tone)}
+.at-copy a.sv-btn{text-decoration:none}.at-copy ol li{list-style-position:outside}.at-copy summary{cursor:pointer;line-height:44px;color:#a6cafe;font-size:.9rem}.at-copy details button{display:block;margin-top:8px}
+#pdca-root.at .atoi-qcm-choix{gap:9px;justify-content:center}
+#pdca-root.at .atoi-choix{display:block;height:auto;min-height:48px;color:#f3f6ff;background:#1a2942;border:1px solid #455575;border-radius:14px;padding:12px 15px;font-weight:600;line-height:1.35;white-space:normal;overflow:visible}
+#pdca-root.at .atoi-choix.reco{background:#c6f977;color:#15260f;border-color:#c6f977}
+#pdca-root.at .atoi-choix.ghost{color:#b4ceff;background:transparent;border-color:transparent;padding-block:6px}
+#pdca-root.at .atoi-reco{display:block;width:fit-content;padding:0;border:none;font-size:.69rem;letter-spacing:.09em;margin-bottom:4px;color:#395616}
+.at .atoi-choix small{display:block;margin-top:3px;font-size:.89rem;font-weight:450}
+#pdca-root.at .atoi-qcm-autre{flex-wrap:wrap}.at form textarea{flex-basis:100%!important;width:100%;border-radius:8px}
+.at-foot,.at-picker,.at-card>.error{grid-column:1/-1}.at-card>.error:empty{display:none}.at-foot{justify-content:space-between;border-top:1px solid #344360;padding-top:6px}
+.at-foot .sv-btn{border:none;background:none;color:#b9c9e6;font-size:.9rem}.at-picker input{min-height:44px;font:inherit;max-width:100%}
+.at-undo,.at-ok{background:#152a42;border:1px solid #4cd7f6;color:#e3faff;padding:14px;border-radius:14px;justify-content:space-between;scroll-margin:80px}
+.at-undo{position:relative;overflow:hidden}.at-undo:after{content:'';position:absolute;inset:auto 0 0;height:3px;background:#4cd7f6;transform-origin:left}
+.at-history{margin-bottom:14px}.at-history p{color:#bbc9dd}.at-others{list-style:none;padding:0}.at-empty{text-align:center;padding:12vh 0;font-size:1.3rem;color:#c6f977}
+#pdca-root.at :focus-visible{outline:3px solid #4cd7f6;outline-offset:3px}
+@container (min-width:680px){#pdca-root.at .at-card{grid-template-columns:minmax(0,1.22fr) minmax(0,1fr)}.at-copy{align-self:center}}
+@media (hover:hover) and (pointer:fine){#pdca-root.at .atoi-choix:hover{box-shadow:0 0 0 2px var(--tone)}}
+@media (prefers-reduced-motion:no-preference){
+ .at-undo:not(.from-keys):after{animation:at-clock 4s linear forwards}@keyframes at-clock{to{transform:scaleX(0)}}
+ #pdca-root.at .atoi-choix{transition:transform 130ms var(--sillage-arrivee,cubic-bezier(.23,1,.32,1))}
+ #pdca-root.at .atoi-choix:active:not(:focus-visible){transform:scale(.97)}
+}

@@ -475,6 +475,21 @@ class QuestionsDeComptesRendus(Base):
 
 
 class LigneDeCommande(Base):
+    def test_lecture_courte_sans_perdre_la_fin(self):
+        long = 'Conserver le dossier ' * 6 + 'sans publier'
+        lot = atoi.demander(CARD, QUESTION, libelles={'oui': long}, genre='geste')['lot']
+        item = qcm.snapshot()['items'][0]
+        self.assertNotIn(CARD, item['titre'])
+        self.assertEqual(item['genre'], 'geste')
+        self.assertEqual(item['choices'][0]['label'], long)
+        qcm.answer(lot, 'q1', 'autre', other='note privée', comment=False, resume=False, run_hook=False)
+        h = qcm.snapshot()['historique']
+        self.assertEqual(h[0]['question'], QUESTION)
+        self.assertNotIn('note privée', str(h))
+        with self.assertRaises(atoi.AtoiError):
+            atoi._choix_par_defaut(libelles={'non': long * 3})
+        self.assertNotEqual(atoi.main(['demander', '--carte', CARD, '--question', 'Valider ' + CARD + ' ?']), 0)
+
     def test_cli_demander_puis_balayer(self):
         atoi.main(['demander', '--carte', CARD, '--question', QUESTION, '--contexte', CONSEQ, '--reco', 'oui',
                    '--choix-oui', "J'ai enregistré les accès, tu peux créer les comptes", '--choix-non', 'Non, abandonner'])

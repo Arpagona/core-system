@@ -305,12 +305,19 @@ def _est_ferme(lot):
 
 
 # -- création d’une décision « À toi » --------------------------------------------------------------------------
+def _libelle(valeur):
+    texte = ' '.join(str(valeur).split())
+    if len(texte) > 240:
+        raise AtoiError('Choix trop long : donne l’action et sa conséquence en 240 caractères au plus.')
+    return texte
+
+
 def _choix_par_defaut(recommandation=None, libelles=None):
     lib = libelles or {}
-    out = [{'id': 'oui', 'label': ' '.join(str(lib.get('oui') or 'Oui').split())[:80], 'reco': recommandation == 'oui'},
-           {'id': 'non', 'label': ' '.join(str(lib.get('non') or 'Non').split())[:80], 'reco': recommandation == 'non'}]
+    out = [{'id': 'oui', 'label': _libelle(lib.get('oui') or 'Oui'), 'reco': recommandation == 'oui'},
+           {'id': 'non', 'label': _libelle(lib.get('non') or 'Non'), 'reco': recommandation == 'non'}]
     if lib.get('libre') is not False:
-        out.append({'id': 'autre', 'label': ' '.join(str(lib.get('libre') or 'Autre réponse…').split())[:80], 'other': True})
+        out.append({'id': 'autre', 'label': _libelle(lib.get('libre') or 'Autre réponse…'), 'other': True})
     return out
 
 
@@ -321,7 +328,7 @@ def _nettoyer_choix(choix, recommandation):
     for c in choix:
         if not isinstance(c, dict) or not ID_RE.fullmatch(str(c.get('id', ''))) or not str(c.get('label', '')).strip():
             raise AtoiError('Choix invalide')
-        out.append({'id': c['id'], 'label': ' '.join(str(c['label']).split())[:120],
+        out.append({'id': c['id'], 'label': _libelle(c['label']),
                     'reco': bool(c.get('reco')), 'other': bool(c.get('other'))})
     if len(out) < 2:
         raise AtoiError('Au moins deux choix (dont une réponse libre)')
@@ -369,7 +376,11 @@ def demander(card, question, board='gona', contexte='', recommandation=None, cho
         if origine == 'carte' and (liens.get('carte:%s' % card) or {}).get('etat') == 'ferme':
             raise AtoiError('Cette carte est close dans À toi (%s)' % ((liens.get('carte:%s' % card) or {}).get('motif') or ''))
         lot = _lot_id(cle, card)
-        nom = titre or ('Décision — %s' % (carte_titre or card))
+        nom = re.sub(r'\bt_[0-9a-f]{8,32}\b', '', str(titre or carte_titre or '')).strip(' —:-')
+        if len(nom) > MAX_TITRE:
+            nom = nom[:MAX_TITRE - 1].rsplit(' ', 1)[0] + '…'
+        if nom.lower() in ('', 'décision', 'question'):
+            nom = q if len(q) <= MAX_TITRE else 'À décider'
         item = {'id': 'q1', 'ordre': 1, 'duree': str(duree or '20 s')[:12], 'question': q, 'aide': contexte,
                 'choices': _nettoyer_choix(choix, recommandation) if choix else _choix_par_defaut(recommandation, libelles)}
         if origine == 'carte':
@@ -1249,6 +1260,11 @@ def main(argv=None):
     try:
         if cmd == 'demander':
             reco, libelles, choix = _parse_choix(a)
+            texte = ' '.join((opt('--question') or '').split())
+            if len(texte) > 180 or texte.count('?') > 1 or re.search(r'\bt_[0-9a-f]{8,32}\b|needs_input|kanban_block', texte):
+                raise AtoiError('Écris une seule question en français simple (180 caractères max), sans code de carte. Place les détails dans --contexte.')
+            if len(opt('--contexte') or '') > MAX_AIDE:
+                raise AtoiError('Résume le contexte en %d caractères, enjeu d’abord.' % MAX_AIDE)
             res = demander(opt('--carte'), opt('--question'), board=opt('--board', 'gona'), contexte=opt('--contexte'),
                            recommandation=reco, choix=choix, libelles=libelles, duree=opt('--duree', '20 s'),
                            titre=opt('--titre') or None, origine=opt('--origine', 'carte'), ref=opt('--ref') or None,
