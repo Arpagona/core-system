@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 tmp = Path(tempfile.mkdtemp(prefix='mc-sandbox-', dir=os.environ.get('TMPDIR')))
 (tmp / 'token').write_text('sandbox-token')
 os.environ.update(GONA_MC_BACKEND='api', GONA_MC_DATA_DIR=str(tmp), GONA_MC_TOKEN_FILE=str(tmp / 'token'),
-                  GONA_MC_LEGACY_TOKEN_FILE=str(tmp / 'token'), GONA_MC_BRIDGE_KEY_FILE='')
+                  GONA_MC_LEGACY_TOKEN_FILE=str(tmp / 'token'), GONA_MC_BRIDGE_KEY_FILE='', GONA_MC_GOAL='0')
 
 class Fake(http.server.BaseHTTPRequestHandler):
     runs = {}; n = 0
@@ -47,6 +47,48 @@ threading.Thread(target=fake.serve_forever, daemon=True).start()
 os.environ['GONA_MC_HERMES_URL'] = 'http://127.0.0.1:%d' % fake.server_port
 sys.path.insert(0, str(ROOT))
 import server  # noqa: E402
+
+
+class FakeGoal:
+    """Objectif factice, état en mémoire (même contrat que goal_client.GoalClient) : le banc ne touche jamais le vrai gateway.
+    Un objectif dont le texte commence par « lent » lance un tour long (6 s) : utile pour pauser en plein tour."""
+    def __init__(self): self.states = {}
+    def command(self, session, arg, last_user=''):
+        st = self.states.get(session)
+        if arg in ('', 'status', 'show'):
+            return {'ok': True, 'state': st, 'prompt': None, 'kickoff': False, 'error': False,
+                    'output': 'No active goal.' if not st else 'Goal (%s, %d/%d turns): %s' % (st['status'], st['turns_used'], st['max_turns'], st['goal'])}
+        if arg == 'pause':
+            if not st or st['status'] == 'done':
+                return {'ok': True, 'state': st, 'output': 'No active goal to pause.', 'prompt': None, 'kickoff': False, 'error': True}
+            st['status'] = 'paused'; st['paused_reason'] = 'paused by user'
+            return {'ok': True, 'state': dict(st), 'output': 'Goal paused.', 'prompt': None, 'kickoff': False, 'error': False}
+        if arg == 'resume':
+            if not st or st['status'] != 'paused':
+                return {'ok': True, 'state': st, 'output': 'No paused goal.', 'prompt': None, 'kickoff': False, 'error': True}
+            st['status'] = 'active'; st['paused_reason'] = ''
+            return {'ok': True, 'state': dict(st), 'output': 'Goal resumed.', 'prompt': st['goal'], 'kickoff': False, 'error': False}
+        if arg == 'clear':
+            self.states.pop(session, None)
+            return {'ok': True, 'state': None, 'output': 'Goal cleared.', 'prompt': None, 'kickoff': False, 'error': False}
+        st = {'goal': arg, 'status': 'active', 'turns_used': 0, 'max_turns': 12, 'paused_reason': '', 'verdict': '', 'reason': '', 'subgoals': []}
+        self.states[session] = st
+        return {'ok': True, 'state': dict(st), 'output': 'Goal set: ' + arg, 'prompt': arg, 'kickoff': True, 'error': False}
+    def state(self, session):
+        return {'ok': True, 'state': self.states.get(session)}
+    def evaluate(self, session, text):
+        st = self.states.get(session)
+        if not st or st['status'] != 'active':
+            return {'ok': True, 'decision': {'status': 'inactive', 'should_continue': False, 'verdict': 'inactive'}, 'state': st}
+        st['turns_used'] += 1
+        if 'boucle' in st['goal'] and st['turns_used'] < 2:
+            return {'ok': True, 'state': dict(st), 'decision': {'status': 'active', 'should_continue': True, 'continuation_prompt': st['goal'],
+                                                                'verdict': 'continue', 'reason': '', 'message': ''}}
+        st['status'] = 'done'
+        return {'ok': True, 'state': dict(st), 'decision': {'status': 'done', 'should_continue': False, 'verdict': 'done', 'reason': 'objectif rempli', 'message': '✓ Goal achieved'}}
+
+
+server.API.goal = FakeGoal()
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 8719
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', port), server.Handler); srv.daemon_threads = True
 print('sandbox prêt', port, tmp, flush=True)

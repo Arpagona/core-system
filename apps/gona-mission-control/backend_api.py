@@ -195,7 +195,26 @@ def is_report_notice(kind, ref):
         return state in ('done', 'failed')
     return True
 HELP_TEXT = ('Commandes : /new (nouvelle conversation), /stop (interrompre le tour en cours), /status (état), '
+             '/goal <objectif> (objectif poursuivi tour après tour ; /goal pause, resume ou clear), '
              '/seuil (point d\'étape de coût des tâches), /help. /model, /reasoning et /restart se règlent côté serveur de cette instance.')
+# /goal : sous-commandes acceptées ici. gate/wait/draft sont refusées (gate exécute une commande shell,
+# draft appelle un modèle auxiliaire) ; un objectif qui commence par un mot de contrôle s'écrit « /goal -- texte ».
+GOAL_CONTROL = frozenset({'status', 'show', 'pause', 'resume', 'continue', 'unpause', 'clear', 'stop', 'done', '--'})
+GOAL_REFUSED = frozenset({'gate', 'wait', 'draft', 'add', 'remove', 'subgoals'})
+
+
+def goal_error(code):
+    """Code d'erreur borné de goal_rpc -> phrase claire pour Thibaud."""
+    code = str(code or '')
+    if code == 'gateway_unavailable':
+        return 'Passerelle Hermes injoignable ; réessaie dans un instant.'
+    if code == 'timeout':
+        return 'Hermes n’a pas répondu à temps ; réessaie.'
+    if code.startswith('goal_error:'):
+        return 'Hermes a refusé : ' + code.split(':', 1)[1].strip()
+    if code in ('not_found', 'session_not_found'):
+        return 'Session Hermes introuvable ; ouvre /new puis réessaie.'
+    return 'Hermes a refusé la commande (%s).' % (code or 'inconnu')
 
 
 class ApiBackend:
@@ -215,6 +234,10 @@ class ApiBackend:
         self.card_reader = None   # callable (board, tâche) -> compte rendu lu en direct (feed.card_report), posé par le serveur
         self.kanban_failure_reader: Callable[[str | None, dict, str], str | None] | None = None
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
+        self.goal = None     # goal_client.GoalClient (/goal natif Hermes), posé par le serveur
+        self._goal_epoch = {}   # conv -> compteur : /stop ou /goal annulent une relance d'objectif en attente
+        self._goal_last = {}    # conv -> dernier tour terminé, pour le juge d'objectif (evaluate_after_turn)
+        self._goal_state = {}   # conv -> dernier état d'objectif connu (affichage sans appel réseau)
         self.script = ''     # chemin de mc_task.py donné à l'agent
         self.compta_script = ''   # chemin de mc_compta.py (devis à la voix) ; vide = pas de consigne
         self.mirror = None   # (kind, text, key, ref) -> miroir Telegram optionnel (telegram_sync) ; jamais bloquant
@@ -337,6 +360,8 @@ class ApiBackend:
     def _maybe_rotate(self, c, sid):
         """Rotation paresseuse avant un envoi (mêmes règles que le plugin Hermes session-lifecycle)."""
         p = session_rotation.policy(None)
+        if (self._goal_state.get(sid) or {}).get('status') in ('active', 'paused'):
+            return sid, None   # un objectif vit dans sa session Hermes : pas de rotation tant qu'il existe
         if not p or (self._live.get(sid) or {}).get('running'):
             return sid, None
         if c.execute("select 1 from submissions where conv=? and state in ('queued','running')", (sid,)).fetchone():
@@ -595,7 +620,8 @@ class ApiBackend:
 
     def _notices_for_agent(self, c):
         """Comptes rendus de fond pas encore montrés à l'agent : en tête de son prochain tour."""
-        rows = c.execute("select id,text,kind,source,ref from messages where role='notice' and seen=0 order by id desc limit ?",
+        # Les lignes d'objectif (/goal) sont des repères du fil : jamais du contexte pour l'agent.
+        rows = c.execute("select id,text,kind,source,ref from messages where role='notice' and seen=0 and kind!='goal' order by id desc limit ?",
                          (MAX_NOTICES_TO_AGENT,)).fetchall()
         rows.reverse()
         reps = c.execute("select key,ts,name,text from reports where seen=0 and kind!='ignored' order by ts desc limit ?",
@@ -722,11 +748,19 @@ class ApiBackend:
                     self._watch(sid, submission, run_id)
                 else:
                     self._run_turn(sid, submission)
+                # Objectif natif : le juge Hermes repasse après un tour réussi, sauf si un message de
+                # Thibaud attend déjà (il passe d'abord ; son propre tour sera jugé à son tour).
+                if q.empty():
+                    try:
+                        self._goal_after_turn(sid, q)
+                    except Exception:
+                        pass
             except Exception:
                 self._finish(sid, submission, 'Le tour a échoué ; renvoie le message.', 'failed')
 
     def _finish(self, sid, submission, text, state, steered=()):
         now = time.time()
+        epoch = (self._live.get(sid) or {}).get('goal_epoch', self._goal_epoch.get(sid, 0))
         with self._lock, self._db() as c:
             c.execute('update submissions set state=? where submission=?', (state, submission))
             for s in steered:   # messages ajoutés pendant le tour : répondus par ce tour
@@ -734,6 +768,9 @@ class ApiBackend:
             if text:
                 c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)', (sid, 'assistant', text, now, submission))
             self._live[sid] = {'running': False, 'text': '', 'run_id': None}
+        if state in ('done', 'cancelled', 'failed'):
+            # Seul un tour réussi et non interrompu alimente le juge d'objectif (même règle que le flux Telegram).
+            self._goal_last[sid] = {'status': state, 'output': (text or '') if state == 'done' else '', 'epoch': epoch}
         self._publish(sid, {'type': 'complete', 'text': text, 'status': 'error' if state == 'failed' else (
             'interrupted' if state == 'cancelled' else 'complete')})
         if text:
@@ -782,7 +819,8 @@ class ApiBackend:
                 ctx = ''
             if ctx:
                 prefix = ctx + '\n' + (prefix or "[Message de l'utilisateur]\n")
-        self._live[sid] = {'running': True, 'text': '', 'run_id': None, 'sub': submission}
+        self._live[sid] = {'running': True, 'text': '', 'run_id': None, 'sub': submission,
+                           'goal_epoch': self._goal_epoch.get(sid, 0)}
         self._publish(sid, {'type': 'writing'})
         try:
             cfg = self.settings()
@@ -920,10 +958,119 @@ class ApiBackend:
         self._mirror('notice', result['note'], 'r:' + submission, {'type': 'reply', 'task': task})
         return {'ok': True, 'session': sid, 'state': 'routed', 'task': task, 'note': result['note'], 'resumed': result['resumed']}
 
+    # -- objectif persistant : /goal natif Hermes (état dans Hermes, juge Hermes) ----
+    def _goal_parse(self, text):
+        """Texte après « /goal ». Refuse les sous-commandes hors périmètre ; le reste est jugé par Hermes."""
+        arg = re.sub(r'^/goal\b', '', text.strip(), count=1, flags=re.I).strip()
+        first = arg.split(' ', 1)[0].lower() if arg else ''
+        if first in GOAL_REFUSED:
+            raise ValueError('Sous-commande /goal %s non disponible ici (réservée à Telegram) ; '
+                             'utilise /goal, /goal pause, /goal resume ou /goal clear.' % first)
+        return arg
+
+    def _goal_command(self, sid, text):
+        if not self.goal:
+            return {'ok': False, 'error': 'Objectif indisponible sur cette instance.'}
+        conv = self._conv(sid)
+        try:
+            arg = self._goal_parse(text)
+        except ValueError as exc:
+            return {'ok': False, 'error': str(exc)}
+        with self._db() as c:
+            last = c.execute("select text from messages where conv=? and role='user' order by id desc limit 1", (sid,)).fetchone()
+        res = self.goal.command(conv['hermes_session'], arg, last['text'] if last else '')
+        if not res.get('ok'):
+            return {'ok': False, 'error': goal_error(res.get('error'))}
+        state = res.get('state')
+        self._goal_state[sid] = state
+        out = res.get('output') or ''
+        if res.get('error'):
+            return {'ok': False, 'error': out or 'Objectif : commande refusée par Hermes.'}
+        self._goal_epoch[sid] = self._goal_epoch.get(sid, 0) + 1   # toute commande /goal annule une relance déjà jugée
+        reply = {'ok': True, 'kind': 'goal', 'goal': state, 'text': out}
+        prompt = res.get('prompt')
+        if prompt:   # définir un objectif ou reprendre : Hermes fournit le prompt de départ
+            self._goal_turn(sid, prompt, state, kickoff=bool(res.get('kickoff')))
+            reply['started'] = True
+        return reply
+
+    def _goal_notice(self, sid, text, state=None):
+        """Ligne d'objectif dans le fil (état, fin, pause), commune au direct et au rechargement."""
+        ref = {'type': 'goal', 'state': (state or {}).get('status') or ''}
+        with self._lock, self._db() as c:
+            c.execute('insert into messages(conv,role,text,ts,kind,ref,seen) values(?,?,?,?,?,?,0)',
+                      (sid, 'notice', text, time.time(), 'goal', json.dumps(ref, ensure_ascii=False)))
+        self._publish(sid, {'type': 'feed', 'text': text, 'ref': ref})
+
+    def _goal_turn(self, sid, prompt, state, kickoff=False):
+        """Tour d'objectif (départ ou relance) : soumission normale, visible dans le fil, arrêtable par Stop."""
+        state = state or {}
+        goal = ' '.join(str(state.get('goal') or '').split())[:400]
+        meta = '%d / %d tours' % (int(state.get('turns_used') or 0), int(state.get('max_turns') or 0))
+        notice = ('🎯 Objectif : %s · %s maximum' % (goal, meta)) if kickoff else ('↻ Objectif en cours (%s) : %s' % (meta, goal))
+        submission = 'goal-' + secrets.token_hex(8)
+        ref = {'type': 'goal', 'state': state.get('status') or ''}
+        with self._lock, self._db() as c:
+            c.execute('insert into submissions(submission,conv,text,created,state,origin) values(?,?,?,?,?,?)',
+                      (submission, sid, prompt, time.time(), 'queued', 'goal'))
+            c.execute('insert into messages(conv,role,text,ts,kind,ref,seen) values(?,?,?,?,?,?,0)',
+                      (sid, 'notice', notice, time.time(), 'goal', json.dumps(ref, ensure_ascii=False)))
+            self._enqueue(sid, ('run', submission, None))
+        self._publish(sid, {'type': 'feed', 'text': notice, 'ref': ref})
+
+    def _goal_after_turn(self, sid, q):
+        """Juge natif après un tour réussi : relance un tour si l'objectif reste actif, sinon affiche l'état."""
+        if not self.goal:
+            return
+        info = self._goal_last.pop(sid, None)
+        if not info or info.get('status') != 'done' or not (info.get('output') or '').strip():
+            return
+        if self._goal_epoch.get(sid, 0) != info.get('epoch'):
+            return
+        try:
+            conv = self._conv(sid)
+        except ValueError:
+            return
+        if sid not in self._goal_state:   # premier tour de la conversation : lit l'état Hermes (une seule fois)
+            probe = self.goal.state(conv['hermes_session'])
+            if not probe.get('ok'):
+                return
+            self._goal_state[sid] = probe.get('state')
+        if (self._goal_state.get(sid) or {}).get('status') != 'active':
+            return   # pas d'objectif actif : aucun appel au juge
+        self._publish(sid, {'type': 'notice', 'text': 'Objectif : Hermes vérifie si c’est terminé…'})
+        res = self.goal.evaluate(conv['hermes_session'], info['output'])
+        if self._goal_epoch.get(sid, 0) != info.get('epoch'):
+            return   # Stop ou nouvelle commande /goal pendant la vérification : rien n'est relancé
+        if not res.get('ok'):
+            self._goal_notice(sid, '⚠ Objectif : vérification impossible — ' + goal_error(res.get('error')), self._goal_state.get(sid))
+            return
+        state = res.get('state')
+        self._goal_state[sid] = state
+        dec = res.get('decision') or {}
+        verdict, reason = dec.get('verdict') or '', ' '.join(str(dec.get('reason') or '').split())[:240]
+        goal = ' '.join(str((state or {}).get('goal') or '').split())[:400]
+        meta = '%d / %d tours' % (int((state or {}).get('turns_used') or 0), int((state or {}).get('max_turns') or 0))
+        if dec.get('should_continue') and dec.get('continuation_prompt'):
+            if not q.empty():
+                return   # un message de Thibaud attend : il passe d'abord, son tour sera jugé ensuite
+            self._goal_turn(sid, dec['continuation_prompt'], state, kickoff=False)
+        elif verdict == 'done':
+            self._goal_notice(sid, '✓ Objectif atteint (%s) : %s%s' % (meta, goal, ' — ' + reason if reason else ''), state)
+        elif verdict in ('blocked', 'needs_user', 'needs_external'):
+            self._goal_notice(sid, '⏸ Objectif en pause (%s)%s' % (meta, ' — ' + reason if reason else '') +
+                              '. /goal resume pour reprendre, /goal clear pour effacer.', state)
+        elif (state or {}).get('status') == 'paused' and verdict == 'continue':
+            self._goal_notice(sid, '⏸ Objectif en pause : budget de tours atteint (%d/%d). /goal resume pour continuer.'
+                              % (int(state.get('turns_used') or 0), int(state.get('max_turns') or 0)), state)
+        elif reason:
+            self._goal_notice(sid, '⏸ Objectif en pause : ' + reason + '. /goal resume pour reprendre.', state)
+
     # -- commandes ----------------------------------------------------------
     def command(self, sid, text):
         name = text.strip().split()[0].lstrip('/').lower()
         if name == 'stop':
+            self._goal_epoch[sid] = self._goal_epoch.get(sid, 0) + 1   # Stop annule aussi une relance d'objectif en attente
             run_id = (self._live.get(sid) or {}).get('run_id')
             if not run_id:
                 return {'ok': True, 'kind': 'info', 'text': 'Aucun tour en cours.'}
@@ -932,6 +1079,8 @@ class ApiBackend:
             except HermesError:
                 return {'ok': False, 'error': 'Interruption non confirmée ; vérifie le fil avant de renvoyer.'}
             return {'ok': True, 'kind': 'info', 'text': 'Interruption demandée sur le tour en cours.'}
+        if name == 'goal':
+            return self._goal_command(sid, text)
         if name in ('new', 'reset'):
             with self._lock, self._db() as c:
                 cid = self._new_conv(c)
