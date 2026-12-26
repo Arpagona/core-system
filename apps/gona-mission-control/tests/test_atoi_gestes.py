@@ -125,13 +125,14 @@ class GestesTests(Base):
         self.assertEqual(lien.get('genre'), 'geste')
         self.assertTrue(lien['lot'].startswith('atoi-%s-' % T1[2:]))
         item = self.question_de(T1)
-        self.assertEqual(item['question'], 'Peux-tu passer le contrôle anti-robot du site pour que je termine le dossier « Externatic » ?')
+        self.assertEqual(item['question'], 'Sur ton iMac, dans Firefox : peux-tu passer le contrôle anti-robot du site pour que je termine le dossier « Externatic » ?')
         self.assertTrue(item['question'].endswith('?'))
         self.assertLessEqual(len(item['question']), atoi.MAX_Q)
         self.assertEqual(item['choices'][0]['id'], 'oui')
         self.assertTrue(item['choices'][0]['reco'])
-        self.assertEqual(item['choices'][0]['label'], 'Oui, je fais le geste maintenant')
+        self.assertEqual(item['choices'][0]['label'], 'Oui, c’est fait')
         self.assertIn('Action validée par toi il y a 3 jours', item['aide'])
+        self.assertIn('Où faire le geste : Sur ton iMac, dans Firefox', item['aide'])
         self.assertIn('contrôle anti-bot Cloudflare', item['aide'])
         self.assertNotIn('declenchement', json.dumps(item.get('declenchement') or {}))
         self.assertEqual(atoi.etat_carte(T1)['etat'], 'atoi')
@@ -235,7 +236,7 @@ class GestesTests(Base):
                      motif="Aucune session TikTok active : redirige vers la page de connexion (QR code ou 2FA). Rien n'a été publié.")
         elig, _ = atoi.actions_avec_geste(sqlite3.connect(self.k.path), 'gona')
         q = atoi.question_geste(elig[0])[0]
-        self.assertEqual(q, 'Peux-tu connecter ton compte dans le navigateur pour que je puisse publier IND-05 sur TikTok ?')
+        self.assertEqual(q, 'Sur ton iMac, dans Firefox : peux-tu connecter ton compte dans le navigateur pour que je puisse publier IND-05 sur TikTok ?')
         self.assertEqual(elig[0]['sujet'], 'Publier IND-05 sur TikTok')
 
     def test_validation_par_reponse_qcm(self):

@@ -1,4 +1,4 @@
-// QCM « À compléter » dans « À toi » : une question à la fois, réponses cliquables, « Autre » court, réponse enregistrée ; bureau + mobile.
+// QCM « À compléter » dans « À toi » : toutes les questions en liste, aide repliée, réponses cliquables, « Autre » borné, réponse enregistrée ; bureau + mobile.
 // Banc isolé : QCM_DIR/DECISIONS jetables, sans hook ni carte réelle (aucun document touché, rien d'envoyé).
 // Usage : TOKEN=<jeton> GONA=http://127.0.0.1:8752 VP=desktop|mobile node qcm_e2e.mjs <dossier captures>
 import { launch, newPage, sleep } from "./cdp.mjs";
@@ -22,7 +22,9 @@ try {
   check(name + " : la plus rapide d'abord (5 à 10 s)", /^[0-9]+ s/.test(api.items[0].duree) && parseInt(api.items[0].duree) <= 10, api.items[0].question);
   check(name + " : chaque question a 2 à 5 réponses, la recommandée en premier, et une sortie « autre » ou « pas de chiffre »", api.items.every(i => i.choices.length >= 2 && i.choices.length <= 5 && i.choices[0].reco));
   check(name + " : aucun effet ni valeur de document exposé au navigateur", !/"effects"|"v":|other_re/.test(JSON.stringify(api)));
-  check(name + " : une seule question affichée, boutons de réponse ≥ 44 px", await p.eval(`(() => { const c = document.querySelectorAll("#atoi-qcm .atoi-qcm-carte"); const bs = [...document.querySelectorAll("#atoi-qcm .atoi-choix")]; return c.length === 1 && bs.length >= 2 && bs.every(x => x.getBoundingClientRect().height >= 43.5); })()`));
+  check(name + " : toutes les questions affichées en liste, nombre annoncé = nombre affiché, aucun « Passer »", await p.eval(`(() => { const cs = document.querySelectorAll("#atoi-qcm .atoi-qcm-carte"); const t = (document.getElementById("atoi-q") || {}).textContent || ""; return cs.length === ${n0} && t.includes("${n0} questions") && !document.querySelector("#atoi-qcm .atoi-passer") && [...cs].every(c => c.getBoundingClientRect().width > 150 && (c.querySelector(".atoi-qtexte") || {}).textContent.trim().length > 3); })()`));
+  check(name + " : boutons de réponse ≥ 44 px", await p.eval(`(() => { const bs = [...document.querySelectorAll("#atoi-qcm .atoi-choix")]; return bs.length >= 2 && bs.every(x => x.getBoundingClientRect().height >= 43.5); })()`));
+  check(name + " : aide repliée par défaut (aucun détail ouvert)", await p.eval(`document.querySelectorAll("#atoi-qcm details[open]").length === 0`));
   check(name + " : pas de débordement horizontal", await p.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`));
   check(name + " : bloc visible sans défiler plus d'un écran (titre dans le 1er écran)", await p.eval(`document.getElementById("atoi-qcm").getBoundingClientRect().top < window.innerHeight`));
   await p.eval(`document.getElementById("atoi-qcm").scrollIntoView()`);
@@ -36,27 +38,20 @@ try {
   }
   const q1 = await p.eval(`document.querySelector("#atoi-qcm .atoi-qtexte").textContent`);
   await p.eval(`document.querySelector("#atoi-qcm .atoi-choix.reco").click()`);
-  check(name + " : après 1 clic, la question suivante s'affiche et le compte baisse de 1", await p.waitFor(`document.querySelector("#atoi-qcm .atoi-qtexte") && document.querySelector("#atoi-qcm .atoi-qtexte").textContent !== ${JSON.stringify(q1)}`, 8000)
+  check(name + " : après 1 clic, la question répondue disparaît (compte baisse de 1)", await p.waitFor(`document.querySelectorAll("#atoi-qcm .atoi-qcm-carte").length === ${n0 - 1} && /${n0 - 1} questions/.test((document.getElementById("atoi-q") || {}).textContent || "")`, 8000)
     && JSON.parse(await p.eval(`fetch("/api/qcm").then(r => r.text())`)).items.length === n0 - 1);
   check(name + " : confirmation visible (role=status)", await p.eval(`/Enregistré/.test(document.querySelector("#atoi-qcm [role=status]")?.textContent || "")`));
-  // « Autre » : champ court, format refusé puis accepté (q14 « autre nombre d'années » : on avance jusqu'à une question avec « Autre »)
-  let fin = false;
-  for (let k = 0; k < 40 && !fin; k++) {
-    fin = await p.eval(`!!document.querySelector('#atoi-qcm .atoi-choix[data-choice="autre"]')`);
-    if (!fin) await p.eval(`document.querySelector("#atoi-qcm .atoi-passer").click()`), await sleep(150);
-  }
-  check(name + " : une question avec « Autre » trouvée", fin);
-  await p.eval(`document.querySelector('#atoi-qcm .atoi-choix[data-choice="autre"]').click()`);
-  check(name + " : champ « Autre » ouvert, court (120 car. max), police ≥ 16 px", await p.eval(`(() => { const i = document.querySelector("#atoi-qcm .atoi-qcm-autre:not([hidden]) input"); return !!i && i.maxLength === 120 && parseFloat(getComputedStyle(i).fontSize) >= 16; })()`));
-  await p.eval(`(() => { const i = document.querySelector("#atoi-qcm .atoi-qcm-autre input"); i.value = "pas valable !!"; i.form.requestSubmit(); })()`);
-  await sleep(700);
-  const refus = await p.eval(`document.querySelector("#atoi-qcm .atoi-erreur").textContent`);
-  check(name + " : réponse au mauvais format refusée avec un message clair", refus.length > 3, refus);
+  // « Autre » : première question qui en propose une (champ textarea, borné, police ≥ 16 px ; vide refusé)
+  const autre = await p.eval(`(() => { const c = [...document.querySelectorAll("#atoi-qcm .atoi-qcm-carte")].find(x => x.querySelector('.atoi-choix[data-choice="autre"]')); if (!c) return ""; c.querySelector('.atoi-choix[data-choice="autre"]').click(); return c.dataset.set; })()`);
+  check(name + " : une question avec « Autre » trouvée", !!autre);
+  check(name + " : champ « Autre » ouvert (textarea, 600 car. max), police ≥ 16 px", await p.eval(`(() => { const c = document.querySelector('#atoi-qcm .atoi-qcm-carte[data-set="${autre}"]'); const t = c && c.querySelector(".atoi-qcm-autre:not([hidden]) textarea"); return !!t && t.maxLength === 600 && parseFloat(getComputedStyle(t).fontSize) >= 16; })()`));
+  await p.eval(`(() => { const c = document.querySelector('#atoi-qcm .atoi-qcm-carte[data-set="${autre}"]'); const t = c.querySelector(".atoi-qcm-autre textarea"); t.value = "   "; t.dispatchEvent(new Event("input", {bubbles: true})); t.form.requestSubmit(); })()`);
+  await sleep(500);
+  const refus = await p.eval(`(document.querySelector('#atoi-qcm .atoi-qcm-carte[data-set="${autre}"] .atoi-erreur') || {}).textContent || ""`);
+  check(name + " : réponse vide refusée avec un message clair", refus.length > 3, refus);
   await p.shot(`${OUT}/${name}-qcm-autre.png`);
   const nb = JSON.parse(await p.eval(`fetch("/api/qcm").then(r => r.text())`)).items.length;
-  check(name + " : rien enregistré après le refus", nb === n0 - 1, nb + "");
-  // « Passer » ne perd rien
-  check(name + " : « Passer » existe et ne supprime rien", await p.eval(`!!document.querySelector("#atoi-qcm .atoi-passer")`));
+  check(name + " : rien enregistré après le refus, la question reste ouverte", nb === n0 - 1, nb + "");
   check(name + " : aucune erreur console", p.consoleErrors().length === 0, p.consoleErrors().join("|").slice(0,200));
 } finally { b.close(); }
 console.log(fails ? fails + " échec(s)" : "tout est vert");

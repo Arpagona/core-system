@@ -55,7 +55,25 @@ CARD_RE = re.compile(r't_[0-9a-f]{8}')
 
 
 class QcmError(ValueError):
-    pass
+    """Refus d'une réponse : message en français simple (`str(e)`) + code court pour le journal serveur."""
+
+    def __init__(self, msg, code='refus'):
+        super().__init__(msg)
+        self.code = str(code or 'refus')
+
+
+def journaliser_refus(set_id, code, appareil='', item=''):
+    """Journalise un refus côté serveur (heure, lot, code, appareil), sans le contenu de la réponse."""
+    try:
+        QCM_DIR.mkdir(parents=True, exist_ok=True)
+        rec = {'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'set': str(set_id or '')[:64], 'item': str(item or '')[:64],
+               'code': str(code or 'refus')[:40], 'appareil': ' '.join(str(appareil or '').split())[:120]}
+        with (QCM_DIR / 'refus.jsonl').open('a', encoding='utf-8') as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
 
 
 def _sets():
@@ -207,6 +225,122 @@ def _diag(board, card):
         return {'mode': None, 'event': None, 'status': None, 'why': 'base Kanban illisible (%s)' % str(e)[:80]}
 
 
+def _diag_geste(board, card):
+    """Geste de Thibaud en attente : carte `blocked` + `block_kind=capability` venant de ce blocage (voir kanban_attente)."""
+    path = _kanban_db(board)
+    if not Path(path).is_file():
+        return {'mode': None, 'event': None, 'status': None, 'why': 'board Kanban introuvable'}
+    try:
+        c = _ro(path)
+        try:
+            return kanban_attente.diagnostic_geste(c, card)
+        finally:
+            c.close()
+    except sqlite3.Error as e:
+        return {'mode': None, 'event': None, 'status': None, 'why': 'base Kanban illisible (%s)' % str(e)[:80]}
+
+
+def _genre_geste(s):
+    """Vrai si le lot est une question « geste » (action validée qui attend un geste de Thibaud)."""
+    if str(s.get('genre') or '') == 'geste':
+        return True
+    try:
+        import atoi
+        for v in atoi._liens().values():
+            if v.get('lot') == s.get('id') and v.get('genre') == 'geste':
+                return True
+    except Exception:   # noqa: BLE001 — un lien illisible ne change pas le cours de la reprise
+        return False
+    return False
+
+
+def _garde_geste(board, card):
+    """Motif court si la carte ne doit JAMAIS repartir par un lot « geste » (arrêt humain ou verrou de sécurité), sinon ''."""
+    try:
+        import atoi
+        path = _kanban_db(board)
+        c = _ro(path)
+        try:
+            if atoi.verrou_securite(c, card):
+                return 'arrêt de sécurité inscrit sur cette carte'
+            row = c.execute('select body from tasks where id=?', (card,)).fetchone()
+            textes = [str(row[0] or '') if row else '']
+            try:
+                textes += [str(r[0] or '') for r in c.execute('select body from task_comments where task_id=? order by id', (card,))]
+            except sqlite3.Error:
+                pass
+            if any(atoi.ARRET.search(t) for t in textes):
+                return 'arrêt humain inscrit sur cette carte'
+        finally:
+            c.close()
+    except (sqlite3.Error, OSError):
+        pass
+    return ''
+
+
+def _reprendre_geste(s, card, board):
+    """Lot « geste » : « Oui » (geste fait) ou « Autre » (texte transmis) reprend la carte bloquée `capability` ;
+    « Non » l'arrête proprement (commentaire + archive). Jamais pour un arrêt humain ni un verrou de sécurité.
+    Rend l'état noté, ou None si ce lot n'est pas un lot « geste »."""
+    if not _genre_geste(s):
+        return None
+    sid = s['id']
+    answers = _answers()
+    ans, ts = None, ''
+    for it in s.get('items', []):
+        if not isinstance(it, dict):
+            continue
+        a = answers.get((sid, it.get('id')))
+        if a and str(a.get('ts') or '') >= ts:
+            ans, ts = a, str(a.get('ts') or '')
+    if not ans:
+        return _noter_reprise(sid, 'ignoree', 'Aucune réponse enregistrée pour ce lot : la carte reste en attente.', card)
+    garde = _garde_geste(board, card)
+    if garde:
+        return _noter_reprise(sid, 'ignoree', 'Carte non reprise : %s.' % garde, card)
+    d = _diag_geste(board, card)
+    if d['mode'] is None:
+        return _noter_reprise(sid, 'ignoree', 'Carte non reprise : %s.' % d['why'], card)
+    if d['event'] in _lire_reprise(sid).get('faits', []):
+        return _noter_reprise(sid, 'faite', 'Ce geste a déjà été traité : rien de plus à faire.', card)
+    choix = str(ans.get('choice') or '')
+    if choix in ('non', 'no', 'refus'):
+        try:
+            _cli('--board', board, 'comment', card, '--author', 'mission-control',
+                 'Action arrêtée proprement : Thibaud a répondu « Non » dans À toi. Aucune action ne sera faite.')
+        except Exception:   # simple trace ; l'arrêt ne dépend pas d'elle
+            pass
+        try:
+            _cli('--board', board, 'archive', card)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            return _noter_reprise(sid, 'echec', 'Arrêt non fait : %s' % str(e)[:160], card)
+        apres = _diag(board, card)
+        if apres['status'] == 'blocked':
+            return _noter_reprise(sid, 'echec', 'Arrêt demandé mais la carte est encore bloquée.', card)
+        return _noter_reprise(sid, 'faite', 'Action arrêtée : la carte est archivée.', card, d['event'])
+    raison = ('Geste fait par Thibaud dans À toi' if choix == 'oui'
+              else 'Réponse de Thibaud dans À toi (texte transmis)')
+    try:
+        _cli('--board', board, 'comment', card, '--author', 'mission-control',
+             'Geste de Thibaud pris en compte dans À toi (%s) : la carte repart.'
+             % ('Oui, c’est fait' if choix == 'oui' else 'réponse libre'))
+    except Exception:   # simple trace ; la reprise ne dépend pas d'elle
+        pass
+    try:
+        _cli('--board', board, 'unblock', card, '--reason', raison)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        apres = _diag_geste(board, card)
+        if apres['mode'] is None and apres['status'] not in ('blocked', 'triage', None):
+            return _noter_reprise(sid, 'faite', 'La carte avait déjà repris (statut %s).' % apres['status'], card, d['event'])
+        return _noter_reprise(sid, 'echec', 'Reprise non faite : %s' % str(e)[:160], card)
+    apres = _diag(board, card)
+    if apres['status'] in ('blocked', 'triage', None) and apres['event'] == d['event']:
+        return _noter_reprise(sid, 'echec', 'Reprise demandée mais la carte n’a pas bougé (statut %s).' % apres['status'], card)
+    msg = ('La carte repart avec ta réponse.' if apres['status'] in ('ready', 'running')
+           else 'Réponse transmise ; la carte repartira quand ses dépendances seront terminées.')
+    return _noter_reprise(sid, 'faite', msg, card, d['event'])
+
+
 def _fichier_reprise(set_id):
     return QCM_DIR / ('resume-%s.json' % set_id)
 
@@ -264,6 +398,9 @@ def _reprendre_verrouille(s):
         return _noter_reprise(sid, 'ignoree', 'Ce lot n’est lié à aucune carte à reprendre.')
     d = _diag(board, card)
     if d['mode'] is None:
+        g = _reprendre_geste(s, card, board)
+        if g is not None:
+            return g
         return _noter_reprise(sid, 'ignoree', 'Carte non reprise : %s.' % d['why'], card)
     if d['event'] in _lire_reprise(sid).get('faits', []):
         return _noter_reprise(sid, 'faite', 'Cette attente a déjà été reprise : rien de plus à faire.', card)
@@ -352,34 +489,45 @@ def reprendre(set_id):
         return {'ok': True, 'set': set_id, 'reprise': _finaliser(s, _lancer_hook(s))}
 
 
-def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True, humain=True):
+def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True, humain=True, appareil=''):
+    """Répond à une question. Un refus lève QcmError (message simple + code) et laisse une trace dans refus.jsonl
+    (heure, lot, code, appareil), jamais le contenu de la réponse."""
+    try:
+        return _answer(set_id, item_id, choice_id, other=other, comment=comment, run_hook=run_hook, resume=resume, humain=humain)
+    except QcmError as e:
+        journaliser_refus(set_id if ID_RE.fullmatch(str(set_id or '')) else '', getattr(e, 'code', 'refus'), appareil,
+                          item_id if ID_RE.fullmatch(str(item_id or '')) else '')
+        raise
+
+
+def _answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True, humain=True):
     if not (ID_RE.fullmatch(str(set_id)) and ID_RE.fullmatch(str(item_id)) and ID_RE.fullmatch(str(choice_id))):
-        raise QcmError('Réponse invalide')
+        raise QcmError('Réponse invalide', 'reponse_invalide')
     reprise = None
     with _verrou():
         s = next((x for x in _sets() if x['id'] == set_id), None)
         it = next((i for i in (s or {}).get('items', []) if isinstance(i, dict) and i.get('id') == item_id), None)
         if not s or not it:
-            raise QcmError('Question inconnue')
+            raise QcmError('Cette question n’est plus ouverte (liste périmée ?).', 'question_inconnue')
         ch = next((c for c in it['choices'] if c['id'] == choice_id), None)
         if not ch:
-            raise QcmError('Choix inconnu')
+            raise QcmError('Choix inconnu', 'choix_inconnu')
         txt = None
         if ch.get('other'):
             txt = ' '.join(str(other or '').split())
             if not txt:
-                raise QcmError('Écris ta réponse (%d caractères max)' % MAX_AUTRE)
+                raise QcmError('Écris ta réponse (%d caractères max)' % MAX_AUTRE, 'texte_vide')
             if len(txt) > MAX_AUTRE or '[' in txt or ']' in txt:
-                raise QcmError('Réponse trop longue (%d caractères max) ou avec crochets' % MAX_AUTRE)
+                raise QcmError('Réponse trop longue (%d caractères max) ou avec crochets' % MAX_AUTRE, 'texte_invalide')
             if it.get('other_re') and not re.fullmatch(it['other_re'], txt):
-                raise QcmError(str(it.get('other_err') or 'Format de réponse invalide')[:120])
+                raise QcmError(str(it.get('other_err') or 'Format de réponse invalide')[:120], 'format_invalide')
         card = s.get('card')
         hook = s.get('hook')
         carte_attend = False
         if not (isinstance(hook, list) and hook) and CARD_RE.fullmatch(str(card or '')) and BOARD_RE.fullmatch(str(s.get('board') or 'default')):
             carte_attend = _diag(s.get('board') or 'default', card)['mode'] is not None
         if not humain and declencheur.spec_qcm(s, it, choice_id, carte_attend).get('mode') == 'mission':
-            raise QcmError('Cette validation lance une tâche : elle est réservée à Thibaud (session humaine).')
+            raise QcmError('Cette validation lance une tâche : elle est réservée à Thibaud (session humaine).', 'reserve_thibaud')
         prev = _answers().get((set_id, item_id))
         rec = {'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'set': set_id, 'item': item_id, 'choice': choice_id,
                'other': txt, 'source': 'mission-control'}
