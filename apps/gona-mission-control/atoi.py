@@ -63,6 +63,35 @@ ARRET = re.compile(r"arr[eê]t[eé]e? par thibaud|arr[eê]t humain|arr[eê]t dem
 SECURITE_LEVEE = re.compile(r"STOP\s+LEV[EÉ]|reprise autoris[eé]e|feu vert s[eé]curit[eé]", re.I)
 # Une question d’ancien compte rendu n’est réconciliée que si elle est récente ; sinon elle est classée périmée.
 FRAICHEUR_JOURS = 7
+# Action validée par Thibaud, non exécutée après 24 h, qui demande un geste de lui (audit 26/12/2026, amélioration 2).
+# Une seule question par action, 3 au maximum, les plus rentables d'abord. Une panne technique n'est JAMAIS une question.
+DELAI_GESTE_H = 24
+MAX_QUESTIONS_GESTE = 3
+VALIDEE = re.compile(r"\*\*valid[ée]e par thibaud\*\*|thibaud a dit oui\b", re.I)
+VALIDATION_QCM = re.compile(r"QCM À toi — .* :\s*Oui\b")
+# Panne technique (budget, délai, quota, worker, réseau…) : motif de blocage qui ne devient jamais une question.
+PANNES = re.compile(
+    r"budget (?:du run|de run|du tour|de tour)?\s*[eé]puis|budget de tour|budget d.?.?it[eé]ration|limite de tours|"
+    r"iteration budget|it[eé]rations? (?:[eé]puis|[eé]puis[eé]es|exhaust)|timeout|hors d[eé]lai|quota|provider|"
+    r"worker .*exited|code d.exit|outils? indisponibles?|erreur (?:r[eé]seau|api|transitoire|temporaire)|"
+    r"connexion (?:refus|perdue)|ressource indisponible|a quitt[ée] vers", re.I)
+# Gestes de Thibaud reconnus dans le dernier motif de blocage : (clé, motif texte, phrase pour la question).
+GESTES = (
+    ('session', re.compile(r"connecte (?:le compte|ton compte)|page de connexion|aucune session .*active|"
+                           r"2FA|qr code|session absente", re.I), 'connecter ton compte dans le navigateur'),
+    ('coffre', re.compile(r"coffre|identifiants?|mot de passe|cr[ée]er (?:un |le |ton )?compte|cr[ée]ation de compte|"
+                          r"se connecter|session (?:interactive|connect[ée]e)", re.I),
+     'enregistrer l’accès au site dans le coffre'),
+    ('anti-robot', re.compile(r"anti[- ]?(?:bot|robot)|captcha|turnstile|cloudflare|v[ée]rifi(?:e|ez|ier) que vous [eê]tes humain|"
+                              r"contr[oô]le de s[ée]curit[ée]|v[ée]rification de s[ée]curit[ée]|bureau physique|chrome visible", re.I),
+     'passer le contrôle anti-robot du site'),
+    ('humain', re.compile(r"contr[oô]le humain|sans [ée]cran|session visible|fen[eê]tre .*(?:visible|au premier plan)", re.I),
+     'faire le contrôle humain dans une session visible'),
+    ('profil', re.compile(r"onboarding|compl[ée]ter le profil|profil .*incomplet", re.I), 'compléter ton profil sur le site'),
+)
+# Dépôt déjà fait (candidature envoyée, carte fille dépôt) : jamais de question, la carte peut être close après relecture.
+DEPOT_PREUVE = re.compile(r"d[ée]pos[ée]\s+par\s+t_|candidature\s+envoy[ée]e|votre candidature a [ée]t[ée] envoy[ée]e|"
+                          r"d[ée]p[oô]t\s+confirm[ée]", re.I)
 
 
 class AtoiError(ValueError):
@@ -261,10 +290,11 @@ def _nettoyer_choix(choix, recommandation):
 
 
 def demander(card, question, board='gona', contexte='', recommandation=None, choix=None, libelles=None,
-             duree='20 s', titre=None, origine='carte', ref=None, carte_titre='', exige_point=True):
+             duree='20 s', titre=None, origine='carte', ref=None, carte_titre='', exige_point=True, genre=None):
     """Crée (ou retrouve) LA décision « À toi » d’une attente. Idempotent : même carte + même question → même lot.
 
     À appeler AVANT `kanban_block(kind=needs_input)` : la décision existe et se relit avant que la carte n’attende.
+    `genre='geste'` marque une question d’action validée non exécutée (voir `balayer_gestes`).
     """
     if not CARD_RE.fullmatch(str(card or '')):
         raise AtoiError('Carte invalide')
@@ -314,6 +344,8 @@ def demander(card, question, board='gona', contexte='', recommandation=None, cho
         _ecrire(_lot_path(lot), rec)          # écriture relue AVANT toute mise en attente
         liens[cle] = {'cle': cle, 'lot': lot, 'carte': card, 'board': board, 'etat': 'ouvert', 'origine': origine,
                       'empreinte': empreinte(q), 'question': q[:MAX_TITRE], 'ts': int(time.time()), 'evenement': None}
+        if genre:
+            liens[cle]['genre'] = str(genre)[:16]
         _ecrire(_fichier_liens(), liens)
         return {'ok': True, 'deja': False, 'lot': lot, 'cle': cle, 'lien': LIEN}
 
@@ -481,14 +513,18 @@ def etat_carte(card, board='gona'):
     liens = _liens()
     if (liens.get('carte:%s' % card) or {}).get('etat') == 'ferme':
         return {'etat': 'ferme', 'texte': 'Attente clôturée', 'lien': None, 'lot': None}
+    ferme = False
     for k, v in liens.items():
         if v.get('carte') != card or not v.get('lot') or not _lot_existe(v['lot']):
             continue
         s = etat_lot(v['lot']) or {}
         if s.get('ferme'):
-            return {'etat': 'ferme', 'texte': 'Attente clôturée', 'lien': None, 'lot': None}
+            ferme = True     # une décision ouverte plus récente (ex. geste) prime sur une ancienne close
+            continue
         if v.get('etat') == 'ouvert' and not qcm._complet(s):
             return {'etat': 'atoi', 'texte': STATUT_ATEND, 'lien': LIEN, 'lot': v['lot']}
+    if ferme:
+        return {'etat': 'ferme', 'texte': 'Attente clôturée', 'lien': None, 'lot': None}
     if card in _verrous():
         return {'etat': 'securite', 'texte': STATUT_SECURITE, 'lien': None, 'lot': None}
     try:
@@ -498,6 +534,251 @@ def etat_carte(card, board='gona'):
     except sqlite3.Error:
         pass
     return {'etat': 'aucune', 'texte': '', 'lien': None, 'lot': None}
+
+
+# -- actions validées non exécutées : une question si un geste de Thibaud manque (audit 26/12/2026) ------------------
+def _commentaires(conn, card, limite=40):
+    """Derniers commentaires d'une carte : [(auteur, texte, ts)], du plus récent au plus ancien."""
+    try:
+        return [(r[0], r[1], r[2]) for r in conn.execute(
+            'select author, body, created_at from task_comments where task_id=? order by id desc limit ?', (card, limite))]
+    except sqlite3.Error:
+        return []
+
+
+def _dernier_blocage(conn, card):
+    """(motif, ts) du dernier événement `blocked` de la carte, ou ('', None)."""
+    try:
+        row = conn.execute("select payload, created_at from task_events where task_id=? and kind='blocked' "
+                           "order by id desc limit 1", (card,)).fetchone()
+    except sqlite3.Error:
+        return '', None
+    if not row:
+        return '', None
+    p = kanban_attente._payload(row[0])
+    return str((p or {}).get('reason') or ''), row[1]
+
+
+def depot_prouve(conn, card):
+    """Vrai si un commentaire de la carte porte une preuve de dépôt (candidature envoyée, « Déposé par t_… »).
+    Une action déjà déposée n'est JAMAIS reproposée ; la carte peut être close après relecture de la preuve."""
+    for author, body, _ in _commentaires(conn, card):
+        if author in ('gpt5', 'mission-control', 'system') and DEPOT_PREUVE.search(str(body or '')):
+            return True
+    return False
+
+
+def action_validee(conn, carte):
+    """Moment (epoch) où Thibaud a validé l'action de la carte, ou None.
+
+    Deux sources : le corps « **Validée par Thibaud** » du gabarit de mission bornée (declencheur.py), ou la réponse
+    « Oui » d'un lot QCM de cette carte (commentaire posé par qcm.answer). Rien d'autre n'est une validation.
+    """
+    ts = None
+    if VALIDEE.search(str(carte.get('body') or '')) and carte.get('created_at'):
+        ts = float(carte['created_at'])
+    for author, body, created in _commentaires(conn, carte['id']):
+        if author == 'thibaud' and VALIDATION_QCM.search(str(body or '')):
+            c = float(created or 0)
+            if c and (ts is None or c > ts):
+                ts = c
+    return ts
+
+
+def _phrase_courte(texte, maxi=420):
+    t = _decouper(texte)[0]
+    if len(t) <= maxi:
+        return t
+    phrases = re.split(r'(?<=[.!?])\s+', t)
+    out = ''
+    for ph in phrases:
+        if len(out) + len(ph) + 1 > maxi:
+            break
+        out = (out + ' ' + ph).strip()
+    return out or (t[:maxi - 1].rsplit(' ', 1)[0] + '…')
+
+
+def geste_attendu(motif):
+    """Phrase courte du geste de Thibaud attendu d'après le dernier motif de blocage ; '' sinon.
+
+    Une panne technique (budget, délai, quota, worker, réseau) ne devient jamais une question : '' immédiatement.
+    """
+    t = ' '.join(str(motif or '').split())
+    if not t or PANNES.search(t):
+        return ''
+    trouves = [phrase for _, rx, phrase in GESTES if rx.search(t)]
+    return ' et '.join(trouves[:2])[:160]
+
+
+def _sujet(titre):
+    """Sujet court de la carte pour la question (« Externatic », « Nidec Leroy-Somer », « Thales et Orano »)."""
+    t = str(titre or '').strip()
+    if 'lancer :' in t:
+        t = t.split('lancer :', 1)[1]
+    elif ' — ' in t:
+        t = t.split(' — ', 1)[1]
+    t = re.split(r'\s+[—–:]\s+|\s*\(', t)[0].strip(' .?,;')
+    t = re.sub(r'^Accord pour cr[ée]er (?:les |le )?compte[s]? ', '', t, flags=re.I)
+    return t[:60].rstrip(' .?,;') or str(titre or '')[:60]
+
+
+def _salaire_estime(carte):
+    """Salaire annoncé le plus haut (k€) trouvé dans le titre ou le corps ; 0 si absent. Sert au tri « plus rentable »."""
+    txt = '%s %s' % (carte.get('title') or '', carte.get('body') or '')
+    vals = [int(x) for x in re.findall(r'(\d{2,3})\s*k\s*€', txt, re.I) if 10 <= int(x) <= 300]
+    return max(vals) if vals else 0
+
+
+def _action_titre(titre):
+    """Action à la première personne quand le titre de la carte est un verbe (« Publier IND-05 sur TikTok »),
+    sinon ''. Sert à tourner la question « pour que je puisse publier IND-05 sur TikTok ? » plutôt qu'« un dossier »."""
+    t = ' '.join(str(titre or '').split())
+    t = re.sub(r'\s*\(version [^)]*\)\s*$', '', t).strip(' .?')
+    if re.match(r'(?i)^(publier|envoyer|d[ée]poser|r[ée]pondre|relancer|terminer|cr[ée]er|mettre)\b', t) and len(t) <= 90:
+        return t[0].lower() + t[1:]
+    return ''
+
+
+def actions_avec_geste(conn, board='gona', maintenant=None):
+    """Actions validées par Thibaud, non exécutées après 24 h, qui demandent un geste de lui.
+
+    Rend (eligibles, constat) : chaque éligible = {carte, board, titre, sujet, geste, motif, jours, priorite, salaire,
+    valide_ts}, trié « le plus rentable d'abord » (priorité Kanban, salaire annoncé, ancienneté). Le constat classe les
+    cartes écartées : technique (panne seule), sans_geste, depot (dépôt prouvé), securite (verrou), arret (arrêt de Thibaud).
+    """
+    constat = {'technique': [], 'sans_geste': [], 'depot': [], 'securite': [], 'arret': [], 'recent': []}
+    verrous = _verrous()
+    now = float(maintenant if maintenant is not None else time.time())
+    try:
+        cur = conn.execute("select id,title,status,block_kind,body,created_at,priority from tasks "
+                           "where status in ('blocked','triage')")
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+    except sqlite3.Error:
+        return [], constat
+    eligibles = []
+    for carte in rows:
+        if (carte.get('block_kind') or '') == 'needs_input':
+            continue
+        card = carte['id']
+        if (_liens().get('carte:%s' % card) or {}).get('etat') == 'ferme':
+            continue
+        if verrou_securite(conn, card, verrous):
+            constat['securite'].append(card)
+            continue
+        coms = _commentaires(conn, card)
+        if ARRET.search(str(carte.get('body') or '')) or any(ARRET.search(str(b or '')) for _, b, _ in coms):
+            constat['arret'].append(card)
+            continue
+        if depot_prouve(conn, card):
+            constat['depot'].append(card)
+            continue
+        ts = action_validee(conn, carte)
+        if ts is None:
+            continue
+        jours = (now - ts) / 3600.0
+        if jours < DELAI_GESTE_H:
+            constat['recent'].append(card)
+            continue
+        motif, _ = _dernier_blocage(conn, card)
+        geste = geste_attendu(motif)
+        if not geste:
+            constat['technique' if PANNES.search(motif or '') else 'sans_geste'].append(card)
+            continue
+        eligibles.append({'carte': card, 'board': board, 'titre': carte.get('title') or card,
+                          'sujet': _sujet(carte.get('title')), 'action': _action_titre(carte.get('title')),
+                          'geste': geste, 'motif': _phrase_courte(motif),
+                          'jours': int(jours // 24), 'priorite': int(carte.get('priority') or 0),
+                          'salaire': _salaire_estime(carte), 'valide_ts': ts})
+    eligibles.sort(key=lambda e: (-e['priorite'], -e['salaire'], e['valide_ts'], e['carte']))
+    return eligibles, constat
+
+
+def question_geste(ent):
+    """(question, aide, libelles, titre) d'une action validée qui attend un geste de Thibaud. Français simple."""
+    if ent.get('action'):
+        q = 'Peux-tu %s pour que je puisse %s ?' % (ent['geste'], ent['action'])
+        titre = 'Action validée — %s' % ent['action']
+    else:
+        q = 'Peux-tu %s pour que je termine le dossier « %s » ?' % (ent['geste'], ent['sujet'])
+        titre = 'Action validée — %s' % ent['sujet']
+    q = ' '.join(q.split())[:MAX_Q]
+    if not q.endswith('?'):
+        q = q[:MAX_Q - 1].rsplit(' ', 1)[0] + ' ?'
+    aide = ('Action validée par toi il y a %d jour%s et pas encore exécutée. Ce qui bloque : %s '
+            'Après « Oui », la carte reprend et je relance l’action.' % (
+                ent['jours'], 's' if ent['jours'] > 1 else '', ent['motif']))
+    aide = ' '.join(aide.split())[:MAX_AIDE]
+    libelles = {'oui': 'Oui, je fais le geste maintenant', 'non': 'Non, arrêter cette action'}
+    return q, aide, libelles, titre[:MAX_TITRE]
+
+
+def balayer_gestes(conn, board='gona', maintenant=None):
+    """Crée UNE question dans « À toi » par action validée non exécutée après 24 h qui demande un geste de Thibaud ;
+    3 au maximum, les plus rentables d'abord. Rejouable sans doublon (une seule question par carte, à vie).
+    Jamais : panne technique, verrou de sécurité, arrêt de Thibaud, carte close, dépôt déjà prouvé.
+    Coupure de secours : GONA_MC_ATOI_GESTES=0.
+    """
+    out = {'cree': [], 'deja': 0, 'ferme': [], 'attente': [], 'technique': [], 'sans_geste': [], 'depot': [],
+           'securite': [], 'arret': [], 'recent': []}
+    if os.environ.get('GONA_MC_ATOI_GESTES', '1') == '0':
+        return out
+    eligibles, constat = actions_avec_geste(conn, board, maintenant)
+    for k in ('technique', 'sans_geste', 'depot', 'securite', 'arret', 'recent'):
+        out[k] = constat[k]
+    elig_ids = {e['carte'] for e in eligibles}
+    # 1. Range les lots « geste » dont la carte n'attend plus (finie, reprise, sécurité) ou n'est plus éligible.
+    try:
+        statuts = {r[0]: r[1] for r in conn.execute('select id, status from tasks')}
+    except sqlite3.Error:
+        statuts = {}
+    verrous = _verrous()
+    for k, v in list(_liens().items()):
+        if v.get('etat') != 'ouvert' or v.get('genre') != 'geste' or v.get('board') != board or not v.get('lot'):
+            continue
+        card = v.get('carte')
+        st = statuts.get(card)
+        s = etat_lot(v['lot']) or {}
+        traite = bool(s.get('ferme') or qcm._complet(s))
+        if st not in ('blocked', 'triage'):
+            motif = ('réponse dans À toi traitée ; carte plus en attente (%s)' if traite
+                     else 'carte plus en attente (%s)') % (st or 'introuvable')
+            if _ranger_lot(k, v['lot'], motif):
+                out['ferme'].append(v['lot'])
+            else:
+                out['deja'] += 1
+        elif not traite and (card not in elig_ids or verrou_securite(conn, card, verrous)):
+            if _ranger_lot(k, v['lot'], 'action plus en attente de geste (%s)' % (st or '?')):
+                out['ferme'].append(v['lot'])
+            else:
+                out['deja'] += 1
+    # 2. Crée les questions manquantes dans la limite de 3 ouvertes (les plus rentables d'abord).
+    liens = _liens()
+    ouverts = [v for v in liens.values() if v.get('genre') == 'geste' and v.get('board') == board
+               and v.get('etat') == 'ouvert' and v.get('lot') and _lot_existe(v['lot'])
+               and not _est_ferme(v['lot']) and not qcm._complet(etat_lot(v['lot']))]
+    deja = {v.get('carte') for v in liens.values() if v.get('genre') == 'geste' and v.get('board') == board}
+    places = max(0, MAX_QUESTIONS_GESTE - len(ouverts))
+    for ent in eligibles:
+        if ent['carte'] in deja:
+            out['deja'] += 1
+            continue
+        if places <= 0:
+            out['attente'].append(ent['carte'])
+            continue
+        q, aide, libelles, titre = question_geste(ent)
+        try:
+            res = demander(ent['carte'], q, board=board, contexte=aide, recommandation='oui', libelles=libelles,
+                           duree='2 min', titre=titre, carte_titre=ent['titre'], genre='geste')
+        except AtoiError:
+            out['deja'] += 1
+            continue
+        if res.get('deja'):
+            out['deja'] += 1
+        else:
+            out['cree'].append(res['lot'])
+            places -= 1
+    return out
 
 
 # -- balayage (rattrapage panne / redémarrage) et inventaire ----------------------------------------------------
@@ -570,7 +851,9 @@ def balayer_rapports(conn, board, jours=FRAICHEUR_JOURS):
 
 def balayer(boards=('gona',), reprendre=True):
     """Passe de réconciliation, rejouable : crée la décision manquante, reprend la carte répondue, ferme l’obsolète."""
-    out = {'cree': [], 'repris': [], 'ferme': [], 'securite': [], 'technique': [], 'deja': 0, 'erreurs': [], 'rapports': {'cree': [], 'ferme': []}}
+    out = {'cree': [], 'repris': [], 'ferme': [], 'securite': [], 'technique': [], 'deja': 0, 'erreurs': [], 'rapports': {'cree': [], 'ferme': []},
+           'gestes': {'cree': [], 'deja': 0, 'ferme': [], 'attente': [], 'technique': [], 'sans_geste': [], 'depot': [],
+                      'securite': [], 'arret': [], 'recent': []}}
     verrous = _verrous()
     for board in boards:
         path = db_path(board)
@@ -626,11 +909,19 @@ def balayer(boards=('gona',), reprendre=True):
                     except Exception as e:   # noqa: BLE001 — une carte ne bloque pas le balayage
                         out['erreurs'].append({'carte': card, 'erreur': str(e)[:160]})
                 out['rapports'] = balayer_rapports(conn, board)
+                # Actions validées non exécutées après 24 h qui demandent un geste de Thibaud : une question chacune,
+                # 3 au maximum, jamais une panne technique (audit 26/12/2026, amélioration 2).
+                g = balayer_gestes(conn, board)
+                for k in ('cree', 'ferme', 'attente', 'technique', 'sans_geste', 'depot', 'securite', 'arret', 'recent'):
+                    out['gestes'][k].extend(g.get(k) or [])
+                out['gestes']['deja'] += int(g.get('deja') or 0)
                 # Range les lots d’origine « carte » dont la carte n’attend plus une décision (même critère que
-                # l’inventaire : blocked/triage ET needs_input). Jamais les lots de compte rendu. Le lien est clos
-                # avec le lot : aucun orphelin après un rangement.
+                # l’inventaire : blocked/triage ET needs_input). Jamais les lots de compte rendu ni les lots « geste »
+                # (rangés par `balayer_gestes`). Le lien est clos avec le lot : aucun orphelin après un rangement.
                 for k, v in list(_liens().items()):
                     if v.get('etat') != 'ouvert' or not v.get('lot') or v.get('board') != board or v.get('origine') != 'carte':
+                        continue
+                    if v.get('genre') == 'geste':
                         continue
                     try:
                         attend, etat, kind = carte_attend(conn, v.get('carte'))
@@ -697,6 +988,27 @@ def inventaire(boards=('gona',)):
                     attentes.append(ent)
         except sqlite3.Error as e:
             orphelins.append({'board': board, 'motif': 'base illisible : %s' % str(e)[:120]})
+    # lots « geste » (action validée non exécutée, geste de Thibaud) : carte bloquée capability/transient, pas
+    # needs_input ; même règle d'unicité et même contrôle d'orphelin que les autres décisions de carte.
+    for k, v in liens.items():
+        if v.get('etat') != 'ouvert' or v.get('genre') != 'geste' or not v.get('lot'):
+            continue
+        if not _lot_existe(v['lot']):
+            orphelins.append({'lot': v['lot'], 'motif': 'fichier du lot introuvable'})
+            continue
+        s = etat_lot(v['lot']) or {}
+        etat = 'repondu' if qcm._complet(s) else ('ferme' if s.get('ferme') else 'atoi')
+        actif = True
+        try:
+            with _ro(db_path(v.get('board') or 'gona')) as c2:
+                r2 = c2.execute('select status from tasks where id=?', (v.get('carte'),)).fetchone()
+                actif = bool(r2 and r2[0] in ('blocked', 'triage'))
+        except sqlite3.Error:
+            actif = True
+        if etat != 'repondu' and not actif and not _est_ferme(v['lot']):
+            orphelins.append({'lot': v['lot'], 'carte': v.get('carte'), 'motif': 'lot ouvert alors que la carte n’attend plus'})
+        attentes.append({'carte': v.get('carte'), 'board': v.get('board'), 'titre': str(v.get('question') or '')[:90],
+                         'statut': 'blocked', 'etat': etat, 'lot': v['lot'], 'genre': 'geste'})
     # orphelins : liens ouverts dont le lot a disparu, lien ouvert dont le lot est déjà rangé, ou lot « carte »
     # ouvert alors que la carte n’attend plus (critère unique : blocked/triage ET needs_input)
     for k, v in liens.items():
@@ -819,6 +1131,18 @@ def main(argv=None):
         if cmd == 'balayer':
             boards = tuple(x for x in opt('--boards', 'gona').split(',') if x)
             print(json.dumps(balayer(boards=boards, reprendre='--sans-reprise' not in a), ensure_ascii=False))
+            return 0
+        if cmd == 'gestes':
+            boards = tuple(x for x in opt('--boards', 'gona').split(',') if x)
+            res = {}
+            for b in boards:
+                with _ro(db_path(b)) as conn:
+                    conn.row_factory = sqlite3.Row
+                    elig, constat = actions_avec_geste(conn, b)
+                for e in elig:
+                    e['question'] = question_geste(e)[0]
+                res[b] = dict(constat, eligibles=elig)
+            print(json.dumps(res, ensure_ascii=False, indent=1))
             return 0
         if cmd == 'inventaire':
             inv = inventaire()

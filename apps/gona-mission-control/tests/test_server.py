@@ -266,6 +266,45 @@ class AlphaTests(unittest.TestCase):
             self.assertFalse(self.request('/api/me')[2]['pdca'])
             self.assertEqual(self.request('/api/pdca')[2], {'enabled': False})
 
+    def test_pdca_leger_meme_reponse_et_coupure(self):
+        import pdca
+        f = self.root / 'pdca-leger.json'
+        f.write_text(json.dumps({'version': 2, 'domaines': {'prof': {'nom': 'Prof', 'tenant': 'prof', 'projets': [
+            {'id': 'a', 'nom': 'A', 'carte': ID, 'suite': [{'carte': ID}, {'action': 'Faire B', 'echeance': '2000-01-01'}]}]}}}))
+        lourd_pdca = pdca.Pdca(f, card=lambda i: server.read_kanban(i)['task'], cards=lambda: server.read_kanban()['tasks'],
+                               pilotage=server._pdca_pilotage)
+        with patch.object(server, 'PDCA', lourd_pdca):
+            lourd = server.PDCA.snapshot()
+            leger = server.pdca_snapshot()
+            self.assertEqual(json.dumps(leger, sort_keys=True, ensure_ascii=False),
+                             json.dumps(lourd, sort_keys=True, ensure_ascii=False))
+            self.assertEqual(leger['domaines']['prof']['projets'][0]['prochaine']['carte']['id'], ID)
+            with patch.dict(os.environ, {'GONA_MC_PDCA_LEGER': '0'}):
+                self.assertEqual(server.pdca_snapshot(), lourd)
+
+    def test_argent_attente_ligne_et_route(self):
+        class Faux:
+            def __init__(self, r, d):
+                self.recu = {'relances_echues': r, 'non_envoyes': d, 'pret': d, 'brouillon': 0}
+            def liste(self):
+                return {'compteurs': dict(self.recu)}
+        with patch.object(server, 'CANDS', Faux(4, 8)), patch.object(server, 'FREE', Faux(3, 6)):
+            a = server.argent_attente(True, True)
+            self.assertEqual((a['relances'], a['dossiers']), (7, 14))
+            self.assertEqual([x['cle'] for x in a['sources']], ['candidatures', 'freelance'])
+            self.assertEqual([(x['relances'], x['dossiers']) for x in a['sources']], [(4, 8), (3, 6)])
+            self.assertEqual(a['lien'], {'view': 'candidatures'})
+            self.assertEqual([x['lien'] for x in a['sources']], [{'view': 'candidatures'}, {'view': 'freelance'}])
+            self.assertEqual((server.argent_attente(True, False)['relances'], server.argent_attente(True, False)['dossiers']), (4, 8))
+            self.assertIsNone(server.argent_attente(False, False))
+            with patch.dict(os.environ, {'GONA_MC_ARGENT': '0'}):
+                self.assertIsNone(server.argent_attente(True, True))
+            code, _, r = self.request('/api/argent', extra={'Cookie': 'gona_mc=fixture-cookie'})
+            self.assertEqual((code, r['relances'], r['dossiers'], r['enabled']), (200, 7, 14, True))
+            code, _, r = self.request('/api/argent')     # jeton d'agent seul : jamais les chiffres privés
+            self.assertEqual((code, r), (200, {'enabled': False}))
+            self.assertEqual(self.request('/api/argent', auth=False)[0], 401)
+
     def test_login_logout(self):
         self.assertEqual(self.request('/api/login',{'password':'fixture-token'},auth=False,extra={'X-Gona':'1'})[0],200)
         self.assertEqual(self.request('/api/logout',{})[0],200)
