@@ -20,6 +20,7 @@ anciennes, cron, cartes manuelles).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -29,14 +30,19 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 logger = logging.getLogger(__name__)
 
 PLAN_MARK = "MC_PLAN_V1 "
 PLAN_NOTE_MAX = 10000
 GATED_TOOL = "kanban_complete"
+BLOCK_TOOL = "kanban_block"
 EVENT_KIND = "completion_blocked_plan"
 ESCALATE_AFTER = 3          # refus du même run avant le message « ne réessaie plus, bloque ou demande une revue »
+LOOP_BREAK_AFTER = 4        # refus IDENTIQUES dans un même run : la carte passe en blocage technique pour GONA
+COMMENT_PROOF_MARK = "MC_PROOF_V1"
+LOOP_REASON = "Boucle de clôture (%s refus identiques %s) — carte transmise à GONA pour reprise interne, sans question pour Thibaud"
+QCM_ID_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
 TEXT_PROOF_MIN = 40
 NOT_EVIDENCE_EVENTS = ("worker_result", "worker_bound", "claimed", "spawned", "completed", "heartbeat", "owner_admitted",
                        EVENT_KIND)
@@ -46,6 +52,72 @@ TASK_RE = re.compile(r"t_[0-9a-f]{8,32}")
 REQ_EVENT = "requirement_declared"      # registre ajouté seulement : un plan ultérieur ne peut pas retirer une exigence
 REQ_BODY_RE = re.compile(r"(?im)^\s*(?:[-*]\s*)?EXIGENCE\s+(E\d{1,3})\s*[:：]\s*(\S.*)$")
 REQ_TAG_RE = re.compile(r"\[(E\d{1,3})\]")
+
+
+# -- décision ouverte dans « À toi » (source unique) -------------------------------------------------------------------
+def _qcm_dir() -> Path:
+    env = os.environ.get("GONA_QCM_DIR")
+    if env:
+        return Path(env)
+    prof = os.environ.get("GONA_PROFILE")
+    if prof:
+        return Path(prof) / "refonte" / "qcm"
+    home = os.environ.get("HERMES_HOME")
+    if home:
+        return Path(home) / "refonte" / "qcm"
+    return Path.home() / ".hermes" / "profiles" / "gpt5" / "refonte" / "qcm"
+
+
+def _answers_map(root: Path) -> dict:
+    res: dict = {}
+    try:
+        for line in (root / "answers.jsonl").read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("set") and r.get("item"):
+                res[(r["set"], r["item"])] = r
+    except OSError:
+        pass
+    return res
+
+
+def decision_atoi_ouverte(task_id: str, board: str = "gona") -> bool:
+    """Vrai si une décision RÉELLEMENT ouverte et répondable existe dans « À toi » pour cette carte.
+
+    Board `default` (Pilotage) : la carte en attente EST listée dans « À décider » de l'onglet « À toi ».
+    Board `gona` (et autres) : un lot QCM ouvert, non fermé et non entièrement répondu, lié à la carte
+    (même source que `atoi.etat_carte`). Un simple `needs_input` sans ce lot ne compte pas.
+    """
+    if board == "default":
+        return True
+    root = _qcm_dir()
+    try:
+        liens = json.loads((root / "liens.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(liens, dict):
+        return False
+    if (liens.get("carte:%s" % task_id) or {}).get("etat") == "ferme":
+        return False
+    answers = _answers_map(root)
+    for v in liens.values():
+        if not isinstance(v, dict) or v.get("carte") != task_id or v.get("etat") != "ouvert":
+            continue
+        lot = str(v.get("lot") or "")
+        if not QCM_ID_RE.fullmatch(lot):
+            continue
+        try:
+            s = json.loads((root / "sets" / (lot + ".json")).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(s, dict) or s.get("ferme"):
+            continue
+        ids = [i.get("id") for i in (s.get("items") or []) if isinstance(i, dict) and QCM_ID_RE.fullmatch(str(i.get("id", "")))]
+        if ids and not all((lot, i) in answers for i in ids):
+            return True
+    return False
 
 
 # -- plan (même contrat que task_progress.normalize_plan de Mission Control) -----------------------------------------
@@ -171,20 +243,49 @@ def _check_ref(conn: sqlite3.Connection, ref: Any, *, task_id: str, run_id: Opti
     return "type de preuve inconnu « %s » (file, commit, url, card, comment, event, text)" % kind[:20]
 
 
+def comment_proofs(conn: sqlite3.Connection, task_id: str, run_started: Optional[float]) -> list:
+    """Preuves postées « au fil de l'eau » pendant CE run : commentaire `MC_PROOF_V1 {"step": N, "refs": [...]}`.
+    Le commentaire lui-même est ajouté aux refs (`comment:<id>`) et vérifié comme les autres."""
+    out: list = []
+    if run_started is None:
+        return out
+    dec = json.JSONDecoder()
+    try:
+        rows = conn.execute("SELECT id, body FROM task_comments WHERE task_id=? AND created_at>=? ORDER BY id",
+                            (task_id, run_started - 2)).fetchall()
+    except sqlite3.Error:
+        return out
+    for cid, body in rows:
+        text = str(body or "")
+        pos = text.find(COMMENT_PROOF_MARK)
+        while pos != -1:
+            rest = text[pos + len(COMMENT_PROOF_MARK):].lstrip()
+            try:
+                item, end = dec.raw_decode(rest)
+            except ValueError:
+                item, end = None, 0
+            pos = text.find(COMMENT_PROOF_MARK, pos + len(COMMENT_PROOF_MARK))
+            if isinstance(item, dict) and isinstance(item.get("refs"), list):
+                refs = list(item["refs"]) + ["comment:%d" % cid]
+                out.append({"step": item.get("step"), "refs": refs})
+    return out
+
+
 def check_proofs(conn: sqlite3.Connection, plan: dict, metadata: Any, *, task_id: str, run_id: Optional[int],
                  run_started: Optional[float]) -> list[str]:
     """Une ligne par défaut : étape sans preuve, ou preuve refusée. Liste vide = dossier complet."""
     proofs = metadata.get("proofs") if isinstance(metadata, dict) else None
     by_step: dict[int, list] = {}
     problems: list[str] = []
-    if isinstance(proofs, list):
-        for item in proofs:
-            idx = _norm_step(item.get("step") if isinstance(item, dict) else None, plan)
-            refs = item.get("refs") if isinstance(item, dict) else None
-            if idx is None or not isinstance(refs, list):
-                problems.append("entrée de preuve illisible : %s" % str(item)[:80])
-                continue
-            by_step.setdefault(idx, []).extend(refs)
+    items = list(proofs) if isinstance(proofs, list) else []
+    items += comment_proofs(conn, task_id, run_started)
+    for item in items:
+        idx = _norm_step(item.get("step") if isinstance(item, dict) else None, plan)
+        refs = item.get("refs") if isinstance(item, dict) else None
+        if idx is None or not isinstance(refs, list):
+            problems.append("entrée de preuve illisible : %s" % str(item)[:80])
+            continue
+        by_step.setdefault(idx, []).extend(refs)
     seen_text: dict[str, int] = {}
     for i, step in enumerate(plan["steps"]):
         refs = by_step.get(i) or []
@@ -304,8 +405,9 @@ def evaluate(conn: sqlite3.Connection, task_id: str, *, run_id: Optional[int], o
     if remaining:
         return dict(verdict, ok=False, code="plan_incomplete",
                     lines=["Plan à %d/%d. Étapes non faites :" % (done, total)] + ["- %s" % r for r in remaining],
-                    action="Fais ces étapes puis republie le plan complet ; sinon kanban_block(kind='needs_input') ou "
-                           "kanban_request_review avec l'état exact. Ne coche pas une étape que tu n'as pas faite.")
+                    action="Fais ces étapes puis republie le plan complet ; sinon kanban_block(kind='capability', reason=…) "
+                           "ou kanban_request_review avec l'état exact. Ne coche pas une étape que tu n'as pas faite. "
+                           "kind='needs_input' seulement après avoir créé une décision dans « À toi » (atoi.py demander).")
     declared = metadata.get("remaining") if isinstance(metadata, dict) else None
     if isinstance(declared, list) and any(str(x).strip() for x in declared):
         return dict(verdict, ok=False, code="declared_remaining", remaining=[str(x).strip() for x in declared if str(x).strip()],
@@ -319,8 +421,11 @@ def evaluate(conn: sqlite3.Connection, task_id: str, *, run_id: Optional[int], o
         problems = check_proofs(conn, plan, metadata, task_id=task_id, run_id=run_id, run_started=started)
         if problems:
             return dict(verdict, ok=False, code="proof_missing", lines=["Plan à %d/%d mais preuves insuffisantes :" % (done, total)] + ["- " + p for p in problems],
-                        action="Joins metadata.proofs = [{\"step\": 1, \"refs\": [\"file:/chemin/absolu\", \"commit:abc1234\", \"url:https://…\", "
-                               "\"card:t_…\", \"comment:12\", \"event:34\", \"text:constat observé (40 car. min)\"]}, …] pour CHAQUE étape, puis rappelle kanban_complete.")
+                        action="Deux façons, au choix : (1) poste pendant le run un commentaire par étape — "
+                               "kanban_comment(body='MC_PROOF_V1 {\"step\": 1, \"refs\": [...]}') — relisible à la clôture ; "
+                               "(2) joins metadata.proofs = [{\"step\": 1, \"refs\": [...]}, …] à kanban_complete. "
+                               "refs : file:/chemin/absolu (écrit pendant ce run), commit:<sha>, url:https://…, card:t_…, "
+                               "comment:<id>, event:<id>, text:<constat 40 car. minimum>. Une entrée par étape.")
     return dict(verdict, ok=True, code="ok", lines=[])
 
 
@@ -329,8 +434,10 @@ def refusal_message(verdict: dict, refusals: int) -> str:
     body = "\n".join(verdict.get("lines", []))
     tail = verdict.get("action", "")
     if refusals >= ESCALATE_AFTER:
-        tail += ("\nRefus n°%d sur ce run : ne réessaie pas sans changement réel. Si l'étape est hors de ta portée : "
-                 "kanban_block(kind='needs_input', reason=…) en listant le reste, ou kanban_request_review." % refusals)
+        tail += ("\nRefus n°%d sur ce run : ne réessaie pas sans changement réel. S'il n'y a rien à ajouter, "
+                 "bloque en technique avec kanban_block(kind='capability', reason=…). Après %d refus identiques, "
+                 "la garde transmet elle-même la carte à GONA en blocage technique (jamais une question pour Thibaud)."
+                 % (refusals, LOOP_BREAK_AFTER))
     return "\n".join(x for x in (head, body, "Action : " + tail if tail else "") if x)
 
 
@@ -348,20 +455,65 @@ def _owned_task() -> str:
         return (os.environ.get("HERMES_KANBAN_TASK") or "").strip()
 
 
-def _record_refusal(conn: sqlite3.Connection, task_id: str, run_id: Optional[int], verdict: dict) -> int:
-    """Trace le refus (événement auditable) et renvoie le nombre de refus de ce run, celui-ci compris."""
+def _fingerprint(verdict: dict) -> str:
+    blob = json.dumps([verdict["code"], verdict["done"], verdict["total"], verdict.get("lines", [])[:16]], ensure_ascii=False)
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()
+
+
+def _record_refusal(conn: sqlite3.Connection, task_id: str, run_id: Optional[int], verdict: dict) -> tuple[int, int]:
+    """Trace le refus (événement auditable). Renvoie (total de refus du run, refus IDENTIQUES à celui-ci)."""
+    fp = _fingerprint(verdict)
     payload = {"code": verdict["code"], "done": verdict["done"], "total": verdict["total"], "remaining": verdict["remaining"][:16],
-               "problems": [l[:200] for l in verdict["lines"][:16]]}
+               "problems": [l[:200] for l in verdict["lines"][:16]], "fingerprint": fp}
     try:
         from hermes_cli import kanban_db as kb
         with kb.write_txn(conn):
             kb._append_event(conn, task_id, EVENT_KIND, payload, run_id=run_id)
     except Exception:
         logger.warning("closure-gate: événement de refus non écrit", exc_info=True)
-    return conn.execute("SELECT COUNT(*) FROM task_events WHERE task_id=? AND kind=? AND run_id IS ?", (task_id, EVENT_KIND, run_id)).fetchone()[0]
+    rows = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind=? AND run_id IS ?",
+                        (task_id, EVENT_KIND, run_id)).fetchall()
+    same = 0
+    for (raw,) in rows:
+        p = _json(raw)
+        if isinstance(p, dict) and p.get("fingerprint") == fp:
+            same += 1
+    return len(rows), same
+
+
+def _block_for_gona(conn: sqlite3.Connection, task_id: str, run_id: Optional[int], reason: str) -> bool:
+    """Requalifie la boucle de clôture en blocage TECHNIQUE (kind=capability) : le dossier revient à GONA,
+    jamais dans « À toi » (ce n'est pas une question pour Thibaud)."""
+    from hermes_cli import kanban_db as kb
+    return bool(kb.block_task(conn, task_id, kind="capability", reason=reason[:480], expected_run_id=run_id))
+
+
+def _guard_block(args: dict) -> Optional[dict]:
+    """Source : une mise en attente `needs_input` sans décision RÉELLEMENT ouverte dans « À toi » est requalifiée
+    en blocage technique (kind=capability), avec un motif qui dit au worker pourquoi."""
+    if str(args.get("kind") or "").strip().lower() != "needs_input":
+        return None
+    tid = str(args.get("task_id") or _owned_task() or "").strip()
+    if not tid:
+        return None
+    board = str(args.get("board") or "gona").strip() or "gona"
+    try:
+        if decision_atoi_ouverte(tid, board):
+            return None
+    except Exception:
+        logger.warning("closure-gate: vérification « À toi » impossible pour %s", tid, exc_info=True)
+        return None
+    original = " ".join(str(args.get("reason") or "").split())[:400]
+    out = dict(args)
+    out["kind"] = "capability"
+    out["reason"] = ("Blocage technique (aucune décision ouverte dans « À toi » — crée-la d'abord avec "
+                     "`atoi.py demander`, sinon garde kind='capability' ou 'transient') : " + original)[:500]
+    return {"action": "modify", "args": out}
 
 
 def pre_tool_call(tool_name: str = "", args: Optional[dict] = None, **_: Any) -> Optional[dict]:
+    if tool_name == BLOCK_TOOL:
+        return _guard_block(args if isinstance(args, dict) else {})
     if tool_name != GATED_TOOL:
         return None
     args = args if isinstance(args, dict) else {}
@@ -377,6 +529,14 @@ def pre_tool_call(tool_name: str = "", args: Optional[dict] = None, **_: Any) ->
             run_id = int(raw) if raw and raw.isdigit() else None
         conn = _connect(args.get("board"))
         try:
+            row = conn.execute("SELECT status, block_kind FROM tasks WHERE id=?", (tid,)).fetchone()
+            # Boucle déjà tranchée : la carte est en blocage technique pour GONA. Réponse statique, aucun nouvel événement.
+            if owns and row is not None and row[0] == "blocked" and (row[1] or "") == "capability":
+                n_events = conn.execute("SELECT COUNT(*) FROM task_events WHERE task_id=? AND kind=? AND run_id IS ?",
+                                        (tid, EVENT_KIND, run_id)).fetchone()[0]
+                if n_events >= LOOP_BREAK_AFTER:
+                    return {"action": "block", "message": "Carte déjà transmise à GONA (blocage technique) après refus "
+                            "identiques de clôture. N'appelle plus kanban_complete : termine ce tour maintenant."}
             try:
                 sync_ledger(conn, tid, run_id)
             except Exception:
@@ -384,10 +544,20 @@ def pre_tool_call(tool_name: str = "", args: Optional[dict] = None, **_: Any) ->
             verdict = evaluate(conn, tid, run_id=run_id, owns_run=owns, metadata=_merged_metadata(args))
             if verdict["ok"]:
                 return None
-            n = _record_refusal(conn, tid, run_id, verdict)
+            n, same = _record_refusal(conn, tid, run_id, verdict)
+            stopped = False
+            if owns and same >= LOOP_BREAK_AFTER:
+                try:
+                    stopped = _block_for_gona(conn, tid, run_id, LOOP_REASON % (same, verdict["code"]))
+                except Exception:
+                    logger.warning("closure-gate: blocage technique GONA impossible pour %s", tid, exc_info=True)
         finally:
             conn.close()
-        return {"action": "block", "message": refusal_message(verdict, n)}
+        msg = refusal_message(verdict, n)
+        if stopped:
+            msg += ("\nRefus identique n°%d : la carte est passée en BLOCAGE TECHNIQUE pour GONA (kind='capability'), "
+                    "sans question pour Thibaud. N'appelle plus kanban_complete : termine ce tour maintenant." % same)
+        return {"action": "block", "message": msg}
     except Exception:
         # Un défaut du garde ne doit pas figer toute clôture : l'erreur est journalisée, jamais silencieuse.
         logger.error("closure-gate: évaluation impossible pour %s", tid, exc_info=True)
@@ -404,4 +574,5 @@ def register(ctx: Any) -> None:
     logger.info("arpagona-closure-gate v%s chargé", __version__)
 
 
-__all__ = ["requirement_ledger", "check_requirements", "sync_ledger", "register", "pre_tool_call", "evaluate", "latest_plan", "check_proofs", "normalize_plan", "refusal_message", "__version__"]
+__all__ = ["requirement_ledger", "check_requirements", "sync_ledger", "register", "pre_tool_call", "evaluate", "latest_plan",
+           "check_proofs", "comment_proofs", "decision_atoi_ouverte", "normalize_plan", "refusal_message", "__version__"]

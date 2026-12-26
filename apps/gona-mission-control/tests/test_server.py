@@ -93,6 +93,26 @@ class AlphaTests(unittest.TestCase):
             code, h, _ = self.request('/api/file?inline=1&path=' + str(t))
             self.assertTrue(h['Content-Disposition'].startswith('attachment'))
 
+    def test_rapports_cites_s_ouvrent_depuis_reports_et_refonte_reports_avec_refus_conserves(self):
+        import tempfile
+        from pathlib import Path
+        roots = [r.resolve() for r in server.FILE_ROOTS]
+        self.assertIn((server.config.HOME / 'reports').resolve(), roots)
+        self.assertIn((server.PROFILE / 'refonte' / 'reports').resolve(), roots)
+        with tempfile.TemporaryDirectory() as d:
+            hr = Path(d) / 'reports'; (Path(d) / 'prof' / 'refonte' / 'reports').mkdir(parents=True)
+            rr = Path(d) / 'prof' / 'refonte' / 'reports'; hr.mkdir()
+            f1 = hr / '2026-12-26-audit.md'; f1.write_text('Rapport lisible')
+            f2 = rr / 'rapport-hebdo.md'; f2.write_text('Rapport refonte')
+            secret = rr / 'mon-token.md'; secret.write_text('x')
+            bad = hr / 'programme.exe'; bad.write_text('x')
+            with patch.object(server, 'FILE_ROOTS', (hr, rr)):
+                for f in (f1, f2):
+                    code, h, raw = self.request('/api/file?path=' + str(f))
+                    self.assertEqual((code, raw), (200, b'Rapport lisible' if f is f1 else b'Rapport refonte'))
+                self.assertEqual(self.request('/api/file?path=' + str(secret))[0], 400)
+                self.assertEqual(self.request('/api/file?path=' + str(bad))[0], 400)
+
     def test_quotas_proprietaire_seul_sans_secret(self):
         import quotas
         from datetime import datetime, timezone, timedelta

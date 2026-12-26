@@ -2,8 +2,9 @@
 
 Modèle repris de Nod : le chat est le coordinateur. Un travail long devient une carte Kanban
 (board gona, tenant arpagona) liée au message d'origine. La carte reste le registre unique :
-l'état affiché (pastille, ligne « N en cours · M t'attendent », fiche) est TOUJOURS relu dans le Kanban,
-jamais copié. Seul le lien (carte ↔ message d'origine, étape de coût) est stocké dans chat.db,
+l'état affiché (pastille, ligne « N en cours · M décisions dans À toi », fiche) est TOUJOURS relu dans le Kanban,
+jamais copié. « Décision dans À toi » n'est affiché que si une décision RÉELLE est ouverte dans « À toi »
+(`atoi.etat_carte`) ; sinon la carte est neutre, « en pause », avec sa raison. Seul le lien (carte ↔ message d'origine, étape de coût) est stocké dans chat.db,
 donc les pastilles sont justes après un redémarrage.
 
 Écritures vers Hermes : uniquement par la CLI `hermes kanban` (create, comment, unblock, reclaim, block).
@@ -44,7 +45,7 @@ create table if not exists bg_tasks(task text primary key, board text not null, 
 create index if not exists bg_origin on bg_tasks(origin);
 """
 
-LABELS = {'running': 'en cours', 'waiting': 't’attend', 'done': 'terminé', 'failed': 'échec', 'stopped': 'arrêtée',
+LABELS = {'running': 'en cours', 'waiting': 'décision dans À toi', 'done': 'terminé', 'failed': 'échec', 'stopped': 'arrêtée',
           'queued': 'en file', 'paused': 'en pause', 'unconfirmed': 'activité non confirmée', 'partial': 'clôturée · plan incomplet'}
 EVENT_TEXT = {'created': 'Carte créée', 'promoted': 'Prête à démarrer', 'claimed': 'Prise en charge par l’agent',
               'spawned': 'Agent démarré', 'completed': 'Terminée', 'blocked': 'En attente', 'unblocked': 'Reprise',
@@ -81,8 +82,28 @@ class TaskError(ValueError):
     """Erreur montrable à l'utilisateur ou à l'agent."""
 
 
-def pill_state(row, last_kind, stopped):
-    """État affiché d'après la carte Kanban (jamais stocké)."""
+def pause_reason(card, reason=''):
+    """Raison lisible (français simple) d'une carte bloquée sans décision ouverte dans « À toi »."""
+    kind = (card.get('block_kind') or '') if card else ''
+    detail = one_line(reason, 160) if reason else ''
+    if kind == 'needs_input':
+        text = 'Arrêtée sur un contrôle interne, sans décision dans À toi'
+    elif kind == 'capability':
+        text = 'Blocage technique (capacité)'
+    elif kind == 'transient':
+        text = 'Incident technique passager'
+    elif kind == 'dependency':
+        text = 'En attente d’une autre carte'
+    else:
+        text = 'Carte en pause'
+    return text + (' : ' + detail if detail else '')
+
+
+def pill_state(row, last_kind, stopped, decision_open=False):
+    """État affiché d'après la carte Kanban (jamais stocké). Une seule source de vérité : « waiting »
+    (décision dans À toi) exige une décision RÉELLEMENT ouverte et répondable dans l'onglet « À toi »
+    (`atoi.etat_carte`, passé par `decision_open`). Un blocage `needs_input` sans décision ouverte
+    (contrôle interne, motif technique) est un statut neutre « en pause » avec sa raison."""
     status = (row or {}).get('status')
     if row is None:
         return 'failed'
@@ -95,10 +116,9 @@ def pill_state(row, last_kind, stopped):
     if status == 'blocked':
         if last_kind == 'gave_up':
             return 'failed'
-        # Règle « À toi » (24/12/2026) : « t’attend » = une vraie décision humaine à prendre, donc uniquement une
-        # carte bloquée en attente de réponse (`block_kind='needs_input'`). Un blocage technique (`transient`, ex.
-        # budget de tour) ou une limite de capacité (`capability`) n’est pas une question : statut neutre « en pause ».
-        return 'waiting' if (row.get('block_kind') or '') == 'needs_input' else 'paused'
+        if (row.get('block_kind') or '') == 'needs_input' and decision_open:
+            return 'waiting'
+        return 'paused'
     if status in ('ready', 'todo'):
         return 'paused' if last_kind == 'respawn_guarded' else 'queued'
     if status in ('triage', 'review', 'scheduled'):
@@ -308,15 +328,22 @@ class TaskBoard:
 
     def view(self, link, detail=False):
         card, last, reason = self._card(link['board'], link['task'])
-        state = pill_state(card, last, link['stopped'])
+        try:
+            att = atoi.etat_carte(link['task'], link['board'])
+        except Exception:
+            att = {'etat': 'aucune', 'texte': '', 'lien': None, 'lot': None}
+        decision_open = att.get('etat') == 'atoi'
+        state = pill_state(card, last, link['stopped'], decision_open=decision_open)
         closed = (card or {}).get('closure')
         if state == 'done' and closed and closed['verdict'] == 'partial' and not closed.get('regularised'):
             state = 'partial'   # jamais « terminé » : le plan final n'est pas complet
+        pause = (state == 'paused' and (card or {}).get('status') == 'blocked')
         item = {'task': link['task'], 'board': link['board'], 'title': link['title'] or (card or {}).get('title') or link['task'],
                 'done_when': link['done_when'] or '', 'origin': link['origin'], 'conv': link['conv'], 'created': link['created'],
                 'state': state, 'label': LABELS[state], 'status': (card or {}).get('status'),
                 'question': '',   # règle À toi : la question n'est jamais affichée hors de « À toi »
-                'atoi': atoi.etat_carte(link['task'], link['board']) if state == 'waiting' else {'etat': 'aucune', 'texte': '', 'lien': None, 'lot': None},
+                'reason': pause_reason(card, reason) if pause else '',
+                'atoi': att if decision_open else {'etat': 'aucune', 'texte': '', 'lien': None, 'lot': None},
                 'progress': (card or {}).get('progress'), 'decision': self._decision(card, state, reason), 'closure': closed,
                 'result': one_line((card or {}).get('result'), 400) if state in ('done', 'failed', 'partial') else ''}
         if detail:
@@ -417,10 +444,17 @@ class TaskBoard:
                 'La note commence par MC_PLAN_V1 suivi d’un espace et d’un objet JSON, par exemple '
                 '{"steps":[{"label":"Lire la source","done":false}],"next":"Lire la source"}. '
                 'Envoie toujours tout le plan (y compris les étapes déjà validées), ne coche qu’après vérification. '
+                'PREUVES : après chaque étape validée, poste UN commentaire `kanban_comment(body="MC_PROOF_V1 '
+                '{\\"step\\": N, \\"refs\\": [...]}")` (refs : file:/chemin/absolu produit pendant ce run, commit:<sha>, '
+                'url:https://…, card:t_…, comment:<id>, text:<constat 40 car. minimum>) ; à la clôture, joins aussi '
+                'metadata.proofs = [{"step": N, "refs": [...]}] pour chaque étape. Un plan complet sans preuve est refusé. '
+                'Après 4 refus identiques, la carte passe en blocage technique pour GONA : n’insiste pas. '
+                'kanban_block(kind="needs_input") exige une décision ouverte dans « À toi » (atoi.py demander) ; sinon '
+                'bloque en technique avec kind="capability" ou "transient". '
                 'Au terme : résumé court, livrables (chemins) et preuve de la condition de fin. '
                 'Pour le résultat (kanban_complete(result=…)) : commence par « ## En clair » — 2 phrases de français courant, '
                 'au plus 300 caractères : ce qui est fait et ce que Thibaud peut regarder ou faire. Aucun jargon, aucun code, '
-                'aucun chemin, aucun identifiant, aucun chiffre de mesure, aucune note de jury. AUCUNE QUESTION dans le résultat, ni choix Oui/Non, ni recommandation de décision : la décision vit dans « À toi ». Au plus, si une décision attend, la phrase neutre « Une question t’attend dans À toi ». Puis « ## À retenir » (Résultat / Impact / Décision ou Recommandation) '
+                'aucun chemin, aucun identifiant, aucun chiffre de mesure, aucune note de jury. AUCUNE QUESTION dans le résultat, ni choix Oui/Non, ni recommandation de décision : la décision vit dans « À toi ». Au plus, si une décision est ouverte, la phrase neutre « Décision ouverte dans À toi ». Puis « ## À retenir » (Résultat / Impact / Décision ou Recommandation) '
                 '« ## Détails » avec tout le technique, complet (chiffres, commandes, chemins, preuves) : ces deux sections '
                 'restent internes, jamais affichées. '
                 'LIVRABLE VISUEL : Thibaud lit les cartes sur son téléphone. Si la tâche produit une vidéo ou une image, '
@@ -565,6 +599,8 @@ class TaskBoard:
         lines = []
         for t in open_[:OPEN_CAP]:
             line = '- %s · %s · %s' % (t['task'], t['title'], t['label'])
+            if t.get('reason'):
+                line += ' · ' + t['reason']
             if t['state'] == 'waiting':
                 line += ' · réponse dans À toi (jamais débloquée par le chat)'
             lines.append(line)

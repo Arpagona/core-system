@@ -364,9 +364,9 @@ def with_decisions(rp, task):
         if isinstance(sim, dict):
             sim['question'] = None           # la question vit dans « À toi », jamais dans le compte rendu
             if attente:
-                sim['a_toi'] = {'texte': 'Une question t’attend dans À toi', 'lien': atoi.LIEN}
+                sim['a_toi'] = {'texte': 'Décision ouverte dans À toi', 'lien': atoi.LIEN}
         rp['decisions'] = {'open': 0, 'items': [], 'answered': prises,
-                           'atoi': ({'texte': 'Une question t’attend dans À toi', 'lien': atoi.LIEN} if attente else None)}
+                           'atoi': ({'texte': 'Décision ouverte dans À toi', 'lien': atoi.LIEN} if attente else None)}
     return rp
 
 
@@ -604,7 +604,8 @@ FILE_EXT = {'.apk': 'application/vnd.android.package-archive', '.pdf': 'applicat
             '.ods': 'application/vnd.oasis.opendocument.spreadsheet'}
 DENIED_FILE_WORDS = ('secret', 'token', 'password', 'passwd', 'credential', '.jks', '.pass', 'private', 'id_rsa', '.env', '.ssh', '.gnupg')
 FILE_ROOTS = (PROFILE / 'cache', config.HOME / 'Downloads', config.HOME / 'Desktop', config.HOME / 'Documents',
-              config.HOME / 'lab3d-venture-zero', config.HOME / 'enseignement', PROFILE / 'reports') + config.MEDIA_EXTRA
+              config.HOME / 'lab3d-venture-zero', config.HOME / 'enseignement', PROFILE / 'reports',
+              config.HOME / 'reports', PROFILE / 'refonte' / 'reports') + config.MEDIA_EXTRA
 
 
 def kanban_dbs():

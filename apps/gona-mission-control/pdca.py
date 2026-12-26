@@ -213,7 +213,7 @@ class Pdca:
         dernier = max(dates) if dates else None
         attend = [c for c in ([carte] if carte else []) + [e['carte'] for e in suite if e.get('carte')] if c and c.get('attend_thibaud')]
         if attend:
-            return {'etat': 'bloque', 'libelle': 'Bloqué', 'raison': 'attend ta décision (%s)' % attend[0]['titre'][:60], 'depuis': dernier}
+            return {'etat': 'bloque', 'libelle': 'Bloqué', 'raison': 'décision dans À toi (%s)' % attend[0]['titre'][:60], 'depuis': dernier}
         if prochaine and prochaine.get('echeance') and prochaine['echeance'] < today.isoformat():
             return {'etat': 'bloque', 'libelle': 'Bloqué', 'raison': 'échéance dépassée le %s' % prochaine['echeance'], 'depuis': dernier}
         if dernier and (today - date.fromisoformat(dernier)).days <= 6:

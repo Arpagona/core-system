@@ -54,16 +54,16 @@ try {
     check(name + " : plan passe à 1 sur 2 sans recharger", await p.waitFor(`document.querySelector('#task-plan progress')?.value===1 && document.getElementById('task-plan').textContent.includes('Prochaine action')`, 9000));
     await p.shot(`${OUT}/${name}-24-plan.png`);
     await p.eval(`document.getElementById('task-dialog').close();document.querySelector('[data-view="chat"]').click()`);
-    // 3. la tâche 1 pose une question : pastille « t'attend », ligne, compte rendu avec Répondre
+    // 3. la tâche 1 pose une décision : pastille « décision dans À toi », ligne, compte rendu neutre avec lien
     await ctl({ op: "card", task: t1.task, status: "blocked", reason: `Option A ou B pour ${name} ?` });
-    check(name + " : pastille « t'attend » + ligne « 1 tâche en cours · 1 t'attend »",
-      await p.waitFor(`/1 tâche en cours · 1 t’attend/.test(document.getElementById("tasks-line").textContent) && !!document.querySelector('#log .task-pill.waiting')`, 20000), await p.eval(`document.getElementById("tasks-line").textContent`));
-    check(name + " : le compte rendu de la question arrive dans le fil avec « Répondre »",
-      await p.waitFor(`[...document.querySelectorAll("#log .msg.notice")].some(e=>e.textContent.includes("Option A ou B pour ${name}") && e.querySelector(".notice-reply"))`, 30000));
+    check(name + " : pastille « décision dans À toi » + ligne « 1 tâche en cours · 1 décision dans À toi »",
+      await p.waitFor(`/1 tâche en cours · 1 décision dans À toi/.test(document.getElementById("tasks-line").textContent) && !!document.querySelector('#log .task-pill.waiting')`, 20000), await p.eval(`document.getElementById("tasks-line").textContent`));
+    check(name + " : le compte rendu neutre de la décision arrive dans le fil (texte de la question jamais recopié)",
+      await p.waitFor(`[...document.querySelectorAll("#log .msg.notice")].some(e=>e.textContent.includes("Décision ouverte dans « À toi »") && !e.textContent.includes("Option A ou B"))`, 30000));
     await p.shot(`${OUT}/${name}-21-attend.png`);
     // 4. reply ciblé : Répondre → puce → envoi → bonne carte débloquée, l'autre intacte, aucun tour d'agent
     const nRuns = (await (await fetch(CTL)).json()).length;
-    await p.eval(`[...document.querySelectorAll("#log .msg.notice")].find(e=>e.textContent.includes("Option A ou B pour ${name}")).querySelector(".notice-reply").click()`);
+    await p.eval(`[...document.querySelectorAll("#log .msg.notice")].find(e=>e.textContent.includes("Décision ouverte dans « À toi »")).querySelector(".notice-reply").click()`);
     check(name + " : puce « Réponse à la tâche » affichée", await p.eval(`!document.getElementById("reply-chip").hidden && /Étude ${tag}1/.test(document.getElementById("reply-chip-text").textContent)`));
     await send(p, `Option B pour ${name}`);
     check(name + " : « transmis à la tâche » affiché sous le message", await p.waitFor(`[...document.querySelectorAll("#log .msg.user")].some(e=>e.textContent.includes('Option B pour ${name}') && e.querySelector('.msg-note')?.textContent.includes('↪'))`, 15000));

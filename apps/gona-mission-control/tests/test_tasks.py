@@ -9,7 +9,8 @@ K = """create table tasks(id text primary key, title text, body text, assignee t
   created_by text, created_at integer, started_at integer, completed_at integer, tenant text, result text, block_kind text,
   idempotency_key text, session_id text, current_run_id integer, worker_pid integer, last_heartbeat_at integer);
 create table task_events(id integer primary key autoincrement, task_id text, run_id integer, kind text, payload text, created_at integer);
-create table task_comments(id integer primary key, task_id text, author text, body text, created_at integer);"""
+create table task_comments(id integer primary key, task_id text, author text, body text, created_at integer);
+create table task_runs(id integer primary key, task_id text, claim_lock text, worker_pid integer);"""
 
 
 class Stub:
@@ -88,11 +89,13 @@ class TasksTests(unittest.TestCase):
         self.sql("update tasks set status='running', current_run_id=17, worker_pid=123, last_heartbeat_at=? where id=?", int(time.time()), a)
         self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", b)
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", b, 'blocked', json.dumps({'reason': 'Quelle option ?'}), 1)
+        atoi.demander(b, 'Valider l’option A pour B ?', contexte='Oui = option A ; non = option B.', recommandation='oui')
         self.boot()   # redémarrage : tout est relu dans le Kanban
         snap = self.tb.snapshot(); st = {t['task']: t for t in snap['tasks']}
         self.assertEqual((st[a]['state'], st[b]['state']), ('running', 'waiting'))
         self.assertEqual(st[b]['question'], '')   # règle À toi : la question vit dans « À toi » seulement
-        self.assertEqual(st[b]['atoi']['etat'], 'aucune')
+        self.assertEqual(st[b]['label'], 'décision dans À toi'); self.assertNotIn('attend', st[b]['label'])
+        self.assertEqual(st[b]['atoi']['etat'], 'atoi')
         self.assertEqual((snap['running'], snap['waiting']), (1, 1))
         self.sql("update tasks set status='done', result='Fini' where id=?", a)
         self.assertEqual({t['task']: t['state'] for t in self.tb.snapshot()['tasks']}[a], 'done')
@@ -114,11 +117,21 @@ class TasksTests(unittest.TestCase):
         self.sql("update tasks set status='blocked', block_kind='capability' where id=?", t)
         self.assertEqual((self.tb.get(t)['state'], self.tb.get(t)['question']), ('paused', ''))
         self.assertEqual(self.tb.snapshot()['waiting'], 0)
-        # Seule une vraie attente de décision (needs_input) affiche « t’attend ».
+        # Un needs_input SANS décision ouverte dans « À toi » n'est jamais « t’attend » : statut neutre + raison.
         self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", t)
-        self.assertEqual(self.tb.get(t)['state'], 'waiting')
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", t, 'blocked',
+                 json.dumps({'kind': 'needs_input', 'reason': 'Travail fini, garde de plan sans preuves.'}), 2)
+        item = self.tb.get(t)
+        self.assertEqual((item['state'], item['label'], item['question']), ('paused', 'en pause', ''))
+        self.assertNotIn('attend', item['label'] + item['reason'])
+        self.assertIn('contrôle interne', item['reason']); self.assertIn('sans décision', item['reason'])
+        self.assertEqual(self.tb.snapshot()['waiting'], 0); self.assertEqual(self.tb.snapshot()['paused'], 1)
+        # Avec une décision RÉELLEMENT ouverte dans « À toi » (lot QCM), c'est une vraie attente de réponse.
+        atoi.demander(t, 'Valider le budget de tour restant ?', contexte='Oui = continue ; non = arrête.', recommandation='oui')
+        item = self.tb.get(t)
+        self.assertEqual(item['state'], 'waiting'); self.assertEqual(item['label'], 'décision dans À toi')
         self.assertEqual(self.tb.snapshot()['waiting'], 1)
-        self.assertEqual(self.tb.get(t)['question'], '')   # la question reste dans « À toi », jamais ici
+        self.assertEqual(item['question'], '')   # la question reste dans « À toi », jamais ici
 
     def test_never_counts_queue_triage_or_lost_signal_as_running(self):
         task = self.start()
@@ -148,6 +161,7 @@ class TasksTests(unittest.TestCase):
         p = self.tb.snapshot()['presence']
         self.assertEqual((p['mode'], p['stale'], p['working']), ('stale', 1, 0))   # signal périmé ≠ travail
         self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", d)
+        atoi.demander(d, 'Valider la carte D ?', contexte='Oui = on continue ; non = on arrête.', recommandation='oui')
         p = self.tb.snapshot()['presence']
         self.assertEqual((p['mode'], p['count'], p['waiting']), ('waiting', 1, 1))
         self.sql("update tasks set last_heartbeat_at=? where id=?", now, c)
@@ -279,6 +293,7 @@ class TasksTests(unittest.TestCase):
         a = self.start()
         self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", a)
         self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'blocked', json.dumps({'reason': 'Budget ?'}), 1)
+        atoi.demander(a, 'Valider la suite de la carte A ?', contexte='Oui = continue ; non = arrête.', recommandation='oui')
         sid = self.be.active_id(); self.be.send(sid, 'Option B', 'imac-mc-s2'); time.sleep(1.2)
         ctx = self.stub.inputs[-1]
         self.assertIn('Tâches de fond ouvertes', ctx); self.assertIn(a, ctx)
@@ -325,6 +340,18 @@ class TasksTests(unittest.TestCase):
         self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 2, 'completed', '{}', int(time.time()))
         item = self.tb.snapshot()['tasks'][0]
         self.assertEqual((item['state'], item['closure']['code']), ('partial', 'stale_plan'))
+
+    def test_coordinator_closure_of_complete_plan_is_done_not_partial(self):
+        # Rejeu du cas t_6d937a03 : plan 7/7 publié par le worker (run 546), carte close par le coordinateur
+        # (run 552 sans worker). Ce n'est PAS « clôturée · plan incomplet ».
+        a = self.start('A', 's-clo3b'); self.plan_event(a, 7, 7, run=546)
+        self.sql("insert into task_runs(id,task_id,claim_lock,worker_pid) values(546,?, 'claim', 4242)", a)
+        self.sql("insert into task_runs(id,task_id,claim_lock,worker_pid) values(552,?, NULL, NULL)", a)
+        self.sql("update tasks set status='done', result='ok' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 552, 'completed', '{}', int(time.time()))
+        snap = self.tb.snapshot(); item = snap['tasks'][0]
+        self.assertEqual((item['state'], item['label']), ('done', 'terminé'))
+        self.assertIsNone(item['closure']); self.assertEqual(snap['partial'], 0)
 
     # -- clôture partielle : acquittement traçable (commentaire marqueur), jamais d'effacement ni de verdict réécrit ----
     def partial_card(self, key, at=1000):

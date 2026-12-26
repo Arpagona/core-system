@@ -1065,7 +1065,7 @@ function renderReportCard(it) {
     const open = node("button", "Ouvrir la carte", "btn ghost notice-open"); open.type = "button"; open.onclick = () => openCard(it.task); sec.append(open);
     if(window.Tasks) { const f = node("button", "Fiche de la tâche", "btn ghost"); f.type = "button"; f.onclick = () => Tasks.openFiche(it.task); sec.append(f); }
   }
-  if(/^\s*❓|\n\s*❓/.test(it.text || "")) { const dec = node("button", "Voir ce qui t'attend", "btn ghost"); dec.type = "button"; dec.onclick = () => openView("pdca"); sec.append(dec); }
+  if(/^\s*❓|\n\s*❓/.test(it.text || "")) { const dec = node("button", "Ouvrir À toi", "btn ghost"); dec.type = "button"; dec.onclick = () => openView("pdca"); sec.append(dec); }
   el.append(row);
   if(!long) el.dataset.inline = "1";
   el.append(sec);
@@ -1133,7 +1133,7 @@ async function loadReports(reset) {
       // questions en attente : elles restent dans la conversation et dans « À toi » (À décider), jamais copiées ici
       api("/api/tasks").then(t => {
         const n = t.waiting || 0, p = $("reports-decisions");
-        p.hidden = !n; p.textContent = n ? n + (n > 1 ? " tâches t'attendent" : " tâche t'attend") + " — réponds dans la Conversation (bouton ↪ Répondre) ou ouvre « À toi »." : "";
+        p.hidden = !n; p.textContent = n ? n + (n > 1 ? " décisions ouvertes dans À toi" : " décision ouverte dans À toi") + " — ouvre « À toi » pour répondre." : "";
       }).catch(() => {});
     } catch(e) { if(seq === reportsState.seq) { $("reports-status").textContent = "⚠ " + e.message; reportsState.pending = null; } }
   })();
@@ -1386,7 +1386,7 @@ function renderKanban() {
 function renderGate() {
   const g=$("gate"); if(!g) return; g.replaceChildren();
   const h=node("h3","Ta décision · "+gateItems.length); g.append(h);
-  if(!gateItems.length) { g.append(node("p","Rien n’attend ta décision. ✔","hint")); return; }
+  if(!gateItems.length) { g.append(node("p","Aucune décision ouverte. ✔","hint")); return; }
   for(const it of gateItems) {
     const c=node("article","","gate-card"); c.dataset.id=it.id;
     c.append(node("small",(it.tenant||"")+" · "+it.title));
@@ -1594,9 +1594,9 @@ if(typeof module!=='undefined')module.exports=Pilotage;
 
 // Tâches de fond (fil vivant T2) : pastille sous le message d'origine, ligne d'état, fiche, réponse ciblée.
 (function(){
-  const LABEL = {running:"en cours", waiting:"t’attend", done:"terminé", failed:"échec", stopped:"arrêtée",
+  const LABEL = {running:"en cours", waiting:"décision dans À toi", done:"terminé", failed:"échec", stopped:"arrêtée",
     queued:"en file", paused:"en pause", unconfirmed:"activité non confirmée", partial:"clôturée · plan incomplet"};
-  const ICON = {running:"⏳", waiting:"❓", done:"✅", failed:"❌", stopped:"⏹", queued:"⌛", paused:"⏸", unconfirmed:"⚠", partial:"⚠"};
+  const ICON = {running:"⏳", waiting:"📩", done:"✅", failed:"❌", stopped:"⏹", queued:"⌛", paused:"⏸", unconfirmed:"⚠", partial:"⚠"};
   const active = s => ["running", "waiting", "queued", "paused", "unconfirmed"].includes(s);
   let data = {tasks:[], running:0, waiting:0, threshold:0, enabled:false}, sig = "", targetTask = null, ficheId = null, ficheDecision = null;
   let requestNo = 0, refreshing = false, trackingSig = null, ficheSig = null, submitting = false;
@@ -1606,7 +1606,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const run = q ? q.working : d.running, wait = q ? q.waiting : d.waiting, que = q ? q.queued : (d.queued || 0) + (d.paused || 0),
       stale = q ? q.stale : d.unconfirmed;
     if(run) parts.push(run + (run > 1 ? " tâches en cours" : " tâche en cours"));
-    if(wait) parts.push(wait + (wait > 1 ? " t’attendent" : " t’attend"));
+    if(wait) parts.push(wait + (wait > 1 ? " décisions dans À toi" : " décision dans À toi"));
     if(que) parts.push(que + " en file");
     if(d.partial) parts.push(d.partial + (d.partial > 1 ? " clôtures incomplètes" : " clôture incomplète"));
     if(stale) parts.push(stale + (stale > 1 ? " activités non confirmées" : " activité non confirmée"));
@@ -1620,10 +1620,10 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(unknown) return "GONA : état inconnu (actualisation indisponible)";
     const parts = [];
     if(p.working) parts.push(plural(p.working, "tâche en cours", "tâches en cours"));
-    if(p.waiting) parts.push(plural(p.waiting, "attend ta réponse", "attendent ta réponse"));
+    if(p.waiting) parts.push(plural(p.waiting, "décision dans À toi", "décisions dans À toi"));
     if(p.stale) parts.push(plural(p.stale, "signal perdu", "signaux perdus"));
     if(p.queued) parts.push(plural(p.queued, "en file", "en file"));
-    const head = {rest:"GONA est au repos", working:"GONA travaille", waiting:"GONA attend ta réponse",
+    const head = {rest:"GONA est au repos", working:"GONA travaille", waiting:"GONA : décision dans À toi",
                   stale:"Activité non confirmée (signal perdu)", queued:"GONA : rien ne tourne, des tâches sont en file"}[p.mode] || "GONA";
     return parts.length ? head + " — " + parts.join(" · ") : head;
   }
@@ -1659,7 +1659,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     rest.hidden = p.mode !== "rest";
   }
   function pill(t) {
-    const b = node("button", ICON[t.state] + " Tâche · " + t.title + " — " + LABEL[t.state], "task-pill " + t.state);
+    const b = node("button", ICON[t.state] + " Tâche · " + t.title + " — " + LABEL[t.state] + (t.reason ? " · " + t.reason : ""), "task-pill " + t.state);
     b.type = "button"; b.dataset.task = t.task; b.title = "Ouvrir la fiche de la tâche";
     b.onclick = () => openFiche(t.task);
     return b;
@@ -1681,7 +1681,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     }
   }
   function renderTracking() {
-    const list = data.tasks.map(t => ({id:t.task, title:t.title, label:t.decision ? 'Réponse attendue' : LABEL[t.state],
+    const list = data.tasks.map(t => ({id:t.task, title:t.title, label:(t.atoi && t.atoi.etat === 'atoi') ? 'Décision dans À toi' : LABEL[t.state],
       closed: !active(t.state), progress:t.progress, decision:t.decision, closure:t.closure}));
     const next = JSON.stringify(list);
     if(next !== trackingSig) { trackingSig = next; TaskTracking.list($("tracking-list"), list, openFiche); }
@@ -1717,7 +1717,8 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
     $("task-done").textContent = t.done_when ? "Condition de fin : " + t.done_when : "";
     const att = t.atoi || {};
-    $("task-question").hidden = !att.texte; $("task-question").textContent = att.texte || "";
+    const neutral = att.texte || ((t.state === "paused" && t.reason) ? t.reason : "");
+    $("task-question").hidden = !neutral; $("task-question").textContent = neutral;
     $("task-consequences").hidden = true; $("task-consequences").textContent = "";
     $("task-atoi-box").hidden = !(att.etat === "atoi" || att.etat === "repondu");
     const finished = t.state === "done" || t.state === "failed" || t.state === "partial";   // terminée : l'aperçu tronqué cède la place au rapport complet

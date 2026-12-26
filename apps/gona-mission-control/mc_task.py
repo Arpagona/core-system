@@ -63,7 +63,7 @@ def main(argv=None):
         out = call('/api/task/stop', {'task': a.task})
     else:
         data = call('/api/tasks')
-        out = {'ok': 'tasks' in data, 'tasks': [{k: t.get(k) for k in ('task', 'title', 'label', 'question')} for t in data.get('tasks', [])],
+        out = {'ok': 'tasks' in data, 'tasks': [{k: t.get(k) for k in ('task', 'title', 'label', 'question', 'reason')} for t in data.get('tasks', [])],
                'error': data.get('error')}
     print(json.dumps(out, ensure_ascii=False))
     return 0 if out.get('ok') else 1

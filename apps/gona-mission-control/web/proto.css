@@ -67,7 +67,7 @@ html[data-px~="menu"] .rail .tab.on::before,html[data-px~="menu"] .rail .tab.on:
 html[data-px~="menu"] .rail .tab.px-direct{flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:2px;min-height:58px;padding:8px 12px;border:1px solid #ffffff26;border-radius:12px;font-size:15px;font-weight:700;color:#fff;background:#ffffff0d;position:relative}
 html[data-px~="menu"] .rail .tab.px-direct::after{display:block;position:static;height:auto;background:none;font-size:11.5px;font-weight:500;color:#c3cde0;line-height:1.2}
 html[data-px~="menu"] .rail .tab.px-direct[data-pxk="chat"]::after{content:"Parler à GONA"}
-html[data-px~="menu"] .rail .tab.px-direct[data-pxk="atoi"]::after{content:"Ce qui t'attend"}
+html[data-px~="menu"] .rail .tab.px-direct[data-pxk="atoi"]::after{content:"Décisions"}
 html[data-px~="menu"] .rail .tab.px-direct.on{border-color:#fff;background:#ffffff26;box-shadow:inset 0 0 0 1px #fff}
 html[data-px~="menu"] .rail .tab.px-direct .badge{position:absolute;top:8px;right:8px}
 html[data-px~="menu"] .rail .tab.px-direct.on::after{display:block;color:#fff}

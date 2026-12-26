@@ -1,6 +1,6 @@
 // Comptes rendus lisibles (règle Thibaud 24/12/2026) : le média pertinent en TÊTE (vidéo qui se lit vraiment, ou
 // image agrandissable), puis le résultat en français simple. Règle « À toi » (24/12/2026) : AUCUNE question dans un
-// compte rendu — seulement un statut neutre (« Une question t'attend dans À toi ») avec le lien vers « À toi ».
+// compte rendu — seulement un statut neutre (« Décision ouverte dans À toi ») avec le lien vers « À toi ».
 // Aucun rapport technique, aucun identifiant, aucun chemin affiché.
 // Usage : GONA=http://127.0.0.1:8731 TOKEN=sandbox-token TASK=t_… TITLE="…" VP=desktop|mobile node comptes_rendus_lisibles_e2e.mjs <dossier>
 // Lecture seule : aucun message envoyé, aucune carte modifiée.

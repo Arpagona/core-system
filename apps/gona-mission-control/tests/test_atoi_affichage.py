@@ -44,7 +44,7 @@ class CompteRenduSansQuestion(unittest.TestCase):
         rp = server.with_decisions(self.rp(), CARD)
         self.assertIsNone(rp['simple']['question'])                      # plus de question dans le compte rendu
         self.assertEqual(rp['decisions'], {'open': 0, 'items': [], 'answered': 0,
-                                           'atoi': {'texte': 'Une question t’attend dans À toi', 'lien': {'view': 'pdca', 'item': 'qcm'}}})
+                                           'atoi': {'texte': 'Décision ouverte dans À toi', 'lien': {'view': 'pdca', 'item': 'qcm'}}})
         self.assertNotIn('Hugo', json.dumps(rp['decisions'], ensure_ascii=False))   # aucun texte de question
         self.assertIn('Envoyer le brouillon à Hugo ?', rp['content'])    # la preuve d'origine reste, jamais affichée par défaut
 
