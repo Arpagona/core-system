@@ -109,9 +109,12 @@ const PdcaUI = (() => {
     return sec;
   }
 
-  // 1 bis. À compléter : QCM. Une seule question à la fois, 2 à 4 réponses prêtes (recommandation en premier), « Autre » court.
-  // Une réponse s'enregistre, se rattache à la carte d'origine et met à jour les documents côté serveur (qcm.py). Jamais d'envoi.
-  let qcm = null, passes = new Set(), qcmMsg = "";
+  // 1 bis. À compléter : QCM. TOUTES les questions ouvertes en liste (aucune n'est cachée derrière « Passer »).
+  // Nombre annoncé = nombre affiché. Texte court, aide repliée. Une réponse s'enregistre, se rattache à la carte
+  // d'origine et met à jour les documents côté serveur (qcm.py). Jamais d'envoi. Un refus affiche sa raison, garde la
+  // question ouverte et conserve le texte tapé ; une page périmée recharge la liste et le dit.
+  let qcm = null, qcmMsg = "", qcmMsgErr = false;
+  const brouillons = new Map();   // texte tapé par question, gardé même si la liste est rechargée
   async function lireQcm() {
     try {
       const r = await fetch("/api/qcm");
@@ -140,13 +143,125 @@ const PdcaUI = (() => {
       const r = el("button", "Relancer", "btn ghost atoi-act"); r.type = "button"; r.dataset.relancer = d.ref || "";
       r.addEventListener("click", async () => {
         r.disabled = true;
-        try { const x = await api("/api/qcm/reprendre", { set: d.ref }); qcmMsg = "Relance faite" + (x && x.declenchements_repris ? " (" + x.declenchements_repris + ")" : "") + "."; }
-        catch (e) { qcmMsg = "Relance refusée : " + e.message; }
+        try { const x = await api("/api/qcm/reprendre", { set: d.ref }); qcmMsg = "Relance faite" + (x && x.declenchements_repris ? " (" + x.declenchements_repris + ")" : "") + "."; qcmMsgErr = false; }
+        catch (e) { qcmMsg = "Relance refusée : " + e.message; qcmMsgErr = true; }
         await lireQcm(); if (data) render();
       });
       li.append(" ", r);
     }
     return li;
+  }
+
+  function aideQuestion(texte) {
+    // URL https:// de la consigne -> lien cliquable, nœuds DOM uniquement (jamais innerHTML)
+    const aide = el("span", null, "atoi-qaide");
+    let pos = 0;
+    for (const m of String(texte).matchAll(/https:\/\/[^\s<>"'`]+/g)) {
+      let url = m[0];
+      while (/[.,;:!?)\]»]$/.test(url)) url = url.slice(0, -1);
+      if (url.length < 9) continue;
+      if (m.index > pos) aide.append(document.createTextNode(texte.slice(pos, m.index)));
+      const a = document.createElement("a"); a.href = url; a.textContent = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      aide.append(a);
+      pos = m.index + url.length;
+    }
+    if (pos < texte.length) aide.append(document.createTextNode(texte.slice(pos)));
+    return aide;
+  }
+
+  function apercuQuestion(cur) {
+    if (!(cur.apercu && (cur.apercu.video || cur.apercu.texte || (cur.apercu.legendes && cur.apercu.legendes.length) || cur.apercu.legende))) return null;
+    // Aperçu : lecteur mobile (MP4 exact), légendes par canal, ou texte autonome (LinkedIn, sans vidéo)
+    const ap = el("div", null, "atoi-apercu");
+    ap.append(el("span", "Canal : " + (cur.apercu.canal || "?") + " · version " + (cur.apercu.version || "?"), "atoi-apercu-ver"));
+    if (cur.apercu.video) {
+      const v = document.createElement("video"); v.controls = true; v.playsInline = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
+      v.src = "/api/file?inline=1&path=" + encodeURIComponent(cur.apercu.video);
+      if (cur.apercu.affiche) v.poster = "/api/media?path=" + encodeURIComponent(cur.apercu.affiche);
+      v.setAttribute("aria-label", "Aperçu : " + (cur.apercu.titre || "montage"));
+      ap.append(v);
+    }
+    const hs = cur.apercu.horaires || {}, hk = Object.keys(hs);
+    if (hk.length) ap.append(el("span", "Horaires proposés : " + hk.map(k => k + " " + hs[k]).join(" · ") + " (Europe/Paris)", "atoi-apercu-ver"));
+    const legs = Array.isArray(cur.apercu.legendes) ? cur.apercu.legendes : [];
+    if (legs.length) {
+      for (const g of legs) {
+        if (!g || !g.texte) continue;
+        ap.append(el("span", "Légende " + (g.canal || "") + " (telle qu'elle sera publiée)", "atoi-apercu-ver"));
+        ap.append(el("pre", g.texte, "atoi-apercu-legende"));
+      }
+    } else if (cur.apercu.texte) {
+      ap.append(el("span", "Texte intégral (tel qu'il sera publié)", "atoi-apercu-ver"));
+      ap.append(el("pre", cur.apercu.texte, "atoi-apercu-legende"));
+    } else if (cur.apercu.legende) {
+      ap.append(el("pre", cur.apercu.legende, "atoi-apercu-legende"));
+    }
+    return ap;
+  }
+
+  function carteQuestion(cur) {
+    const cle = cur.set + "/" + cur.id;
+    const carte = el("div", null, "atoi-qcm-carte"); carte.dataset.item = cur.id; carte.dataset.set = cur.set;
+    carte.append(el("span", cur.titre + " · " + cur.position + "/" + cur.total + " · ⏱ " + cur.duree, "atoi-quoi"),
+      el("span", cur.question, "atoi-qtexte"));
+    if (cur.aide) {
+      const det = el("details", null, "atoi-qaide-det");
+      det.append(el("summary", "Aide", "atoi-qaide-titre"), aideQuestion(String(cur.aide)));
+      carte.append(det);
+    }
+    const ap = apercuQuestion(cur); if (ap) carte.append(ap);
+    const choix = el("div", null, "atoi-qcm-choix"); choix.setAttribute("role", "group"); choix.setAttribute("aria-label", "Réponses");
+    const msg = el("span", null, "atoi-erreur error"); msg.setAttribute("role", "alert");
+    const deverrouiller = () => { for (const x of carte.querySelectorAll("button,textarea,input")) x.disabled = false; };
+    const envoyer = async (c, autre) => {
+      for (const x of carte.querySelectorAll("button,textarea,input")) x.disabled = true;
+      msg.textContent = ""; qcmMsg = ""; qcmMsgErr = false;
+      try {
+        const r = await api("/api/qcm/answer", Object.assign({ set: cur.set, item: cur.id, choice: c.id }, autre ? { other: autre } : {}));
+        brouillons.delete(cle);
+        const rep = r && r.reprise;
+        const sansEffet = !!(rep && rep.etat && rep.etat !== "faite");
+        qcmMsg = "Enregistré : « " + c.label + (autre ? " : " + autre : "") + " ». Les documents se mettent à jour."
+          + (r && r.restant ? "" : " C'est tout pour ce lot.")
+          + (rep && rep.msg ? " " + rep.msg : "")
+          + (sansEffet ? " La réponse est enregistrée mais la carte n’a pas repris." : "")
+          + (r && r.declenchement && r.declenchement.etat === "lance" ? " Tâche lancée" + (r.declenchement.card ? " (" + r.declenchement.card + ")" : "") + "."
+            : r && r.declenchement && r.declenchement.etat === "planifie" ? " La tâche démarre dès que le lot est à jour."
+            : r && r.declenchement && r.declenchement.etat === "echec" ? " Tâche non lancée : " + (r.declenchement.msg || "reprise automatique") : "");
+        qcmMsgErr = sansEffet;
+        const suite = async () => { await lireQcm(); if (data) { render(); if (window.Sillage) Sillage.arriver(document.querySelectorAll("#atoi-qcm .atoi-qcm-carte"), "sillage-monte"); } };
+        if (window.Sillage) Sillage.valider(carte, suite); else await suite();
+      } catch (e) {
+        if (e.code === "question_inconnue") {
+          qcmMsg = "Cette question n’est plus ouverte : la liste a été rechargée."; qcmMsgErr = true;
+          await lireQcm(); if (data) render();
+          return;
+        }
+        msg.textContent = e.message || "Réponse refusée, réessaie.";
+        deverrouiller();
+      }
+    };
+    for (const c of cur.choices) {
+      if (c.other) {
+        const f = el("form", null, "atoi-qcm-autre"); f.hidden = true;
+        const inp = el("textarea"); inp.rows = 3; inp.maxLength = 600; inp.placeholder = c.hint || "Ta réponse (600 caractères max)"; inp.setAttribute("aria-label", "Autre réponse");
+        inp.value = brouillons.get(cle) || "";
+        inp.addEventListener("input", () => { brouillons.set(cle, inp.value); });
+        const ok = el("button", "Valider", "btn atoi-act"); ok.type = "submit";
+        f.append(inp, ok);
+        f.addEventListener("submit", (ev) => { ev.preventDefault(); const v = inp.value.trim(); if (!v) { msg.textContent = "Écris ta réponse."; return; } brouillons.set(cle, inp.value); envoyer(c, v); });
+        const b = el("button", c.label, "btn ghost atoi-choix"); b.type = "button"; b.dataset.choice = c.id;
+        b.addEventListener("click", () => { f.hidden = !f.hidden; if (!f.hidden) inp.focus(); });
+        choix.append(b, f);
+      } else {
+        const b = el("button", c.label, "btn atoi-choix" + (c.reco ? " reco" : "")); b.type = "button"; b.dataset.choice = c.id;
+        if (c.reco) { const t = el("span", "Recommandé", "atoi-reco"); b.prepend(t); }
+        b.addEventListener("click", () => envoyer(c));
+        choix.append(b);
+      }
+    }
+    carte.append(choix, msg);
+    return carte;
   }
 
   function aCompleter() {
@@ -155,8 +270,6 @@ const PdcaUI = (() => {
     const lances = lancements();
     if (!items.length && !(qcm && qcm.erreur) && !qcmMsg && !suivis.length && !lances.length) return null;
     const sec = el("section", null, "atoi atoi-qcm"); sec.id = "atoi-qcm"; sec.setAttribute("aria-labelledby", "atoi-q");
-    const rest = items.filter((x) => !passes.has(x.set + "/" + x.id));
-    const cur = rest[0] || items[0];
     const secs = items.reduce((n, x) => n + (parseInt(x.duree, 10) || 20), 0);
     sec.append(titreBloc("atoi-q", "À compléter", items.length ? items.length + (items.length > 1 ? " questions" : " question") + " · ~" + minTxt(Math.max(1, Math.round(secs / 60))) : "tout est rempli"));
     if (qcm && qcm.erreur) sec.append(el("p", qcm.erreur, "hint atoi-qerreur"));
@@ -169,102 +282,20 @@ const PdcaUI = (() => {
         const b = el("button", "Relancer la reprise", "btn ghost atoi-act"); b.type = "button"; b.dataset.reprise = l.id;
         b.addEventListener("click", async () => {
           b.disabled = true;
-          try { const r = await api("/api/qcm/reprendre", { set: l.id }); qcmMsg = (r && r.reprise && r.reprise.msg) || "Reprise demandée."; }
-          catch (e) { qcmMsg = "Reprise refusée : " + e.message; }
+          try { const r = await api("/api/qcm/reprendre", { set: l.id }); qcmMsg = (r && r.reprise && r.reprise.msg) || "Reprise demandée."; qcmMsgErr = !!(r && r.reprise && r.reprise.etat !== "faite"); }
+          catch (e) { qcmMsg = "Reprise refusée : " + e.message; qcmMsgErr = true; }
           await lireQcm(); if (data) render();
         });
         p.append(" ", b);
       }
       sec.append(p);
     }
-    if (qcmMsg) { const m = el("p", qcmMsg, "hint atoi-qok"); m.setAttribute("role", "status"); sec.append(m); }
+    if (qcmMsg) { const m = el("p", qcmMsg, qcmMsgErr ? "error atoi-erreur" : "hint atoi-qok"); m.setAttribute("role", qcmMsgErr ? "alert" : "status"); sec.append(m); }
     if (lances.length) { const ul = el("ul", null, "atoi-lances"); ul.setAttribute("aria-label", "Tâches lancées par tes validations"); for (const d of lances) ul.append(ligneLancement(d)); sec.append(ul); }
-    if (!cur) return sec;
-    const carte = el("div", null, "atoi-qcm-carte"); carte.dataset.item = cur.id;
-    carte.append(el("span", cur.titre + " · " + cur.position + "/" + cur.total + " · ⏱ " + cur.duree, "atoi-quoi"), el("span", cur.question, "atoi-qtexte"));
-    if (cur.aide) {
-      // URL https:// de la consigne -> lien cliquable, nœuds DOM uniquement (jamais innerHTML)
-      const aide = el("span", null, "atoi-qaide");
-      let pos = 0;
-      for (const m of String(cur.aide).matchAll(/https:\/\/[^\s<>"'`]+/g)) {
-        let url = m[0], fin = "";
-        while (/[.,;:!?)\]»]$/.test(url)) { fin = url.slice(-1) + fin; url = url.slice(0, -1); }
-        if (url.length < 9) continue;
-        if (m.index > pos) aide.append(document.createTextNode(cur.aide.slice(pos, m.index)));
-        const a = document.createElement("a"); a.href = url; a.textContent = url; a.target = "_blank"; a.rel = "noopener noreferrer";
-        aide.append(a);
-        pos = m.index + url.length;
-      }
-      if (pos < cur.aide.length) aide.append(document.createTextNode(cur.aide.slice(pos)));
-      carte.append(aide);
-    }
-    if (cur.apercu && (cur.apercu.video || cur.apercu.texte || (cur.apercu.legendes && cur.apercu.legendes.length) || cur.apercu.legende)) {
-      // Aperçu : lecteur mobile (MP4 exact), légendes par canal, ou texte autonome (LinkedIn, sans vidéo)
-      const ap = el("div", null, "atoi-apercu");
-      ap.append(el("span", "Canal : " + (cur.apercu.canal || "?") + " · version " + (cur.apercu.version || "?"), "atoi-apercu-ver"));
-      if (cur.apercu.video) {
-        const v = document.createElement("video"); v.controls = true; v.playsInline = true; v.preload = "metadata"; v.setAttribute("playsinline", "");
-        v.src = "/api/file?inline=1&path=" + encodeURIComponent(cur.apercu.video);
-        if (cur.apercu.affiche) v.poster = "/api/media?path=" + encodeURIComponent(cur.apercu.affiche);
-        v.setAttribute("aria-label", "Aperçu : " + (cur.apercu.titre || "montage"));
-        ap.append(v);
-      }
-      const hs = cur.apercu.horaires || {}, hk = Object.keys(hs);
-      if (hk.length) ap.append(el("span", "Horaires proposés : " + hk.map(k => k + " " + hs[k]).join(" · ") + " (Europe/Paris)", "atoi-apercu-ver"));
-      const legs = Array.isArray(cur.apercu.legendes) ? cur.apercu.legendes : [];
-      if (legs.length) {
-        for (const g of legs) {
-          if (!g || !g.texte) continue;
-          ap.append(el("span", "Légende " + (g.canal || "") + " (telle qu'elle sera publiée)", "atoi-apercu-ver"));
-          ap.append(el("pre", g.texte, "atoi-apercu-legende"));
-        }
-      } else if (cur.apercu.texte) {
-        ap.append(el("span", "Texte intégral (tel qu'il sera publié)", "atoi-apercu-ver"));
-        ap.append(el("pre", cur.apercu.texte, "atoi-apercu-legende"));
-      } else if (cur.apercu.legende) {
-        ap.append(el("pre", cur.apercu.legende, "atoi-apercu-legende"));
-      }
-      carte.append(ap);
-    }
-    const choix = el("div", null, "atoi-qcm-choix"); choix.setAttribute("role", "group"); choix.setAttribute("aria-label", "Réponses");
-    const msg = el("span", null, "atoi-erreur error"); msg.setAttribute("role", "alert");
-    const envoyer = async (c, autre) => {
-      for (const x of carte.querySelectorAll("button,input")) x.disabled = true;
-      msg.textContent = "";
-      try {
-        const r = await api("/api/qcm/answer", Object.assign({ set: cur.set, item: cur.id, choice: c.id }, autre ? { other: autre } : {}));
-        qcmMsg = "Enregistré : « " + c.label + (autre ? " : " + autre : "") + " ». Les documents se mettent à jour." + (r && r.restant ? "" : " C'est tout pour ce lot.") + (r && r.reprise && r.reprise.msg ? " " + r.reprise.msg : "")
-          + (r && r.declenchement && r.declenchement.etat === "lance" ? " Tâche lancée" + (r.declenchement.card ? " (" + r.declenchement.card + ")" : "") + "."
-            : r && r.declenchement && r.declenchement.etat === "planifie" ? " La tâche démarre dès que le lot est à jour."
-            : r && r.declenchement && r.declenchement.etat === "echec" ? " Tâche non lancée : " + (r.declenchement.msg || "reprise automatique") : "");
-        const suite = async () => { await lireQcm(); if (data) { render(); if (window.Sillage) Sillage.arriver(document.querySelectorAll("#atoi-qcm .atoi-qcm-carte"), "sillage-monte"); } };
-        if (window.Sillage) Sillage.valider(carte, suite); else await suite();
-      } catch (e) { msg.textContent = e.message; for (const x of carte.querySelectorAll("button,input")) x.disabled = false; }
-    };
-    for (const c of cur.choices) {
-      if (c.other) {
-        const f = el("form", null, "atoi-qcm-autre"); f.hidden = true;
-        const inp = el("textarea"); inp.rows = 3; inp.maxLength = 600; inp.placeholder = c.hint || "Ta réponse (600 caractères max)"; inp.setAttribute("aria-label", "Autre réponse");
-        const ok = el("button", "Valider", "btn atoi-act"); ok.type = "submit";
-        f.append(inp, ok);
-        f.addEventListener("submit", (ev) => { ev.preventDefault(); const v = inp.value.trim(); if (!v) { msg.textContent = "Écris ta réponse."; return; } envoyer(c, v); });
-        const b = el("button", c.label, "btn ghost atoi-choix"); b.type = "button"; b.dataset.choice = c.id;
-        b.addEventListener("click", () => { f.hidden = !f.hidden; if (!f.hidden) inp.focus(); });
-        choix.append(b, f);
-      } else {
-        const b = el("button", c.label, "btn atoi-choix" + (c.reco ? " reco" : "")); b.type = "button"; b.dataset.choice = c.id;
-        if (c.reco) { const t = el("span", "Recommandé", "atoi-reco"); b.prepend(t); }
-        b.addEventListener("click", () => envoyer(c));
-        choix.append(b);
-      }
-    }
-    carte.append(choix, msg);
-    if (items.length > 1) {
-      const pas = el("button", "Passer", "btn ghost atoi-passer"); pas.type = "button";
-      pas.addEventListener("click", () => { passes.add(cur.set + "/" + cur.id); if (passes.size >= items.length) passes.clear(); qcmMsg = ""; render(); });
-      carte.append(pas);
-    }
-    sec.append(carte);
+    if (!items.length) return sec;
+    const listeQ = el("div", null, "atoi-qcm-liste"); listeQ.setAttribute("aria-label", "Questions ouvertes");
+    for (const cur of items) listeQ.append(carteQuestion(cur));
+    sec.append(listeQ);
     return sec;
   }
 

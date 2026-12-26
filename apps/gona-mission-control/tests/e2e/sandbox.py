@@ -8,7 +8,10 @@ ROOT = Path(__file__).resolve().parents[2]
 tmp = Path(tempfile.mkdtemp(prefix='mc-sandbox-', dir=os.environ.get('TMPDIR')))
 (tmp / 'token').write_text('sandbox-token')
 os.environ.update(GONA_MC_BACKEND='api', GONA_MC_DATA_DIR=str(tmp), GONA_MC_TOKEN_FILE=str(tmp / 'token'),
-                  GONA_MC_LEGACY_TOKEN_FILE=str(tmp / 'token'), GONA_MC_BRIDGE_KEY_FILE='', GONA_MC_GOAL='0')
+                  GONA_MC_LEGACY_TOKEN_FILE=str(tmp / 'token'), GONA_MC_GOAL='0')
+# Pont Atlas (cookie gona_bridge) : clé fournie par le banc appelant, vide sinon (bancs existants inchangés).
+if not os.environ.get('GONA_MC_BRIDGE_KEY_FILE'):
+    os.environ['GONA_MC_BRIDGE_KEY_FILE'] = ''
 
 class Fake(http.server.BaseHTTPRequestHandler):
     runs = {}; n = 0

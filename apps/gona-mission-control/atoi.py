@@ -67,6 +67,45 @@ FRAICHEUR_JOURS = 7
 # Une seule question par action, 3 au maximum, les plus rentables d'abord. Une panne technique n'est JAMAIS une question.
 DELAI_GESTE_H = 24
 MAX_QUESTIONS_GESTE = 3
+# Où faire le geste : le seul écran que Thibaud a sous la main (iMac, Firefox ; vérifié joignable : tiktok.com, hellowork.com…).
+LIEU_GESTE = 'Sur ton iMac, dans Firefox'
+# Offre fermée (retirée du site, HTTP 410…) : jamais une question « geste », l'action est close.
+OFFRE_FERMEE = re.compile(r"offre (?:ferm[ée]e|close|expir[ée]e|retir[ée]e|annul[ée]e|supprim[ée]e|n[’']?existe plus|"
+                          r"n[’']?est plus (?:en ligne|disponible))|n[’']?accepte plus de candidatures|"
+                          r"page (?:ferm[ée]e|supprim[ée]e|introuvable|expir[ée]e)|(?:http|statut|code|erreur)\s*410\b|"
+                          r"\b410\s*gone\b|plus en ligne", re.I)
+# Sites génériques : jamais un « dossier » (comparaison anti-doublon).
+SITE_STOP = frozenset({'google.com', 'gmail.com', 'youtube.com', 'arpagona.com', 'gona.arpagona.com', 'example.com',
+                       'github.com', 'wikipedia.org', 'free.fr', 'orange.fr', 'laposte.net', 'outlook.com', 'live.com'})
+SITE_RE = re.compile(r'\b((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:fr|com|net|org|be|ch|io|eu|group|groupe|co|ai|info))\b', re.I)
+
+
+# Plateformes génériques : jamais un « dossier » à elles seules (le site affiche des offres de clients différents).
+PLATEFORMES = frozenset({'tiktok.com', 'hellowork.com', 'linkedin.com', 'free-work.com', 'indeed.fr', 'indeed.com', 'apec.fr',
+                         'welcometothejungle.com', 'youtube.com', 'instagram.com', 'x.com', 'facebook.com', 'glassdoor.fr',
+                         'lindustrie-recrute.fr', 'leboncoin.fr', 'malt.fr', 'hellopro.fr'})
+
+
+def _mots(texte):
+    """Mots utiles (≥ 4 lettres) d'un texte, en minuscules : sert à repérer un nom de site client dans une autre carte."""
+    return set(re.findall(r"[a-zà-ÿ][a-zà-ÿ0-9-]{3,}", str(texte or '').lower()))
+
+
+def _dockeys(texte):
+    """Noms de sites clients (pas les plateformes) cités dans un texte : « thales », « orano »… Anti-doublon par marque."""
+    out = set()
+    for m in SITE_RE.finditer(str(texte or '').lower()):
+        d = m.group(1).lstrip('.')
+        if d.startswith('www.'):
+            d = d[4:]
+        if not d or d in SITE_STOP or any(d == p or d.endswith('.' + p) for p in PLATEFORMES):
+            continue
+        for part in d.split('.'):
+            if len(part) >= 5 and part not in ('jobs', 'group', 'groupe', 'careers', 'emploi', 'recrut', 'myworkdayjobs') \
+                    and re.fullmatch(r'[a-z][a-z-]{3,}', part):
+                out.add(part)
+    return out
+PAGE_RE = re.compile(r'https?://[^\s<>"\'`»]+', re.I)
 VALIDEE = re.compile(r"\*\*valid[ée]e par thibaud\*\*|thibaud a dit oui\b", re.I)
 VALIDATION_QCM = re.compile(r"QCM À toi — .* :\s*Oui\b")
 # Panne technique (budget, délai, quota, worker, réseau…) : motif de blocage qui ne devient jamais une question.
@@ -339,6 +378,8 @@ def demander(card, question, board='gona', contexte='', recommandation=None, cho
             item['declenchement'] = {'*': {'mode': 'aucun'}}
         rec = {'id': lot, 'titre': ' '.join(str(nom).split())[:MAX_TITRE], 'card': card, 'board': board,
                'origine': origine, 'source_key': cle, 'cree_ts': int(time.time()), 'items': [item]}
+        if genre:
+            rec['genre'] = str(genre)[:16]
         if not ID_RE.fullmatch(lot):
             raise AtoiError('Identifiant de lot invalide')
         _ecrire(_lot_path(lot), rec)          # écriture relue AVANT toute mise en attente
@@ -646,7 +687,8 @@ def actions_avec_geste(conn, board='gona', maintenant=None):
     valide_ts}, trié « le plus rentable d'abord » (priorité Kanban, salaire annoncé, ancienneté). Le constat classe les
     cartes écartées : technique (panne seule), sans_geste, depot (dépôt prouvé), securite (verrou), arret (arrêt de Thibaud).
     """
-    constat = {'technique': [], 'sans_geste': [], 'depot': [], 'securite': [], 'arret': [], 'recent': []}
+    constat = {'technique': [], 'sans_geste': [], 'depot': [], 'securite': [], 'arret': [], 'recent': [],
+               'offre_fermee': [], 'doublon': []}
     verrous = _verrous()
     now = float(maintenant if maintenant is not None else time.time())
     try:
@@ -656,7 +698,20 @@ def actions_avec_geste(conn, board='gona', maintenant=None):
         rows = [dict(zip(cols, r)) for r in cur.fetchall()]
     except sqlite3.Error:
         return [], constat
-    eligibles = []
+    # Dossiers déjà couverts par une autre carte ouverte : une question « geste » n'est jamais posée deux fois pour le
+    # même dossier (même site, ou même nom de site client). Une plateforme générique (TikTok, Hellowork, LinkedIn…)
+    # n'est jamais un dossier à elle seule ; une carte close (offre fermée, arrêt de Thibaud) ne couvre rien.
+    ouverts = {}
+    try:
+        for r in conn.execute("select id,title,status,block_kind,body from tasks "
+                              "where status in ('todo','ready','running','blocked','triage','scheduled')"):
+            t = dict(zip(('id', 'title', 'status', 'block_kind', 'body'), r))
+            motif_r, _ = _dernier_blocage(conn, t['id'])
+            txt = ' '.join([t.get('title') or '', t.get('body') or '', motif_r])
+            ouverts[t['id']] = (_sites(txt), _dockeys(txt), _mots(txt))
+    except sqlite3.Error:
+        pass
+    pre = []
     for carte in rows:
         if (carte.get('block_kind') or '') == 'needs_input':
             continue
@@ -673,6 +728,12 @@ def actions_avec_geste(conn, board='gona', maintenant=None):
         if depot_prouve(conn, card):
             constat['depot'].append(card)
             continue
+        motif, _ = _dernier_blocage(conn, card)
+        texte_carte = ' '.join([carte.get('title') or '', carte.get('body') or '', motif] +
+                               [str(b or '') for _, b, _ in coms])
+        if OFFRE_FERMEE.search(texte_carte):
+            constat['offre_fermee'].append(card)
+            continue
         ts = action_validee(conn, carte)
         if ts is None:
             continue
@@ -680,36 +741,103 @@ def actions_avec_geste(conn, board='gona', maintenant=None):
         if jours < DELAI_GESTE_H:
             constat['recent'].append(card)
             continue
-        motif, _ = _dernier_blocage(conn, card)
         geste = geste_attendu(motif)
         if not geste:
             constat['technique' if PANNES.search(motif or '') else 'sans_geste'].append(card)
             continue
-        eligibles.append({'carte': card, 'board': board, 'titre': carte.get('title') or card,
-                          'sujet': _sujet(carte.get('title')), 'action': _action_titre(carte.get('title')),
-                          'geste': geste, 'motif': _phrase_courte(motif),
-                          'jours': int(jours // 24), 'priorite': int(carte.get('priority') or 0),
-                          'salaire': _salaire_estime(carte), 'valide_ts': ts})
-    eligibles.sort(key=lambda e: (-e['priorite'], -e['salaire'], e['valide_ts'], e['carte']))
+        txt = ' '.join([carte.get('title') or '', carte.get('body') or '', motif])
+        pre.append(({'carte': card, 'board': board, 'titre': carte.get('title') or card,
+                     'sujet': _sujet(carte.get('title')), 'action': _action_titre(carte.get('title')),
+                     'geste': geste, 'motif': _phrase_courte(motif),
+                     'site': _domaine_principal(motif), 'page': _page(motif),
+                     'jours': int(jours // 24), 'priorite': int(carte.get('priority') or 0),
+                     'salaire': _salaire_estime(carte), 'valide_ts': ts}, _sites(txt), _dockeys(txt), _mots(txt)))
+    pre.sort(key=lambda p: (-p[0]['priorite'], -p[0]['salaire'], p[0]['valide_ts'], p[0]['carte']))
+    cand = {p[0]['carte'] for p in pre}
+    autres = {cid: v for cid, v in ouverts.items() if cid not in cand}
+    eligibles = []
+    for ent, sites, cles, mots in pre:
+        if any((v[0] & sites) or (v[1] & cles) or (cles & v[2]) or (v[1] & mots) for v in autres.values()):
+            constat['doublon'].append(ent['carte'])
+            continue
+        eligibles.append(ent)
+        autres[ent['carte']] = (sites, cles, mots)
     return eligibles, constat
 
 
+def _sites(texte):
+    """Noms de sites (domaines) cités dans un texte, hors sites génériques. Sert à repérer deux cartes qui couvrent
+    le même dossier."""
+    out = set()
+    for m in SITE_RE.finditer(str(texte or '').lower()):
+        d = m.group(1).lstrip('.')
+        if d.startswith('www.'):
+            d = d[4:]
+        if d and d not in SITE_STOP:
+            out.add(d)
+    return out
+
+
+def _domaine_principal(texte):
+    """Premier site (domaine) cité dans un texte, ou ''."""
+    for m in SITE_RE.finditer(str(texte or '').lower()):
+        d = m.group(1).lstrip('.')
+        if d.startswith('www.'):
+            d = d[4:]
+        if d and d not in SITE_STOP:
+            return d
+    return ''
+
+
+def _page(texte):
+    """Première URL https:// citée dans un texte (page à ouvrir), ou ''."""
+    m = PAGE_RE.search(str(texte or ''))
+    if not m:
+        return ''
+    u = m.group(0).rstrip('.,;:!?)»')
+    return u if len(u) <= 200 else ''
+
+
+def _avec_site(phrase, site):
+    """Phrase du geste avec le site où le faire (« passer le contrôle anti-robot sur hellowork.com »)."""
+    if not site:
+        return phrase
+    if ' du site' in phrase:
+        return phrase.replace(' du site', ' sur %s' % site, 1)
+    if ' au site' in phrase:
+        return phrase.replace(' au site', ' au site %s' % site, 1)
+    if ' dans le navigateur' in phrase:
+        return phrase.replace(' dans le navigateur', ' sur %s dans le navigateur' % site, 1)
+    return '%s sur %s' % (phrase, site)
+
+
 def question_geste(ent):
-    """(question, aide, libelles, titre) d'une action validée qui attend un geste de Thibaud. Français simple."""
+    """(question, aide, libelles, titre) d'une action validée qui attend un geste de Thibaud. Français simple.
+
+    La question dit OÙ faire le geste : sur l'iMac, dans Firefox (le seul navigateur que Thibaud a sous la main, vérifié
+    joignable). « Oui » veut dire « geste fait » ; la carte reprend alors toute seule.
+    """
+    site = ent.get('site') or ''
+    geste = _avec_site(ent['geste'], site)
     if ent.get('action'):
-        q = 'Peux-tu %s pour que je puisse %s ?' % (ent['geste'], ent['action'])
+        q = '%s : peux-tu %s pour que je puisse %s ?' % (LIEU_GESTE, geste, ent['action'])
         titre = 'Action validée — %s' % ent['action']
     else:
-        q = 'Peux-tu %s pour que je termine le dossier « %s » ?' % (ent['geste'], ent['sujet'])
+        q = '%s : peux-tu %s pour que je termine le dossier « %s » ?' % (LIEU_GESTE, geste, ent['sujet'])
         titre = 'Action validée — %s' % ent['sujet']
-    q = ' '.join(q.split())[:MAX_Q]
+    q = ' '.join(q.split())
+    if len(q) > MAX_Q:
+        q = ' '.join(q.split())[:MAX_Q - 1].rsplit(' ', 1)[0] + ' ?'
     if not q.endswith('?'):
         q = q[:MAX_Q - 1].rsplit(' ', 1)[0] + ' ?'
-    aide = ('Action validée par toi il y a %d jour%s et pas encore exécutée. Ce qui bloque : %s '
-            'Après « Oui », la carte reprend et je relance l’action.' % (
-                ent['jours'], 's' if ent['jours'] > 1 else '', ent['motif']))
+    page = ent.get('page') or ''
+    aide = ('Action validée par toi il y a %d jour%s et pas encore exécutée. Où faire le geste : %s%s. Ce qui bloque : %s '
+            'Réponds « Oui, c’est fait » quand le geste est terminé : la carte reprend et je relance l’action. '
+            'Réponds « Non » pour arrêter cette action.' % (
+                ent['jours'], 's' if ent['jours'] > 1 else '', LIEU_GESTE,
+                (' — page à ouvrir : %s' % page) if page else '', ent['motif']))
     aide = ' '.join(aide.split())[:MAX_AIDE]
-    libelles = {'oui': 'Oui, je fais le geste maintenant', 'non': 'Non, arrêter cette action'}
+    libelles = {'oui': "Oui, c’est fait", 'non': 'Non, arrêter cette action'}
     return q, aide, libelles, titre[:MAX_TITRE]
 
 
@@ -720,11 +848,11 @@ def balayer_gestes(conn, board='gona', maintenant=None):
     Coupure de secours : GONA_MC_ATOI_GESTES=0.
     """
     out = {'cree': [], 'deja': 0, 'ferme': [], 'attente': [], 'technique': [], 'sans_geste': [], 'depot': [],
-           'securite': [], 'arret': [], 'recent': []}
+           'securite': [], 'arret': [], 'recent': [], 'offre_fermee': [], 'doublon': []}
     if os.environ.get('GONA_MC_ATOI_GESTES', '1') == '0':
         return out
     eligibles, constat = actions_avec_geste(conn, board, maintenant)
-    for k in ('technique', 'sans_geste', 'depot', 'securite', 'arret', 'recent'):
+    for k in ('technique', 'sans_geste', 'depot', 'securite', 'arret', 'recent', 'offre_fermee', 'doublon'):
         out[k] = constat[k]
     elig_ids = {e['carte'] for e in eligibles}
     # 1. Range les lots « geste » dont la carte n'attend plus (finie, reprise, sécurité) ou n'est plus éligible.
@@ -853,7 +981,7 @@ def balayer(boards=('gona',), reprendre=True):
     """Passe de réconciliation, rejouable : crée la décision manquante, reprend la carte répondue, ferme l’obsolète."""
     out = {'cree': [], 'repris': [], 'ferme': [], 'securite': [], 'technique': [], 'deja': 0, 'erreurs': [], 'rapports': {'cree': [], 'ferme': []},
            'gestes': {'cree': [], 'deja': 0, 'ferme': [], 'attente': [], 'technique': [], 'sans_geste': [], 'depot': [],
-                      'securite': [], 'arret': [], 'recent': []}}
+                      'securite': [], 'arret': [], 'recent': [], 'offre_fermee': [], 'doublon': []}}
     verrous = _verrous()
     for board in boards:
         path = db_path(board)
@@ -912,7 +1040,8 @@ def balayer(boards=('gona',), reprendre=True):
                 # Actions validées non exécutées après 24 h qui demandent un geste de Thibaud : une question chacune,
                 # 3 au maximum, jamais une panne technique (audit 26/12/2026, amélioration 2).
                 g = balayer_gestes(conn, board)
-                for k in ('cree', 'ferme', 'attente', 'technique', 'sans_geste', 'depot', 'securite', 'arret', 'recent'):
+                for k in ('cree', 'ferme', 'attente', 'technique', 'sans_geste', 'depot', 'securite', 'arret', 'recent',
+                          'offre_fermee', 'doublon'):
                     out['gestes'][k].extend(g.get(k) or [])
                 out['gestes']['deja'] += int(g.get('deja') or 0)
                 # Range les lots d’origine « carte » dont la carte n’attend plus une décision (même critère que

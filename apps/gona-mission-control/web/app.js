@@ -97,7 +97,7 @@ async function api(path, body) {
   // Une page d'erreur HTML (proxy, tunnel coupé) ne doit pas afficher « Unexpected token < ».
   const data = await res.json().catch(() => ({ error: res.status >= 500 ? "Serveur momentanément indisponible (" + res.status + ")" : "Réponse illisible (" + res.status + ")" }));
   if(res.status===401) show("login");
-  if(!res.ok) throw new Error(data.error || "Source indisponible");
+  if(!res.ok){ const err = new Error(data.error || "Source indisponible"); err.code = data.code || ""; err.status = res.status; throw err; }
   return data;
 }
 

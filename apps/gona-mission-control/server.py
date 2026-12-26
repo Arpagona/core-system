@@ -1105,6 +1105,13 @@ class Handler(BaseHTTPRequestHandler):
         """Session humaine de Thibaud : propriétaire ET navigateur (jeton de service seul = agent, qui prépare sans valider)."""
         return bool(self.ryzen_owner() and not self.is_agent())
 
+    def appareil(self):
+        """Étiquette d'appareil pour le journal des refus (heure, lot, code, appareil) — jamais le contenu."""
+        ua = ' '.join((self.headers.get('User-Agent') or '').split())[:120]
+        if self.headers.get('X-Gona-Appareil'):
+            return ' '.join(str(self.headers.get('X-Gona-Appareil')).split())[:120]
+        return ua or 'inconnu'
+
     def ryzen_owner(self):
         who = self.memoire_login()
         return who == 'owner' or who in CAND_OWNERS
@@ -1600,9 +1607,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             if self.headers.get('X-Gona') != '1':
+                if self.path == '/api/qcm/answer':
+                    qcm.journaliser_refus('', 'marqueur_absent', self.appareil())
                 return self.send(400, {'error':'Marqueur de requête requis'})
             origin = self.headers.get('Origin')
             if origin and origin not in ('http://' + self.headers.get('Host',''), 'https://' + self.headers.get('Host','')):
+                if self.path == '/api/qcm/answer':
+                    qcm.journaliser_refus('', 'origine_refusee', self.appareil())
                 return self.send(403, {'error':'Origine refusée'})
             if self.path == '/api/upload':
                 if not self.authorized():
@@ -1673,6 +1684,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(401, {'error':'Jeton invalide'})
                 return self.send(200, {'ok':True}, cookie=COOKIE)
             if not self.authorized():
+                if self.path == '/api/qcm/answer':
+                    qcm.journaliser_refus('', 'auth_requise', self.appareil())
                 return self.send(401, {'error':'Authentification requise'})
             if self.path == '/api/kiosk/close':
                 try:
@@ -1872,8 +1885,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, gate.decide(b['kind'], b['id'], b['answer']))
             if self.path == '/api/qcm/answer':
                 if not set(b) <= {'set','item','choice','other'} or not {'set','item','choice'} <= set(b) or not all(isinstance(v,str) for v in b.values()):
+                    qcm.journaliser_refus(b.get('set', '') if isinstance(b.get('set'), str) else '', 'reponse_invalide', self.appareil())
                     raise ValueError('Réponse invalide')
-                return self.send(200, qcm.answer(b['set'], b['item'], b['choice'], b.get('other'), humain=self.humain()))
+                return self.send(200, qcm.answer(b['set'], b['item'], b['choice'], b.get('other'), humain=self.humain(),
+                                                 appareil=self.appareil()))
             if self.path == '/api/report/answer':
                 if not self.ryzen_owner():
                     return self.send(403, {'error': 'Réservé au propriétaire'})
@@ -1894,7 +1909,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(403, {'error': 'Validation réservée à Thibaud (session humaine)'})
                 return self.send(200, json.loads(ask('decide', b['target'], b['action'])))
             return self.send(404, {'error':'Opération interdite'})
-        except (qcm.QcmError, report_decisions.DecisionError) as e:
+        except qcm.QcmError as e:
+            self.send(400, dict({'error': str(e)}, code=getattr(e, 'code', 'refus')))
+        except report_decisions.DecisionError as e:
             self.send(400, {'error': str(e)})
         except candidatures.CandError as e:
             self.send(e.status, dict(e.extra, error=str(e)))

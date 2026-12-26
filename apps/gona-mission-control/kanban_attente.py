@@ -52,3 +52,33 @@ def diagnostic(conn, card):
     if not last or last['kind'] != 'block_loop_detected' or p.get('kind') != 'needs_input':
         return out('triage sans boucle needs_input : non repris')
     return {'mode': 'triage', 'event': last['id'], 'status': status, 'why': ''}
+
+
+def diagnostic_geste(conn, card):
+    """Geste de Thibaud en attente sur une carte bloquée `capability` (lot « geste »), ou mode None.
+
+    Seul ce chemin accepte de reprendre une carte bloquée `capability` : carte `blocked` + `block_kind=capability`,
+    dernier événement d'état = ce blocage, aucun worker actif, responsable présent. Tout le reste (pause, arrêt humain,
+    verrou de sécurité, `transient`, `needs_input`, triage, carte en cours ou terminée) n'est jamais repris ici.
+    """
+    conn.row_factory = sqlite3.Row
+    t = conn.execute('select status, assignee, block_kind, worker_pid from tasks where id=?', (card,)).fetchone()
+    if t is None:
+        return {'mode': None, 'event': None, 'status': None, 'why': 'carte introuvable'}
+    status = t['status']
+    out = lambda why: {'mode': None, 'event': None, 'status': status, 'why': why}
+    if status != 'blocked':
+        return out('la carte n’attend pas (statut %s)' % status)
+    if not (t['assignee'] or '').strip():
+        return out('carte sans responsable : jamais relancée automatiquement')
+    if t['block_kind'] != 'capability':
+        return out('blocage %s : pas un geste en attente' % (t['block_kind'] or 'sans type'))
+    if t['worker_pid']:
+        return out('un worker est encore actif')
+    marks = ','.join('?' * len(BENIGN))
+    last = conn.execute('select id, kind, payload from task_events where task_id=? and kind not in (%s) order by id desc limit 1' % marks,
+                        (card, *BENIGN)).fetchone()
+    p = _payload(last['payload']) if last else {}
+    if not last or last['kind'] != 'blocked' or p.get('kind') != 'capability':
+        return out('le blocage ne vient pas d’un geste en attente')
+    return {'mode': 'capability', 'event': last['id'], 'status': status, 'why': ''}
