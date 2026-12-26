@@ -55,21 +55,33 @@ const TaskTracking = (() => {
     return moved;
   }
   const expanded = new Set();
+  // Ordre des groupes : ce qui attend Thibaud d'abord, puis ce qui tourne, ce qui est bloqué côté GONA, ce qui attend son tour, ce qui est fini.
+  const GROUPS = [
+    ['Attend ton geste', t => t.state === 'waiting' || (!t.state && t.decision)],
+    ['En cours', t => t.state === 'running' || t.state === 'unconfirmed'],
+    ['Bloquée côté GONA', t => t.state === 'blocked'],
+    ['Attend son tour', t => t.state === 'queued'],
+    ['Échec ou arrêtée', t => t.state === 'failed' || t.state === 'stopped'],
+    ['Terminées (24 h)', t => t.state === 'done' || t.state === 'partial' || t.closed === true],
+  ];
   function list(root, tasks, open) {
     if (!tasks.length) { root.replaceChildren(el('p', 'Aucune tâche de fond pour le moment.', 'hint')); return; }
     const active = document.activeElement?.dataset.trackingTask || document.activeElement?.dataset.trackingToggle;
     const activeKind = document.activeElement?.dataset.trackingToggle ? 'trackingToggle' : 'trackingTask';
     const snap = flipStart(root, '.tracking-card', n => n.dataset.card);
-    const groups = [['À confirmer', t => t.decision], ['Tâches ouvertes', t => !t.decision && !t.closed], ['Historique récent', t => t.closed]];
-    const sections = groups.flatMap(([label, matches]) => {
-      const entries = tasks.filter(matches); if (!entries.length) return [];
+    const placed = new Set();
+    const sections = GROUPS.flatMap(([label, matches]) => {
+      const entries = tasks.filter(t => !placed.has(t.id) && matches(t)); entries.forEach(t => placed.add(t.id));
+      if (!entries.length) return [];
       const section = el('section', '', 'tracking-group'); section.append(el('h3', label));
       for (const t of entries) {
         const card = el('div', '', 'tracking-card'); card.dataset.card = t.id;
         const button = el('button', '', 'btn ghost tracking-tile'); button.type = 'button';
         button.dataset.trackingTask = t.id;
-        button.append(el('strong', t.title), el('span', t.label, t.decision ? 'tracking-ask' : 'hint'));
-        if (t.decision) button.append(el('span', t.decision.question, 'tracking-preview'));
+        const head = el('strong', t.title), state = el('span', t.label, t.state === 'waiting' ? 'tracking-ask' : 'hint');
+        button.append(head, state);
+        if (t.detail) button.append(el('span', t.detail, 'tracking-preview'));
+        if (t.closed && t.result) button.append(el('span', t.result, 'hint'));
         if (t.closure) button.append(el('span', t.closure.text, t.closure.regularised ? 'closure-note' : 'closure-warn'));
         const summary = meter(t.progress, 'tile:' + t.id);
         // The text already conveys the same count to assistive technology.

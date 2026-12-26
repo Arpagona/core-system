@@ -1594,37 +1594,43 @@ if(typeof module!=='undefined')module.exports=Pilotage;
 
 // Tâches de fond (fil vivant T2) : pastille sous le message d'origine, ligne d'état, fiche, réponse ciblée.
 (function(){
-  const LABEL = {running:"en cours", waiting:"décision dans À toi", done:"terminé", failed:"échec", stopped:"arrêtée",
-    queued:"en file", paused:"en pause", unconfirmed:"activité non confirmée", partial:"clôturée · plan incomplet"};
-  const ICON = {running:"⏳", waiting:"📩", done:"✅", failed:"❌", stopped:"⏹", queued:"⌛", paused:"⏸", unconfirmed:"⚠", partial:"⚠"};
-  const active = s => ["running", "waiting", "queued", "paused", "unconfirmed"].includes(s);
+  const LABEL = {running:"en cours", waiting:"attend ton geste", blocked:"bloquée côté GONA", queued:"attend son tour",
+    done:"terminée", failed:"échec", stopped:"arrêtée", unconfirmed:"signal perdu", partial:"clôture incomplète"};
+  const ICON = {running:"⏳", waiting:"👉", blocked:"⛔", queued:"⌛", done:"✅", failed:"❌", stopped:"⏹", unconfirmed:"⚠", partial:"⚠"};
+  const active = s => ["running", "waiting", "blocked", "queued", "unconfirmed"].includes(s);
+  const say = t => t.label || LABEL[t.state] || t.state;
+  const why = t => t.detail || t.reason || "";
   let data = {tasks:[], running:0, waiting:0, threshold:0, enabled:false}, sig = "", targetTask = null, ficheId = null, ficheDecision = null;
   let requestNo = 0, refreshing = false, trackingSig = null, ficheSig = null, submitting = false;
   const get = id => data.tasks.find(t => t.task === id);
   function pluralLine(d) {
     const parts = [], q = d.presence;   // mêmes nombres que la puce : une seule source (présence serveur, sans doublon)
-    const run = q ? q.working : d.running, wait = q ? q.waiting : d.waiting, que = q ? q.queued : (d.queued || 0) + (d.paused || 0),
+    const run = q ? q.working : d.running, wait = q ? q.waiting : d.waiting,
+      blk = q ? (q.blocked || 0) : (d.blocked || d.paused || 0), que = q ? (q.queued || 0) : d.queued,
       stale = q ? q.stale : d.unconfirmed;
     if(run) parts.push(run + (run > 1 ? " tâches en cours" : " tâche en cours"));
-    if(wait) parts.push(wait + (wait > 1 ? " décisions dans À toi" : " décision dans À toi"));
-    if(que) parts.push(que + " en file");
+    if(wait) parts.push(wait + (wait > 1 ? " attendent" : " attend") + " ton geste");
+    if(blk) parts.push(blk + (blk > 1 ? " bloquées" : " bloquée") + " côté GONA");
+    if(que) parts.push(que + (que > 1 ? " attendent" : " attend") + " son tour");
     if(d.partial) parts.push(d.partial + (d.partial > 1 ? " clôtures incomplètes" : " clôture incomplète"));
-    if(stale) parts.push(stale + (stale > 1 ? " activités non confirmées" : " activité non confirmée"));
+    if(stale) parts.push(stale + (stale > 1 ? " signaux perdus" : " signal perdu"));
     return parts.join(" · ");
   }
   // Esprit de GONA (en-tête du chat) : UN état issu de data.presence (calculé côté serveur, sans doublon).
-  const NONE = {mode:"rest", count:0, working:0, waiting:0, queued:0, stale:0, tasks:{}};
+  const NONE = {mode:"rest", count:0, working:0, waiting:0, blocked:0, queued:0, stale:0, tasks:{}};
   let spiritOpen = false, spiritSig = "";
   const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
   function spiritSentence(p, unknown) {
     if(unknown) return "GONA : état inconnu (actualisation indisponible)";
     const parts = [];
     if(p.working) parts.push(plural(p.working, "tâche en cours", "tâches en cours"));
-    if(p.waiting) parts.push(plural(p.waiting, "décision dans À toi", "décisions dans À toi"));
+    if(p.waiting) parts.push(plural(p.waiting, "attend ton geste", "attendent ton geste"));
+    if(p.blocked) parts.push(plural(p.blocked, "bloquée côté GONA", "bloquées côté GONA"));
     if(p.stale) parts.push(plural(p.stale, "signal perdu", "signaux perdus"));
-    if(p.queued) parts.push(plural(p.queued, "en file", "en file"));
-    const head = {rest:"GONA est au repos", working:"GONA travaille", waiting:"GONA : décision dans À toi",
-                  stale:"Activité non confirmée (signal perdu)", queued:"GONA : rien ne tourne, des tâches sont en file"}[p.mode] || "GONA";
+    if(p.queued) parts.push(plural(p.queued, "attend son tour", "attendent leur tour"));
+    const head = {rest:"GONA est au repos", working:"GONA travaille", waiting:"À toi de jouer",
+                  blocked:"GONA est bloqué de son côté, il reprend la main",
+                  stale:"Activité non confirmée (signal perdu)", queued:"GONA : rien ne tourne, des tâches attendent leur tour"}[p.mode] || "GONA";
     return parts.length ? head + " — " + parts.join(" · ") : head;
   }
   function paintSpirit(unknown) {
@@ -1659,7 +1665,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     rest.hidden = p.mode !== "rest";
   }
   function pill(t) {
-    const b = node("button", ICON[t.state] + " Tâche · " + t.title + " — " + LABEL[t.state] + (t.reason ? " · " + t.reason : ""), "task-pill " + t.state);
+    const b = node("button", ICON[t.state] + " Tâche · " + t.title + " — " + say(t) + (why(t) ? " · " + why(t) : ""), "task-pill " + t.state);
     b.type = "button"; b.dataset.task = t.task; b.title = "Ouvrir la fiche de la tâche";
     b.onclick = () => openFiche(t.task);
     return b;
@@ -1668,6 +1674,11 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const line = $("tasks-line"); if(!line) return;
     const panel = $("tasks-panel"); panel.replaceChildren();
     for(const t of data.tasks.filter(x => active(x.state))) panel.append(pill(t));
+    const done = data.tasks.filter(x => x.state === "done" || x.state === "partial");   // terminées des dernières 24 h
+    if(done.length) {
+      const sep = node("p", "Terminées (24 h)", "hint tasks-done-sep"); sep.classList.add("tasks-done-sep"); panel.append(sep);
+      for(const t of done) panel.append(pill(t));
+    }
     for(const e of data.extra || []) {   // signaux récents de GONA hors chat : lisibles, sans fiche
       const b = node("span", ICON.running + " Carte · " + e.title + " — " + LABEL.running, "task-pill running extra"); b.dataset.task = e.task; panel.append(b);
     }
@@ -1681,8 +1692,8 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     }
   }
   function renderTracking() {
-    const list = data.tasks.map(t => ({id:t.task, title:t.title, label:(t.atoi && t.atoi.etat === 'atoi') ? 'Décision dans À toi' : LABEL[t.state],
-      closed: !active(t.state), progress:t.progress, decision:t.decision, closure:t.closure}));
+    const list = data.tasks.map(t => ({id:t.task, title:t.title, label:say(t), detail:why(t), state:t.state,
+      closed: !active(t.state), progress:t.progress, closure:t.closure, result:t.result || ""}));
     const next = JSON.stringify(list);
     if(next !== trackingSig) { trackingSig = next; TaskTracking.list($("tracking-list"), list, openFiche); }
     $("tracking-status").textContent = data.enabled ? "" : "Le suivi des tâches est désactivé.";
@@ -1695,7 +1706,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     finally { refreshing = false; }
     spiritUnknown = false;
     if($("app-view").dataset.view === 'tasks') renderTracking();
-    const s = JSON.stringify([data.tasks.map(t => [t.task, t.state, t.title, t.origin]), (data.extra || []).map(e => e.task)]);
+    const s = JSON.stringify([data.tasks.map(t => [t.task, t.state, t.title, t.origin, t.detail, t.label]), (data.extra || []).map(e => e.task)]);
     if(s !== sig || !document.querySelector("#log .task-pills") && data.tasks.some(t => t.origin)) { sig = s; paint(); }
     else { paintLine(); paintSpirit(false); }
     if(!$("task-threshold").matches(":focus") && data.threshold) $("task-threshold").value = data.threshold;
@@ -1717,7 +1728,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
     $("task-done").textContent = t.done_when ? "Condition de fin : " + t.done_when : "";
     const att = t.atoi || {};
-    const neutral = att.texte || ((t.state === "paused" && t.reason) ? t.reason : "");
+    const neutral = att.texte || why(t);
     $("task-question").hidden = !neutral; $("task-question").textContent = neutral;
     $("task-consequences").hidden = true; $("task-consequences").textContent = "";
     $("task-atoi-box").hidden = !(att.etat === "atoi" || att.etat === "repondu");

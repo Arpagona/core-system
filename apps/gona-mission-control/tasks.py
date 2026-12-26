@@ -35,9 +35,11 @@ TASK_WORKER_PROVIDER = 'opencode-go'
 DEFAULT_THRESHOLD = 5.0       # dollars par tâche avant un point d'étape
 OPEN_CAP = 8                  # tâches ouvertes lancées depuis le chat, au plus
 ID_RE = re.compile(r't_[0-9a-f]{8,32}')
-OPEN_STATES = ('running', 'waiting', 'queued', 'paused', 'unconfirmed')
+OPEN_STATES = ('running', 'waiting', 'blocked', 'queued', 'unconfirmed')
 HEARTBEAT_MAX_AGE = 180  # trois battements nominaux du dispatcher
 PLAN_MARK = 'MC_PLAN_V1 '
+DONE_WINDOW = 86400      # cartes terminées visibles : celles des dernières 24 h (demande Thibaud 26/12/2026)
+DONE_LIMIT = 12          # plafond des cartes terminées montrées (ordre : plus récente d'abord)
 
 SCHEMA = """
 create table if not exists bg_tasks(task text primary key, board text not null, conv text, origin text,
@@ -45,8 +47,91 @@ create table if not exists bg_tasks(task text primary key, board text not null, 
 create index if not exists bg_origin on bg_tasks(origin);
 """
 
-LABELS = {'running': 'en cours', 'waiting': 'décision dans À toi', 'done': 'terminé', 'failed': 'échec', 'stopped': 'arrêtée',
-          'queued': 'en file', 'paused': 'en pause', 'unconfirmed': 'activité non confirmée', 'partial': 'clôturée · plan incomplet'}
+LABELS = {'running': 'en cours', 'waiting': 'attend ton geste', 'blocked': 'bloquée côté GONA', 'done': 'terminée',
+          'failed': 'échec', 'stopped': 'arrêtée', 'queued': 'attend son tour', 'unconfirmed': 'signal perdu',
+          'partial': 'clôture incomplète'}
+# Qui doit agir, dit par l'état lui-même (la question, elle, vit uniquement dans « À toi »).
+WHO = {'running': 'GONA', 'queued': 'GONA', 'blocked': 'GONA', 'unconfirmed': 'GONA', 'waiting': 'toi'}
+STATE_ORDER = ('waiting', 'running', 'blocked', 'queued', 'unconfirmed', 'partial', 'failed', 'stopped', 'done')
+TITLE_PREFIX_RE = re.compile(r'^\s*(?:GONA|À\s*toi|Proposition accept[ée]e|D[ée]cision du compte rendu|Mission Control)\s*[—–-]\s*', re.I)
+VERSION_TAIL_RE = re.compile(r'\s*\((?:version\s+)?[0-9a-f]{8,}\)\s*$', re.I)
+PAREN_JARGON_RE = re.compile(r'\s*\([^()]*(?:[0-9a-f]{7,40}|/|PR\s*#?\d+|t_[0-9a-f]{6,}|\bPCI?D\b|\bCDP\b)[^()]*\)', re.I)
+JARGON_RE = (
+    (re.compile(r'\bPR\s*#?\d+', re.I), 'la mise en ligne'),
+    (re.compile(r'\bcommit\s+[0-9a-f]{7,40}', re.I), 'la version en ligne'),
+    (re.compile(r'\b[0-9a-f]{7,40}\b'), 'la version en ligne'),
+    (re.compile(r'/(?:home|tmp|opt|srv|var|usr|etc)/\S+'), 'le fichier'),
+    (re.compile(r'\b(?:kanban_complete|kanban_block|kanban_comment|kanban_heartbeat|MC_PROOF_V1|MC_PLAN_V1)\b'), 'la clôture'),
+    (re.compile(r'\bt_[0-9a-f]{8,32}\b'), 'une autre carte'),
+    (re.compile(r'\b(?:e2e|RPC|REST|JSON|SHA-?256|PID|PR|CI|WAL|HTTP)\b', re.I), ''),
+)
+# Causes fréquentes d'un blocage côté GONA, dites en français simple (motif brut → une phrase).
+CAUSES = (
+    (re.compile(r'garde de plan|preuve manquante|plan incomplet|proof_missing|plan_incomplete', re.I),
+     'clôture refusée : une preuve manque, GONA la refait'),
+    (re.compile(r'budget (?:de )?tours?|limite de tours|iterations|max.{0,12}turns|hors d[ée]lai|deadline', re.I),
+     'budget de tours épuisé, GONA reprendra la suite'),
+    (re.compile(r'session graphique|trousseau|GDM|[ée]cran de connexion|\bCDP\b', re.I),
+     'session de l’ordinateur fermée, GONA attend qu’elle revienne'),
+    (re.compile(r'offre (?:ferm[ée]e|retir[ée])|\b410\b', re.I), 'offre fermée, il n’y a plus rien à faire'),
+    (re.compile(r'quota|plafond', re.I), 'plafond atteint, GONA attend la remise à zéro'),
+    (re.compile(r'rien d[ée]pos[ée]|garde ok', re.I), 'geste non fait, GONA doit le refaire'),
+)
+STOPPED_BY_HUMAN_RE = re.compile(r'arr[êe]t[ée]e?s?\s+par\s+(?:Thibaud|toi)|arr[êe]t[ée]\s+depuis\s+le\s+chat', re.I)
+
+
+def readable_title(title, limit=90):
+    """Titre lisible : sans préfixe machine (« GONA — », « À toi — ») ni empreinte de version, coupé sur un mot."""
+    text = one_line(title, 300)
+    for _ in range(3):
+        stripped = TITLE_PREFIX_RE.sub('', text)
+        if stripped == text:
+            break
+        text = stripped
+    text = VERSION_TAIL_RE.sub('', text).strip()
+    text = text or one_line(title, limit)
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1].rsplit(' ', 1)[0].rstrip(' ,;:·—-')
+    return (cut or text[:limit - 1]) + '…'
+
+
+def plain_sentence(text, limit=110):
+    """Une phrase en français simple, sans chemin, empreinte, identifiant ni nom d'outil."""
+    raw = one_line(text, 600)
+    if not raw:
+        return ''
+    raw = PAREN_JARGON_RE.sub('', raw)
+    for pattern, repl in JARGON_RE:
+        raw = pattern.sub(repl, raw)
+    raw = ' '.join(raw.split()).strip(' ,;:·—-')
+    for sep in ('. ', ' ; ', ' : '):
+        head = raw.split(sep, 1)[0].strip()
+        if len(head) >= 24:
+            raw = head
+            break
+    if not raw:
+        return ''
+    if len(raw) <= limit:
+        return raw[0].upper() + raw[1:]
+    cut = raw[:limit - 1].rsplit(' ', 1)[0].rstrip(' ,;:·—-')
+    return (cut or raw[:limit - 1]) + '…'
+
+
+def plain_result(result, limit=240):
+    """Aperçu du résultat : le bloc « ## En clair » s'il existe (2 phrases de français courant), sinon le début."""
+    text = str(result or '')
+    m = re.search(r'^\s*##\s*En clair\s*$\s*(.+?)(?:^\s*##\s|\Z)', text, re.S | re.M)
+    body = m.group(1) if m else text
+    body = ' '.join(body.split())
+    if not body:
+        return ''
+    if len(body) <= limit:
+        return body
+    cut = body[:limit - 1].rsplit(' ', 1)[0].rstrip(' ,;:·—-')
+    return (cut or body[:limit - 1]) + '…'
+
+
 EVENT_TEXT = {'created': 'Carte créée', 'promoted': 'Prête à démarrer', 'claimed': 'Prise en charge par l’agent',
               'spawned': 'Agent démarré', 'completed': 'Terminée', 'blocked': 'En attente', 'unblocked': 'Reprise',
               'gave_up': 'Abandonnée (trop d’échecs)', 'crashed': 'Essai échoué', 'timed_out': 'Essai interrompu',
@@ -83,27 +168,73 @@ class TaskError(ValueError):
 
 
 def pause_reason(card, reason=''):
-    """Raison lisible (français simple) d'une carte bloquée sans décision ouverte dans « À toi »."""
+    """Raison lisible (français simple, une phrase) d'une carte bloquée sans décision ouverte dans « À toi »."""
     kind = (card.get('block_kind') or '') if card else ''
-    detail = one_line(reason, 160) if reason else ''
-    if kind == 'needs_input':
-        text = 'Arrêtée sur un contrôle interne, sans décision dans À toi'
-    elif kind == 'capability':
-        text = 'Blocage technique (capacité)'
-    elif kind == 'transient':
-        text = 'Incident technique passager'
-    elif kind == 'dependency':
-        text = 'En attente d’une autre carte'
-    else:
-        text = 'Carte en pause'
-    return text + (' : ' + detail if detail else '')
+    raw = str(reason or '')
+    for pattern, sentence in CAUSES:
+        if pattern.search(raw):
+            return sentence
+    detail = plain_sentence(raw, 100)
+    if detail and ' ' not in detail:   # code ou mot isolé (« Initial_status ») : jamais montré tel quel
+        detail = ''
+    head = {'needs_input': 'GONA doit trancher',
+            'capability': 'GONA doit reprendre',
+            'transient': 'incident passager, GONA réessaie',
+            'dependency': 'attend une autre carte'}.get(kind, 'GONA doit reprendre')
+    if kind == 'dependency':
+        return head
+    return head + (' : ' + detail if detail else '')
+
+
+def explain(card, state, reason='', att=None, stopped=False):
+    """Raison d'une phrase, en français simple, propre à chaque état (jamais de question ici : elle vit dans À toi)."""
+    card = card or {}
+    progress = card.get('progress') or {}
+    steps = progress.get('steps') or []
+    if state == 'running':
+        if steps:
+            done = sum(1 for s in steps if s.get('done'))
+            nxt = plain_sentence(progress.get('next') or next((s.get('label') for s in steps if not s.get('done')), ''), 70)
+            text = 'étape %d sur %d' % (min(done + 1, len(steps)), len(steps))
+            if nxt and not nxt.lower().startswith('étape'):
+                text += ' : ' + nxt
+            return text
+        return 'démarrage'
+    if state == 'queued':
+        parents = [p for p in (card.get('parents') or []) if p.get('status') != 'done' and p.get('id') != card.get('id')]
+        if parents:
+            first = readable_title(parents[0].get('title') or parents[0].get('id'), 54)
+            return 'derrière « %s »%s' % (first, ' et %d autre%s' % (len(parents) - 1, 's' if len(parents) > 2 else '')
+                                          if len(parents) > 1 else '')
+        return 'démarre au prochain créneau'
+    if state == 'waiting':
+        return 'ta réponse dans l’onglet À toi'
+    if state == 'blocked':
+        if (att or {}).get('etat') == 'securite':
+            return 'arrêt de sécurité, GONA n’y touche pas'
+        return pause_reason(card, reason)
+    if state == 'unconfirmed':
+        return 'plus de nouvelles depuis trois minutes'
+    if state == 'partial':
+        closed = card.get('closure') or {}
+        left = closed.get('remaining') or []
+        return ('plan incomplet : %d étape%s restante%s' % (len(left), 's' if len(left) > 1 else '', 's' if len(left) > 1 else '')
+                if left else 'clôture incomplète, à régulariser')
+    if state == 'failed':
+        return plain_sentence(reason, 100) or 'a échoué'
+    if state == 'stopped':
+        if stopped or STOPPED_BY_HUMAN_RE.search(reason or ''):
+            return 'arrêtée par Thibaud'
+        return 'arrêtée'
+    return ''
 
 
 def pill_state(row, last_kind, stopped, decision_open=False):
-    """État affiché d'après la carte Kanban (jamais stocké). Une seule source de vérité : « waiting »
-    (décision dans À toi) exige une décision RÉELLEMENT ouverte et répondable dans l'onglet « À toi »
-    (`atoi.etat_carte`, passé par `decision_open`). Un blocage `needs_input` sans décision ouverte
-    (contrôle interne, motif technique) est un statut neutre « en pause » avec sa raison."""
+    """État affiché d'après la carte Kanban (jamais stocké), en cinq états simples et distincts :
+    en cours · attend son tour · attend ton geste · bloquée côté GONA · terminée (+ échec, arrêtée, signal perdu).
+    Une seule source de vérité pour « attend ton geste » : une décision RÉELLEMENT ouverte et répondable dans
+    l'onglet « À toi » (`atoi.etat_carte`, passé par `decision_open`). Sans elle, la carte est « bloquée côté GONA »
+    avec sa raison. Une carte en `triage` avec une décision ouverte attend le geste de Thibaud, pas GONA."""
     status = (row or {}).get('status')
     if row is None:
         return 'failed'
@@ -118,11 +249,11 @@ def pill_state(row, last_kind, stopped, decision_open=False):
             return 'failed'
         if (row.get('block_kind') or '') == 'needs_input' and decision_open:
             return 'waiting'
-        return 'paused'
+        return 'blocked'
     if status in ('ready', 'todo'):
-        return 'paused' if last_kind == 'respawn_guarded' else 'queued'
+        return 'blocked' if last_kind == 'respawn_guarded' else 'queued'
     if status in ('triage', 'review', 'scheduled'):
-        return 'paused'
+        return 'waiting' if decision_open else 'blocked'
     if status == 'running':
         signal = row.get('last_heartbeat_at')
         if (row.get('current_run_id') and row.get('worker_pid') and isinstance(signal, (int, float))
@@ -194,14 +325,26 @@ class TaskBoard:
                     except ValueError:
                         reason = ''
                 card = dict(row)
+                card['board'] = board
                 card['decision_id'] = str(why['id']) if why else None
                 card['progress'] = self._progress(c, task)
                 card['closure'] = closure_of(c, card)
+                card['parents'] = self._parents(c, task)
                 if not str(card.get('result') or '').strip():
                     card['result'] = self._fallback_result(c, task)
                 return card, (last['kind'] if last else None), reason
         except sqlite3.Error:
             return None, None, ''
+
+    @staticmethod
+    def _parents(c, task):
+        """Cartes parentes (dépendances) : identifiant, titre, état. Sert à dire derrière quoi une carte attend."""
+        try:
+            rows = c.execute("select p.id, p.title, p.status from task_links l join tasks p on p.id = l.parent_id "
+                             "where l.child_id=? order by l.rowid", (task,)).fetchall()
+        except sqlite3.Error:
+            return []
+        return [{'id': r['id'], 'title': r['title'] or r['id'], 'status': r['status']} for r in rows]
 
     @staticmethod
     def _progress(c, task):
@@ -328,82 +471,146 @@ class TaskBoard:
 
     def view(self, link, detail=False):
         card, last, reason = self._card(link['board'], link['task'])
+        return self._item(card, link, last, reason, detail=detail)
+
+    def _item(self, card, link, last, reason, detail=False):
+        """Une tâche visible : état simple, qui doit agir, raison en une phrase. Aucune question ici (elle vit dans À toi)."""
+        board = (card or {}).get('board') or link.get('board') or BOARD
+        task = (card or {}).get('id') or link['task']
         try:
-            att = atoi.etat_carte(link['task'], link['board'])
+            att = atoi.etat_carte(task, board)
         except Exception:
             att = {'etat': 'aucune', 'texte': '', 'lien': None, 'lot': None}
         decision_open = att.get('etat') == 'atoi'
-        state = pill_state(card, last, link['stopped'], decision_open=decision_open)
+        stopped = link.get('stopped') or 0
+        state = pill_state(card, last, stopped, decision_open=decision_open)
         closed = (card or {}).get('closure')
         if state == 'done' and closed and closed['verdict'] == 'partial' and not closed.get('regularised'):
-            state = 'partial'   # jamais « terminé » : le plan final n'est pas complet
-        pause = (state == 'paused' and (card or {}).get('status') == 'blocked')
-        item = {'task': link['task'], 'board': link['board'], 'title': link['title'] or (card or {}).get('title') or link['task'],
-                'done_when': link['done_when'] or '', 'origin': link['origin'], 'conv': link['conv'], 'created': link['created'],
-                'state': state, 'label': LABELS[state], 'status': (card or {}).get('status'),
+            state = 'partial'   # jamais « terminée » : le plan final n'est pas complet
+        if card:
+            card['closure'] = closed
+        if state == 'blocked' and STOPPED_BY_HUMAN_RE.search(reason or ''):
+            state = 'stopped'   # arrêtée par Thibaud ou depuis le chat : personne n'a à agir
+        title = readable_title(link.get('title') or (card or {}).get('title') or task)
+        detail_text = explain(card, state, reason, att=att, stopped=bool(stopped))
+        finished = state in ('done', 'failed', 'partial', 'stopped')
+        item = {'task': task, 'board': board, 'title': title,
+                'done_when': link.get('done_when') or '', 'origin': link.get('origin'), 'conv': link.get('conv'),
+                'created': link.get('created') or (card or {}).get('created_at'),
+                'closed_at': (card or {}).get('completed_at'),
+                'state': state, 'label': LABELS[state], 'who': WHO.get(state, ''), 'status': (card or {}).get('status'),
                 'question': '',   # règle À toi : la question n'est jamais affichée hors de « À toi »
-                'reason': pause_reason(card, reason) if pause else '',
+                'detail': detail_text, 'reason': detail_text,
                 'atoi': att if decision_open else {'etat': 'aucune', 'texte': '', 'lien': None, 'lot': None},
                 'progress': (card or {}).get('progress'), 'decision': self._decision(card, state, reason), 'closure': closed,
-                'result': one_line((card or {}).get('result'), 400) if state in ('done', 'failed', 'partial') else ''}
+                'parents': [p['id'] for p in (card or {}).get('parents') or []],
+                'result': plain_result((card or {}).get('result')) if finished else ''}
         if detail:
-            steps, comments = self._steps(link['board'], link['task'])
-            item.update(steps=steps, comments=comments, cost=self.cost(link['board'], link['task']), threshold=self.threshold())
+            steps, comments = self._steps(board, task)
+            item.update(steps=steps, comments=comments, cost=self.cost(board, task), threshold=self.threshold())
         return item
 
-    def _unlinked_running(self, linked):
-        """Cartes du board lues « en cours » avec un VRAI signal récent (run, PID, battement frais) mais sans lien avec le chat.
-        Même règle que `pill_state` : jamais déduites du statut seul ; jamais comptées deux fois (les cartes liées sont exclues)."""
+    def _board_cards(self):
+        """Cartes du board gona (tenant arpagona, agent gpt5) : toutes les ouvertes, et les terminées des dernières 24 h.
+        Source unique de la liste : une carte née d'une décision (jamais liée au chat) et une carte finie du jour sont vues."""
         path = self.kanban_path(BOARD)
         if not path or not Path(path).is_file():
             return []
+        since = time.time() - DONE_WINDOW
         out = []
         try:
             with _ro(path) as c:
                 c.row_factory = sqlite3.Row
-                for row in c.execute("select id,title,status,current_run_id,worker_pid,last_heartbeat_at from tasks "\
-                                     "where status='running' and tenant=? and assignee=?", (TENANT, ASSIGNEE)):
-                    if row['id'] in linked or pill_state(dict(row), None, False) != 'running':
-                        continue
-                    out.append({'task': row['id'], 'title': one_line(row['title'], 120), 'age': max(0, int(time.time() - row['last_heartbeat_at']))})
+                for row in c.execute(
+                        "select id from tasks where tenant=? and assignee=? and (status not in ('done','archived') "
+                        "or (status='done' and coalesce(completed_at, (select max(created_at) from task_events e "
+                        "where e.task_id=tasks.id and e.kind='completed'), created_at) >= ?)) "
+                        "order by coalesce(completed_at, created_at) desc limit 80", (TENANT, ASSIGNEE, since)):
+                    out.append(row['id'])
         except sqlite3.Error:
             return []
         return out
 
+    def _unlinked_running(self, linked):
+        """Plus de liste séparée : _board_cards couvre déjà toutes les cartes ouvertes (liées ou non). Clé gardée vide."""
+        return []
+
     @staticmethod
-    def presence_of(items, extra):
+    def presence_of(items, extra=()):
         """Présence de GONA : UN état, des nombres exacts, sans doublon (clé = identifiant de carte).
-        working = signal récent ; waiting = une réponse t'est demandée ; stale = signal périmé (jamais « travail ») ;
-        queued = en file / en pause (rien ne tourne) ; rest = rien d'ouvert."""
+        working = signal récent ; waiting = une réponse t'est demandée ; blocked = bloquée côté GONA ;
+        stale = signal périmé (jamais « travail ») ; queued = attend son tour (rien ne tourne) ; rest = rien d'ouvert."""
         by = {}
         for i in items:
             by.setdefault(i['state'], set()).add(i['task'])
         working = by.get('running', set()) | {e['task'] for e in extra}
-        n = {'working': len(working), 'waiting': len(by.get('waiting', ())), 'stale': len(by.get('unconfirmed', ())),
-             'queued': len(by.get('queued', set()) | by.get('paused', set()))}
-        mode = next((k for k in ('working', 'waiting', 'stale', 'queued') if n[k]), 'rest')
-        return dict(n, mode=mode, count=n[mode] if mode != 'rest' else 0, tasks={k: sorted(v) for k, v in
-                    {'working': working, 'waiting': by.get('waiting', set()), 'stale': by.get('unconfirmed', set()),
-                     'queued': by.get('queued', set()) | by.get('paused', set())}.items()})
+        groups = {'working': working, 'waiting': by.get('waiting', set()), 'blocked': by.get('blocked', set()),
+                  'stale': by.get('unconfirmed', set()), 'queued': by.get('queued', set())}
+        n = {k: len(v) for k, v in groups.items()}
+        mode = next((k for k in ('working', 'waiting', 'blocked', 'stale', 'queued') if n[k]), 'rest')
+        return dict(n, mode=mode, count=n[mode] if mode != 'rest' else 0,
+                    tasks={k: sorted(v) for k, v in groups.items()})
 
     def snapshot(self):
         with self.be._db() as c:
-            links = self._links(c)
-        items = [self.view(l) for l in links]
-        extra = self._unlinked_running({l['task'] for l in links})
-        shown = ([i for i in items if i['state'] in OPEN_STATES] + [i for i in items if i['state'] == 'partial']
-                 + [i for i in items if i['state'] not in OPEN_STATES and i['state'] != 'partial'][:20])
-        return {'tasks': shown, 'running': sum(i['state'] == 'running' for i in items),
-                'waiting': sum(i['state'] == 'waiting' for i in items),
-                'queued': sum(i['state'] == 'queued' for i in items),
-                'paused': sum(i['state'] == 'paused' for i in items),
-                'unconfirmed': sum(i['state'] == 'unconfirmed' for i in items),
-                'partial': sum(i['state'] == 'partial' for i in items), 'threshold': self.threshold(),
-                'extra': extra, 'presence': self.presence_of(items, extra)}
+            links = {l['task']: dict(l) for l in self._links(c)}
+        present = self._board_cards()
+        items, seen = [], set()
+        for tid in present:
+            card, last, reason = self._card(BOARD, tid)
+            if card is None:
+                continue
+            link = links.get(tid) or {'task': tid, 'board': BOARD, 'title': '', 'done_when': '', 'origin': None,
+                                      'conv': None, 'created': card.get('created_at'), 'stopped': 0}
+            items.append(self._item(card, link, last, reason))
+            seen.add(tid)
+        # Cartes liées au chat absentes du board (autre board, archivée) : gardées pour l'historique du fil, bornées.
+        others = []
+        for tid, link in links.items():
+            if tid in seen:
+                continue
+            card, last, reason = self._card(link['board'], tid)
+            if card is None or card.get('status') != 'done':
+                continue
+            others.append(self._item(card, link, last, reason))
+        rank = {s: i for i, s in enumerate(STATE_ORDER)}
+        opened = sorted([i for i in items if i['state'] in OPEN_STATES],
+                        key=lambda i: (rank.get(i['state'], 9), -(i.get('created') or 0)))
+        partials = [i for i in items if i['state'] == 'partial'] + [i for i in others if i['state'] == 'partial']
+        closed = sorted([i for i in others if i['state'] != 'partial']
+                        + [i for i in items if i['state'] not in OPEN_STATES and i['state'] != 'partial'],
+                        key=lambda i: -(i.get('closed_at') or i.get('created') or 0))
+        shown = opened + partials + closed[:DONE_LIMIT]
+        counts = {}
+        for i in shown:
+            counts[i['state']] = counts.get(i['state'], 0) + 1
+        open_counts = {}
+        for i in items:
+            if i['state'] in OPEN_STATES:
+                open_counts[i['state']] = open_counts.get(i['state'], 0) + 1
+        return {'tasks': shown, 'running': open_counts.get('running', 0),
+                'waiting': open_counts.get('waiting', 0),
+                'blocked': open_counts.get('blocked', 0),
+                'queued': open_counts.get('queued', 0),
+                'paused': open_counts.get('blocked', 0),   # ancien nom de « bloquée côté GONA », gardé pour les lecteurs existants
+                'unconfirmed': open_counts.get('unconfirmed', 0),
+                'partial': counts.get('partial', 0),
+                'done_recent': sum(1 for i in shown if i['state'] in ('done', 'partial')),
+                'threshold': self.threshold(), 'extra': [], 'presence': self.presence_of(items)}
 
     def get(self, task):
-        link = self._link(task)
-        return self.view(link, detail=True)
+        """Fiche d'une carte : liée au chat ou née d'une décision (même sans lien), toujours relue dans le Kanban."""
+        if not isinstance(task, str) or not ID_RE.fullmatch(task):
+            raise TaskError('Identifiant de tâche invalide.')
+        with self.be._db() as c:
+            link = c.execute('select * from bg_tasks where task=?', (task,)).fetchone()
+        if link is not None:
+            return self.view(dict(link), detail=True)
+        card, last, reason = self._card(BOARD, task)
+        if card is None or (card.get('tenant') not in (None, '', TENANT)) or (card.get('assignee') not in (None, '', ASSIGNEE)):
+            raise TaskError('Tâche inconnue de ce fil.')
+        return self._item(card, {'task': task, 'board': BOARD, 'title': '', 'done_when': '', 'origin': None, 'conv': None,
+                                 'created': card.get('created_at'), 'stopped': 0}, last, reason, detail=True)
 
     def _link(self, task):
         if not isinstance(task, str) or not ID_RE.fullmatch(task):
@@ -592,17 +799,17 @@ class TaskBoard:
         return AGENT_INSTRUCTIONS.format(script=script)
 
     def agent_context(self):
-        """Tâches ouvertes, en tête du prochain message : l'agent peut y router une réponse."""
+        """Tâches ouvertes en tête du prochain message : même vérité que le chat et l'onglet (état simple + raison)."""
         open_ = [t for t in self.snapshot()['tasks'] if t['state'] in OPEN_STATES]
         if not open_:
             return ''
         lines = []
         for t in open_[:OPEN_CAP]:
             line = '- %s · %s · %s' % (t['task'], t['title'], t['label'])
-            if t.get('reason'):
-                line += ' · ' + t['reason']
+            if t.get('detail'):
+                line += ' · ' + t['detail']
             if t['state'] == 'waiting':
-                line += ' · réponse dans À toi (jamais débloquée par le chat)'
+                line += ' (jamais débloquée par le chat)'
             lines.append(line)
         return '[Tâches de fond ouvertes]\n' + '\n'.join(lines) + '\n\n'
 
