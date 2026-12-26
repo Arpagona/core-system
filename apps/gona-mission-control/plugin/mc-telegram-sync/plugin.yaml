@@ -1,0 +1,12 @@
+name: mc-telegram-sync
+label: Fil Mission Control synchronisé avec le DM Telegram privé
+kind: standalone
+version: 0.1.0
+description: >
+  Transmet les messages texte du DM privé du propriétaire au fil de GONA Mission Control
+  (source canonique) au lieu de lancer un second agent dans la passerelle. Opt-in côté
+  Mission Control ; sans activation, rien ne change. Groupes, autres utilisateurs, médias
+  et commandes natives restent traités par la passerelle.
+author: GONA
+provides_hooks:
+  - pre_gateway_dispatch

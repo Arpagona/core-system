@@ -1,0 +1,43 @@
+/* Use the existing page and dialog surfaces; the brand header is untouched. */
+.tracking-group { display:grid; gap:.55rem; margin-block:1.15rem; }
+.tracking-group h3, .tracking-plan h4 { margin:0; }
+.tracking-group .tracking-tile { text-align:left; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.25rem .75rem; white-space:normal; overflow-wrap:anywhere; min-height:48px; padding:.75rem; }
+.tracking-tile .tracking-meter, .tracking-preview { grid-column:1 / -1; }
+.tracking-ask { font-weight:700; color:#f5c451; }
+.tracking-preview { overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.tracking-meter { font-size:.875rem; display:grid; gap:.35rem; }
+.tracking-meter progress { width:100%; accent-color:#4cd7f6; }
+.tracking-plan { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem; margin-block:.85rem; }
+.tracking-plan > div { border:1px solid currentColor; border-color:var(--line,#526079); padding:.75rem; border-radius:.6rem; overflow-wrap:anywhere; }
+.tracking-plan ul { list-style:none; padding:0; margin:.4rem 0 0; }
+.tracking-plan li + li { margin-top:.4rem; }
+#task-plan-wrap, #task-consequences, #task-question { overflow-wrap:anywhere; white-space:pre-line; }
+#task-plan-wrap h3 { margin:.85rem 0 .4rem; }
+.tracking-tech { margin-block:.85rem; }
+.tracking-tech summary { cursor:pointer; padding-block:.4rem; }
+#task-error:empty { display:none; }
+@media (max-width:520px) { .tracking-plan { grid-template-columns:1fr; } }
+
+/* ===== Sillage, suite (18/12) : continuité entre rubriques, cartes dépliables, progression réelle, arrivée des réponses.
+   Seuls transform, opacity et clip-path animent. Mouvement réduit : fondu court ou rien. */
+.tracking-card{display:grid;gap:.35rem}
+.tracking-toggle{justify-self:start;min-height:44px;padding-inline:.8rem;font-size:.875rem}
+.tracking-more{padding:.2rem .1rem .5rem}
+.tracking-native{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.tracking-meter{position:relative}
+.tracking-bar{height:6px;border-radius:999px;background:color-mix(in srgb,var(--ink,#fff) 14%,transparent);overflow:hidden}
+.tracking-bar i{display:block;height:100%;width:100%;border-radius:inherit;background:linear-gradient(90deg,#4cd7f6,#deff6e);transform-origin:left center}
+@media (prefers-reduced-motion:no-preference){
+  .tracking-bar i.tracking-gain{transition:transform 520ms var(--sillage-depart,cubic-bezier(.62,0,.08,1))}
+  .tracking-toggle,.tracking-tile{transition:transform 160ms cubic-bezier(.23,1,.32,1),border-color 200ms ease}
+  .tracking-toggle:active,.tracking-tile:active{transform:scale(.97)}
+  html body .workspace>section.vue-entre:not([hidden]){animation:vue-entre 220ms var(--sillage-arrivee,cubic-bezier(.23,1,.32,1)) both}
+  @keyframes vue-entre{from{opacity:0;transform:translate3d(calc(var(--vue-dir,1)*18px),0,0)}to{opacity:1;transform:none}}
+  .msg-arrive{animation:msg-arrive 180ms cubic-bezier(.23,1,.32,1) both}
+  @keyframes msg-arrive{from{opacity:.15;transform:translate3d(0,6px,0)}to{opacity:1;transform:none}}
+}
+@media (prefers-reduced-motion:reduce){
+  html body .workspace>section.vue-entre-calme:not([hidden]){animation:vue-calme 150ms ease both}
+  @keyframes vue-calme{from{opacity:0}to{opacity:1}}
+  .tracking-bar i{transition:none}
+}

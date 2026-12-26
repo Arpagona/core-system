@@ -1,0 +1,1194 @@
+"""Transport stdlib vers l'API locale Hermes ; non encore branché au serveur MC.
+
+Le fichier de clé n'est lu qu'au moment d'une requête. Aucune URL contenant un
+secret, corps de réponse d'erreur ou exception réseau n'est exposée à l'UI.
+"""
+import base64
+import json
+import re
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Callable
+
+import report_summary
+
+
+COMPTA_VOCAL_INSTRUCTIONS = (
+    "Devis à la voix (onglet Compta). Si Thibaud demande un devis (« prépare-moi un devis de 300 euros pour <prestation> chez <client> »), "
+    "structure la phrase puis lance : python3 {script} devis-vocal <lab3d|arpagona> --client \"<nom>\" --montant <nombre> --prestation \"<texte>\" "
+    "--phrase \"<phrase de Thibaud>\". Entité : LAB3D = impression 3D, prototypes, scan, Etsy ; ARPAGONA = conseil IA, agents, formation ; si ce n'est pas clair, demande. "
+    "N'invente ni client, ni prix, ni délai. Lis le champ \"statut\" de la réponse JSON : « question » → pose exactement la question du champ \"message\" "
+    "(client absent, homonyme, montant ou prestation manquant), puis relance avec --client-id <id> ou --nouveau-client \"<nom complet>\" --type pro|particulier, "
+    "seulement après sa réponse ; « brouillon_pret » → dis en 2 phrases le contenu (champ \"a_dit\"), les hypothèses, ce qui manque, et que le devis est affiché dans "
+    "Compta › « Devis préparés par GONA ». Corrections parlées (« mets 350 », « ajoute un déplacement à 40 », « 10 % de remise », « délai deux semaines », « change de client ») : "
+    "python3 {script} devis-corriger <entité> <id> avec --montant, --prestation, --quantite, --remise-pct, --ajouter \"désignation:quantité:prix\", --supprimer-ligne, "
+    "--delai, --validite-jours, --client ; relis les modifications annoncées. « Annule ce devis » → devis-annuler. "
+    "Tu ne valides JAMAIS et tu n'envoies JAMAIS un devis : la validation est un bouton réservé à Thibaud (l'outil la refuse). Si Thibaud dit « valide », "
+    "réponds qu'il confirme en appuyant sur « Valider » dans l'onglet Compta (le devis y est prêt), et que l'envoi au client reste fait par lui. "
+    "Données de démonstration : ajoute --demo."
+)
+
+
+class HermesError(RuntimeError):
+    """Erreur présentable sans divulguer les paramètres de connexion."""
+
+
+class HermesClient:
+    def __init__(self, base_url, key_file=None, timeout=10, stream_timeout=600):
+        self.base_url = base_url.rstrip('/')
+        self.key_file = Path(key_file) if key_file else None
+        self.timeout = timeout
+        self.stream_timeout = stream_timeout
+
+    @staticmethod
+    def _run_path(run_id):
+        if not isinstance(run_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', run_id):
+            raise HermesError('Identifiant du tour invalide')
+        return '/v1/runs/' + run_id
+
+    def _request(self, method, path, body=None, headers=None, timeout=None):
+        try:
+            key = self.key_file.read_text(encoding='utf-8').strip() if self.key_file else ''
+        except (OSError, UnicodeError):
+            raise HermesError('Clé du moteur inaccessible') from None
+        request_headers = dict(headers or {})
+        if key:
+            request_headers['Authorization'] = 'Bearer ' + key
+        data = None
+        if body is not None:
+            data = json.dumps(body, ensure_ascii=False).encode('utf-8')
+            request_headers['Content-Type'] = 'application/json'
+        req = urllib.request.Request(self.base_url + path, data=data, headers=request_headers, method=method)
+        try:
+            return urllib.request.urlopen(req, timeout=timeout or self.timeout)
+        except urllib.error.HTTPError as exc:
+            raise HermesError('Moteur : HTTP ' + str(exc.code)) from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise HermesError('Moteur injoignable') from None
+
+    def _json(self, method, path, body=None, headers=None):
+        try:
+            with self._request(method, path, body, headers) as resp:
+                obj = json.load(resp)
+        except (ValueError, UnicodeError, OSError):
+            raise HermesError('Réponse du moteur illisible') from None
+        if not isinstance(obj, dict):
+            raise HermesError('Réponse du moteur illisible')
+        return obj
+
+    def start_run(self, text, session_id, idempotency_key, instructions=None, model=None, provider=None, reasoning=None):
+        body = {'input': text, 'session_id': session_id}
+        if model:
+            body['model'] = model
+            if provider:
+                body['provider'] = provider
+        if reasoning:
+            body['model_options'] = {'reasoning': ({'enabled': False} if reasoning == 'none' else {'enabled': True, 'effort': reasoning})}
+        if instructions:
+            body['instructions'] = instructions
+        result = self._json('POST', '/v1/runs', body, {'Idempotency-Key': idempotency_key})
+        run_id = result.get('run_id')
+        self._run_path(run_id)
+        return run_id
+
+    def status(self, run_id):
+        return self._json('GET', self._run_path(run_id))
+
+    def stop(self, run_id):
+        return self._json('POST', self._run_path(run_id) + '/stop', {})
+
+    def steer(self, run_id, text):
+        """Message ajouté au tour en cours (comme un message Telegram envoyé pendant que l'agent travaille)."""
+        return self._json('POST', self._run_path(run_id) + '/steer', {'input': text})
+
+    def events(self, run_id):
+        """Lit les champs data SSE JSON ; le serveur ferme le flux en fin de tour."""
+        path = self._run_path(run_id) + '/events'
+        try:
+            with self._request('GET', path, timeout=self.stream_timeout) as resp:
+                data = []
+                for raw in resp:
+                    line = raw.decode('utf-8', 'replace').rstrip('\r\n')
+                    if not line:
+                        if data:
+                            try:
+                                item = json.loads('\n'.join(data))
+                            except ValueError:
+                                item = None
+                            if isinstance(item, dict):
+                                yield item
+                            data = []
+                    elif line.startswith('data:'):
+                        data.append(line[5:].lstrip(' '))
+        except (OSError, urllib.error.URLError):
+            raise HermesError('Flux du moteur interrompu') from None
+
+
+# ---------------------------------------------------------------------------
+# Backend « api » : même contrat que le relais Telegram (channels/messages/send/reply/stream/command),
+# sans Telegram. Conversation persistante en SQLite, tours exécutés par l'API locale de Hermes.
+# ---------------------------------------------------------------------------
+import queue
+import secrets
+import sqlite3
+import threading
+import time
+from contextlib import closing
+from datetime import datetime
+
+import live_voice
+import reports
+import session_rotation
+
+SCHEMA = """
+create table if not exists conversations(id text primary key, hermes_session text not null, title text, created real, active integer default 0);
+create table if not exists messages(id integer primary key autoincrement, conv text not null, role text not null, text text not null, ts real not null, submission text);
+create table if not exists submissions(submission text primary key, conv text not null, text text not null, created real not null,
+  state text not null default 'queued', run_id text);
+create table if not exists settings(k text primary key, v text not null);
+create index if not exists msg_conv on messages(conv, id);
+create table if not exists rotations(conv text primary key, parent text not null, reason text not null,
+  handoff text, sent integer not null default 0, created real not null);
+create table if not exists feed_cursors(k text primary key, v text not null);
+"""
+# Colonnes ajoutées après coup (fil vivant) : source = clé unique d'un compte rendu de fond (anti-doublon),
+# kind/ref = nature et rattachement (carte, délégation, tâche planifiée), seen = déjà montré à l'agent.
+MESSAGE_COLUMNS = (('source', 'text'), ('kind', 'text'), ('ref', 'text'), ('seen', 'integer default 1'))
+# origin = interface d'où vient le message (mc = Mission Control, tg = DM Telegram synchronisé) ; le fil reste unique.
+SUBMISSION_COLUMNS = (('origin', "text default 'mc'"), ('live', 'integer not null default 0'), ('reply_report', 'text'))
+MAX_NOTICES_TO_AGENT = 12
+MAX_REPORTS_TO_AGENT = 3
+REPORT_KINDS = ('kanban', 'delegation', 'cron')   # provenance des notices rangées dans l'onglet Comptes rendus
+REPORT_TYPES = ('brief', 'cron', 'cron_alert', 'kanban', 'delegation')
+REPORT_PAGE_SIZE = 10        # Comptes rendus : 10 entrées par page, limitation dès la source
+REPORT_MAX_PAGES = 2         # deux pages au plus (20 entrées) : jamais de troisième page
+REPORT_TEXT_PREFIX = 48      # début du texte conservé dans l'index léger : assez pour reconnaître EMPTY_PREFIX
+
+
+def _report_cursor_encode(ts, key, page=2):
+    raw = json.dumps({'p': page, 't': ts, 'k': key}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+
+
+def _report_cursor_decode(value):
+    """Curseur de la seconde page : {'p', 't', 'k'} ou None si illisible (aucune donnée devinée)."""
+    try:
+        raw = base64.urlsafe_b64decode(str(value) + '=' * (-len(str(value)) % 4))
+        obj = json.loads(raw.decode('utf-8'))
+        return {'p': int(obj['p']), 't': float(obj['t']), 'k': str(obj['k'])}
+    except Exception:
+        return None
+
+
+def is_report_notice(kind, ref):
+    """Une notice du fil vivant est un compte rendu (onglet dédié) selon sa PROVENANCE : carte terminée/échouée,
+    délégation, tâche planifiée. Les cartes qui attendent Thibaud (waiting/blocked), les points d'étape de coût et
+    tout message humain restent dans la conversation."""
+    if kind not in REPORT_KINDS:
+        return False
+    if kind == 'kanban':
+        try:
+            state = (json.loads(ref or '{}') if isinstance(ref, str) else ref or {}).get('state')
+        except ValueError:
+            return False
+        return state in ('done', 'failed')
+    return True
+HELP_TEXT = ('Commandes : /new (nouvelle conversation), /stop (interrompre le tour en cours), /status (état), '
+             '/goal <objectif> (objectif poursuivi tour après tour ; /goal pause, resume ou clear), '
+             '/seuil (point d\'étape de coût des tâches), /help. /model, /reasoning et /restart se règlent côté serveur de cette instance.')
+# /goal : sous-commandes acceptées ici. gate/wait/draft sont refusées (gate exécute une commande shell,
+# draft appelle un modèle auxiliaire) ; un objectif qui commence par un mot de contrôle s'écrit « /goal -- texte ».
+GOAL_CONTROL = frozenset({'status', 'show', 'pause', 'resume', 'continue', 'unpause', 'clear', 'stop', 'done', '--'})
+GOAL_REFUSED = frozenset({'gate', 'wait', 'draft', 'add', 'remove', 'subgoals'})
+
+
+def goal_error(code):
+    """Code d'erreur borné de goal_rpc -> phrase claire pour Thibaud."""
+    code = str(code or '')
+    if code == 'gateway_unavailable':
+        return 'Passerelle Hermes injoignable ; réessaie dans un instant.'
+    if code == 'timeout':
+        return 'Hermes n’a pas répondu à temps ; réessaie.'
+    if code.startswith('goal_error:'):
+        return 'Hermes a refusé : ' + code.split(':', 1)[1].strip()
+    if 'not_found' in code:
+        return 'Session Hermes pas encore ouverte ; envoie d’abord un message puis réessaie.'
+    return 'Hermes a refusé la commande (%s).' % (code or 'inconnu')
+
+
+class ApiBackend:
+    def __init__(self, db_path, client, profile_name='gpt5'):
+        self.client = client
+        self.profile = profile_name
+        self.db_path = str(db_path)
+        self.lister = None    # (sid, texte) -> réponse « /model » sans argument (liste des fournisseurs)
+        self.resolver = None  # (nom, fournisseur) -> (modèle, fournisseur) : alias de modèles
+        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._subs = {}      # conv -> [queue.Queue]
+        self._live = {}      # conv -> {'running': bool, 'text': str, 'run_id': str|None}
+        self._workers = {}   # conv -> queue.Queue de submissions
+        self._rt_pending = {}      # conv -> échanges vocaux directs (Live rapide) à rappeler à Hermes au prochain tour
+        self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
+        self.card_reader = None   # callable (board, tâche) -> compte rendu lu en direct (feed.card_report), posé par le serveur
+        self.kanban_failure_reader: Callable[[str | None, dict, str], str | None] | None = None
+        self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
+        self.goal = None     # goal_client.GoalClient (/goal natif Hermes), posé par le serveur
+        self._goal_epoch = {}   # conv -> compteur : /stop ou /goal annulent une relance d'objectif en attente
+        self._goal_last = {}    # conv -> dernier tour terminé, pour le juge d'objectif (evaluate_after_turn)
+        self._goal_state = {}   # conv -> dernier état d'objectif connu (affichage sans appel réseau)
+        self._goal_boot = {}    # conv -> objectif à poser dans Hermes après le premier tour (conversation sans session)
+        self.script = ''     # chemin de mc_task.py donné à l'agent
+        self.compta_script = ''   # chemin de mc_compta.py (devis à la voix) ; vide = pas de consigne
+        self.mirror = None   # (kind, text, key, ref) -> miroir Telegram optionnel (telegram_sync) ; jamais bloquant
+        with self._db() as c:
+            c.executescript(SCHEMA)
+            reports.init(c)
+            have = {r['name'] for r in c.execute('pragma table_info(messages)')}
+            for name, decl in MESSAGE_COLUMNS:
+                if name not in have:
+                    c.execute('alter table messages add column %s %s' % (name, decl))
+            have = {r['name'] for r in c.execute('pragma table_info(submissions)')}
+            for name, decl in SUBMISSION_COLUMNS:
+                if name not in have:
+                    c.execute('alter table submissions add column %s %s' % (name, decl))
+            c.execute('create unique index if not exists msg_source on messages(source) where source is not null')
+            if not c.execute('select 1 from conversations').fetchone():
+                self._new_conv(c)
+            # Reprise après redémarrage (25/11) : un tour déjà lancé chez Hermes est suivi jusqu'à sa réponse
+            # (jamais relancé) ; un message pas encore transmis est remis en file (clé d'idempotence = submission).
+            pending = c.execute("select submission, conv, state, run_id from submissions "
+                                "where state in ('queued','running','steered') order by created").fetchall()
+        for r in pending:
+            if r['state'] == 'steered':
+                self._set_state(r['submission'], 'done')
+            elif r['state'] == 'running' and r['run_id']:
+                self._enqueue(r['conv'], ('resume', r['submission'], r['run_id']))
+            else:
+                self._enqueue(r['conv'], ('run', r['submission'], None))
+
+    # -- stockage -----------------------------------------------------------
+    def _db(self):
+        c = sqlite3.connect(self.db_path, timeout=10)
+        c.row_factory = sqlite3.Row
+        return closing_ctx(c)
+
+    def _new_conv(self, c):
+        cid = time.strftime('%Y%m%d_%H%M%S_') + secrets.token_hex(4)
+        c.execute('update conversations set active=0')
+        c.execute('insert into conversations(id,hermes_session,title,created,active) values(?,?,?,?,1)',
+                  (cid, 'mc-' + secrets.token_hex(12), 'Conversation', time.time()))
+        return cid
+
+    def active_id(self):
+        with self._db() as c:
+            return c.execute('select id from conversations where active=1 order by created desc').fetchone()['id']
+
+    def _conv(self, cid):
+        with self._db() as c:
+            r = c.execute('select * from conversations where id=?', (cid,)).fetchone()
+        if r is None:
+            raise ValueError('Session active requise ; actualiser le fil')
+        return r
+
+    # -- réglages persistants (modèle, raisonnement) : valables pour toutes les conversations
+    def settings(self):
+        with self._db() as c:
+            return {r['k']: r['v'] for r in c.execute('select k,v from settings')}
+
+    def _set(self, k, v):
+        with self._lock, self._db() as c:
+            if v:
+                c.execute('insert into settings(k,v) values(?,?) on conflict(k) do update set v=excluded.v', (k, v))
+            else:
+                c.execute('delete from settings where k=?', (k,))
+
+    # -- contrat lecture ------------------------------------------------------
+    def channels(self):
+        cid = self.active_id()
+        with self._db() as c:
+            n = c.execute('select count(*) n from messages where conv=?', (cid,)).fetchone()['n']
+        return [{'profile': self.profile, 'session': cid, 'title': 'Conversation', 'count': n, 'chat_id': None}]
+
+    def valid(self, sid):
+        if not isinstance(sid, str) or sid != self.active_id():
+            raise ValueError('Session active requise ; actualiser le fil')
+        return sid
+
+    def messages(self, sid):
+        """Fil affiché : la conversation et ses ancêtres tournés automatiquement (fil continu)."""
+        self._conv(sid)
+        out = []
+        with self._db() as c:
+            cid, seen = sid, set()
+            while cid and cid not in seen and len(out) < 200:
+                seen.add(cid)
+                rows = c.execute('select m.role,m.text,m.ts,m.kind,m.ref,m.submission,s.origin,s.reply_report from messages m left join submissions s on s.submission=m.submission where m.conv=? order by m.id', (cid,)).fetchall()
+                out = [self._public(r, cid) for r in rows if not (r['role'] == 'notice' and is_report_notice(r['kind'], r['ref']))] + out
+                link = c.execute('select parent from rotations where conv=?', (cid,)).fetchone()
+                cid = link['parent'] if link else None
+        return {'session': sid, 'profile': self.profile, 'messages': out[-200:]}
+
+    @staticmethod
+    def _public(r, cid):
+        item = {'role': r['role'], 'text': r['text'], 'ts': r['ts'], 'conversation': cid}
+        if r['role'] == 'user':
+            item['submission'] = r['submission']
+            if r['origin'] == 'tg':
+                item['origin'] = 'telegram'
+            if r['ref']:   # réponse ciblée à une tâche
+                try:
+                    item['ref'] = json.loads(r['ref'])
+                except ValueError:
+                    pass
+            if r['reply_report']:   # réponse à un compte rendu : référence visible dans le fil
+                try:
+                    rr = json.loads(r['reply_report'])
+                except ValueError:
+                    rr = None
+                if isinstance(rr, dict) and rr.get('key'):
+                    item['reply_report'] = {'key': rr.get('key'), 'title': rr.get('title') or '',
+                                            'date': rr.get('date') or ''}
+        if r['role'] == 'notice':
+            try:
+                item['ref'] = json.loads(r['ref'] or '{}')
+            except ValueError:
+                item['ref'] = {}
+            item['kind'] = r['kind'] or 'notice'
+        return item
+
+    def _maybe_rotate(self, c, sid):
+        """Rotation paresseuse avant un envoi (mêmes règles que le plugin Hermes session-lifecycle)."""
+        p = session_rotation.policy(None)
+        if (self._goal_state.get(sid) or {}).get('status') in ('active', 'paused'):
+            return sid, None   # un objectif vit dans sa session Hermes : pas de rotation tant qu'il existe
+        if not p or (self._live.get(sid) or {}).get('running'):
+            return sid, None
+        if c.execute("select 1 from submissions where conv=? and state in ('queued','running')", (sid,)).fetchone():
+            return sid, None
+        last = c.execute('select max(ts) t from messages where conv=? and role!=\'notice\'', (sid,)).fetchone()['t']
+        why = session_rotation.reason(p, datetime.fromtimestamp(last)) if last else None
+        if not why:
+            return sid, None
+        rows = c.execute("select role,text from messages where conv=? and role!='notice' order by id desc limit 40", (sid,)).fetchall()
+        opened = c.execute('select created from conversations where id=?', (sid,)).fetchone()['created']
+        text = session_rotation.handoff_text([(r['role'], r['text']) for r in reversed(rows)], why, opened)
+        new = self._new_conv(c)
+        c.execute('insert into rotations(conv,parent,reason,handoff,created) values(?,?,?,?,?)',
+                  (new, sid, why, text, time.time()))
+        return new, why
+
+    def reply(self, sid, submission):
+        with self._db() as c:
+            r = c.execute('select state from submissions where submission=? and conv=?', (submission, sid)).fetchone()
+        if r is None:
+            return {'state': 'waiting'}
+        return {'state': {'queued': 'working', 'running': 'working', 'steered': 'working', 'done': 'ready'}.get(r['state'], 'ready'),
+                'detail': r['state']}
+
+    # -- fil vivant : comptes rendus des travaux de fond -----------------------
+    def cursor(self, key):
+        with self._db() as c:
+            r = c.execute('select v from feed_cursors where k=?', (key,)).fetchone()
+        return r['v'] if r else None
+
+    def recent_cron_failure(self, job, sig, since):
+        with self._db() as c:
+            for r in c.execute("select ref from messages where role='notice' and kind='cron' and ts>?", (since,)):
+                try:
+                    ref = json.loads(r['ref'] or '{}')
+                except ValueError:
+                    continue
+                if ref.get('job') == job and ref.get('sig') == sig:
+                    return True
+        return False
+
+    def commit_feed(self, notices, cursors):
+        """Poste les comptes rendus (rattachés à leur source) et avance les curseurs : une seule transaction,
+        donc jamais de doublon après un redémarrage. Renvoie le nombre de messages réellement ajoutés."""
+        posted = []
+        with self._lock, self._db() as c:
+            cid = c.execute('select id from conversations where active=1 order by created desc').fetchone()['id']
+            for n in notices:
+                cur = c.execute('insert or ignore into messages(conv,role,text,ts,source,kind,ref,seen) '
+                                'values(?,?,?,?,?,?,?,0)',
+                                (cid, 'notice', n['text'], time.time(), n['source'], n['ref'].get('type', 'notice'),
+                                 json.dumps(n['ref'], ensure_ascii=False)))
+                if cur.rowcount:
+                    posted.append(n)
+            for k, v in cursors.items():
+                c.execute('insert into feed_cursors(k,v) values(?,?) on conflict(k) do update set v=excluded.v', (k, v))
+        for n in posted:
+            self._publish(cid, {"type": "feed", 'text': n['text'], 'ref': n['ref']})
+            if not n['ref'].get('recette'):   # données fictives de recette : jamais copiées vers Telegram
+                self._mirror('notice', n['text'], 'n:' + n['source'], n['ref'])
+        return len(posted)
+
+    def start_feed(self, feed, interval=5):
+        def loop():
+            while True:
+                try:
+                    feed.poll_once()
+                except Exception:
+                    pass
+                try:
+                    if self.tasks:
+                        self.tasks.tick()
+                except Exception:
+                    pass
+
+                time.sleep(interval)
+        threading.Thread(target=loop, daemon=True, name='mc-feed').start()
+
+    def start_relances(self, interval=5):
+        """Fil propre aux relances : la lecture de la messagerie (lente) ne retarde jamais le fil vivant."""
+        def loop():
+            while True:
+                try:
+                    self.relances.tick()
+                except Exception:
+                    pass
+                time.sleep(interval)
+        threading.Thread(target=loop, daemon=True, name='mc-relances').start()
+
+    def publish_active(self, event):
+        """Événement pour les écrans ouverts sur la conversation active (ex. nouveaux comptes rendus)."""
+        try:
+            self._publish(self.active_id(), event)
+        except Exception:
+            pass
+
+    def _report_items(self, light=False):
+        """Entrées de Comptes rendus par clé stable (sans le contenu des cartes) : sert à la liste et aux pastilles.
+        light=True : métadonnées et début du texte seulement (assez pour reconnaître un historique vide), sans le
+        texte complet ni aucune lecture de carte ; l'appelant complète ensuite les seules entrées de sa page."""
+        items = {}
+        text_col = 'substr(text,1,%d) as text' % REPORT_TEXT_PREFIX if light else 'text'
+        with self._db() as c:
+            for r in c.execute("select id,ts,%s,source,kind,ref from messages where role='notice' and kind in ('kanban','delegation','cron')" % text_col):
+                if not is_report_notice(r['kind'], r['ref']):
+                    continue
+                try:
+                    ref = json.loads(r['ref'] or '{}')
+                except ValueError:
+                    ref = {}
+                key = r['source'] or 'msg:%d' % r['id']
+                text = self._notice_text(r['kind'], r['source'], ref, r['text'])
+                if text is None:
+                    continue
+                if light:
+                    text = text[:REPORT_TEXT_PREFIX]
+                it = {'key': key, 'ts': r['ts'], 'type': 'cron_alert' if r['kind'] == 'cron' else r['kind'],
+                      'state': ref.get('state') or 'done', 'text': text, 'ref': ref,
+                      'source': {'kanban': 'Carte Kanban', 'delegation': 'Délégation', 'cron': 'Tâche planifiée'}[r['kind']],
+                      'task': ref.get('task'), 'board': ref.get('board'), 'title': ref.get('title')}
+                if light:
+                    it['_msg_id'], it['_msg_kind'], it['_msg_source'] = r['id'], r['kind'], r['source']
+                items[key] = it
+            for r in c.execute("select key,ts,kind,job,name,state,channel,%s,ref from reports where kind!='ignored'" % text_col):
+                it = items.get(r['key'])
+                row = {'key': r['key'], 'ts': it['ts'] if it else r['ts'], 'type': r['kind'], 'state': r['state'],
+                       'text': r['text'], 'ref': json.loads(r['ref'] or '{}'), 'source': r['name'] or r['job'],
+                       'channel': r['channel'], 'job': r['job']}
+                if light:
+                    row['_report_key'] = r['key']
+                items[r['key']] = row
+        return items
+
+    def _hydrate_reports(self, page):
+        """Texte complet et compte rendu vivant des cartes UNIQUEMENT pour les entrées de la page (jamais tout
+        l'historique) ; les autres entrées gardent leurs seules métadonnées."""
+        if not page:
+            return page
+        msg_ids = [i['_msg_id'] for i in page if i.get('_msg_id') is not None and i.get('_report_key') is None]
+        rep_keys = [i['_report_key'] for i in page if i.get('_report_key') is not None]
+        texts = {}
+        with self._db() as c:
+            if msg_ids:
+                for r in c.execute("select id,text from messages where id in (%s)" % ','.join('?' * len(msg_ids)), msg_ids):
+                    texts[('m', r['id'])] = r['text']
+            if rep_keys:
+                for r in c.execute("select key,text from reports where key in (%s)" % ','.join('?' * len(rep_keys)), rep_keys):
+                    texts[('r', r['key'])] = r['text']
+        for it in page:
+            rep_from = it.pop('_report_key', None)
+            msg_id = it.pop('_msg_id', None)
+            kind, source = it.pop('_msg_kind', None), it.pop('_msg_source', None)
+            src = ('r', rep_from) if rep_from is not None else ('m', msg_id)
+            if src in texts:
+                full = texts[src] or ''
+                if rep_from is None and kind is not None:
+                    full = self._notice_text(kind, source, it.get('ref') or {}, full) or full
+                it['text'] = full
+            if it.get('type') == 'kanban' and it.get('state') == 'done' and it.get('task') and self.card_reader:
+                try:
+                    it['report'] = self.card_reader(it.get('board'), it['task'])
+                except Exception:
+                    it['report'] = None
+            rep = it.get('report') if isinstance(it.get('report'), dict) else None
+            if rep:
+                it['a_retenir'] = rep.get('a_retenir') or report_summary.a_retenir(rep.get('content') or '', rep.get('conclusion') or '')
+            else:
+                it['a_retenir'] = report_summary.a_retenir(it.get('text') or '')
+        return page
+
+    def report_reply_context(self, key):
+        """Contexte vérifié du compte rendu désigné par `key` : titre, date, « À retenir » et extrait borné.
+        Le client n'envoie qu'une clé ; le contenu vient toujours du serveur et d'un compte rendu existant."""
+        if not isinstance(key, str) or not (0 < len(key) <= 200) or re.search(r'[\x00-\x1f\x7f\s]', key):
+            raise ValueError('Référence de compte rendu invalide')
+        items = self._report_items(light=True)
+        it = items.get(key)
+        if it is None:
+            raise ValueError('Compte rendu introuvable')
+        page = [it]
+        self._hydrate_reports(page)
+        it = page[0]
+        rep = it.get('report') if isinstance(it.get('report'), dict) else {}
+        content = str(rep.get('content') or '') if rep else ''
+        text = str(it.get('text') or '')
+        if not (content.strip() or str(rep.get('conclusion') or '').strip() or text.strip()):
+            raise ValueError('Compte rendu vide')
+        title = (it.get('title') or rep.get('title') or it.get('source') or 'Compte rendu').strip()
+        date = time.strftime('%d/%m/%Y %H:%M', time.localtime(it['ts']))
+        ctx = report_summary.context_from_report(key, title, date, rep, text)
+        return {'key': key, 'title': title, 'date': date, 'context': ctx}
+
+    def report_index(self):
+        """Pastilles : [(clé, ts, tâche, vide)] des comptes rendus, sans lire le contenu des cartes (appel fréquent)."""
+        out = []
+        for k, it in self._report_items(light=True).items():
+            out.append({'key': k, 'ts': it['ts'], 'task': it.get('task') or (it.get('ref') or {}).get('task'), 'empty': it['text'].startswith(reports.EMPTY_PREFIX)})
+        return out
+
+    def reports_list(self, limit=REPORT_PAGE_SIZE, before=None, kind=None, empty=False, cursor=None, key=None):
+        """Onglet « Comptes rendus » : notices du fil vivant (cartes terminées/échouées, délégations, alertes cron)
+        + exécutions cron livrées (briefs, rapports). Une seule entrée par clé de source ; les messages humains et les
+        réponses de GONA n'y figurent jamais (classement par rôle et provenance, pas par le texte).
+
+        Limitation à la source : 10 entrées par page, deux pages au plus (20 entrées), jamais de troisième. Seule la
+        page demandée est complétée (texte complet, compte rendu vivant des cartes) : le reste de l'historique n'est
+        ni lu en entier ni relu. `next_cursor` ouvre la seconde page ; `before` (anciens appelants) aussi. `key`
+        sert un lien direct (notification) : une seule entrée, même ancienne, sans élargir la pagination."""
+        limit = max(1, min(int(limit or REPORT_PAGE_SIZE), REPORT_PAGE_SIZE))
+        before = float(before) if before not in (None, '') else None
+        cur = _report_cursor_decode(cursor) if cursor else None
+        empty_counts = {t: 0 for t in REPORT_TYPES}
+        if cursor and cur is None:
+            return {'items': [], 'counts': empty_counts, 'total': 0, 'empty': 0, 'more': False,
+                    'next_before': None, 'next_cursor': None, 'page': 2, 'page_size': limit, 'max_pages': REPORT_MAX_PAGES}
+        page_no = cur['p'] if cur else (2 if before is not None else 1)
+        items = self._report_items(light=True)
+        if key not in (None, ''):
+            it = items.get(key)
+            if it is None:
+                return {'items': [], 'counts': empty_counts, 'total': 0, 'empty': 0, 'more': False,
+                        'next_before': None, 'next_cursor': None, 'page': 1, 'page_size': 1, 'max_pages': REPORT_MAX_PAGES}
+            it['empty'] = it['text'].startswith(reports.EMPTY_PREFIX)
+            self._hydrate_reports([it])
+            return {'items': [it], 'counts': empty_counts, 'total': 1, 'empty': 0, 'more': False,
+                    'next_before': None, 'next_cursor': None, 'page': 1, 'page_size': 1, 'max_pages': REPORT_MAX_PAGES}
+        allitems = sorted(items.values(), key=lambda i: (-i['ts'], i['key']))   # ordre stable : date, puis clé
+        for i in allitems:
+            i['empty'] = i['text'].startswith(reports.EMPTY_PREFIX)   # historique sans contenu conservé : identifié, masqué par défaut
+        n_empty = sum(1 for i in allitems if i['empty'])
+        if not empty:
+            allitems = [i for i in allitems if not i['empty']]
+        counts = {t: 0 for t in REPORT_TYPES}
+        for i in allitems:
+            counts[i['type']] = counts.get(i['type'], 0) + 1
+        total = len(allitems)
+        if page_no < 1 or page_no > REPORT_MAX_PAGES:   # aucune troisième page, même avec un curseur bricolé
+            return {'items': [], 'counts': counts, 'total': total, 'empty': n_empty, 'more': False,
+                    'next_before': None, 'next_cursor': None, 'page': page_no, 'page_size': limit, 'max_pages': REPORT_MAX_PAGES}
+        shown = [i for i in allitems if (kind in (None, '', 'all') or i['type'] == kind)]
+        if cur:
+            shown = [i for i in shown if i['ts'] < cur['t'] or (i['ts'] == cur['t'] and i['key'] > cur['k'])]
+        elif before is not None:
+            shown = [i for i in shown if i['ts'] < before]
+        page = shown[:limit]
+        next_cursor = _report_cursor_encode(page[-1]['ts'], page[-1]['key']) if page_no == 1 and len(shown) > limit and page else None
+        self._hydrate_reports(page)
+        return {'items': page, 'counts': counts, 'total': total, 'empty': n_empty,
+                'more': bool(next_cursor), 'next_before': page[-1]['ts'] if next_cursor else None,
+                'next_cursor': next_cursor, 'page': page_no, 'page_size': limit, 'max_pages': REPORT_MAX_PAGES}
+
+    def _notice_text(self, kind, source, ref, text):
+        if kind == 'kanban' and self.kanban_failure_reader and isinstance(ref, dict):
+            return self.kanban_failure_reader(source, ref, text)
+        return text
+
+    def _notices_for_agent(self, c):
+        """Comptes rendus de fond pas encore montrés à l'agent : en tête de son prochain tour."""
+        # Les lignes d'objectif (/goal) sont des repères du fil : jamais du contexte pour l'agent.
+        rows = c.execute("select id,text,kind,source,ref from messages where role='notice' and seen=0 and kind!='goal' order by id desc limit ?",
+                         (MAX_NOTICES_TO_AGENT,)).fetchall()
+        rows.reverse()
+        reps = c.execute("select key,ts,name,text from reports where seen=0 and kind!='ignored' order by ts desc limit ?",
+                         (MAX_REPORTS_TO_AGENT,)).fetchall()
+        reps.reverse()
+        if not rows and not reps:
+            return '', []
+        lines = []
+        for r in rows:
+            try:
+                ref = json.loads(r['ref'] or '{}')
+            except ValueError:
+                ref = {}
+            text = self._notice_text(r['kind'], r['source'], ref, r['text'])
+            if text is not None:
+                lines.append('- ' + ' · '.join(x.strip() for x in text.replace('**', '').splitlines() if x.strip()))
+        head = ('[Comptes rendus de travaux de fond reçus depuis ton dernier échange (déjà affichés à l\'utilisateur ; '
+                'ne les répète pas, tiens-en compte)]\n')
+        out = head + '\n'.join(lines) + '\n' if lines else ''
+        if reps:   # rapports et briefs de tâches planifiées : début seulement, le détail est dans l'onglet Comptes rendus
+            out += ('[Rapports automatiques envoyés à l\'utilisateur (onglet Comptes rendus) ; s\'il y répond, '
+                    'ce sont eux qu\'il commente]\n')
+            for r in reps:
+                body = ' '.join(r['text'].replace('**', '').split())
+                out += '- %s (%s) : %s\n' % (r['name'], time.strftime('%d/%m %H:%M', time.localtime(r['ts'])),
+                                             body[:700] + ('…' if len(body) > 700 else ''))
+        return out + '\n[Message de l\'utilisateur]\n', [r['id'] for r in rows] + [r['key'] for r in reps]
+
+    # -- envoi idempotent ----------------------------------------------------
+    def send(self, sid, text, submission, origin='mc', live=False, reply_report=None):
+        self._conv(sid)
+        rr_meta = None
+        if reply_report is not None:
+            key = reply_report.get('key') if isinstance(reply_report, dict) else reply_report
+            rr_meta = self.report_reply_context(key)   # ValueError si la référence n'existe pas
+        rr_store = json.dumps({'key': rr_meta['key'], 'title': rr_meta['title'], 'date': rr_meta['date']}, ensure_ascii=False) if rr_meta else None
+        with self._lock, self._db() as c:
+            if c.execute('select 1 from submissions where submission=?', (submission,)).fetchone():
+                return {'ok': True, 'session': sid, 'state': 'duplicate'}
+            sid, rotated = self._maybe_rotate(c, sid)
+            now = time.time()
+            # Agent déjà au travail : le message rejoint le tour en cours (steer), comme dans Telegram.
+            # Refus du moteur (tour en fin, pas encore lancé) : file d'attente, traité juste après.
+            current = self._live.get(sid) or {}
+            run_id = current.get('run_id') if current.get('running') else None
+            # A text message must not inherit the voice memory policy of an in-flight turn.
+            if run_id and self._targeted_live_memory():
+                active = c.execute('select live from submissions where submission=?', (current.get('sub'),)).fetchone()
+                if active is not None and bool(active['live']) != bool(live):
+                    run_id = None
+            steered = False
+            if run_id:
+                steer_text = rr_meta['context'] + '\n' + "[Message de l'utilisateur]\n" + text if rr_meta else text
+                try:
+                    steered = bool(self.client.steer(run_id, steer_text).get('accepted'))
+                except HermesError:
+                    steered = False
+            c.execute('insert into submissions(submission,conv,text,created,state,run_id,origin,live,reply_report) values(?,?,?,?,?,?,?,?,?)',
+                      (submission, sid, text, now, 'steered' if steered else 'queued', run_id if steered else None, origin, int(bool(live)), rr_store))
+            c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)', (sid, 'user', text, now, submission))
+            if origin != 'mc':   # message venu d'une autre interface (Telegram) : les écrans ouverts relisent le fil
+                self._publish(sid, {'type': 'refresh'})
+            if steered:
+                self._live[sid].setdefault('steered', []).append(submission)
+            else:
+                self._enqueue(sid, ('run', submission, None))
+        if steered:
+            self._publish(sid, {'type': 'steered', 'submission': submission})
+        if origin == 'mc':
+            self._mirror('user', text, 'u:' + submission)
+        return {'ok': True, 'session': sid, 'state': 'steered' if steered else 'queued', 'rotated': rotated}
+
+    def note_live_exchange(self, sid, user, assistant, key):
+        """Live rapide : échange traité directement par la voix Realtime (salutation, politesse). Écrit dans le fil (idempotent
+        par clé) et sera rappelé à Hermes au prochain tour, pour que la session reste la mémoire unique."""
+        self._conv(sid)
+        user, assistant = ' '.join(user.split())[:1200], ' '.join(assistant.split())[:1200]
+        if not user or not assistant:
+            return {'ok': True, 'stored': False}
+        now = time.time()
+        with self._lock, self._db() as c:
+            if c.execute('select 1 from messages where source=?', ('rt:' + key + ':u',)).fetchone():
+                return {'ok': True, 'stored': False}
+            c.execute('insert into messages(conv,role,text,ts,source) values(?,?,?,?,?)', (sid, 'user', user, now, 'rt:' + key + ':u'))
+            c.execute('insert into messages(conv,role,text,ts,source) values(?,?,?,?,?)', (sid, 'assistant', assistant, now + 0.001, 'rt:' + key + ':a'))
+            self._rt_pending.setdefault(sid, []).append((user, assistant))
+            del self._rt_pending[sid][:-8]
+        self._publish(sid, {'type': 'refresh'})
+        return {'ok': True, 'stored': True}
+
+    def _mirror(self, kind, text, key, ref=None):
+        """Copie vers l'interface secondaire (Telegram). Un échec ici ne touche jamais le fil."""
+        if self.mirror is None:
+            return
+        try:
+            self.mirror(kind, text, key, ref)
+        except Exception:
+            pass
+
+    def _enqueue(self, sid, item):
+        with self._lock:
+            q = self._workers.get(sid)
+            if q is None:
+                q = self._workers[sid] = queue.Queue()
+                threading.Thread(target=self._worker, args=(sid, q), daemon=True).start()
+            q.put(item)
+
+    def _set_state(self, submission, state):
+        with self._db() as c:
+            c.execute('update submissions set state=? where submission=?', (state, submission))
+
+    def _publish(self, sid, event):
+        with self._lock:
+            for q in list(self._subs.get(sid, [])):
+                q.put(event)
+
+    def _worker(self, sid, q):
+        while True:
+            kind, submission, run_id = q.get()
+            try:
+                if kind == 'resume':
+                    self._live[sid] = {'running': True, 'text': '', 'run_id': run_id, 'sub': submission}
+                    self._publish(sid, {'type': 'writing'})
+                    self._watch(sid, submission, run_id)
+                else:
+                    self._run_turn(sid, submission)
+                # Objectif natif : le juge Hermes repasse après un tour réussi, sauf si un message de
+                # Thibaud attend déjà (il passe d'abord ; son propre tour sera jugé à son tour).
+                if q.empty():
+                    try:
+                        self._goal_after_turn(sid, q)
+                    except Exception:
+                        pass
+            except Exception:
+                self._finish(sid, submission, 'Le tour a échoué ; renvoie le message.', 'failed')
+
+    def _finish(self, sid, submission, text, state, steered=()):
+        now = time.time()
+        epoch = (self._live.get(sid) or {}).get('goal_epoch', self._goal_epoch.get(sid, 0))
+        with self._lock, self._db() as c:
+            c.execute('update submissions set state=? where submission=?', (state, submission))
+            for s in steered:   # messages ajoutés pendant le tour : répondus par ce tour
+                c.execute("update submissions set state=? where submission=? and state='steered'", (state, s))
+            if text:
+                c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)', (sid, 'assistant', text, now, submission))
+            self._live[sid] = {'running': False, 'text': '', 'run_id': None}
+        if state in ('done', 'cancelled', 'failed'):
+            # Seul un tour réussi et non interrompu alimente le juge d'objectif (même règle que le flux Telegram).
+            self._goal_last[sid] = {'status': state, 'output': (text or '') if state == 'done' else '', 'epoch': epoch}
+        self._publish(sid, {'type': 'complete', 'text': text, 'status': 'error' if state == 'failed' else (
+            'interrupted' if state == 'cancelled' else 'complete')})
+        if text:
+            self._mirror('assistant', text, 'a:' + submission)
+
+    def _targeted_live_memory(self):
+        return self.profile in ('gpt5', 'live-bench') and (Path(self.db_path).parent / 'live-targeted-memory.enabled').is_file()
+
+    def _run_turn(self, sid, submission):
+        with self._db() as c:
+            row = c.execute('select text,live,reply_report from submissions where submission=?', (submission,)).fetchone()
+            text, vocal = row['text'], bool(row['live'])
+            session = c.execute('select hermes_session from conversations where id=?', (sid,)).fetchone()['hermes_session']
+            link = c.execute('select handoff from rotations where conv=? and sent=0', (sid,)).fetchone()
+            prefix, notice_ids = self._notices_for_agent(c)
+            c.execute("update submissions set state='running' where submission=?", (submission,))
+        direct = self._rt_pending.pop(sid, [])
+        if direct:   # échanges de la voix Realtime déjà dits à voix haute : la session Hermes les connaît
+            prefix = ('[Échanges vocaux directs (Live rapide), déjà dits à voix haute]\n'
+                      + ''.join('- Thibaud : %s\n- GONA : %s\n' % d for d in direct)
+                      + (prefix or '[Message de l\'utilisateur]\n'))
+        instructions = link['handoff'] if link else None
+        if vocal:
+            voice_guide = live_voice.INSTRUCTIONS
+            if self._targeted_live_memory():
+                voice_guide += '\n\n' + live_voice.TARGETED_MEMORY
+            instructions = (instructions + '\n\n' + voice_guide) if instructions else voice_guide
+        if self.tasks:
+            try:
+                ctx = self.tasks.agent_context()
+            except Exception:
+                ctx = ''
+            if ctx and not prefix:
+                prefix = '[Message de l\'utilisateur]\n'
+            if ctx:
+                prefix = ctx + prefix
+            guide = self.tasks.instructions(self.script)
+            instructions = (instructions + '\n\n' + guide) if instructions else guide
+        if self.compta_script:
+            guide = COMPTA_VOCAL_INSTRUCTIONS.format(script=self.compta_script)
+            instructions = (instructions + '\n\n' + guide) if instructions else guide
+        if row['reply_report']:   # contexte serveur du compte rendu visé (clé vérifiée ; rien n'est pris du client)
+            try:
+                ctx = self.report_reply_context((json.loads(row['reply_report']) or {}).get('key'))['context']
+            except Exception:
+                ctx = ''
+            if ctx:
+                prefix = ctx + '\n' + (prefix or "[Message de l'utilisateur]\n")
+        self._live[sid] = {'running': True, 'text': '', 'run_id': None, 'sub': submission,
+                           'goal_epoch': self._goal_epoch.get(sid, 0)}
+        self._publish(sid, {'type': 'writing'})
+        try:
+            cfg = self.settings()
+            run_id = self.client.start_run(prefix + text, session, submission, instructions=instructions,
+                                           model=(cfg.get('model') or (live_voice.MODEL if vocal else None) or None), provider=cfg.get('provider'),
+                                           reasoning=(cfg.get('reasoning') or live_voice.REASONING) if vocal else cfg.get('reasoning'))
+        except HermesError as exc:
+            return self._finish(sid, submission, 'Le moteur est indisponible (%s). Renvoie le message plus tard.' % exc, 'failed')
+        with self._db() as c:
+            c.execute('update submissions set run_id=? where submission=?', (run_id, submission))
+            for nid in notice_ids:
+                if isinstance(nid, str):
+                    c.execute('update reports set seen=1 where key=?', (nid,))
+                else:
+                    c.execute('update messages set seen=1 where id=?', (nid,))
+            if link:
+                c.execute('update rotations set sent=1 where conv=?', (sid,))
+        self._live[sid]['run_id'] = run_id
+        self._watch(sid, submission, run_id)
+
+    MAX_TURN_S = 4 * 3600
+
+    def _watch(self, sid, submission, run_id):
+        """Suit un tour jusqu'à son état final. Le flux SSE sert l'affichage en direct ; s'il tombe
+        (outil silencieux > 10 min, redémarrage réseau), on continue par l'état du tour, sans limite courte."""
+        acc, allacc = [], []   # acc = texte depuis le dernier outil (réponse) ; allacc = tout (repli)
+        try:
+            for ev in self.client.events(run_id):
+                kind = ev.get('event', '')
+                if kind == 'message.delta':
+                    d = ev.get('delta') or ev.get('text') or ''
+                    if d:
+                        acc.append(d); allacc.append(d)
+                        self._live[sid]['text'] = ''.join(acc)
+                        self._publish(sid, {'type': 'delta', 'text': d})
+                elif kind == 'tool.started':
+                    acc = []   # le texte écrit avant un outil est intermédiaire : il ne doit pas revenir au rattrapage
+                    self._live[sid]['text'] = ''
+                    self._publish(sid, {'type': 'tool', 'name': str(ev.get('tool', '')), 'preview': str(ev.get('preview', ''))[:200]})
+                elif kind == 'tool.completed':
+                    self._publish(sid, {'type': 'tool_done', 'name': str(ev.get('tool', '')), 'is_error': bool(ev.get('error'))})
+        except HermesError:
+            pass
+        # L'état final vient toujours du moteur, pas du flux relayé.
+        st, misses, end = {}, 0, time.time() + self.MAX_TURN_S
+        while time.time() < end:
+            try:
+                st = self.client.status(run_id); misses = 0
+            except HermesError:
+                misses += 1
+                if misses > 900:   # moteur muet ~30 min
+                    break
+                time.sleep(2); continue
+            if st.get('status') in ('completed', 'failed', 'cancelled'):
+                break
+            time.sleep(self.POLL_S)
+        status, output = st.get('status', 'unknown'), str(st.get('output') or '').strip()
+        steered = list((self._live.get(sid) or {}).get('steered') or [])
+        if st.get('pending_steer') and steered:
+            # message arrivé trop tard pour ce tour : traité au tour suivant, jamais perdu
+            for s in steered:
+                self._set_state(s, 'queued'); self._enqueue(sid, ('run', s, None))
+            steered = []
+        if status == 'completed':
+            self._finish(sid, submission, output or ''.join(acc) or ''.join(allacc), 'done', steered)
+        elif status == 'cancelled':
+            self._finish(sid, submission, output or ''.join(acc) or 'Tour interrompu.', 'cancelled', steered)
+        elif output:
+            # Tour arrêté par une limite (budget d'itérations, etc.) mais avec un bilan : on le montre.
+            self._finish(sid, submission, output, 'done', steered)
+        else:
+            why = {'unknown': 'le moteur ne répond plus'}.get(status, str(st.get('turn_exit_reason') or st.get('error') or 'échec du moteur'))[:160]
+            self._finish(sid, submission, 'La réponse n’a pas abouti (%s). Renvoie le message si besoin.' % why, 'failed', steered)
+
+    POLL_S = 2
+
+    def interrupt(self, sid):
+        """Barge-in du mode Live : arrête le tour en cours (la parole de l'utilisateur prime)."""
+        self._conv(sid)
+        live = self._live.get(sid) or {}
+        run_id = live.get('run_id') if live.get('running') else None
+        if not run_id:
+            return {'ok': True, 'stopped': False}
+        try:
+            self.client.stop(run_id)
+        except HermesError:
+            return {'ok': True, 'stopped': False}
+        return {'ok': True, 'stopped': True}
+
+    # -- flux SSE -----------------------------------------------------------
+    def subscribe(self, sid):
+        q = queue.Queue()
+        with self._lock:
+            self._subs.setdefault(sid, []).append(q)
+            live = dict(self._live.get(sid) or {'running': False, 'text': ''})
+        return q, live
+
+    def unsubscribe(self, sid, q):
+        with self._lock:
+            if q in self._subs.get(sid, []):
+                self._subs[sid].remove(q)
+
+    # -- tâches de fond lancées depuis le chat -----------------------------------
+    def origin_of_turn(self, sid):
+        """Message d'origine d'une tâche : le message que l'agent traite en ce moment, sinon le dernier message de l'utilisateur."""
+        live = self._live.get(sid) or {}
+        if live.get('running') and live.get('sub'):
+            return live['sub']
+        with self._db() as c:
+            r = c.execute("select submission from messages where conv=? and role='user' and submission is not null order by id desc limit 1",
+                          (sid,)).fetchone()
+        return r['submission'] if r else None
+
+    def start_task(self, title, done_when, brief):
+        if not self.tasks:
+            raise ValueError('Tâches de fond indisponibles')
+        sid = self.active_id()
+        return self.tasks.start(title, done_when, brief, sid, self.origin_of_turn(sid))
+
+    def reply_to_task(self, sid, text, submission, task, origin='mc', decision_id=None):
+        """Réponse ciblée (reply) : le message va à la carte (commentaire + reprise), pas à l'agent du chat."""
+        self._conv(sid)
+        if not self.tasks:
+            raise ValueError('Tâches de fond indisponibles')
+        with self._lock, self._db() as c:
+            if c.execute('select 1 from submissions where submission=?', (submission,)).fetchone():
+                return {'ok': True, 'session': sid, 'state': 'duplicate'}
+        result = self.tasks.reply(task, text) if decision_id is None else self.tasks.reply(task, text, decision_id)   # d'abord l'effet : en cas d'échec, rien n'est enregistré
+        now = time.time()
+        with self._lock, self._db() as c:
+            c.execute('insert into submissions(submission,conv,text,created,state,origin) values(?,?,?,?,?,?)', (submission, sid, text, now, 'done', origin))
+            c.execute('insert into messages(conv,role,text,ts,submission,ref) values(?,?,?,?,?,?)',
+                      (sid, 'user', text, now, submission, json.dumps({'type': 'reply', 'task': task}, ensure_ascii=False)))
+        self._publish(sid, {'type': 'feed', 'text': result['note'], 'ref': {'type': 'reply', 'task': task}})
+        self._mirror('notice', result['note'], 'r:' + submission, {'type': 'reply', 'task': task})
+        return {'ok': True, 'session': sid, 'state': 'routed', 'task': task, 'note': result['note'], 'resumed': result['resumed']}
+
+    # -- objectif persistant : /goal natif Hermes (état dans Hermes, juge Hermes) ----
+    def _goal_parse(self, text):
+        """Texte après « /goal ». Refuse les sous-commandes hors périmètre ; le reste est jugé par Hermes."""
+        arg = re.sub(r'^/goal\b', '', text.strip(), count=1, flags=re.I).strip()
+        first = arg.split(' ', 1)[0].lower() if arg else ''
+        if first in GOAL_REFUSED:
+            raise ValueError('Sous-commande /goal %s non disponible ici (réservée à Telegram) ; '
+                             'utilise /goal, /goal pause, /goal resume ou /goal clear.' % first)
+        return arg
+
+    def _goal_command(self, sid, text):
+        if not self.goal:
+            return {'ok': False, 'error': 'Objectif indisponible sur cette instance.'}
+        conv = self._conv(sid)
+        try:
+            arg = self._goal_parse(text)
+        except ValueError as exc:
+            return {'ok': False, 'error': str(exc)}
+        with self._db() as c:
+            last = c.execute("select text from messages where conv=? and role='user' order by id desc limit 1", (sid,)).fetchone()
+        res = self.goal.command(conv['hermes_session'], arg, last['text'] if last else '')
+        if not res.get('ok') and 'not_found' in str(res.get('error') or ''):
+            return self._goal_fresh(sid, arg)
+        if not res.get('ok'):
+            return {'ok': False, 'error': goal_error(res.get('error'))}
+        state = res.get('state')
+        self._goal_state[sid] = state
+        out = res.get('output') or ''
+        if res.get('error'):
+            return {'ok': False, 'error': out or 'Objectif : commande refusée par Hermes.'}
+        self._goal_epoch[sid] = self._goal_epoch.get(sid, 0) + 1   # toute commande /goal annule une relance déjà jugée
+        reply = {'ok': True, 'kind': 'goal', 'goal': state, 'text': out}
+        prompt = res.get('prompt')
+        if prompt:   # définir un objectif ou reprendre : Hermes fournit le prompt de départ
+            self._goal_turn(sid, prompt, state, kickoff=bool(res.get('kickoff')))
+            reply['started'] = True
+        return reply
+
+    def _goal_fresh(self, sid, arg):
+        """Conversation sans session Hermes (aucun tour joué) : Hermes ne connaît pas encore l'objectif.
+        État, pause, effacement : réponse honnête. Texte libre : il devient le premier tour ; Hermes pose
+        l'objectif juste après ce tour (même état, même juge, aucune boucle parallèle)."""
+        word = (arg.split(' ', 2))[0].lower() if arg else ''
+        if arg == '--':
+            word, arg = '--', ''
+        if not arg or word in ('status', 'show'):
+            return {'ok': True, 'kind': 'goal', 'goal': None, 'text': 'Aucun objectif actif.'}
+        if word in ('pause', 'clear', 'stop', 'done'):
+            return {'ok': True, 'kind': 'goal', 'goal': None, 'text': 'Aucun objectif actif.'}
+        if word in ('resume', 'continue', 'unpause'):
+            return {'ok': False, 'error': 'Aucun objectif à reprendre.'}
+        text = arg.strip()
+        if text.startswith('--'):
+            text = text[2:].strip()
+        if not text:
+            return {'ok': False, 'error': 'Indique l’objectif : /goal <texte>.'}
+        self._goal_epoch[sid] = self._goal_epoch.get(sid, 0) + 1
+        self._goal_boot[sid] = {'text': text, 'epoch': self._goal_epoch[sid]}
+        state = {'goal': text, 'status': 'active', 'turns_used': 0, 'max_turns': 0}
+        self._goal_state[sid] = state
+        self._goal_turn(sid, text, state, kickoff=True)
+        return {'ok': True, 'kind': 'goal', 'goal': state, 'text': 'Objectif : ' + text[:200], 'started': True}
+
+    def _goal_notice(self, sid, text, state=None):
+        """Ligne d'objectif dans le fil (état, fin, pause), commune au direct et au rechargement."""
+        ref = {'type': 'goal', 'state': (state or {}).get('status') or ''}
+        with self._lock, self._db() as c:
+            c.execute('insert into messages(conv,role,text,ts,kind,ref,seen) values(?,?,?,?,?,?,0)',
+                      (sid, 'notice', text, time.time(), 'goal', json.dumps(ref, ensure_ascii=False)))
+        self._publish(sid, {'type': 'feed', 'text': text, 'ref': ref})
+
+    def _goal_turn(self, sid, prompt, state, kickoff=False):
+        """Tour d'objectif (départ ou relance) : soumission normale, visible dans le fil, arrêtable par Stop."""
+        state = state or {}
+        goal = ' '.join(str(state.get('goal') or '').split())[:400]
+        max_turns = int(state.get('max_turns') or 0)
+        meta = '%d / %d tours' % (int(state.get('turns_used') or 0), max_turns) if max_turns else ''
+        if kickoff:
+            notice = '🎯 Objectif : %s' % goal + (' · %s maximum' % meta if meta else '')
+        else:
+            notice = '↻ Objectif en cours' + (' (%s)' % meta if meta else '') + ' : %s' % goal
+        submission = 'goal-' + secrets.token_hex(8)
+        ref = {'type': 'goal', 'state': state.get('status') or ''}
+        with self._lock, self._db() as c:
+            c.execute('insert into submissions(submission,conv,text,created,state,origin) values(?,?,?,?,?,?)',
+                      (submission, sid, prompt, time.time(), 'queued', 'goal'))
+            c.execute('insert into messages(conv,role,text,ts,kind,ref,seen) values(?,?,?,?,?,?,0)',
+                      (sid, 'notice', notice, time.time(), 'goal', json.dumps(ref, ensure_ascii=False)))
+            self._enqueue(sid, ('run', submission, None))
+        self._publish(sid, {'type': 'feed', 'text': notice, 'ref': ref})
+
+    def _goal_after_turn(self, sid, q):
+        """Juge natif après un tour réussi : relance un tour si l'objectif reste actif, sinon affiche l'état."""
+        if not self.goal:
+            return
+        info = self._goal_last.pop(sid, None)
+        if not info or info.get('status') != 'done' or not (info.get('output') or '').strip():
+            if self._goal_boot.pop(sid, None) is not None:   # premier tour interrompu ou en échec : pas d'objectif
+                self._goal_state.pop(sid, None)
+            return
+        if self._goal_epoch.get(sid, 0) != info.get('epoch'):
+            return
+        try:
+            conv = self._conv(sid)
+        except ValueError:
+            return
+        boot = self._goal_boot.pop(sid, None)
+        if boot is not None:
+            if boot.get('epoch') != info.get('epoch'):
+                self._goal_state.pop(sid, None)
+                return   # Stop ou commande /goal pendant le premier tour : aucun objectif posé
+            res = self.goal.command(conv['hermes_session'], boot['text'], '')
+            if not res.get('ok'):
+                self._goal_state.pop(sid, None)
+                self._goal_notice(sid, '⚠ Objectif : Hermes n’a pas enregistré l’objectif — ' + goal_error(res.get('error')), None)
+                return
+            self._goal_state[sid] = res.get('state')
+        if sid not in self._goal_state:   # premier tour de la conversation : lit l'état Hermes (une seule fois)
+            probe = self.goal.state(conv['hermes_session'])
+            if not probe.get('ok'):
+                return
+            self._goal_state[sid] = probe.get('state')
+        if (self._goal_state.get(sid) or {}).get('status') != 'active':
+            return   # pas d'objectif actif : aucun appel au juge
+        self._publish(sid, {'type': 'notice', 'text': 'Objectif : Hermes vérifie si c’est terminé…'})
+        res = self.goal.evaluate(conv['hermes_session'], info['output'])
+        if self._goal_epoch.get(sid, 0) != info.get('epoch'):
+            return   # Stop ou nouvelle commande /goal pendant la vérification : rien n'est relancé
+        if not res.get('ok'):
+            self._goal_notice(sid, '⚠ Objectif : vérification impossible — ' + goal_error(res.get('error')), self._goal_state.get(sid))
+            return
+        state = res.get('state')
+        self._goal_state[sid] = state
+        dec = res.get('decision') or {}
+        verdict, reason = dec.get('verdict') or '', ' '.join(str(dec.get('reason') or '').split())[:240]
+        goal = ' '.join(str((state or {}).get('goal') or '').split())[:400]
+        meta = '%d / %d tours' % (int((state or {}).get('turns_used') or 0), int((state or {}).get('max_turns') or 0))
+        if dec.get('should_continue') and dec.get('continuation_prompt'):
+            if not q.empty():
+                return   # un message de Thibaud attend : il passe d'abord, son tour sera jugé ensuite
+            self._goal_turn(sid, dec['continuation_prompt'], state, kickoff=False)
+        elif verdict == 'done':
+            self._goal_notice(sid, '✓ Objectif atteint (%s) : %s%s' % (meta, goal, ' — ' + reason if reason else ''), state)
+        elif verdict in ('blocked', 'needs_user', 'needs_external'):
+            self._goal_notice(sid, '⏸ Objectif en pause (%s)%s' % (meta, ' — ' + reason if reason else '') +
+                              '. /goal resume pour reprendre, /goal clear pour effacer.', state)
+        elif (state or {}).get('status') == 'paused' and verdict == 'continue':
+            self._goal_notice(sid, '⏸ Objectif en pause : budget de tours atteint (%d/%d). /goal resume pour continuer.'
+                              % (int(state.get('turns_used') or 0), int(state.get('max_turns') or 0)), state)
+        elif reason:
+            self._goal_notice(sid, '⏸ Objectif en pause : ' + reason + '. /goal resume pour reprendre.', state)
+
+    # -- commandes ----------------------------------------------------------
+    def command(self, sid, text):
+        name = text.strip().split()[0].lstrip('/').lower()
+        if name == 'stop':
+            self._goal_epoch[sid] = self._goal_epoch.get(sid, 0) + 1   # Stop annule aussi une relance d'objectif en attente
+            run_id = (self._live.get(sid) or {}).get('run_id')
+            if not run_id:
+                return {'ok': True, 'kind': 'info', 'text': 'Aucun tour en cours.'}
+            try:
+                self.client.stop(run_id)
+            except HermesError:
+                return {'ok': False, 'error': 'Interruption non confirmée ; vérifie le fil avant de renvoyer.'}
+            return {'ok': True, 'kind': 'info', 'text': 'Interruption demandée sur le tour en cours.'}
+        if name == 'goal':
+            return self._goal_command(sid, text)
+        if name in ('new', 'reset'):
+            with self._lock, self._db() as c:
+                cid = self._new_conv(c)
+            return {'ok': True, 'kind': 'new', 'new_session_id': cid, 'text': 'Nouvelle conversation ouverte.'}
+        parts = text.strip().split()
+        cfg = self.settings()
+        if name == 'status':
+            live = self._live.get(sid) or {}
+            return {'ok': True, 'kind': 'info', 'reasoning': cfg.get('reasoning', ''), 'text': 'Conversation %s · %s · modèle %s · raisonnement %s.' % (
+                sid, 'un tour est en cours' if live.get('running') else 'inactive',
+                cfg.get('model') or 'par défaut du profil', cfg.get('reasoning') or 'par défaut')}
+        if name == 'reasoning':
+            levels = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'reset')
+            if len(parts) == 1:
+                return {'ok': True, 'kind': 'reasoning', 'current': cfg.get('reasoning', ''), 'levels': ['low', 'medium', 'high', 'xhigh', 'reset']}
+            lvl = parts[1].lower()
+            if lvl not in levels:
+                return {'ok': False, 'error': 'Niveau inconnu. Valeurs : low, medium, high, xhigh, reset.'}
+            self._set('reasoning', '' if lvl == 'reset' else lvl)
+            return {'ok': True, 'kind': 'info', 'text': 'Raisonnement : %s (dès le prochain message).' % ('par défaut' if lvl == 'reset' else lvl)}
+        if name == 'model':
+            if len(parts) == 1:
+                if self.lister:
+                    return self.lister(sid, text)
+                return {'ok': True, 'kind': 'info', 'text': 'Modèle actuel : %s.' % (cfg.get('model') or 'par défaut du profil')}
+            arg = parts[1]
+            provider = ''
+            if '--provider' in parts and parts.index('--provider') + 1 < len(parts):
+                provider = parts[parts.index('--provider') + 1]
+            if provider and not re.fullmatch(r'[A-Za-z0-9_.-]{2,64}', provider):
+                return {'ok': False, 'error': 'Fournisseur invalide.'}
+            if arg.lower() == 'reset':
+                self._set('model', ''); self._set('provider', '')
+                return {'ok': True, 'kind': 'info', 'text': 'Modèle : par défaut du profil (dès le prochain message).'}
+            if self.resolver:
+                arg, provider = self.resolver(arg, provider)
+            if not re.fullmatch(r'[A-Za-z0-9_.:/@-]{2,120}', arg or ''):
+                return {'ok': False, 'error': 'Nom de modèle invalide.'}
+            self._set('model', arg); self._set('provider', provider)
+            return {'ok': True, 'kind': 'info', 'text': 'Modèle : %s%s (dès le prochain message).' % (arg, ' · ' + provider if provider else '')}
+        if name == 'seuil':
+            if not self.tasks:
+                return {'ok': False, 'error': 'Tâches de fond indisponibles.'}
+            if len(parts) == 1:
+                return {'ok': True, 'kind': 'info', 'text': 'Seuil de point d\'étape : %.2f $ par tâche. /seuil <dollars> pour le changer.' % self.tasks.threshold()}
+            try:
+                v = self.tasks.set_threshold(parts[1])
+            except ValueError as exc:
+                return {'ok': False, 'error': str(exc)}
+            return {'ok': True, 'kind': 'info', 'text': 'Seuil de point d\'étape : %.2f $ par tâche.' % v}
+        if name == 'help':
+            return {'ok': True, 'kind': 'info', 'text': HELP_TEXT}
+        return {'ok': False, 'error': '/%s n’est pas pris en charge par cette instance (réglage côté serveur).' % name}
+
+
+class closing_ctx:
+    """sqlite3 : commit à la sortie puis fermeture (la fermeture native n'est pas faite par `with`)."""
+    def __init__(self, conn): self.conn = conn
+    def __enter__(self): return self.conn
+    def __exit__(self, et, ev, tb):
+        try:
+            if et is None: self.conn.commit()
+            else: self.conn.rollback()
+        finally:
+            self.conn.close()
+        return False

@@ -538,5 +538,163 @@ class CostguardUnitTest(unittest.TestCase):
         self.assertIsNone(HermesClient("http://127.0.0.1:9", "k", timeout_s=1).session_counters("s"))  # injoignable
 
 
+class ClotureConcurrenteTest(unittest.TestCase):
+    """Deux clôtures concurrentes de la même mission : une seule l'emporte, l'avertissement de seuil ne se perd pas."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(str(Path(self.tmp.name) / "t.db"))
+        self.uid = self.store.add_user("alice", "Alice Fictive", PASSWORD_A)
+        self.cid = self.store.conversation_for(self.uid)["id"]
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def _app(self, cout=0.0144, seuil=0.01):
+        app = App.__new__(App)
+        app.store = self.store
+        app.hermes = object()
+        app.max_mission_usd = 0.50
+        app.usage_status = lambda *a: ("completed", {}, "dossier analysé", cout, "estimé")
+        app.limits_for = lambda *a: (seuil, None)
+        app.hard_limit = lambda *a: (None, None)
+        app.drain_queue = lambda *a: None
+        return app
+
+    def test_deux_clotures_concurrentes_ne_perdent_pas_l_avertissement(self):
+        mid = self.store.start_mission(self.uid, self.cid, "run", "fictive")
+        msg = self.store.add_message(self.cid, "assistant", "", "pending", "run")
+        app = self._app()
+        ecriture = self.store.settle_message
+        premier_prete = threading.Event()
+        second_ecrit = threading.Event()
+
+        def synchronise(*args, **kwargs):
+            if threading.current_thread().name == "premier":
+                premier_prete.set()
+                if not second_ecrit.wait(5):
+                    raise TimeoutError("second absent")
+            ecriture(*args, **kwargs)
+            if threading.current_thread().name == "second":
+                second_ecrit.set()
+
+        self.store.settle_message = synchronise
+        erreurs = []
+
+        def travail():
+            try:
+                app.settle_from_engine(msg, "run", app.hermes)
+            except Exception as exc:  # noqa: BLE001 - le test doit voir toute erreur du thread
+                erreurs.append(repr(exc))
+
+        a = threading.Thread(target=travail, name="premier")
+        b = threading.Thread(target=travail, name="second")
+        a.start()
+        self.assertTrue(premier_prete.wait(5), "la première clôture doit atteindre l'écriture du message")
+        b.start()
+        a.join(10)
+        b.join(10)
+        self.assertFalse(a.is_alive() or b.is_alive(), "aucun thread bloqué")
+        self.assertEqual(erreurs, [])
+        self.assertEqual(self.store.mission(mid)["status"], "terminee")
+        contenu = self.store.message_by_id(msg)["content"]
+        self.assertIn("dossier analysé", contenu)
+        self.assertIn("seuil d'alerte", contenu, "l'avertissement de seuil reste dans la réponse enregistrée")
+        self.assertEqual(self.store.message_by_id(msg)["status"], "done")
+        actions = [r["action"] for r in self.store.audit_rows(100)]
+        self.assertEqual(actions.count("mission_fin"), 1, "une seule clôture journalisée")
+        self.assertEqual(actions.count("mission_seuil_franchi"), 1, "un seul avertissement journalisé")
+
+    def test_enregistrement_apres_cloture_garde_l_avertissement(self):
+        """La clôture a déjà eu lieu (surveillance) : l'autre voie qui enregistre la réponse n'efface pas l'alerte."""
+        mid = self.store.start_mission(self.uid, self.cid, "run", "fictive")
+        msg = self.store.add_message(self.cid, "assistant", "", "pending", "run")
+        app = self._app()
+        self.assertIsNotNone(app.close_run(self.store.mission(mid), "completed", "dossier analysé",
+                                           0.0144, "estimé", app.hermes))
+        app.settle_from_engine(msg, "run", app.hermes)
+        self.assertIn("seuil d'alerte", self.store.message_by_id(msg)["content"])
+
+    def test_sans_seuil_aucun_avertissement(self):
+        mid = self.store.start_mission(self.uid, self.cid, "run", "fictive")
+        msg = self.store.add_message(self.cid, "assistant", "", "pending", "run")
+        app = self._app(cout=0.004, seuil=0.25)
+        app.settle_from_engine(msg, "run", app.hermes)
+        self.assertEqual(self.store.message_by_id(msg)["content"], "dossier analysé")
+        self.assertEqual(self.store.mission(mid)["status"], "terminee")
+
+
+class ArretSurveillantsTest(unittest.TestCase):
+    """Fermer SQLite arrête d'abord les surveillants (threads cout-N) : arrêt borné, aucune exception de thread."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        static = root / "web"
+        static.mkdir()
+        (static / "index.html").write_text("ok", encoding="utf-8")
+        self.db = str(root / "t.db")
+        self.store = Store(self.db)
+        self.uid = self.store.add_user("alice", "Alice Fictive", PASSWORD_A)
+        self.cid = self.store.conversation_for(self.uid)["id"]
+        self.static = static
+        self.errors: list = []
+        self.old_hook = threading.excepthook
+
+        def hook(args):
+            self.errors.append((args.thread.name if args.thread else "?", repr(args.exc_value)))
+
+        threading.excepthook = hook
+
+    def tearDown(self):
+        threading.excepthook = self.old_hook
+        self.store.close()
+        self.tmp.cleanup()
+
+    def _new_app(self, hermes):
+        return App(self.store, hermes, self.static, False, SERVICE, watch_interval_s=0.02)
+
+    def test_fermeture_sqlite_arrete_les_surveillants_sans_exception_de_thread(self):
+        """Reproduction du défaut : la base se ferme pendant que cout-N interroge encore SQLite."""
+        app = self._new_app(HermesClient("http://127.0.0.1:9", "cle-de-test", timeout_s=0.2))
+        mid = self.store.start_mission(self.uid, self.cid, "run-a130", "fictive")
+        app.start_watch(mid, app.hermes)
+        wait_for(lambda: any(t.name == f"cout-{mid}" for t in threading.enumerate()))
+        debut = time.time()
+        self.store.close()
+        self.assertLess(time.time() - debut, 3.0, "l'arrêt des surveillants doit être borné")
+        self.assertEqual(app.stop_watchers(), 0, "aucun surveillant vivant après l'arrêt")
+        wait_for(lambda: not any(t.name == f"cout-{mid}" for t in threading.enumerate()))
+        time.sleep(0.1)
+        self.assertEqual(self.errors, [], f"exception de thread après fermeture de SQLite : {self.errors}")
+
+    def test_relance_api_apres_arret_des_surveillants_sans_exception(self):
+        """Relance : base rouverte, nouveau serveur, la mission en cours est surveillée et réglée sans exception."""
+        app = self._new_app(HermesClient("http://127.0.0.1:9", "cle-de-test", timeout_s=0.2))
+        mid = self.store.start_mission(self.uid, self.cid, "run-relance", "fictive")
+        msg = self.store.add_message(self.cid, "assistant", "", "pending", "run-relance")
+        app.start_watch(mid, app.hermes)
+        wait_for(lambda: any(t.name == f"cout-{mid}" for t in threading.enumerate()))
+        self.assertEqual(app.stop_watchers(), 0)
+        self.store.close()
+
+        class MoteurFini:
+            def run_status(self, run_id):
+                return {"status": "completed", "output": "dossier analysé", "usage": {}}
+
+            def session_counters(self, session_id):
+                return {"input": 0, "output": 0}
+
+        self.store = Store(self.db)
+        app2 = self._new_app(MoteurFini())
+        self.assertEqual(app2.resume_watchers(), 1, "la mission en cours est reprise")
+        wait_for(lambda: self.store.mission(mid)["status"] == "terminee")
+        wait_for(lambda: self.store.message_by_id(msg)["status"] == "done")
+        self.assertIn("dossier analysé", self.store.message_by_id(msg)["content"])
+        time.sleep(0.1)
+        self.assertEqual(self.errors, [], f"exception de thread pendant la relance : {self.errors}")
+
+
 if __name__ == "__main__":
     unittest.main()

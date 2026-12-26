@@ -32,6 +32,9 @@ jobs:
         run: /usr/bin/python3 -m unittest discover -s tests/dev -v
       - name: Contrôles de sécurité ciblés
         run: /usr/bin/python3 scripts/security_checks.py
+      - name: Tests GONA Mission Control (alpha)
+        working-directory: apps/gona-mission-control
+        run: /usr/bin/python3 -m unittest discover -s tests
       - name: Vérifier JavaScript
         run: |
           node --check apps/mission-control-web/app.js
@@ -40,5 +43,18 @@ jobs:
           for f in markdown theme bandeau composer-menu compta-ui pdca-ui pilotage-ui comptes-rendus demo-laura demo-pme; do node --check apps/mission-control-web/$f.js; done
           node --check scripts/demo_pme_capture.mjs
           node --test tests/ui/pilotage.test.cjs tests/ui/conversation-scroll.test.cjs tests/ui/memoire.test.cjs tests/ui/navigation.test.cjs tests/ui/modules.test.cjs tests/ui/socle.test.cjs tests/ui/perso.test.cjs tests/ui/comptes-rendus.test.cjs tests/ui/demo-laura.test.cjs
+          node --check apps/gona-mission-control/web/app.js
+          node --check apps/gona-mission-control/web/pilotage-ui.js
+          node --check apps/gona-mission-control/web/pdca-ui.js
+          node --check apps/gona-mission-control/web/compta-ui.js
+          node --check apps/gona-mission-control/web/candidatures-ui.js
+          node --check apps/gona-mission-control/web/freelance-ui.js
+          node --check apps/gona-mission-control/web/marche-ui.js
+          node --check apps/gona-mission-control/web/live.js
+          node --check apps/gona-mission-control/web/proto.js
+          node --check apps/gona-mission-control/web/notifs.js
+          node --check apps/gona-mission-control/web/quotas-ui.js
+          node --check apps/gona-mission-control/web/relances.js
+          node --check apps/gona-mission-control/web/report-decisions.js
       - name: Vérifier les espaces
         run: git diff --check

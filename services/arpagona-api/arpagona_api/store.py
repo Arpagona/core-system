@@ -205,6 +205,7 @@ class Store:
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._lock = threading.Lock()
+        self._closers: list = []  # appliqués avant la fermeture (ex. arrêt des surveillants)
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA foreign_keys=ON")
@@ -268,7 +269,17 @@ class Store:
         finally:
             self._db.execute("PRAGMA foreign_keys=ON")
 
+    def add_closer(self, closer) -> None:
+        """Enregistre une fonction appelée avant la fermeture de la base (arrêt ordonné des surveillants)."""
+        self._closers.append(closer)
+
     def close(self) -> None:
+        closers, self._closers = self._closers, []
+        for closer in closers:
+            try:
+                closer()
+            except Exception:  # la fermeture de la base ne doit jamais être bloquée par un closer
+                pass
         with self._lock:
             self._db.close()
 
@@ -730,12 +741,14 @@ class Store:
 
     def finish_mission(self, mission_id: int, status: str, result: str = "",
                        cost_usd: float | None = None, stop_reason: str | None = None,
-                       cost_source: str | None = None) -> None:
+                       cost_source: str | None = None) -> bool:
+        """Clôture conditionnelle : vrai pour la seule clôture qui l'emporte sur une mission encore en cours."""
         if status not in ("terminee", "echouee", "arretee"):
             raise ValueError("statut de mission invalide")
-        self._run("UPDATE missions SET status = ?, ended_at = ?, result = ?, cost_usd = ?, cost_source = ?,"
-                  " stop_reason = COALESCE(?, stop_reason) WHERE id = ? AND status = 'en_cours'",
-                  (status, time.time(), (result or "")[:20000], cost_usd, cost_source, stop_reason, mission_id))
+        cur = self._run("UPDATE missions SET status = ?, ended_at = ?, result = ?, cost_usd = ?, cost_source = ?,"
+                        " stop_reason = COALESCE(?, stop_reason) WHERE id = ? AND status = 'en_cours'",
+                        (status, time.time(), (result or "")[:20000], cost_usd, cost_source, stop_reason, mission_id))
+        return cur.rowcount == 1
 
     # --- tâches de fond du chat : TOUTES les lectures et écritures sont filtrées par user_id ---
     def add_task(self, user_id: int, conversation_id: int, origin_message_id: int | None, title: str,

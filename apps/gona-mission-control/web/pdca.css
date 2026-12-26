@@ -1,0 +1,156 @@
+/* PDCA par projet (05/12) : une ligne compacte par projet ; la tâche suivante en grand ; couleur + mot, jamais la couleur seule.
+   Palette existante. Chargé après alpha.css : les anciennes règles .pdca-* y restent, celles-ci les précisent. */
+#pdca-root .pdca-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+#pdca-root .pdca-tab{flex:0 1 auto;min-height:44px;padding:0 16px;font-size:1rem}
+#pdca-root .pdca-lignes{display:grid;gap:12px}
+#pdca-root .pdca-ligne{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px;align-items:center;border:1px solid var(--line);border-left:10px solid #3ecf8e;border-radius:14px;padding:14px 16px;background:#ffffff08}
+#pdca-root .pdca-ligne[data-urgence=rouge]{border-left-color:#ff6b6b;background:#ff6b6b14}
+#pdca-root .pdca-ligne[data-urgence=orange]{border-left-color:#f59e51;background:#f59e5114}
+#pdca-root .pdca-ligne[data-urgence=vert]{border-left-color:#3ecf8e;background:#3ecf8e12}
+#pdca-root .pdca-ligne[data-urgence=aucune]{border-left-color:#8a93a3}
+#pdca-root .pdca-tete{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 0 4px}
+#pdca-root .pdca-dom{font-size:.75rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:6px;background:#4cd7f622;color:var(--accent)}
+#pdca-root .pdca-nom{margin:0;font-size:1rem;font-weight:600}
+#pdca-root .pdca-projet-carte{font-size:.85rem}
+#pdca-root .pdca-corps{min-width:0}
+#pdca-root .pdca-ligne .pdca-action{margin:0 0 6px;font-size:clamp(1.3rem,2.3vw,1.8rem);line-height:1.2;font-weight:700;overflow-wrap:anywhere}
+#pdca-root .pdca-ligne .pdca-vide{color:var(--dim);font-weight:500}
+#pdca-root .pdca-ligne .pdca-meta{margin:0;font-size:1rem;color:var(--dim)}
+#pdca-root .pdca-ligne .pdca-badge{margin:0;font-size:1rem;font-weight:700}
+#pdca-root .pdca-ligne[data-urgence=rouge] .pdca-badge{color:#ff8f8f}
+#pdca-root .pdca-ligne[data-urgence=orange] .pdca-badge{color:#ffb77a}
+#pdca-root .pdca-ligne[data-urgence=vert] .pdca-badge{color:#7fe3b1}
+#pdca-root .pdca-acte{align-self:center}
+#pdca-root .pdca-ligne .pdca-open{min-height:48px;white-space:nowrap}
+#pdca-root .pdca-sans-carte{margin:0;font-size:.85rem}
+#pdca-root .pdca-ligne .pdca-detail{grid-column:1 / -1;margin-top:6px}
+#pdca-root .pdca-detail summary{min-height:40px}
+#pdca-root .pdca-grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 24px}
+#pdca-root .pdca-bloc h4{margin:0 0 6px;font-size:1rem}
+@media (max-width:760px){
+  #pdca-root .pdca-ligne{grid-template-columns:minmax(0,1fr);padding:12px 12px;border-left-width:8px}
+  #pdca-root .pdca-ligne .pdca-action{font-size:1.25rem}
+  #pdca-root .pdca-ligne .pdca-open{width:100%}
+  #pdca-root .pdca-tab{min-height:44px;padding:0 12px}
+}
+
+/* Cap : bandeau du jour (missions, niveau, série, projets) et récompense sobre — 05/12/2026 */
+.cap-bandeau{display:grid;gap:12px;width:100%}
+.cap-bandeau>.cap-block{margin:0}
+.cap-serie{margin:10px 0 0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px}
+.cap-flamme{font-size:1.2rem}
+.cap-serie .hint{flex:1 1 100%;margin:2px 0 0}
+.cap-projets{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.cap-projet{display:grid;grid-template-columns:minmax(0,9rem) minmax(60px,1fr) minmax(0,12rem);align-items:center;gap:4px 12px}
+.cap-projet .cap-bar{margin:0}
+.cap-projet-etat{font-size:13px;color:var(--dim);overflow-wrap:anywhere}
+.cap-projet.fini .cap-bar span{background:#3ecf8e}
+.cap-reglage{font-size:13px;color:var(--dim);display:flex;gap:8px;align-items:center}
+@media (max-width:640px){.cap-projet{grid-template-columns:1fr auto}.cap-projet .cap-bar{grid-column:1/-1;order:3}.cap-projet-etat{text-align:right}}
+.cap-confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:60}
+.cap-confetti i{position:absolute;top:-12px;width:8px;height:12px;border-radius:2px;opacity:0;animation:cap-chute 1.5s ease-out forwards}
+@keyframes cap-chute{0%{opacity:1;transform:translate(0,0) rotate(0)}100%{opacity:0;transform:translate(var(--dx,0),70vh) rotate(540deg)}}
+@media (prefers-reduced-motion:reduce){.cap-confetti{display:none}}
+
+/* « À toi » (08/12/2026) : trois blocs en haut (gestes par contexte, décisions, projets de la semaine), puis le PDCA.
+   Aligné sur la refonte d'interface du 03/12 (PR #151) : sobre, monochrome, filet dégradé --soft de 1 px, aucune couleur nouvelle. */
+#pdca-root .atoi-haut{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;margin:0 0 18px;align-items:start}
+/* Ligne « Argent en attente » (26/12/2026) : une seule ligne en tête d'À toi, nombres réels, deux liens vers les onglets privés. */
+#pdca-root .atoi-argent{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;padding:10px 14px;border:1px solid var(--line);border-left:3px solid var(--act);border-radius:4px;background:#ffffff08;font-size:.95rem;line-height:1.35;min-width:0}
+#pdca-root .atoi-argent-t{font-size:.78rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#aab6cb}
+#pdca-root .atoi-argent-item{display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap}
+#pdca-root .atoi-argent-n{font-size:1.05rem;font-weight:700;color:var(--act);font-variant-numeric:tabular-nums}
+#pdca-root .atoi-argent-liens{display:inline-flex;flex-wrap:wrap;gap:0 14px;margin-left:auto}
+#pdca-root .atoi-argent-lien{display:inline-flex;align-items:center;min-height:44px;padding:6px 0;font-size:.95rem}
+@media (hover:hover) and (pointer:fine){#pdca-root .atoi-argent-lien:hover{color:#fff;text-decoration:underline;text-underline-offset:3px}}
+#pdca-root .atoi{position:relative;margin:0;padding:14px 14px 10px;border:1px solid var(--line);border-radius:4px;background:#ffffff06;min-width:0}
+#pdca-root .atoi::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:var(--soft)}
+#pdca-root .atoi-titre{margin:0 0 8px;font-size:.78rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#aab6cb;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+#pdca-root .atoi-titre.atoi-projets{margin:6px 0 10px}
+#pdca-root .atoi-compte{font-size:.9rem;font-weight:600;letter-spacing:0;text-transform:none;color:var(--act)}
+#pdca-root .atoi-groupe{margin:0 0 8px}
+#pdca-root .atoi-contexte{margin:0 0 2px;font-size:.85rem;font-weight:500;color:var(--dim)}
+#pdca-root .atoi-ctx{font-size:.95rem;font-weight:700;color:var(--act)}
+#pdca-root .atoi-liste{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+#pdca-root .atoi-geste,#pdca-root .atoi-projet{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 12px;border-radius:4px;padding:0 6px}
+#pdca-root .atoi-geste:hover,#pdca-root .atoi-projet:hover{background:var(--act-bg)}
+#pdca-root .atoi-lien{min-height:44px;text-align:left;background:none;border:0;color:var(--act);font:inherit;font-size:1rem;font-weight:600;padding:6px 0;cursor:pointer;overflow-wrap:anywhere}
+#pdca-root .atoi-lien:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#pdca-root .atoi-duree{font-size:.9rem;font-weight:700;white-space:nowrap;color:var(--dim)}
+#pdca-root .atoi-decision,#pdca-root .atoi-projet{grid-template-columns:minmax(0,1fr)}
+#pdca-root .atoi-projet{grid-template-columns:auto minmax(0,1fr);gap:0 10px}
+#pdca-root .atoi-quoi{grid-column:1/-1;font-size:.85rem;color:var(--dim);padding:0 0 6px;overflow-wrap:anywhere}
+#pdca-root .atoi-projet .atoi-quoi{grid-column:2}
+#pdca-root .atoi-etat{font-size:.8rem;font-weight:700;white-space:nowrap;min-width:5.6em}
+#pdca-root .atoi-projet[data-etat=bloque] .atoi-etat{color:#ff8f8f}
+#pdca-root .atoi-projet[data-etat=bouge] .atoi-etat{color:#7fe3b1}
+#pdca-root .atoi-projet[data-etat=calme] .atoi-etat{color:var(--dim)}
+@media (max-width:760px){
+  #pdca-root .atoi-haut{gap:10px}
+  #pdca-root .atoi{padding:12px 10px 8px}
+  #pdca-root .atoi-argent{padding:8px 10px;font-size:.9rem}
+  #pdca-root .atoi-argent-liens{margin-left:0}
+  #pdca-root .atoi-geste{grid-template-columns:minmax(0,1fr) auto}
+  #pdca-root .atoi-quoi{font-size:.8rem}
+}
+/* Densité (test des 10 secondes) : titre de page lu par les lecteurs d'écran seulement ; projets sur une ligne ; bloc Projets sur toute la largeur */
+#view-pdca>.eyebrow,#view-pdca>h2{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#pdca-root .atoi-avance{grid-column:1/-1}
+#pdca-root .atoi-avance .atoi-liste{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:0 16px}
+#pdca-root .atoi-projet{grid-template-columns:5.6em minmax(0,1fr);gap:0 8px}
+#pdca-root .atoi-projet .atoi-lien{min-height:40px;padding:4px 0}
+#pdca-root .atoi-projet .atoi-quoi{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-bottom:4px;margin-top:-6px}
+
+/* Menu à 3 entrées (08/12/2026) : Conversation, À toi, Compta en premier plan ; Atelier (Kanban, Tâches, Comptes rendus) et Plus
+   (Stratégie, Relances, Mémoire, Paramètres) en second plan, toujours à 1 clic. Aucune couleur nouvelle : mêmes gris et même accent. */
+.rail .tab.tab-main{color:#f3f5fc;font-weight:600;font-size:1.05rem}
+.rail .tab.tab-sec{font-size:.9rem;padding-top:7px;padding-bottom:7px;min-height:40px}
+.rail .tab.tab-sec.on{color:#fff}
+.rail .rail-title[data-g=atelier],.rail .rail-title[data-g=reglages]{margin-top:14px}
+.nav-toggle .badge{display:none;margin-left:6px;vertical-align:middle;background:#ffffff1f;color:#f3f5fc;border:1px solid #ffffff26;border-radius:999px;font-size:11px;font-weight:700;min-width:20px;padding:1px 6px;text-align:center;line-height:1.4}
+@media (max-width:1000px){.nav-toggle .badge:not([hidden]){display:inline-block}}
+
+/* À décider : questions GONA (ask.py) avec leurs actions, aux côtés des cartes en attente */
+#pdca-root .atoi-question{grid-template-columns:minmax(0,1fr);padding-bottom:8px;border-top:1px solid var(--line)}
+#pdca-root .atoi-question:first-child{border-top:0}
+#pdca-root .atoi-qtexte{padding:8px 0 2px;font-size:1rem;font-weight:600;color:var(--act);overflow-wrap:anywhere}
+#pdca-root .atoi-actions{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 4px}
+#pdca-root .atoi-act{flex:1 1 auto;min-height:44px;padding:0 10px;font-size:.9rem}
+@media (max-width:760px){#pdca-root .atoi-qtexte{font-size:.95rem;padding-top:4px}#pdca-root .atoi-actions{flex-wrap:nowrap;gap:4px}#pdca-root .atoi-act{padding:0 4px;font-size:.85rem}}
+#pdca-root .atoi-erreur{font-size:.85rem}
+#pdca-root .atoi-voirtout{min-height:44px;margin:6px 0 4px}
+#pdca-root .atoi-decider pre.decision-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px;font-size:.85rem}
+#pdca-root .atoi-question .atoi-quoi{padding-bottom:2px}
+@media (max-width:760px){#pdca-root .atoi-question{padding-bottom:0}#pdca-root .atoi-actions{padding:0}#pdca-root .atoi-voirtout{margin:2px 0 2px;min-height:40px}}
+
+/* QCM « À compléter » : une question à la fois, réponses en boutons pleine largeur (44 px mini), « Autre » court */
+#pdca-root .atoi-qcm-carte{display:flex;flex-direction:column;gap:6px;padding:4px 0 6px}
+#pdca-root .atoi-qaide{font-size:.85rem;color:var(--muted,#9aa3b2);overflow-wrap:anywhere;white-space:pre-line}
+#pdca-root .atoi-qaide a{color:var(--accent,#7aa7ff);text-decoration:underline;overflow-wrap:anywhere}
+#pdca-root .atoi-qcm-choix{display:flex;flex-direction:column;gap:6px}
+#pdca-root .atoi-choix{width:100%;min-height:44px;padding:8px 12px;text-align:left;font-size:.95rem;line-height:1.25;white-space:normal;overflow-wrap:anywhere}
+#pdca-root .atoi-choix.reco{border-color:var(--act,#7aa2ff)}
+#pdca-root .atoi-reco{display:inline-block;margin-right:8px;padding:1px 6px;border-radius:999px;border:1px solid currentColor;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em;vertical-align:1px}
+#pdca-root .atoi-qcm-autre{display:flex;gap:6px}
+#pdca-root .atoi-qcm-autre[hidden]{display:none}
+#pdca-root .atoi-qcm-autre input{flex:1 1 auto;min-width:0;min-height:44px;font-size:16px;padding:0 10px}
+#pdca-root .atoi-qcm-autre textarea{flex:1 1 auto;min-width:0;min-height:64px;font-size:16px;padding:6px 10px;resize:vertical}
+/* Liste des questions « À compléter » (26/12/2026) : toutes visibles d'un coup, chacune répondable sans « Passer » ;
+   texte court, aide repliée. Nombre annoncé = nombre affiché. */
+#pdca-root .atoi-qcm-liste{display:flex;flex-direction:column;gap:14px;margin-top:6px}
+#pdca-root .atoi-qcm-liste .atoi-qcm-carte{padding:8px 0 10px;border-top:1px solid var(--line,#2a3140)}
+#pdca-root .atoi-qcm-liste .atoi-qcm-carte:first-child{border-top:0;padding-top:2px}
+#pdca-root .atoi-qaide-det{margin:2px 0 4px}
+#pdca-root .atoi-qaide-det>summary{min-height:36px;display:flex;align-items:center;cursor:pointer;font-size:.85rem;color:var(--muted,#9aa3b2)}
+#pdca-root .atoi-qaide-det[open]>summary{margin-bottom:2px}
+#pdca-root .atoi-passer{align-self:flex-start;min-height:40px;font-size:.85rem}
+#pdca-root .atoi-qok{color:var(--ok,#7bd88f)}
+#pdca-root .atoi-lances{list-style:none;margin:.4rem 0;padding:0;display:flex;flex-direction:column;gap:.3rem;font-size:.9rem}
+#pdca-root .atoi-lance{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem}
+#pdca-root .atoi-lance-etat{font-weight:600;color:var(--ok,#7bd88f)}
+#pdca-root .atoi-lance.error .atoi-lance-etat{color:var(--err,#ff8a80)}
+
+#pdca-root .atoi-apercu{display:flex;flex-direction:column;gap:.4rem;margin:.4rem 0}
+#pdca-root .atoi-apercu video{width:100%;max-width:320px;aspect-ratio:9/16;max-height:60vh;background:#000;border-radius:10px;align-self:center}
+#pdca-root .atoi-apercu-ver{font-size:.8rem;color:var(--muted,#9aa3b2)}
+#pdca-root .atoi-apercu-legende{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.85rem;margin:0;max-height:10rem;overflow:auto}

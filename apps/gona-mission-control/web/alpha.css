@@ -1,0 +1,859 @@
+.decision-banner {border:1px solid #e9bc65;border-radius:12px;padding:10px;margin:12px 0;background:#e9bc6512;max-height:180px;overflow:auto}
+.decision-banner h3 {margin:0 0 8px;color:#ffe1a4}
+.decision-banner .task {display:inline-block;width:calc(50% - 8px);margin:4px;vertical-align:top}
+.needs-input {border-color:#e9bc65!important}
+.mission-filters {display:flex;gap:6px;overflow:auto;padding:8px 0}
+.mission-filters .btn {font-size:11px;padding:7px 10px}
+.decision-text {white-space:pre-wrap;overflow-wrap:anywhere}
+#tenant-filter {background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px;margin:8px}
+#history-filter {width:auto}
+.kanban {overflow:auto}
+@media(max-width:700px) {.decision-banner .task {width:100%;margin:4px 0}}
+
+/* Voix (alpha) */
+.btn.mic{min-width:3rem;font-size:1.15rem;touch-action:none;user-select:none}
+.btn.mic.rec{background:#c62828;color:#fff;border-color:#c62828;animation:micpulse 1s infinite}
+@keyframes micpulse{50%{box-shadow:0 0 0 .5rem rgba(198,40,40,.25)}}
+.composer-actions{flex:0 0 auto;display:inline-flex;align-items:center;gap:.4rem;margin-left:auto}
+.composer-actions .btn.mic{height:auto;align-self:stretch}
+
+/* Mise en page alpha (20/11) : chat réduit, Kanban élargi */
+@media (min-width:1100px){ .workspace{grid-template-columns:minmax(0,.72fr) minmax(0,1.6fr)!important} }
+@media (min-width:1100px){.board{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
+details.column{opacity:.6}
+details.column summary{cursor:pointer;font-weight:600;list-style:none;display:flex;justify-content:space-between}
+details.column[open]{opacity:.85}
+/* Portail de décision */
+.gate{flex:0 0 auto;max-height:38vh;overflow:auto;border:2px solid #e9bc65;border-radius:14px;padding:12px 14px;margin:10px 0 14px;background:#e9bc6514}
+.gate h3{margin:0 0 10px;color:#ffe1a4;font-size:1.25rem}
+.gate-card{border:1px solid #ffffff22;border-radius:12px;padding:10px 12px;margin:8px 0;background:#0b1430}
+.gate-card small{opacity:.7}
+.gate-q{font-size:1.15rem;font-weight:600;margin:4px 0 8px}
+.gate-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.gate-actions .btn{font-size:1.05rem;padding:.65rem 1.2rem}
+.btn.gate-yes{background:#1f9d55;border-color:#1f9d55;color:#fff;min-width:9rem;font-weight:700}
+.btn.gate-no{background:#c62828;border-color:#c62828;color:#fff;min-width:9rem;font-weight:700}
+.btn.gate-yes:hover{background:#25b863}.btn.gate-no:hover{background:#e03a3a}
+.btn.gate-more{font-size:.95rem!important}
+.gate-effects{font-size:.8rem;margin:6px 0 0}
+.gate-done-yes{border-color:#1f9d55;opacity:.6}.gate-done-no{border-color:#c62828;opacity:.6}
+@media (min-width:1600px){ .gate{display:grid;grid-template-columns:1fr 1fr;gap:0 12px} .gate h3{grid-column:1/-1} }
+
+.msg.cmd{border:1px dashed #ffffff40;border-radius:10px;padding:8px 10px;margin:8px 0;background:#ffffff08}
+.msg.cmd small{opacity:.6}.msg.cmd pre{white-space:pre-wrap;margin:4px 0 0;font-size:.9rem}
+
+/* Streaming, outils, contrôles et markdown (parité Telegram) */
+.composer{position:relative}
+.command-menu{position:absolute;z-index:20;left:12px;right:12px;bottom:calc(100% - 6px);max-height:260px;overflow:auto;background:#0b1430;border:1px solid #ffffff30;border-radius:12px;box-shadow:0 12px 30px #0008;padding:6px}
+.command-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;background:transparent;border:0;color:var(--ink);padding:8px 10px;border-radius:8px;cursor:pointer}
+.command-item small{color:var(--dim);font-size:11px}
+.command-item.on,.command-item:hover{background:#4cd7f620}
+.msg.streaming .caret{display:inline-block;width:.55em;height:1em;margin-left:2px;background:#4cd7f6;vertical-align:-2px;animation:blink 1s steps(2,start) infinite}
+@keyframes blink{50%{opacity:0}}
+.msg.assistant p{margin:0 0 .65em;white-space:pre-wrap}
+.msg.assistant p:last-child{margin-bottom:0}
+.msg.assistant h1,.msg.assistant h2,.msg.assistant h3{margin:.4em 0 .35em;line-height:1.25}
+.msg.assistant h1{font-size:1.35em}.msg.assistant h2{font-size:1.2em}.msg.assistant h3{font-size:1.08em}
+.msg.assistant ul,.msg.assistant ol{margin:.3em 0 .7em;padding-left:1.35em;white-space:normal}
+.msg.assistant li{margin:.15em 0}
+.msg.assistant blockquote{margin:.4em 0;padding:.2em .8em;border-left:3px solid #4cd7f6;color:#c7d2e4}
+.msg.assistant code{background:#ffffff12;border-radius:5px;padding:.1em .35em;font-size:.92em}
+.msg.assistant pre{background:#050b1a;border:1px solid #ffffff20;border-radius:9px;padding:10px;overflow:auto;white-space:pre}
+.msg.assistant pre code{background:transparent;padding:0}
+.msg.assistant a{color:#7fe3ff}
+.msg.assistant hr{border:0;border-top:1px solid #ffffff25;margin:.7em 0}
+.msg-media{cursor:zoom-in;display:block;max-width:100%;max-height:420px;border-radius:10px;margin:.5em 0;border:1px solid #ffffff20}
+.tool-line{font-size:12px;color:#a9bad4;border-left:2px solid #4cd7f666;padding:3px 9px;max-width:92%;white-space:normal;overflow-wrap:anywhere;opacity:.9}
+.tool-line:before{content:"› ";color:#4cd7f6}
+.tool-line.done{opacity:.62}
+.tool-line.failed{color:var(--bad);border-color:var(--bad)}
+.control-card{align-self:stretch;border:1px solid #e9bc65;border-radius:14px;padding:12px 14px;background:#e9bc6512}
+.control-card small{opacity:.75;text-transform:uppercase;letter-spacing:.08em;font-size:10px}
+.control-question{font-weight:600;margin:6px 0}
+.control-command{white-space:pre-wrap;background:#050b1a;border:1px solid #ffffff20;border-radius:8px;padding:8px;font-size:12px;max-height:180px;overflow:auto}
+.control-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.control-answer{width:auto;flex:1 1 220px;padding:8px}
+.control-card.resolved{border-color:#1f9d55;opacity:.72}
+.btn.danger{background:#c62828;border-color:#c62828;color:#fff}
+.picker-list{display:flex;flex-wrap:wrap;gap:6px;max-height:260px;overflow:auto;margin-top:6px}
+.picker-list .btn{font-size:12px;padding:6px 9px}
+
+.msg.cmd .hint.ok{color:#3ecf8e;font-weight:600}
+.msg.cmd .error{color:#ff6b6b;font-weight:600}
+
+.composer-actions .btn.speaker{opacity:.55;align-self:stretch;height:auto}
+.composer-actions .btn.speaker.on{opacity:1;border-color:#3ecf8e;box-shadow:0 0 0 1px #3ecf8e inset}
+
+/* Bandeau : horloge + croix kiosque (21/11) */
+.bar-right{display:flex;align-items:center;gap:20px}
+#clock{font-size:15px;font-weight:600;color:#334155;text-transform:capitalize;white-space:nowrap}
+.kiosk-close{font:inherit;font-size:22px;line-height:1;width:44px;height:44px;border-radius:50%;border:1px solid #d3d7e0;background:#fff;color:#0f172a;cursor:pointer}
+.kiosk-close:hover{background:#c62828;border-color:#c62828;color:#fff}
+
+/* Badge « Sans responsable » (24/11) : texte visible, gris-violet, distinct de needs-input (ambre) */
+.badge-unowned{display:inline-block;margin:0 0 8px;padding:2px 8px;border-radius:999px;border:1px solid #7c5cc4;background:#efe9fb;color:#4a2f8f;font-size:11px;font-weight:700;line-height:1.5}
+.task.unowned{border-left:3px solid #7c5cc4}
+@media (max-width:700px){#clock{display:none}}
+
+.model-panel{border:1px solid #3a3a3a;border-radius:10px;padding:10px;margin:6px 0;background:#111;max-height:55vh;overflow:auto}
+.model-panel .mp-head{display:flex;justify-content:space-between;align-items:center}
+.model-panel .mp-voice{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.model-panel .btn.ghost{background:none}
+
+.attach-list{display:flex;flex-wrap:wrap;gap:4px;margin-right:auto}
+.attach-list .btn{font-size:12px;padding:4px 8px}
+
+.msg-audio{display:block;margin:6px 0;max-width:100%}.msg-audio-name{display:block;font-size:.85em;opacity:.8;word-break:break-all}.msg-audio audio{display:block;width:100%;max-width:420px;margin:4px 0}
+.msg-ryzen{display:none;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}.ryzen-ok .msg-ryzen{display:flex}
+.msg-ryzen button{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.msg-ryzen button:disabled{opacity:.45;cursor:default}.msg-ryzen .ryzen-msg{font-size:.85em;opacity:.85}
+.msg-file{display:inline-block;margin:4px 0;padding:6px 10px;border:1px solid #4cd7f6;border-radius:8px;color:#4cd7f6;text-decoration:none}
+
+/* Bulles plus tranchées (25/11) : moi = canard saturé, GONA = marine profond */
+.msg.user{background:#0a7a92;border-color:#1fb8d4;color:#fff}
+.msg.assistant{background:#0a1736;border-color:#2a3f78}
+.msg.user a{color:#fff;text-decoration:underline}
+
+
+/* ===== Robustesse multi-écrans (25/11 soir) ===== */
+/* Composeur : jamais de bouton hors cadre. Icônes compactes, « Envoyer » toujours visible. */
+.composer-bottom{flex-wrap:wrap;row-gap:8px}
+.composer-actions{flex:1 1 auto;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%}
+.composer-actions .btn{min-height:44px;padding:8px 12px;white-space:nowrap}
+.composer-actions #attachbtn,.composer-actions #speakerbtn,.composer-actions #voicebtn,.composer-actions #voicecancel{width:44px;min-width:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:1.1rem}
+.composer-actions #send{min-width:104px;font-weight:700}
+.composer-actions .btn[hidden]{display:none!important}
+@media (max-width:1500px){ .composer-actions #modelbtn{font-size:0;width:44px;min-width:44px;padding:0} .composer-actions #modelbtn::before{content:"⚙";font-size:1.1rem} }
+/* Chat : bulles lisibles, horodatage discret, défilement sans à-coup */
+.log{overscroll-behavior:contain;scroll-behavior:auto}
+.msg{overflow-wrap:anywhere}
+.msg-time{display:block;text-align:right;font-size:11px;opacity:.65;margin-top:4px}
+.status{min-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Kanban : en-têtes de colonnes homogènes (Terminé compris) */
+details.column summary{font-family:inherit;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#d5dded;margin:4px 0 16px;font-weight:600}
+details.column summary span{color:#9eabc4}
+.empty-ok{font-size:15px;color:#3ecf8e;margin:12px 0}
+/* Bandeau : le nom ne casse plus la ligne */
+#who-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22ch}
+
+/* Tablette et téléphone (≤ 1000 px) : un onglet = un écran plein, Kanban accessible */
+@media (max-width:1000px){
+  .mobile-tab{display:block}
+  .workspace{display:block}
+  .chat,.page,.kanban{height:calc(100dvh - 190px);min-height:420px}
+  .kanban{display:none}
+  .layout[data-view=kanban] .kanban{display:flex}
+  .layout[data-view=kanban] .chat{display:none}
+  .gate{max-height:24vh}
+  /* Kanban mobile : colonnes côte à côte, défilement horizontal aimanté, chaque colonne défile seule */
+  .board{display:flex!important;gap:10px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;min-height:0;flex:1 1 0;padding-bottom:6px}
+  .board>.column{flex:0 0 min(84%,340px);scroll-snap-align:start;overflow-y:auto;max-height:100%;min-height:0}
+}
+@media (max-width:720px){
+  #who-name{display:none}
+  .bar-right{gap:8px}
+  #who{gap:6px}
+  .layout{padding:10px 8px 0}
+  .chat,.page,.kanban{height:calc(100dvh - 150px);min-height:380px;padding:12px}
+  nav{margin-bottom:8px}
+  .composer{padding:8px}
+  .composer textarea{min-height:52px}
+  .composer-actions{gap:6px}
+  .composer-actions #send{flex:1 1 auto;min-width:92px}
+  .msg{max-width:92%}
+  footer{display:none}
+  .kanban .section-head{flex-wrap:wrap}
+  #tenant-filter{margin:4px 0}
+}
+
+.tool-line.interim{font-style:italic;opacity:.7}
+.tool-line.interim:before{content:"… "}
+/* Pendant un tour : Stop remplace Envoyer (désactivé de toute façon) → une seule ligne de boutons */
+.composer-actions #stop:not([hidden]) ~ #send{display:none}
+/* QA 25/11 : le badge ne chevauche plus le titre de la carte (mobile) */
+.task .badge-unowned{display:block;width:max-content;max-width:100%;margin:6px 0 4px;white-space:nowrap}
+.msg .msg-note{display:block;margin-top:4px;font-size:11px;opacity:.85}
+
+/* déploiement 2026-11-25T18:49:02.386Z */
+
+/* Téléphone (25/11 soir, retour Thibaud) : micro large et central, Envoyer réduit à une flèche */
+@media (max-width:720px){
+  .composer-actions{flex-wrap:nowrap;justify-content:flex-end;gap:6px}
+  .composer-actions #voicebtn{width:72px;min-width:72px;height:56px;min-height:56px;font-size:1.7rem;border-radius:14px;order:5}
+  .composer-actions #voicebtn.rec,.composer-actions #voicebtn[aria-pressed=true]{font-size:.95rem}
+  .composer-actions #send{flex:0 0 auto;width:52px;min-width:52px;height:56px;min-height:56px;padding:0;font-size:0;order:6}
+  .composer-actions #send::before{content:"➤";font-size:1.35rem}
+  .composer-actions #attachbtn,.composer-actions #speakerbtn,.composer-actions #modelbtn{width:44px;min-width:44px;height:44px;align-self:center}
+}
+
+/* Pilotage 30/11 : 5 colonnes + Terminé */
+@media (min-width:900px){.board{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}}
+.column[data-status="focus"]{border-color:#f5b94266}
+
+[hidden]{display:none!important}
+/* Navigation latérale : une rubrique par page, moins de densité (30/11). */
+.nav-toggle {display:none}
+.layout {display:grid;grid-template-columns:220px minmax(0,1fr);gap:24px;align-items:start}
+.rail {flex-direction:column;align-items:stretch;gap:4px;margin:0;position:sticky;top:20px;overflow:visible;
+  padding:16px 12px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(160deg,#15243799,#131b2ee0)}
+.rail-title {margin:14px 10px 4px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.rail-title:first-child {margin-top:0}
+.rail .tab {text-align:left;border-radius:12px;padding:11px 14px;display:flex;justify-content:space-between;align-items:center}
+.rail .tab.on {border-color:#4cd7f655;background:#4cd7f614;color:white;box-shadow:inset 3px 0 0 var(--accent)}
+.layout .workspace {grid-template-columns:minmax(0,1fr)!important}
+.layout .chat,.layout .page {height:calc(100dvh - 190px);min-height:520px}
+.layout .kanban {height:auto;min-height:calc(100dvh - 190px);overflow:visible}
+@media (min-width:1400px){.layout .board{grid-template-columns:repeat(6,minmax(0,1fr))!important}}
+.layout[data-view="chat"] .chat {max-width:1100px;width:100%;margin:0 auto}
+.page {overflow:auto}
+#view-settings h3 {margin:22px 0 6px}
+#view-settings select {max-width:320px}
+.densite-compact {font-size:13px}
+.densite-compact .panel {padding:16px}
+.densite-compact .rail .tab {padding:8px 12px}
+@media(max-width:1000px) {
+  .nav-toggle {display:inline-flex;min-height:44px}
+  .layout {grid-template-columns:minmax(0,1fr);padding:14px}
+  .rail {display:none;position:fixed;z-index:20;top:86px;left:12px;right:12px;max-height:calc(100dvh - 100px);overflow:auto;background:#101827;box-shadow:0 18px 50px #000a}
+  .nav-open .rail {display:flex}
+  .layout .chat,.layout .page {height:calc(100dvh - 160px);min-height:420px}
+}
+
+@media(max-width:1000px){.layout .kanban{height:calc(100dvh - 160px);min-height:420px;overflow:auto}}
+
+/* Pilotage : hiérarchie commune, texte lisible sans dépendre des couleurs. */
+#board .project-tile{display:flex;flex-direction:column;gap:.55rem;text-align:left;width:100%;background:#1a2b40;border:1px solid #415773;border-radius:14px;padding:14px;color:#eff6ff;overflow-wrap:anywhere}#board .project-tile:hover,#board .project-tile:focus-visible{border-color:#79dccc;background:#20374e}#board .project-tile strong{font-size:1.05rem;line-height:1.3}#board .project-next{color:#d9e5ef;font-size:.88rem;line-height:1.45}#board .project-signal{border-top:1px solid #415773;padding-top:.55rem;font-size:.76rem;color:#b5c1d3}#board .project-signal[data-kind=run]{color:#83e7d7}#board .project-signal[data-kind=stale]{color:#ffd197}.project-log{padding:12px;border-left:3px solid #74dccb;background:#172639;margin:12px 0}.project-log div{font-size:.85rem}
+
+@media(min-width:1001px){#view-kanban .board{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;align-items:start}} #board .column[data-status=review]{border-top:3px solid #ffd18d}#board .column[data-status=focus]{border-top:3px solid #74e4d1}#board .column[data-status=wait]{border-top:3px solid #acbefb}
+
+/* Fil vivant : comptes rendus de travaux de fond */
+.msg.notice{align-self:stretch;max-width:100%;white-space:normal;font-size:14px;padding:10px 14px;border-left:4px solid #4cd7f6aa;background:#4cd7f60d}
+.msg.notice.done{border-left-color:#3ecf8e}
+.msg.notice.waiting{border-left-color:#f5c451}
+.msg.notice.blocked{border-left-color:#f59e51}
+.msg.notice.failed{border-left-color:var(--bad);color:inherit}
+.msg.notice .notice-body p{margin:2px 0}
+.msg.notice .notice-open{margin-top:6px;min-height:40px}
+
+/* Tâches de fond (fil vivant T2) */
+.tasks-line{flex:0 0 auto;margin:2px 0}
+.tasks-line>.btn{font-size:.85rem;padding:4px 10px;min-height:32px}
+.tasks-panel{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.task-pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.task-pill{font:inherit;font-size:.8rem;border-radius:999px;padding:4px 12px;min-height:32px;border:1px solid #4cd7f6aa;background:#4cd7f61a;color:inherit;cursor:pointer;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task-pill.waiting{border-color:#f5c451;background:#f5c45126}
+.task-pill.done{border-color:#3ecf8e;background:#3ecf8e22}
+.task-pill.failed{border-color:var(--bad,#e5484d);background:#e5484d26}
+.task-pill.stopped{border-color:#8896ab;background:#8896ab22}
+.task-pill.partial{border-color:#f5c451;background:#f5c45126}
+.closure-warn{border-left:3px solid #f5c451;padding:.35rem .6rem;background:#f5c45118;overflow-wrap:anywhere;white-space:pre-line}
+.closure-note{border-left:3px solid #8aa4c8;padding:.35rem .6rem;background:#8aa4c818;overflow-wrap:anywhere;white-space:pre-line}
+.reply-chip{display:flex;align-items:center;justify-content:space-between;gap:8px;border-left:4px solid #f5c451;background:#f5c4511a;padding:4px 8px;margin-bottom:6px;border-radius:6px;font-size:.85rem}
+.notice-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.notice-actions .btn{min-height:40px}
+#task-dialog{max-width:min(640px,96vw);width:100%}
+.task-question{border-left:4px solid #f5c451;padding-left:8px;white-space:pre-wrap}
+.task-steps{padding-left:1.2em;max-height:30vh;overflow:auto}
+#task-dialog .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#task-dialog textarea{width:100%}
+
+/* Comptes rendus (01/12) */
+.rail .tab .badge{background:var(--accent);color:#06101c;border-radius:999px;font-size:11px;font-weight:700;min-width:20px;padding:1px 6px;text-align:center}
+.report-filters{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.report-filters .chip{font-size:13px;padding:6px 12px;min-height:36px;border-radius:999px}
+.report-filters .chip.on{border-color:#4cd7f655;background:#4cd7f61a;color:#fff}
+.report-decisions{border-left:4px solid #f5c451;background:#f5c4511a;padding:6px 10px;border-radius:6px;font-size:14px}
+.card.report{border-left:4px solid #4cd7f6aa;margin-bottom:10px}
+.card.report.done{border-left-color:#3ecf8e}.card.report.failed{border-left-color:var(--bad)}
+.report-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.report-head .report-source{flex:1 1 14rem;min-width:0;overflow-wrap:anywhere}
+.report-meta{color:var(--dim)}.report-time{color:var(--dim);font-size:12px;white-space:nowrap}
+.report-body{margin-top:6px;overflow-wrap:anywhere;font-size:14px}.report-body p{margin:3px 0}
+.report-body.clamped{max-height:9.5em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
+@media (max-width:760px){.report-filters{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}.report-filters .chip{flex:0 0 auto}.card.report .notice-actions .btn{flex:1 1 auto}}
+
+/* Ce que l'agent retient */
+.memoire-fact .memoire-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 6px}
+.memoire-text{margin:4px 0 8px;font-size:15px;overflow-wrap:anywhere}
+.portee{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;border:1px solid var(--line)}
+.portee-perso{background:#4cd7f622;color:var(--accent)}.portee-equipe{background:#ffffff14}
+.memoire-extrait{margin:8px 0;padding:8px 12px;border-left:3px solid var(--accent);background:#ffffff0d;overflow-wrap:anywhere;white-space:pre-wrap}
+.memoire-right{margin:6px 0 0}
+#memoire-dialog{overflow:auto}#memoire-dialog .btn,.memoire-fact .btn{min-height:44px}
+#memoire-dialog textarea{width:100%}
+.memoire-result{margin-top:12px}.memoire-ok{color:#9be3a6}.memoire-warn{color:#ffd28a}
+
+/* Pilotage (02/12) : même charte, aucune nouvelle couleur hors palette existante */
+.cap-score{border:1px solid #4cd7f655;background:#4cd7f60d;border-radius:14px;padding:14px 16px}
+.cap-niveau{margin:0;font-size:1.05rem;color:var(--accent);font-weight:600}
+.cap-points{margin:2px 0 8px;font-size:1.6rem;font-weight:700}
+.cap-bar{height:8px;border-radius:99px;background:#ffffff1c;overflow:hidden;margin:6px 0}
+.cap-bar span{display:block;height:100%;background:var(--accent);border-radius:99px}
+.cap-block h3{margin:0 0 10px}
+.cap-actions,.cap-missions,.cap-echeances,.cap-opps,.cap-histo{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.cap-action{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.cap-action label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;min-height:40px}
+.cap-action input{width:22px;height:22px;flex:0 0 auto;margin-top:2px}
+.cap-action.fait{border-color:#3ecf8e;background:#3ecf8e12}
+.cap-action.fait strong{text-decoration:line-through;opacity:.8}
+.cap-action p{margin:4px 0 0}
+.cap-obj p{margin:6px 0 0}
+.cap-horizon{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0}
+.cap-horizon summary{cursor:pointer;font-weight:600}
+.cap-histo li,.cap-echeances li,.cap-opps li{font-size:14px;color:var(--dim)}
+.cap-missions li{border-left:3px solid var(--accent);padding-left:10px}
+.cap-axes{display:grid;gap:10px;margin:10px 0}
+.cap-axe{border:1px solid var(--line);border-radius:12px;padding:10px 12px;border-left:4px solid #3ecf8e}
+.cap-axe-changer{border-left-color:#ffd28a}
+.cap-axe-arreter{border-left-color:#ff8a65}
+.cap-axe summary{cursor:pointer}
+.cap-axe-l{margin:6px 0 0;font-size:14px;overflow-wrap:anywhere}
+#cap-revue h4{margin:14px 0 6px}
+.cap-horizons{display:grid;gap:8px;width:100%}
+.cap-horizon{display:block;width:100%;max-width:none;box-sizing:border-box}
+
+/* Mode vocal Live (02/12) : icône 📞 + barre d'état (écoute / réflexion / parole) ; la charte existante est réutilisée */
+.live-call.on{background:#3ecf8e22;border-color:#3ecf8e}
+.live-fast.on{background:#ffd28a26;border-color:#ffd28a}
+.live-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:#ffffff0d}
+.live-bar[hidden]{display:none}
+.live-dot{width:12px;height:12px;border-radius:50%;background:#8a93a6;flex:0 0 auto}
+.live-bar[data-state=listening] .live-dot{background:#3ecf8e;animation:livepulse 1.6s ease-in-out infinite}
+.live-bar[data-state=hearing] .live-dot,.live-bar[data-state=transcribing] .live-dot{background:var(--accent)}
+.live-bar[data-state=thinking] .live-dot{background:#ffd28a;animation:livepulse .8s ease-in-out infinite}
+.live-bar[data-state=speaking] .live-dot{background:#7aa2ff;animation:livepulse .5s ease-in-out infinite}
+.live-bar[data-state=error] .live-dot{background:#ff6b6b}
+.live-meter{--lvl:0;width:64px;height:6px;border-radius:99px;background:#ffffff1c;position:relative;overflow:hidden}
+.live-meter::after{content:"";position:absolute;inset:0;width:calc(var(--lvl)*100%);background:var(--accent);border-radius:99px}
+.live-line{flex:1 1 100%;font-size:14px;color:var(--dim);overflow-wrap:anywhere}
+.live-line:empty{display:none}
+.live-bar .btn{min-height:44px;margin-left:auto}
+.live-bar #live-mute{margin-left:auto}.live-bar #live-mute+.btn{margin-left:0}
+.live-bar #live-mute.on{background:#ffd28a22;border-color:#ffd28a88}
+/* Écran d'appel (appli Android ≥ v0.15, window.AndroidLiveCall) : le Live prend tout l'écran, comme un appel. */
+.app-call .live-bar:not([hidden]){position:fixed;inset:0;z-index:2000;margin:0;border:0;border-radius:0;flex-direction:column;flex-wrap:nowrap;justify-content:center;align-items:center;gap:18px;padding:32px 24px calc(32px + env(safe-area-inset-bottom));background:#0b1220;text-align:center}
+.app-call .live-bar .live-dot{width:28px;height:28px}
+.app-call .live-bar .live-meter{width:160px;height:8px}
+.app-call .live-bar strong{font-size:1.5rem}
+.app-call .live-bar .live-line{flex:0 1 auto;max-width:32rem;font-size:1rem;max-height:30vh;overflow:auto}
+.app-call .live-bar .btn{margin:0;min-width:240px;min-height:60px;border-radius:30px;font-size:1.1rem}
+.app-call .live-bar #live-mute,.app-call .live-bar #live-end{margin:0}
+.app-call .live-bar #live-end{order:3;background:#e5484d;border-color:#e5484d;color:#fff}
+.app-call .live-bar #live-mute{order:2}
+.live-bar #live-route[hidden]{display:none}.live-bar #live-route.on{background:#7aa2ff22;border-color:#7aa2ff99}.live-bar #live-route:disabled{opacity:.6}
+.app-call .live-bar #live-route{order:1;margin:0}.app-call .live-bar #live-route-note{order:1}
+@keyframes livepulse{50%{transform:scale(1.35);opacity:.6}}
+@media (prefers-reduced-motion:reduce){.live-dot{animation:none!important}}
+
+/* PDCA (03/12) : une seule chose à lire ; couleur + mot, jamais la couleur seule. Palette existante. */
+.pdca-tabs{display:flex;gap:8px;margin:0 0 14px}
+.pdca-tab{flex:1 1 0;min-height:52px;border:1px solid var(--line);border-radius:12px;background:transparent;color:inherit;font-size:1.1rem;font-weight:700;cursor:pointer;border-bottom:4px solid transparent}
+.pdca-tab.on{background:#4cd7f614;border-color:#4cd7f655}
+.pdca-tab[data-urgence=rouge]{border-bottom-color:#ff6b6b}.pdca-tab[data-urgence=orange]{border-bottom-color:#f59e51}.pdca-tab[data-urgence=vert]{border-bottom-color:#3ecf8e}
+.pdca-next{border:1px solid var(--line);border-left:12px solid #3ecf8e;border-radius:16px;padding:22px 24px;background:#ffffff08}
+.pdca-next[data-urgence=rouge]{border-left-color:#ff6b6b;background:#ff6b6b14}
+.pdca-next[data-urgence=orange]{border-left-color:#f59e51;background:#f59e5114}
+.pdca-next[data-urgence=vert]{border-left-color:#3ecf8e;background:#3ecf8e12}
+.pdca-badge{margin:0 0 8px;font-weight:700;font-size:1rem;letter-spacing:.02em}
+.pdca-next[data-urgence=rouge] .pdca-badge{color:#ff8f8f}.pdca-next[data-urgence=orange] .pdca-badge{color:#ffb77a}.pdca-next[data-urgence=vert] .pdca-badge{color:#7fe3b1}
+.pdca-action{margin:0 0 12px;font-size:clamp(1.5rem,3.4vw,2.3rem);line-height:1.2;font-weight:700;overflow-wrap:anywhere}
+.pdca-meta{margin:0 0 14px;font-size:1.15rem;color:var(--dim)}
+.pdca-open{min-height:48px;font-size:1rem}
+.pdca-detail{display:block;width:100%;max-width:none;box-sizing:border-box;margin-top:18px;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.pdca-detail summary{cursor:pointer;font-weight:600;min-height:40px;display:flex;align-items:center}
+.pdca-bloc{margin:14px 0 0}.pdca-bloc h3{margin:0 0 6px;font-size:1rem}
+.pdca-lettre{display:inline-block;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:6px;background:#4cd7f622;color:var(--accent)}
+.pdca-liste{margin:0;padding-left:20px;display:grid;gap:4px}
+.pdca-lien{background:none;border:0;color:var(--accent);cursor:pointer;padding:0;font:inherit;text-align:left;text-decoration:underline}
+.pdca-objectif{margin:0 0 4px;font-weight:600}
+/* Compta (03/12) : couleurs rouge/orange/vert identiques à la vue PDCA ; couleur + mot, jamais la couleur seule. */
+.cp-ents{display:flex;gap:8px;margin:0 0 12px}
+.cp-ent{flex:1 1 0;min-height:56px;border:1px solid var(--line);border-bottom:4px solid #3ecf8e;border-radius:12px;background:transparent;color:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:1.05rem}
+.cp-ent.on{background:#4cd7f614;border-color:#4cd7f655;border-bottom-width:4px}
+.cp-ent[data-urgence=rouge]{border-bottom-color:#ff6b6b}.cp-ent[data-urgence=orange]{border-bottom-color:#f59e51}.cp-ent[data-urgence=vert]{border-bottom-color:#3ecf8e}
+.cp-ent-sub{font-size:.8rem;color:var(--dim)}
+.cp-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px}.cp-demo{cursor:pointer}
+.cp-banner{margin:0 0 12px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cp-banner.demo{border-color:#f59e5188;background:#f59e5114}.cp-banner.warn{border-color:#f59e5188;background:#f59e5114}
+.cp-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:0 0 14px}
+.cp-kpi{border:1px solid var(--line);border-left:8px solid #ffffff33;border-radius:14px;padding:12px 14px;background:#ffffff08}
+.cp-kpi[data-urgence=rouge]{border-left-color:#ff6b6b;background:#ff6b6b14}.cp-kpi[data-urgence=orange]{border-left-color:#f59e51;background:#f59e5114}.cp-kpi[data-urgence=vert]{border-left-color:#3ecf8e;background:#3ecf8e12}
+.cp-kpi p{margin:0}.cp-kpi-t{font-size:.85rem;color:var(--dim)}.cp-kpi-v{font-size:1.7rem;font-weight:700;line-height:1.2}.cp-kpi-s{font-size:.85rem;color:var(--dim)}
+.cp-relances h3{margin:6px 0 8px;font-size:1.05rem}
+.cp-rel{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-left:8px solid #3ecf8e;border-radius:12px;padding:8px 12px;margin:0 0 8px}
+.cp-rel[data-urgence=rouge]{border-left-color:#ff6b6b;background:#ff6b6b14}.cp-rel[data-urgence=orange]{border-left-color:#f59e51;background:#f59e5114}
+.cp-rel-t{flex:1 1 220px}.cp-rien{color:var(--dim);margin:6px 0}
+.cp-chip{font-weight:700;font-size:.85rem;white-space:nowrap}
+.cp-chip[data-urgence=rouge]{color:#ff8f8f}.cp-chip[data-urgence=orange]{color:#ffb77a}.cp-chip[data-urgence=vert]{color:#7fe3b1}
+.cp-subtabs{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 10px;border-bottom:1px solid var(--line)}
+.cp-sub{background:none;border:0;color:inherit;padding:10px 14px;cursor:pointer;border-bottom:3px solid transparent;font-size:1rem;min-height:44px}.cp-sub.on{border-bottom-color:var(--accent);font-weight:700}
+.cp-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.cp-table{width:100%;border-collapse:collapse;font-size:.95rem}.cp-table th{text-align:left;color:var(--dim);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line)}
+.cp-table td{padding:8px;border-bottom:1px solid #ffffff12;vertical-align:middle}.cp-table td.num{text-align:right;white-space:nowrap}
+.cp-row[data-urgence=rouge] td:first-child{box-shadow:inset 6px 0 0 #ff6b6b}.cp-row[data-urgence=orange] td:first-child{box-shadow:inset 6px 0 0 #f59e51}
+.cp-clients{margin:0;padding-left:18px;display:grid;gap:6px}
+.cp-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.cp-field{display:flex;flex-direction:column;gap:4px;font-size:.9rem}.cp-field span{color:var(--dim)}
+.cp-field input,.cp-field select,.cp-field textarea,.cp-lines input,.cp-lines select,.cp-dialog textarea{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;min-height:40px;width:100%}
+.cp-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0}
+.cp-msg{color:#ffb77a;margin:8px 0}.cp-ok{color:#7fe3b1;margin:8px 0}
+.cp-dialog{max-width:min(920px,96vw);width:100%;max-height:92vh;overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:16px}
+.cp-dialog::backdrop{background:#000a}.cp-dlg-h{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 10px}.cp-dlg-h h3{margin:0}
+.cp-lines{width:100%;border-collapse:collapse;margin:10px 0 6px}.cp-lines th{text-align:left;font-size:.8rem;color:var(--dim);padding:2px 4px}.cp-lines td{padding:2px 4px}
+.cp-total{font-weight:600;margin:8px 0}.cp-pays{margin:6px 0;padding-left:18px}.cp-detail-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
+.btn.primary{background:var(--accent);color:#06222b;border-color:var(--accent);font-weight:700}
+@media (max-width:700px){.cp-table th:nth-child(3),.cp-table td:nth-child(3){display:none}.cp-kpi-v{font-size:1.35rem}}
+.cp-fin{width:100%;border-collapse:collapse;font-size:.95rem}.cp-fin th{text-align:left;color:var(--dim);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line)}.cp-fin td{padding:8px;border-bottom:1px solid #ffffff12;vertical-align:middle;overflow-wrap:anywhere}.cp-fin td.num{text-align:right;white-space:nowrap}.cp-fin tr[data-urgence=rouge] td{background:#ff6b6b14}
+@media (max-width:700px){.cp-fin{font-size:.88rem}.cp-fin td,.cp-fin th{padding:6px 4px}}
+
+.cp-seuils{margin:0 0 14px}.cp-seuil{border:1px solid var(--line);border-left:8px solid #ffffff33;border-radius:14px;padding:10px 14px;margin:0 0 8px;background:#ffffff08}
+.cp-seuil[data-urgence=rouge]{border-left-color:#ff6b6b;background:#ff6b6b14}.cp-seuil[data-urgence=orange]{border-left-color:#f59e51;background:#f59e5114}.cp-seuil[data-urgence=vert]{border-left-color:#3ecf8e;background:#3ecf8e12}
+.cp-seuil p{margin:0}.cp-seuil-t{font-weight:600}.cp-seuil-m{font-size:.85rem;color:var(--dim)}
+.cp-bar{height:10px;border-radius:6px;background:#ffffff22;margin:6px 0;overflow:hidden}.cp-bar-f{height:100%;background:#3ecf8e}
+.cp-seuil[data-urgence=orange] .cp-bar-f{background:#f59e51}.cp-seuil[data-urgence=rouge] .cp-bar-f{background:#ff6b6b}
+
+.cp-prep{margin:0 0 14px;padding:12px 14px;border:1px solid #f59e5188;background:#f59e5110;border-radius:14px}
+.cp-prep-t{margin:0 0 8px;font-size:1.1rem}
+.cp-prep-card{padding:10px 0;border-top:1px solid #ffffff14}.cp-prep-card:first-of-type{border-top:0}
+.cp-prep-card[data-prep=valide]{opacity:.92}
+.cp-prep-head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;font-size:1.1rem}.cp-prep-total{font-weight:700}.cp-prep-etat{margin-left:auto;font-size:.9rem;color:var(--dim)}
+.cp-prep-todo{margin:0 0 10px;padding:10px 12px;border:2px solid #f59e51;border-radius:12px;background:#f59e5122}.cp-prep-todo ul{margin:6px 0 0;padding-left:18px}.cp-prep-todo li{margin:4px 0}
+.cp-prep-card[data-bloque="1"]{border-left:3px solid #f59e51;padding-left:10px}.cp-prep-flash{animation:cpflash 2.4s ease-out}@keyframes cpflash{0%,60%{background:#f59e5144}100%{background:transparent}}
+.cp-delai{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:8px 0}.cp-delai .cp-field{flex:1 1 220px}.cp-delai .cp-msg{flex-basis:100%;margin:0}
+.cp-prep-lines{margin:6px 0;padding-left:18px}.cp-prep-m{margin:4px 0;color:var(--dim);font-size:.92rem}.cp-prep-h{margin:4px 0;color:#ffb77a;font-size:.92rem}
+
+/* ===== Le Sillage (Motion Lab, 18/12) : signature de mouvement. Départ retenu, course nette, arrivée douce.
+   Choix de Thibaud : flou ×1,2 (--sillage-gain). Seuls transform, opacity et un flou court de 240 ms animent. */
+:root{--sillage-depart:cubic-bezier(.62,0,.08,1);--sillage-arrivee:cubic-bezier(.23,1,.32,1);--sillage-gain:1.2}
+.rd-item,.atoi-qcm-carte{position:relative}
+@media (prefers-reduced-motion:no-preference){
+  .rd-item,.atoi-qcm-carte{transition:transform 240ms var(--sillage-depart),opacity 240ms var(--sillage-depart),filter 240ms var(--sillage-depart)}
+  .sillage-part{transform:translate3d(36px,0,0);opacity:0;filter:blur(calc(var(--sillage-gain)*3px));pointer-events:none}
+  .sillage-part::after{content:"";position:absolute;inset:8% auto 8% -4px;width:calc(var(--sillage-gain)*72px);border-radius:999px;background:linear-gradient(90deg,transparent,#4cd7f6 55%,#deff6e);opacity:.55;transform:translateX(-100%);pointer-events:none}
+  .sillage-monte{animation:sillage-monte 280ms var(--sillage-arrivee) var(--sillage-delai,0ms) both}
+  .sillage-ecrit{animation:sillage-ecrit 280ms var(--sillage-arrivee) var(--sillage-delai,0ms) both}
+  @keyframes sillage-monte{from{opacity:0;transform:translate3d(0,10px,0) scale(.98)}to{opacity:1;transform:none}}
+  @keyframes sillage-ecrit{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+}
+@media (prefers-reduced-motion:reduce){
+  .rd-item,.atoi-qcm-carte{transition:opacity 150ms ease}
+  .sillage-part{opacity:0;pointer-events:none}
+  .sillage-monte,.sillage-ecrit{animation:sillage-fondu 150ms ease both}
+  @keyframes sillage-fondu{from{opacity:0}to{opacity:1}}
+}
+
+/* ===== Quotas OpenAI Codex (menu) : deux jauges compactes, % restant ===== */
+.quota-box{margin:14px 6px 4px;padding:10px 8px 6px;border-top:1px solid #ffffff14;display:flex;flex-direction:column;gap:8px}
+.quota-box{order:90;grid-column:1/-1}
+.quota-title{margin:0 4px 2px;font-family:'Space Grotesk',Inter,system-ui,sans-serif;font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#aab6cb}
+.quota-g{display:flex;flex-direction:column;gap:3px;padding:0 4px}
+.quota-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;color:#f3f5fc}
+.quota-lab{font-weight:700;letter-spacing:.04em}
+.quota-val{font-variant-numeric:tabular-nums;color:#dfe6f3}
+.quota-bar{height:6px;border-radius:3px;background:#ffffff1a;overflow:hidden}
+.quota-fill{display:block;height:100%;border-radius:3px;background:#4cd7f6;transition:width .4s cubic-bezier(.23,1,.32,1)}
+.quota-fill.moyen{background:#f2b84b}
+.quota-fill.bas{background:#ff6b6b}
+.quota-sub{font-size:11px;color:#aab6cb;line-height:1.35}
+.quota-g.indispo .quota-val{color:#f2b84b}
+.quota-fresh{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11px;color:#aab6cb;padding:0 4px}
+.quota-fresh.stale{color:#f2b84b}
+.quota-refresh{min-width:32px;min-height:32px;border:1px solid #ffffff26;border-radius:6px;background:transparent;color:#dfe6f3;font-size:14px;cursor:pointer}
+.quota-refresh:hover{background:#ffffff14}
+.quota-sep{height:1px;background:#ffffff14;margin:2px 4px}
+@media (prefers-reduced-motion:reduce){.quota-fill{transition:none}}
+
+/* ===== Refonte interface (03/12), version sobre : bandeau en colonne à droite, menu Pilotage discret.
+   Contraste AA : texte ≥ 9:1, étiquettes de groupe #aab6cb sur #131b2e ≈ 7:1. Monochrome + filet dégradé pastel de 1 px (choix de Thibaud, variante B). */
+:root{
+  /* Sobre : valeurs relevées sur arpagona.com (fond #0F172A, surface #131B2E, violet #5706D4 en halo flou, cyan #4CD7F6, rayon 2-4 px, étiquettes 10 px gras espacées) */
+  --halo-violet:#3b4a7a33;--halo-cyan:#ffffff08;
+  --soft:linear-gradient(90deg,#ff6b8a99,#ffb86b99,#f4e58599,#8be59a99,#6ee7d899,#6ea8ff99,#a58bff99,#e08bd699);
+  --soft-v:linear-gradient(180deg,#ff6b8a99,#ffb86b99,#f4e58599,#8be59a99,#6ee7d899,#6ea8ff99,#a58bff99,#e08bd699);
+  --act:#e8edf7;--act-bg:#ffffff12;--filet:var(--soft);
+  --bandeau-w:176px;
+}
+input[type=checkbox],input[type=radio]{width:auto;margin:0}
+.inline-check{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:13px}
+.kanban-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;margin:6px 0 12px}
+.kanban-filters select{margin:0;padding:6px 8px}
+
+/* Bandeau : en-tête compact sombre par défaut (connexion, tablette, téléphone) */
+.bar{height:58px;position:relative;background:#0b1226cc;color:var(--ink);border-bottom:1px solid var(--line);padding:6px 14px;gap:12px;justify-content:flex-start}
+.bar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:var(--filet);pointer-events:none}
+.bar .btn{color:var(--ink);border-color:var(--line);background:#ffffff0b}
+.bar .btn:hover{border-color:var(--accent)}
+.brand{gap:10px}
+.brand-logo{display:grid;place-items:center;width:42px;height:42px;border-radius:4px;background:#fff;flex:0 0 auto}
+.brand-logo img{width:28px;height:28px}
+.bar h1{font-size:17px;color:#fff;line-height:1.1}
+.bar small{font-size:11px;color:var(--dim);margin-top:2px}
+.bar-right{margin-left:auto;gap:14px}
+#clock{display:flex;align-items:baseline;gap:8px;color:var(--dim);font-weight:500;font-size:13px}
+#clock .clock-time{color:#fff;font-family:'Space Grotesk',Inter,system-ui,sans-serif;font-size:18px}
+#clock .clock-date{text-transform:capitalize}
+.user-toggle{display:none;min-width:44px;min-height:44px;padding:0;margin-left:auto;font-size:1.1rem}
+.kiosk-close{background:#ffffff0b;border-color:var(--line);color:var(--ink);flex:0 0 auto}
+.kiosk-close:hover{background:#c62828;border-color:#c62828;color:#fff}
+
+/* Menu Pilotage sobre : surface neutre, groupes en petites capitales, un seul accent pour l'état actif */
+.rail{border:1px solid #ffffff14;border-radius:6px;background:#131b2eb3;padding:16px 10px 14px;backdrop-filter:blur(12px)}
+.rail-brand{margin:2px 10px 10px;padding-bottom:12px;font-family:'Space Grotesk',Inter,system-ui,sans-serif;font-weight:700;font-size:16px;letter-spacing:.16em;text-transform:uppercase;color:#f3f5fc;position:relative}
+.rail-brand::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--soft)}
+
+.rail-title{display:block;margin:18px 10px 4px;font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#aab6cb}
+.rail-title:first-of-type{margin-top:8px}
+.rail .tab{border:0;border-radius:4px;position:relative;transition:background .15s,color .15s}
+.rail .tab:hover{background:#ffffff0d;color:#fff}
+.rail .tab.on{color:#fff;font-weight:600;background:var(--act-bg)}
+.rail .tab.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--act)}
+.rail .tab.on::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:1px;background:var(--soft)}
+.rail .tab .badge{background:#ffffff1f;color:#f3f5fc;border:1px solid #ffffff26}
+
+/* Bureau : le bandeau devient une colonne étroite à droite, collée à la hauteur de l'écran */
+@media (min-width:1001px){
+  body.app-on{display:grid;grid-template-columns:minmax(0,1fr) var(--bandeau-w);grid-template-rows:1fr auto}
+  body.app-on>.layout{grid-column:1;grid-row:1;width:100%;margin:0}
+  body.app-on>footer{grid-column:1;grid-row:2}
+  body.app-on>.bar{grid-column:2;grid-row:1 / span 2;position:sticky;top:0;align-self:start;height:100dvh;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:16px;padding:22px 14px 18px;border-bottom:0;border-left:1px solid #ffffff14;background:#0b1226b3;backdrop-filter:blur(12px);overflow:auto}
+  body.app-on>.bar::after{left:auto;right:0;top:0;bottom:0;width:1px;height:auto;background:var(--soft-v);}
+  body.app-on .brand{flex-direction:column;gap:10px;text-align:center}
+  body.app-on .brand-logo{width:84px;height:84px;border-radius:6px}
+  body.app-on .brand-logo img{width:62px;height:62px}
+  body.app-on .bar h1{font-size:18px}
+  body.app-on .bar small{margin-top:3px;letter-spacing:.2em}
+  body.app-on .bar-right{margin:0;flex:1 1 auto;flex-direction:column;align-items:stretch;gap:14px;min-height:0}
+  body.app-on #clock{flex-direction:column;align-items:center;gap:2px;padding:12px 8px;border:1px solid #ffffff14;border-radius:6px;background:#ffffff08;text-align:center}
+  body.app-on #clock .clock-time{font-size:28px;line-height:1.1}
+  body.app-on #clock .clock-date{font-size:12px;line-height:1.3}
+  body.app-on #who{flex-direction:column;align-items:stretch;gap:10px}
+  body.app-on #who-name{order:-1;max-width:none;white-space:normal;text-align:center;font-size:13px;font-weight:600;color:#fff;overflow:visible;padding:2px 4px;border-bottom:1px solid var(--line);padding-bottom:10px}
+  body.app-on #who .btn{text-align:center;padding:9px 10px;font-size:13px}
+  body.app-on .kiosk-close{align-self:center;margin-top:auto}
+  .app-on .layout{padding:20px 24px 0 28px;gap:20px;grid-template-columns:208px minmax(0,1fr)}
+  .app-on .layout .chat,.app-on .layout .page{height:calc(100dvh - 96px);min-height:520px}
+  .app-on .layout .kanban{min-height:calc(100dvh - 96px)}
+  .app-on .layout .board{grid-template-columns:repeat(auto-fit,minmax(176px,1fr))!important}
+  .app-on .rail{top:20px}
+}
+
+/* Tablette et téléphone : en-tête compact, compte/heure repliés derrière 👤, menu en tiroir sous l'en-tête */
+@media (max-width:1000px){
+  .bar{height:56px;padding:6px 10px;gap:8px}
+  body.app-on .user-toggle{display:inline-flex;align-items:center;justify-content:center;margin-left:0}
+  .brand{margin-right:auto}
+  .bar-right{display:none}
+  body.user-open .bar-right{display:flex;flex-direction:column;align-items:stretch;gap:12px;position:absolute;z-index:30;top:calc(100% + 6px);left:10px;right:10px;padding:14px;background:#101827;border:1px solid var(--line);border-radius:16px;box-shadow:0 18px 50px #000a}
+  body.user-open #clock{justify-content:center}
+  body.user-open #who{display:flex;flex-direction:column;align-items:stretch;gap:10px}
+  body.user-open #who-name{display:block!important;order:-1;max-width:none;text-align:center;color:#fff;font-weight:600}
+  .rail{top:64px}
+  .layout .chat,.layout .page{height:calc(100dvh - 88px);min-height:420px}
+  .layout .kanban{min-height:calc(100dvh - 88px)}
+}
+@media (max-width:720px){
+  .brand-logo{width:36px;height:36px;border-radius:10px}.brand-logo img{width:24px;height:24px}
+  .bar h1{font-size:15px}
+  .layout .chat,.layout .page,.layout .kanban{height:calc(100dvh - 78px)}
+  .layout .kanban{height:auto;min-height:calc(100dvh - 78px)}
+}
+/* Composeur sur petit téléphone : les boutons passent à la ligne au lieu de sortir de l'écran (📎 était coupé à 390 px) */
+@media (max-width:480px){
+  .composer-actions{flex-wrap:wrap;justify-content:center;row-gap:8px}
+  .composer-actions #voicebtn{order:5}
+  .composer-bottom{justify-content:center}
+}
+
+/* Halo diffus comme arpagona.com : violet flou en haut à gauche, cyan très léger en bas ; aucune bande vive */
+body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transparent 70%),radial-gradient(600px 600px at 0% 100%,var(--halo-cyan),transparent 70%),var(--bg) fixed}
+.rail-brand,.rail-title{font-family:'Space Grotesk',Inter,system-ui,sans-serif}
+.rail-title{font-family:Inter,system-ui,sans-serif}
+@media (max-width:1000px){.rail{background:#131b2ef5}}
+.media-lightbox{border:0;padding:0;background:#000d;max-width:100vw;max-height:100vh;width:100vw;height:100vh;display:none;align-items:center;justify-content:center}
+.media-lightbox[open]{display:flex}
+.media-lightbox img{max-width:96vw;max-height:94vh;object-fit:contain;border-radius:8px}
+.media-lightbox::backdrop{background:#000d}
+.media-lightbox .media-close{position:fixed;top:12px;right:14px;width:44px;height:44px;border-radius:50%;border:0;background:#ffffff30;color:#fff;font-size:26px}
+
+/* Bandeau toujours affiché (tablette et téléphone, 03/12) : fixé en haut, au-dessus du contenu, sous l'encoche ;
+   le corps est décalé de sa hauteur pour que rien ne soit masqué. Les zones qui défilent en interne
+   (conversation, listes, colonnes) défilent sous lui. Le bureau (colonne à droite) n'est pas touché. */
+@media (max-width:1000px){
+  /* Encoche : env(safe-area-inset-top) seul pour Chrome mobile. Dans l'appli Android (classe .in-app posée par app.js), la WebView est déjà
+     décalée sous la barre d'état par l'appli : on ne la compte pas une seconde fois (bande vide de ~55 px, retour du 04/12). */
+  :root{--safe-top:env(safe-area-inset-top,0px);--bar-h:calc(50px + var(--safe-top))}
+  html.in-app{--safe-top:0px}
+  body{padding-top:var(--bar-h)}
+  .bar{position:fixed;top:0;left:0;right:0;z-index:40;height:var(--bar-h);padding:var(--safe-top) 8px 0;gap:6px;align-items:center;border-bottom:0;box-sizing:border-box;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);background:#0b1226f2}
+  .rail{top:calc(var(--bar-h) + 4px);max-height:calc(100dvh - var(--bar-h) - 20px)}
+  /* Bandeau mince (03/12) : 56 px → 30 px (hors encoche). Une seule ligne : logo, ARPAGONA GONA, Menu, 👤.
+     Boutons de 26 px à l’œil, zone tactile ≥ 40 px (::before déborde du bouton, le bandeau ne grossit pas). */
+  .layout .chat,.layout .page{height:calc(100dvh - var(--bar-h) - 32px)}
+  .layout .kanban{min-height:calc(100dvh - var(--bar-h) - 32px)}
+  /* Agrandi le 04/12 : Menu 26 → 30 px, texte 13 → 15 px, logo 24 → 28 px, ARPAGONA 14 → 16 px ; le bandeau reste à 30 px.
+     Texte centré (inline-flex) ; zone tactile 44 px (30 + 7 + 7, bordure de 1 px comprise : -8 depuis la boîte de remplissage) via ::before. */
+  .bar #nav-toggle,.bar #user-toggle{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:45px;height:45px;min-width:0;margin-top:0;margin-bottom:0;padding:0 16px;font-size:22px;line-height:1;border-radius:13px}
+  .bar #nav-toggle::before,.bar #user-toggle::before{content:"";position:absolute;left:-6px;right:-6px;top:-2px;bottom:-2px}
+  body.app-on .bar #user-toggle{min-width:45px;min-height:45px;height:45px;padding:0;font-size:24px}
+  .bar .brand{gap:8px;height:45px;align-items:center}
+  .bar .brand-logo{width:42px;height:42px;border-radius:10px}.bar .brand-logo img{width:31px;height:31px}
+  .bar h1{display:flex;align-items:baseline;gap:5px;font-size:20px;line-height:1;white-space:nowrap}
+  .bar small{margin:0;font-size:14px}
+}
+@media (max-width:720px){
+  .layout .chat,.layout .page{height:calc(100dvh - var(--bar-h) - 22px)}
+  .layout .kanban{height:auto;min-height:calc(100dvh - var(--bar-h) - 22px)}
+  .bar .brand-logo{width:42px;height:42px;border-radius:10px}.bar .brand-logo img{width:31px;height:31px}
+  .bar h1{font-size:20px}
+}
+
+/* Menu ＋ du composeur (04/12) : seuls Stop, ＋, Live, micro et Envoyer restent visibles ; le reste est dans le panneau. */
+.more-wrap{display:inline-flex;position:relative}
+.composer-actions #morebtn{width:44px;min-width:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:1.35rem;line-height:1;position:relative}
+.composer-actions #morebtn[aria-expanded=true]{background:#ffffff1c;border-color:#ffffff40}
+.composer-actions #morebtn.has-on::after{content:"";position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:#ffd28a}
+.composer-menu[hidden]{display:none}
+.composer-menu{position:absolute;z-index:30;left:0;bottom:calc(100% + 6px);min-width:260px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:2px;padding:6px;background:#0b1430;border:1px solid #ffffff30;border-radius:14px;box-shadow:0 12px 30px #0008}
+.composer-actions #composer-menu>.btn{width:100%;min-width:0;height:auto;min-height:44px;padding:8px 12px;border:0;border-radius:10px;background:transparent;justify-content:flex-start;align-items:center;text-align:left;gap:10px;display:flex;font-size:.95rem;font-weight:500;opacity:1;align-self:auto;box-shadow:none;white-space:nowrap}
+.composer-actions #composer-menu>.btn:hover,.composer-actions #composer-menu>.btn:focus-visible{background:#ffffff14;outline:0}
+.composer-actions #composer-menu>.btn:focus-visible{box-shadow:0 0 0 2px #7dd3fc inset}
+.composer-actions #composer-menu>.btn[hidden]{display:none!important}
+#composer-menu #attachbtn::after{content:"Joindre un fichier"}
+#composer-menu #modelbtn{font-size:0}
+#composer-menu #modelbtn::before{content:"⚙"!important;display:inline-block;width:1.3em;text-align:center;font-size:.95rem}
+#composer-menu #modelbtn::after{content:"Modèle et voix";font-size:.95rem}
+#composer-menu #speakerbtn[aria-pressed=true]::after{content:"Réponse vocale · activée"}
+#composer-menu #speakerbtn[aria-pressed=false]::after{content:"Réponse en texte seul"}
+#composer-menu #livefast::after{content:"Live rapide · expérimental"}
+#composer-menu #livefast.on::after{content:"Live rapide · activé"}
+#composer-menu #speakerbtn.on{border:0;box-shadow:none}
+#composer-menu #speakerbtn:not(.on){opacity:1}
+@media (max-width:720px){
+  .composer-actions #morebtn{height:56px;min-height:56px;align-self:center}
+  .composer-actions #livebtn{width:56px;min-width:56px;height:56px;min-height:56px;padding:0;font-size:1.3rem;display:inline-flex;align-items:center;justify-content:center}
+  .composer-actions #livebtn[hidden]{display:none!important}
+  .composer-actions #composer-menu>.btn{min-height:48px;font-size:1rem}
+  .composer-menu{min-width:min(280px,calc(100vw - 24px))}
+}
+
+/* /goal (26/12/2026) : carte d'état de l'objectif dans le fil et gestes (pause, reprise, effacement).
+   Cibles tactiles ≥ 40 px (48 px sur téléphone), press state 160 ms ease-out, survol seulement au pointeur fin. */
+.msg.cmd .goal-line{margin:2px 0 0}
+.msg.cmd .goal-text{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600}
+.goal-actions{margin-top:8px}
+.goal-actions .btn{min-height:40px}
+@media (max-width:720px){.goal-actions .btn{min-height:48px;flex:1 1 auto}}
+@media (hover:hover) and (pointer:fine){.goal-actions .btn:hover{filter:brightness(1.08)}}
+@media (prefers-reduced-motion:no-preference){
+  .goal-actions .btn{transition:transform 160ms cubic-bezier(.23,1,.32,1),filter 160ms cubic-bezier(.23,1,.32,1)}
+  .goal-actions .btn:active{transform:scale(.97)}
+}
+@media (prefers-reduced-motion:reduce){.goal-actions .btn{transition:none}.goal-actions .btn:active{transform:none}}
+.msg.notice.active{border-left-color:#7c9cff}
+
+/* Toutes largeurs et toutes interfaces (05/12, retour Thibaud : Pixel Fold ouvert + iMac) : sous le champ de saisie, seulement 3 éléments —
+ ＋, 📞 Live, Envoyer (rond, avion en papier). Le micro disparaît partout. Boutons espacés entre eux et de la zone de saisie. 📞 inchangé.
+ Avant : la règle ne valait que ≤ 720 px ; le Pixel Fold ouvert (≈ 841 px) et le bureau retombaient sur l'ancien rendu à 4 boutons. */
+.composer-actions{width:100%;flex:1 1 100%;flex-wrap:nowrap;justify-content:space-between;gap:16px;margin-top:14px;padding:0 6px 2px;box-sizing:border-box}
+.composer-actions #voicebtn{display:none!important}
+.composer-actions #send{flex:0 0 auto;order:6;width:56px;min-width:56px;height:56px;min-height:56px;padding:0;border-radius:50%;font-size:0;display:inline-flex;align-items:center;justify-content:center}
+.composer-actions #send::before{content:"";width:26px;height:26px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.5 11.2 21 3.3c.8-.3 1.5.4 1.2 1.2l-7.9 18.5c-.4.9-1.7.8-2-.1l-2.2-6.9-6.9-2.2c-.9-.3-1-1.5-.2-1.6zm8.4 2.3 1.5 4.6 5.3-12.4L5.5 11.4l4.5 1.4 6.7-5.6z' fill='%23000'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.5 11.2 21 3.3c.8-.3 1.5.4 1.2 1.2l-7.9 18.5c-.4.9-1.7.8-2-.1l-2.2-6.9-6.9-2.2c-.9-.3-1-1.5-.2-1.6zm8.4 2.3 1.5 4.6 5.3-12.4L5.5 11.4l4.5 1.4 6.7-5.6z' fill='%23000'/%3E%3C/svg%3E") center/contain no-repeat}
+.composer-actions #morebtn{width:56px;min-width:56px;border-radius:50%}
+.composer-actions #livebtn{width:56px;min-width:56px;height:56px;min-height:56px;padding:0;font-size:1.3rem;display:inline-flex;align-items:center;justify-content:center}
+.composer-actions #livebtn[hidden]{display:none!important}
+.composer-actions #morebtn{height:56px;min-height:56px;align-self:center}
+/* Écran large (> 720 px) : les 3 boutons restent groupés à droite de la zone de saisie, mêmes tailles, même espacement. */
+@media (min-width:721px){
+  .composer-actions{width:auto;flex:0 1 auto;margin-left:auto;justify-content:flex-end;gap:20px}
+}
+.report-brief{margin-top:8px;font-size:13px;opacity:.85}.report-brief summary{cursor:pointer}.report-brief pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:16em;overflow:auto;margin:6px 0 0}
+
+/* ---- Comptes rendus : le rapport au premier plan (06/12/2026, 2e passe) ---- */
+.card.report{padding:18px 20px}
+.card.report .report-head{align-items:center}
+.report-kicker{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#06202a;background:var(--accent);border-radius:999px;padding:3px 10px}
+.card.report.failed .report-kicker{background:#ffd0d0}
+.card.report .report-head .report-meta{flex:1 1 auto}
+.report-title{margin:10px 0 8px;font-size:1.3rem;line-height:1.3;color:#fff;overflow-wrap:anywhere}
+.report-conclusion{margin:8px 0 12px;padding:12px 16px;border-left:5px solid var(--accent);background:#4cd7f61f;border-radius:0 10px 10px 0}
+.report-label{margin:0 0 4px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#9fe9fb}
+.report-conclusion-text{font-size:1.05rem;line-height:1.55;color:#fff;overflow-wrap:anywhere}
+.report-conclusion-text p{margin:0 0 6px}.report-conclusion-text p:last-child{margin:0}
+.report-note{margin:6px 0;padding:8px 12px;border-radius:8px;background:#f5c4511a;border-left:4px solid #f5c451;font-size:14px}
+.btn.report-cta{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;min-height:56px;padding:10px 20px;font-size:1.1rem;text-align:center}
+.report-cta-label{font-weight:800}.report-cta-size{font-size:12.5px;font-weight:600;opacity:.8}
+.report-actions{margin:4px 0 8px}.report-actions .report-cta{flex:1 1 100%}
+.report-secondary{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.report-secondary .btn{min-height:36px;padding:6px 14px;font-size:13.5px;font-weight:600}
+.card.report .report-brief{margin-top:10px}
+/* fiche d'une carte terminée */
+#card-dialog.has-report{width:min(860px,96vw)}
+.report-main{margin:6px 0 14px}
+.report-main .report-conclusion-text{font-size:1.12rem}
+.report-full-title{margin:18px 0 8px;font-size:1.15rem;color:#fff;border-bottom:1px solid var(--line);padding-bottom:6px}
+.report-full{font-size:1rem;line-height:1.65;color:var(--ink);overflow-wrap:anywhere}
+.report-full h1,.report-full h2{font-size:1.25rem;margin:1.4em 0 .5em;color:#fff;border-bottom:1px solid var(--line);padding-bottom:4px}
+.report-full h3,.report-full h4{font-size:1.08rem;margin:1.2em 0 .4em;color:#fff}
+.report-full p{margin:.6em 0}.report-full ul,.report-full ol{margin:.5em 0;padding-left:1.4em}.report-full li{margin:.25em 0}
+.report-full strong{color:#fff}.report-full a,.report-conclusion-text a{color:#8be3f8;text-decoration:underline;overflow-wrap:anywhere}
+.report-full code{background:#ffffff14;border-radius:4px;padding:1px 5px;font-size:.9em;overflow-wrap:anywhere}
+.report-full blockquote{margin:.6em 0;padding:4px 12px;border-left:3px solid var(--line);color:var(--dim)}
+.report-full hr{border:0;border-top:1px solid var(--line);margin:1.2em 0}
+.md-table{overflow-x:auto;margin:.8em 0;-webkit-overflow-scrolling:touch}
+.md-table table{border-collapse:collapse;min-width:100%;font-size:.92rem}
+.md-table th,.md-table td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.md-table th{background:#ffffff12;color:#fff;white-space:nowrap}
+.report-tech{margin:12px 0}.report-tech>summary{font-weight:600}
+.report-tech #pilotage-dossier,.report-tech #project-log{font-size:13px}
+@media (max-width:760px){
+  .card.report{padding:14px}
+  .report-title{font-size:1.2rem}
+  .report-secondary .btn{flex:1 1 auto}
+  #card-dialog.has-report{width:100vw;max-width:100vw;max-height:100dvh;border-radius:0;padding:16px}
+  .md-table table{font-size:.85rem}
+}
+@media (prefers-reduced-motion:no-preference){.btn.report-cta{transition:transform .16s cubic-bezier(.23,1,.32,1)}.btn.report-cta:active{transform:scale(.98)}}
+
+/* Images dans le compte rendu (13/12/2026) : en ligne, pleine largeur, sans débordement ni déformation */
+.report-images{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:12px 0}   /* une image par ligne : le texte dessiné reste lisible */
+.report-figure{margin:0;min-width:0}
+.report-img{display:block;width:100%;max-width:100%;max-height:none;margin:0;height:auto;border-radius:10px;border:1px solid #ffffff1f;background:#ffffff0d;cursor:zoom-in;box-shadow:0 1px 2px #0006}
+.report-img:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.report-figure figcaption{margin-top:6px;font-size:12.5px;color:var(--dim);overflow-wrap:anywhere}
+
+/* Compte rendu lisible d'abord (24/12/2026) : média en tête (vidéo à lecteur intégré, image agrandissable),
+   texte en clair, question visible avant toute coupure. Aucun rapport technique à l'écran. */
+.report-media{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:10px 0 12px}
+.report-video{display:block;width:100%;max-width:100%;height:auto;max-height:52vh;border-radius:12px;background:#000;border:1px solid #ffffff1f}
+.report-media-tile .report-video{max-height:34vh}
+.report-media-tile .report-img{max-height:40vh;object-fit:contain}
+.report-en-clair{margin:10px 0 6px}
+.report-en-clair-text{margin:0;font-size:1.12rem;line-height:1.5;color:#fff;overflow-wrap:anywhere}
+.card.report .report-en-clair-text{font-size:1.05rem}
+.rd-help{margin:0 0 10px}
+.rd-choice-detail,.rd-reco-line{margin:2px 0;font-size:.95rem;line-height:1.45;color:var(--ink)}
+.rd-reco-line{color:#9fe9fb;font-weight:600}
+.rd-compact{margin:8px 0 10px;padding:10px 12px}
+.rd-compact .rd-item{padding:6px 0;border-top:0}
+.rd-compact .rd-title{font-size:1rem;margin:0 0 2px}
+.rd-btn-detail{font-size:.72rem;opacity:.85;font-weight:500}
+@media (max-width:520px){.report-media-tile .report-video{max-height:30vh}}
+
+/* Pastilles (notifs.js) : « à traiter » = pastille pleine, « non lu » = pastille creuse. Une seule forme, discrète, un chiffre.
+   Sur le bandeau blanc (bouton Menu) les couleurs sont foncées pour rester lisibles ; le tiroir et le menu restent sombres. */
+.rail .tab .badge,.nav-toggle .badge{font-variant-numeric:tabular-nums;line-height:1.35;letter-spacing:0}
+.rail .tab .badge[data-kind=action]{background:var(--accent);color:#06101c;border:1px solid transparent;font-weight:800}
+html:root .rail .tab .badge[data-kind=unread]{background:transparent;color:var(--accent);border:1px solid #4cd7f6aa;font-weight:700}
+.rail .tab[data-notif]{font-weight:600}
+header.bar .nav-toggle .badge[data-kind=action]{background:#0e7490;color:#fff;border:1px solid #0e7490;font-weight:800}
+header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;border:1.5px solid #0e7490;font-weight:800}
+.report-new{display:inline-block;margin-right:8px;padding:1px 8px;border-radius:999px;border:1px solid #4cd7f6aa;color:var(--accent);font-size:11px;font-weight:700;line-height:1.5;vertical-align:middle}
+.report-readall{margin:0 0 10px;min-height:40px}
+.report-readall[hidden]{display:none}
+
+/* Décisions d'un compte rendu (report-decisions.js) : Oui / Non / texte libre dans la fiche. Transitions ciblées (propriété par propriété),
+   appui 0.97 en 160 ms, survol seulement sur pointeur fin ; aucune animation de mise en page. */
+.rd{margin:14px 0 18px;padding:14px 16px;border:1px solid var(--accent);border-radius:12px;background:#4cd7f60f}
+.rd[data-open="0"]{border-color:var(--line);background:#ffffff08}
+.rd-title{margin:0 0 4px;font-size:1.15rem;color:#fff}
+.rd-lead{margin:0 0 12px}
+.rd-item{padding:12px 0;border-top:1px solid var(--line)}
+.rd-q{display:flex;gap:10px;align-items:flex-start;margin:0 0 10px;font-size:1.05rem;line-height:1.45;color:#fff;overflow-wrap:anywhere}
+.rd-n{flex:0 0 1.7em;height:1.7em;display:inline-grid;place-items:center;border-radius:50%;background:#ffffff1f;font-size:.85rem;font-weight:700;font-variant-numeric:tabular-nums}
+.rd-actions{display:flex;flex-wrap:wrap;gap:8px}
+.rd-actions[hidden],.rd-free[hidden],.rd-mod[hidden]{display:none}
+.btn.rd-btn{min-height:48px;min-width:7.5rem;padding:8px 18px;font-size:1rem;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15;transition:background-color 160ms var(--ease-out,cubic-bezier(.23,1,.32,1)),border-color 160ms var(--ease-out,cubic-bezier(.23,1,.32,1)),transform 160ms var(--ease-out,cubic-bezier(.23,1,.32,1))}
+.btn.rd-btn.ghost{min-width:0;font-weight:500}
+.btn.rd-btn:active,.rd-send:active,.rd-mod:active{transform:scale(.97)}
+.btn.rd-btn:disabled,.rd-send:disabled{opacity:.55;transform:none}
+.rd-reco{font-size:.7rem;font-weight:600;opacity:.9;letter-spacing:.02em}
+.btn.rd-btn.reco{box-shadow:0 0 0 2px #ffffffb0 inset}
+.rd-status{margin:6px 0 0}.rd-status:empty,.rd-err[hidden],.rd-err:empty{display:none}.rd-err{margin:8px 0 0}
+.rd-chip{display:inline-block;padding:4px 12px;border-radius:999px;font-weight:700;border:1px solid transparent}
+.rd-chip-oui{background:#1f9d5533;color:#8be0b0;border-color:#1f9d55}
+.rd-chip-non{background:#c6282833;color:#ffb4b4;border-color:#c62828}
+.rd-chip-libre{background:#ffffff14;color:#fff;border-color:var(--line)}
+.rd-when,.rd-ack,.rd-where,.rd-note{font-size:.9rem;color:var(--dim)}
+.rd-ack{margin:4px 0 0}
+.rd-mod{margin-top:8px;min-height:44px}
+.rd-free{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.rd-text{width:100%;box-sizing:border-box;min-height:5.5rem;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0b1224;color:var(--ink);font:inherit;font-size:1rem;resize:vertical}
+.rd-text:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.rd-send{align-self:flex-end;min-height:44px;min-width:8rem}
+.rd-more{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.rd-more>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--accent)}
+.card.report .report-decide{font-weight:700}
+@media (hover:hover) and (pointer:fine){.btn.rd-btn:not(:disabled):hover{border-color:var(--accent)}}
+@media (max-width:760px){.rd{padding:12px}.rd-actions .btn.rd-btn{flex:1 1 calc(50% - 8px)}.rd-actions .btn.rd-btn.ghost{flex:1 1 100%}.rd-send{align-self:stretch}}
+@media (prefers-reduced-motion:reduce){.btn.rd-btn{transition:background-color 160ms,border-color 160ms}.btn.rd-btn:active,.rd-send:active,.rd-mod:active{transform:none}}
+
+/* Cible d'une notification Android : repère discret 3 s, sans animation (respecte prefers-reduced-motion). */
+.notif-cible { outline: 2px solid #4cd7f6; outline-offset: 3px; border-radius: 8px; }
+
+/* ---- Comptes rendus : « À retenir » au premier plan, aération, détails repliés, gros bouton Répondre (23/12/2026) ---- */
+/* Placées après les règles comptes rendus du 01/12 et 06/12, avant le bandeau blanc (qui ne doit contenir que des couleurs). */
+#reports-list{gap:16px}
+#reports-list .card.report{padding:22px 22px 20px;margin-bottom:0;border-radius:14px}
+.card.report .report-head{gap:6px 12px}
+.card.report .report-title{margin:12px 0 6px;font-size:1.35rem;line-height:1.3}
+.card.report .report-a-retenir,.report-main .report-a-retenir{margin:14px 0 12px;padding:14px 16px 14px 18px;border-left:5px solid var(--accent);background:#4cd7f61c;border-radius:0 12px 12px 0}
+.report-a-retenir-title{margin:0 0 10px;font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#9fe9fb}
+.report-points{display:grid;gap:12px}
+.report-point{margin:0;font-size:1.06rem;line-height:1.5;color:#fff;overflow-wrap:anywhere}
+.report-point + .report-point{padding-top:12px;border-top:1px solid #4cd7f62e}
+.report-point.has-label{display:grid;grid-template-columns:7.6rem minmax(0,1fr);gap:12px;align-items:start}
+.report-point-label{font-size:11.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#9fe9fb;line-height:1.55}
+.report-point-text{min-width:0}
+.report-main .report-point{font-size:1.12rem}
+.report-main .report-a-retenir{margin-top:8px}
+.btn.report-reply{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:56px;padding:12px 20px;font-size:1.08rem;font-weight:800;border-radius:14px;line-height:1.2}
+.btn.report-reply.report-reply-big{min-height:58px;font-size:1.12rem}
+.card.report .report-actions,.report-main .report-actions{display:grid;gap:10px;margin:12px 0 8px}
+.report-actions .report-cta{flex:initial;width:100%}
+.report-actions .report-decide{width:100%;min-height:44px}
+#reports-list .report-secondary{margin-top:12px;padding-top:10px;border-top:1px solid #ffffff1a}
+.card.report .report-brief{margin-top:12px}
+.report-full-details{margin:14px 0 8px;border:1px solid var(--line);border-radius:12px;background:#ffffff08;overflow:hidden}
+.report-full-summary{cursor:pointer;min-height:52px;padding:13px 16px;font-size:1.02rem;font-weight:700;color:#fff;list-style-position:inside}
+.report-full-summary .report-full-label{display:inline-block;margin-right:8px}
+.report-full-size{display:block;margin-top:2px;font-size:12.5px;font-weight:600;color:var(--dim)}
+.report-full-details[open] .report-full-summary{border-bottom:1px solid var(--line)}
+.report-full-details > .report-full{padding:8px 18px 16px;margin:0}
+.report-reply-chip{border-left-color:var(--accent);background:#4cd7f61a}
+.report-reply-chip > span{min-width:0;overflow-wrap:anywhere}
+@media (hover:hover) and (pointer:fine){.btn.report-reply:hover{filter:brightness(1.06)}}
+@media (prefers-reduced-motion:no-preference){
+  .btn.report-reply{transition:transform 160ms cubic-bezier(.23,1,.32,1),filter 160ms cubic-bezier(.23,1,.32,1)}
+  .btn.report-reply:active{transform:scale(.97)}
+}
+@media (prefers-reduced-motion:reduce){.btn.report-reply{transition:none}.btn.report-reply:active{transform:none}}
+@media (max-width:760px){
+  #reports-list .card.report{padding:18px 16px}
+  .report-points{gap:14px}
+  .report-point.has-label{grid-template-columns:minmax(0,1fr);gap:3px}
+  .report-point-label{padding:0}
+  .report-point + .report-point{padding-top:14px}
+  .card.report .report-title{font-size:1.25rem}
+  .report-main .report-point{font-size:1.06rem}
+}
+
+/* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
+   sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
+   bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */
+header.bar{background:#fff;color:#0f172a;border-bottom-color:#d3d7e0;-webkit-backdrop-filter:none;backdrop-filter:none}
+body.app-on>header.bar{background:#fff;border-left-color:#d3d7e0}
+header.bar h1,header.bar .brand{color:#0f172a}
+header.bar small{color:#526079}
+header.bar .brand-logo{background:#fff}
+header.bar .btn,header.bar .kiosk-close{background:#fff;color:#0f172a;border-color:#d3d7e0}
+header.bar .btn:hover{border-color:#0f172a}
+header.bar .kiosk-close:hover{background:#c62828;border-color:#c62828;color:#fff}
+header.bar #clock{color:#334155}
+header.bar #clock .clock-time{color:#0f172a}
+body.app-on header.bar #clock{border-color:#d3d7e0;background:#fff}
+body header.bar #who-name{color:#0f172a;border-bottom-color:#d3d7e0}
+@media (max-width:1000px){
+  header.bar{background:#fff}
+  body.user-open header.bar .bar-right{background:#fff;border-color:#d3d7e0;box-shadow:0 18px 50px #0f172a59}
+}
+@media (prefers-reduced-motion:reduce){.cp-prep-flash{animation:none;background:#f59e5144}}
