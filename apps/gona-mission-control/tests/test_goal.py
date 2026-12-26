@@ -19,7 +19,7 @@ from unittest.mock import patch  # noqa: E402
 
 
 class FakeHermes(http.server.BaseHTTPRequestHandler):
-    runs = {}; keys = {}; started = 0; slow = threading.Event()
+    runs = {}; keys = {}; started = 0; slow = threading.Event(); on_run = None
     def log_message(self, *a): pass
     def _json(self, obj, code=200):
         b = json.dumps(obj).encode(); self.send_response(code); self.send_header('Content-Type', 'application/json')
@@ -31,6 +31,7 @@ class FakeHermes(http.server.BaseHTTPRequestHandler):
             if key in FakeHermes.keys: return self._json({'run_id': FakeHermes.keys[key]})
             FakeHermes.started += 1; rid = 'run_%d' % FakeHermes.started
             FakeHermes.keys[key] = rid; FakeHermes.runs[rid] = {'input': body['input'], 'session': body['session_id'], 'status': 'running'}
+            if FakeHermes.on_run: FakeHermes.on_run(body['session_id'])   # le premier tour crée la session Hermes
             return self._json({'run_id': rid})
         if self.path.endswith('/steer'):
             FakeHermes.runs[self.path.split('/')[3]].setdefault('steers', []).append(body['input']); return self._json({'accepted': True})
@@ -59,8 +60,10 @@ class FakeGoal:
     """Même contrat que goal_client.GoalClient, en mémoire."""
     def __init__(self):
         self.calls = []; self.states = {}; self.next = []; self.cmd = None; self.evaluating = threading.Event()
+        self.unknown = set()   # sessions Hermes pas encore ouvertes (aucun tour joué) -> invalid_request: not_found
     def command(self, session, arg, last_user=''):
         self.calls.append(('command', session, arg, last_user))
+        if session in self.unknown: return {'ok': False, 'error': 'invalid_request: not_found'}
         if self.cmd: return self.cmd(arg)
         if arg in ('', 'status', 'show'):
             st = self.states.get(session)
@@ -95,7 +98,7 @@ class FakeGoal:
 
 class GoalBackendTests(unittest.TestCase):
     def setUp(self):
-        FakeHermes.runs = {}; FakeHermes.keys = {}; FakeHermes.started = 0; FakeHermes.slow = threading.Event()
+        FakeHermes.runs = {}; FakeHermes.keys = {}; FakeHermes.started = 0; FakeHermes.slow = threading.Event(); FakeHermes.on_run = None
         self.fake = http.server.ThreadingHTTPServer(('127.0.0.1', 0), FakeHermes)
         threading.Thread(target=self.fake.serve_forever, daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
@@ -256,6 +259,43 @@ class GoalBackendTests(unittest.TestCase):
         self.be.send(sid, 'bonjour', 'imac-mc-g0000001'); self.wait_for(lambda: any(r[0] == 'assistant' for r in self.texts(sid)))
         self.be.send(sid, 'encore', 'imac-mc-g0000002'); self.wait_for(lambda: len([r for r in self.texts(sid) if r[0] == 'assistant']) == 2)
         self.assertEqual([c[0] for c in self.goal.calls], ['state'])   # une seule lecture d'état, aucun juge
+
+    def test_goal_in_virgin_conversation_sets_goal_after_first_turn(self):
+        sid = self.be.active_id(); hs = self.be._conv(sid)['hermes_session']
+        self.goal.unknown.add(hs)
+        FakeHermes.on_run = lambda s: self.goal.unknown.discard(s)   # le premier tour ouvre la session Hermes
+        r = self.be.command(sid, '/goal -- Préparer le devis Dupont')
+        self.assertTrue(r['ok']); self.assertTrue(r['started']); self.assertEqual(r['goal']['status'], 'active')
+        self.wait_runs(1)
+        self.assertEqual(FakeHermes.runs['run_1']['input'], 'Préparer le devis Dupont')
+        self.assertTrue(self.wait_for(lambda: any(t[0] == 'notice' and t[1].startswith('✓ Objectif atteint') for t in self.texts(sid))))
+        msgs = self.texts(sid)
+        self.assertEqual(msgs[0], ('notice', '🎯 Objectif : Préparer le devis Dupont'))   # budget pas encore connu
+        self.assertIn('1 / 12', msgs[2][1])
+        cmds = [c[2] for c in self.goal.calls if c[0] == 'command']
+        self.assertEqual(cmds, ['-- Préparer le devis Dupont', 'Préparer le devis Dupont'])   # refus not_found puis pose réelle
+        self.assertEqual(FakeHermes.started, 1)
+
+    def test_status_pause_clear_on_virgin_conversation_are_honest(self):
+        sid = self.be.active_id(); self.goal.unknown.add(self.be._conv(sid)['hermes_session'])
+        for text in ('/goal', '/goal pause', '/goal clear'):
+            r = self.be.command(sid, text)
+            self.assertTrue(r['ok'], text); self.assertIsNone(r['goal']); self.assertNotIn('started', r)
+        r = self.be.command(sid, '/goal resume')
+        self.assertFalse(r['ok']); self.assertIn('Aucun objectif', r['error'])
+        self.assertEqual(FakeHermes.started, 0)
+
+    def test_stop_during_first_turn_of_virgin_goal_never_sets_it(self):
+        sid = self.be.active_id(); self.goal.unknown.add(self.be._conv(sid)['hermes_session'])
+        FakeHermes.on_run = lambda s: self.goal.unknown.discard(s)
+        self.assertTrue(self.be.command(sid, '/goal lent objectif vierge')['started'])
+        self.assertTrue(self.wait_for(lambda: FakeHermes.started == 1 and (self.be._live.get(sid) or {}).get('run_id')))
+        self.assertTrue(self.be.command(sid, '/stop')['ok'])
+        self.assertTrue(self.wait_for(lambda: not (self.be._live.get(sid) or {}).get('running')))
+        time.sleep(.4)
+        self.assertEqual([c[2] for c in self.goal.calls if c[0] == 'command'], ['lent objectif vierge'])   # jamais posé
+        self.assertNotIn(sid, self.be._goal_state)
+        self.assertFalse(any(t[0] == 'notice' and 'Objectif atteint' in t[1] for t in self.texts(sid)))
 
     def test_no_rotation_while_goal_is_active(self):
         with patch.dict(os.environ, {'MC_SESSION_IDLE_MINUTES': '240', 'MC_SESSION_DAILY_HOUR': '-1'}):
