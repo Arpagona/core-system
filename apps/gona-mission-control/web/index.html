@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="fr" data-px="menu fermer couleur mouvement relief">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ARPAGONA · GONA</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="alpha.css"><link rel="stylesheet" href="pdca.css"><link rel="stylesheet" href="task-tracking.css"><link rel="stylesheet" href="spirit.css"><link rel="stylesheet" href="candidatures.css"><link rel="stylesheet" href="proto.css"><script src="proto.js"></script><link rel="stylesheet" href="formation.css"></head>
+<title>ARPAGONA · GONA</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="alpha.css"><link rel="stylesheet" href="pdca.css"><link rel="stylesheet" href="task-tracking.css"><link rel="stylesheet" href="spirit.css"><link rel="stylesheet" href="candidatures.css"><link rel="stylesheet" href="proto.css"><script src="proto.js"></script><link rel="stylesheet" href="formation.css"><link rel="stylesheet" href="navigateur.css"></head>
 <body>
 <header class="bar">
  <button id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu<span id="nav-badge" class="badge" hidden></span></button>
@@ -34,6 +34,7 @@
   <button class="tab tab-sec" data-view="pilotage" data-g="cap" hidden>Stratégie</button>
   <button class="tab tab-sec" data-view="candidatures" data-g="reglages" hidden>Candidatures</button>
   <button class="tab tab-sec" data-view="freelance" data-g="reglages" hidden>Freelance</button>
+  <button class="tab tab-sec" data-view="navigateur" data-g="atelier" hidden>Navigateur</button>
   <button class="tab tab-sec" data-view="marche" data-g="reglages" hidden>Marché</button>
   <button class="tab tab-sec" data-view="relances" data-g="compta">Relances<span id="relances-badge" class="badge" hidden></span></button>
   <button class="tab tab-sec" data-view="formation" data-g="reglages" hidden>Bonnes pratiques</button>
@@ -114,6 +115,7 @@
   <div id="cand-root" aria-live="polite"></div><dialog id="cand-dialog" class="cp-dialog"></dialog></section>
  <section id="view-freelance" class="page panel" hidden><p class="eyebrow">Espace privé · missions et clients freelance · rien n'est envoyé d'ici</p><h2>Freelance</h2>
   <div id="free-root" aria-live="polite"></div><dialog id="free-dialog" class="cp-dialog"></dialog></section>
+ <section id="view-navigateur" class="page panel" aria-label="Navigateur partagé" hidden><div id="nav-root"></div></section>
  <section id="view-marche" class="page panel" hidden><p class="eyebrow">Espace privé · observatoire emploi et freelance · rien n'est envoyé d'ici</p><h2>Intelligence marché</h2>
   <div id="marche-root" aria-live="polite"></div></section>
  <section id="view-compta" class="page panel" hidden><p class="eyebrow">Devis, factures, encaissements</p><h2>Compta</h2>
@@ -166,4 +168,4 @@
   <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
   <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
   <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="task-tracking.js"></script><script src="notifs.js"></script><script src="formation.js"></script><script src="app.js"></script><script src="report-decisions.js"></script><script src="voice.js"></script><script src="live-rt.js"></script><script src="live.js"></script><script src="composer-menu.js"></script><script src="relances.js"></script><script src="pilotage-ui.js"></script><script src="pdca-ui.js"></script><script src="compta-ui.js"></script><script src="candidatures-ui.js"></script><script src="freelance-ui.js"></script><script src="marche-ui.js"></script><script src="ryzen-audio.js"></script><script src="quotas-ui.js"></script><script src="kiosk.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="task-tracking.js"></script><script src="notifs.js"></script><script src="formation.js"></script><script src="app.js"></script><script src="report-decisions.js"></script><script src="voice.js"></script><script src="live-rt.js"></script><script src="live.js"></script><script src="composer-menu.js"></script><script src="relances.js"></script><script src="pilotage-ui.js"></script><script src="pdca-ui.js"></script><script src="compta-ui.js"></script><script src="candidatures-ui.js"></script><script src="freelance-ui.js"></script><script src="marche-ui.js"></script><script src="navigateur-ui.js"></script><script src="ryzen-audio.js"></script><script src="quotas-ui.js"></script><script src="kiosk.js"></script></body></html>

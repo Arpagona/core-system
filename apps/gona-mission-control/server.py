@@ -2,6 +2,7 @@
 """GONA Mission Control. Une surface, aucune nouvelle session/base/autorité agent."""
 import hashlib
 import hmac
+import http.client
 import json
 import mimetypes
 import os
@@ -46,6 +47,7 @@ import pilotage
 import candidatures
 import freelance
 import marche
+import navigateur
 import compta
 import finom_view
 import telegram_sync
@@ -921,7 +923,7 @@ class Handler(BaseHTTPRequestHandler):
         pass  # Aucune URL, aucun message ni credential dans le journal.
 
     def send(self, status, payload, content_type='application/json', cookie=None, location=None):
-        if NOTIFS and self.command == 'POST' and status < 300 and not self.path.startswith('/api/notifs'):
+        if NOTIFS and self.command == 'POST' and status < 300 and not self.path.startswith(('/api/notifs', '/api/navigateur')):
             NOTIFS.invalidate()   # une action vient d'aboutir : les compteurs « à traiter » se relisent aussitôt
         body = json.dumps(payload, ensure_ascii=False).encode() if content_type == 'application/json' else payload
         self.send_response(status)
@@ -1318,6 +1320,91 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, C.ouvrir_dossier(did))
         return self.send(404, {'error': 'Opération inconnue'})
 
+    def nav_role(self):
+        """Navigateur partagé : ('humain'|'agent', 0) ou (None, code de refus). Vérifié sur chaque route, flux compris.
+        Un compte Access ou pont autre que Thibaud est refusé même s'il présente aussi un autre jeton."""
+        if not navigateur.ACTIF:
+            return None, 404
+        if not self.authorized():
+            return None, 401
+        acces, pont = self.via_access(), self.via_bridge()
+        if acces and self.headers.get('X-Auth-User', '').strip().lower() not in navigateur.PROPRIETAIRES:
+            return None, 403
+        if self.is_agent():
+            return (None, 403) if acces or pont else ('agent', 0)
+        try:
+            c = SimpleCookie(self.headers.get('Cookie', ''))
+            local = 'gona_mc' in c and hmac.compare_digest(c['gona_mc'].value, COOKIE)
+            login = bridge_token.verify(BRIDGE_KEY, c[bridge_token.COOKIE].value, config.BRIDGE_LOGINS) if pont else ''
+            if pont and (login or '').lower() not in navigateur.PROPRIETAIRES:
+                return None, 403
+        except Exception:
+            return None, 403
+        if local or acces or (login or '').lower() in navigateur.PROPRIETAIRES:
+            return 'humain', 0
+        return None, 403
+
+    def nav_refus(self, code):
+        self.close_connection = True
+        return self.send(code, {'error': {404: 'Onglet indisponible', 401: 'Authentification requise'}.get(code, 'Réservé à Thibaud')})
+
+    def nav_get(self, path):
+        role, code = self.nav_role()
+        if code:
+            return self.nav_refus(code)
+        if role != 'humain' or self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
+            return self.nav_refus(403)
+        if path != '/api/navigateur/flux':
+            return self.send(404, {'error': 'Route inconnue'})
+        try:
+            c, r = navigateur.flux()
+        except OSError:
+            return self.send(502, {'error': 'Le service du navigateur est arrêté'})
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            for k, v in (('Content-Type', 'text/event-stream; charset=utf-8'), ('Cache-Control', 'no-cache, no-store, no-transform'),
+                         ('Connection', 'close'), ('X-Accel-Buffering', 'no'), ('X-Content-Type-Options', 'nosniff'),
+                         ('Referrer-Policy', 'no-referrer'), ('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")):
+                self.send_header(k, v)
+            self.end_headers()
+            while True:
+                d = r.read1(262144)
+                if not d:
+                    break
+                self.wfile.write(d); self.wfile.flush()
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            c.close()
+
+    def nav_post(self, path):
+        """Appelé après le contrôle du marqueur X-Gona et de l'origine. Le corps n'est jamais journalisé."""
+        role, code = self.nav_role()
+        if code:
+            return self.nav_refus(code)
+        op = path[len('/api/navigateur/'):]
+        n = int(self.headers.get('Content-Length') or 0)
+        if role == 'agent':
+            permis = op == 'agent'
+        else:   # un navigateur envoie toujours Origin sur un POST : absent = refus
+            permis = (op in navigateur.OPS or op == 'fichier') and bool(self.headers.get('Origin')) \
+                and self.headers.get('Sec-Fetch-Site', 'same-origin') == 'same-origin'
+        if not permis:
+            return self.nav_refus(403)
+        if not 0 < n <= (navigateur.FICHIER_MAX if op == 'fichier' else navigateur.CORPS_MAX):
+            self.close_connection = True
+            return self.send(413, {'error': 'Envoi vide ou trop gros'})
+        try:
+            if op == 'fichier':
+                st, d = navigateur.appeler(role, op, self.rfile, n, {'X-Cle': re.sub(r'[^0-9a-f]', '', self.headers.get('X-Cle', '')),
+                                                                     'X-Filename': re.sub(r'[^\x20-\x7e]', '', self.headers.get('X-Filename', ''))[:1000]})
+            else:
+                st, d = navigateur.appeler(role, op, self.rfile.read(n))
+            return self.send(st, json.loads(d))
+        except (OSError, http.client.HTTPException, ValueError):
+            return self.send(502, {'error': 'Le service du navigateur est arrêté'})
+
     def authorized(self):
         cookie = SimpleCookie()
         bridge = ''
@@ -1436,15 +1523,17 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css', '/navigateur-ui.js', '/navigateur.css'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css', 'navigateur-ui.js', 'navigateur.css'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
+        if u.path.startswith('/api/navigateur/'):
+            return self.nav_get(u.path)
         if not self.authorized():
             return self.send(401, {'error':'Authentification requise'})
         try:
@@ -1456,6 +1545,7 @@ class Handler(BaseHTTPRequestHandler):
                       'freelance': FREE is not None and self.cand_owner_quiet('free'),
                       'marche': MARCHE is not None and self.cand_owner_quiet('marche'),
                       'formation': self.ryzen_owner() and formation.present(FORMATION),
+                      'navigateur': self.nav_role()[0] == 'humain',
                       'quotas': quotas.enabled() and self.ryzen_owner(),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
@@ -1628,6 +1718,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == '/api/qcm/answer':
                     qcm.journaliser_refus('', 'origine_refusee', self.appareil())
                 return self.send(403, {'error':'Origine refusée'})
+            if self.path.startswith('/api/navigateur/'):
+                return self.nav_post(self.path)
             if self.path == '/api/upload':
                 if not self.authorized():
                     return self.send(401, {'error':'Authentification requise'})

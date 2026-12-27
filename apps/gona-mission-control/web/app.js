@@ -550,6 +550,7 @@ async function start() {
   document.querySelector('.tab[data-view="candidatures"]').hidden = !me.candidatures;
   document.querySelector('.tab[data-view="freelance"]').hidden = !me.freelance;
   document.querySelector('.tab[data-view="marche"]').hidden = !me.marche;
+  document.querySelector('.tab[data-view="navigateur"]').hidden = !me.navigateur;
   if (me.atlas) {
     // Même hôte, port voisin : 8710 → 8700. La session de 90 jours émise par Atlas reste valable des deux côtés.
     const sw = $("switch-atlas");
@@ -1184,7 +1185,7 @@ async function openReportTarget(key) {
 }
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
-const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "formation", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "engagements", "settings"];
+const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "formation", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "navigateur", "engagements", "settings"];
 // Continuité spatiale (Sillage) : la rubrique entre du côté où se trouve son onglet dans le menu ; jamais bloquant.
 function glisseVue(from, to) {
   if(!from || from === to || !$("app-view") || $("app-view").hidden) return;
@@ -1222,6 +1223,7 @@ function openView(name, focus) {
   if (view === "candidatures") Cand.load();
   if (view === "freelance") Free.load();
   if (view === "marche") Marche.load();
+  if (view === "navigateur") Navigateur.load(); else Navigateur.quitter();
   if (view === "kanban") loadKanban();
   if (view === "settings") loadSettings();
   if (view === "chat" && focus !== false) $("text").focus();
