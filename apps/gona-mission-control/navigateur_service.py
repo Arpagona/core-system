@@ -7,7 +7,6 @@ et décide seul du rôle (« humain » = Thibaud authentifié, « agent » = GON
 
 La main : tout geste de Thibaud la prend ; GONA est alors refusée ici, au plus près du clavier, et ne la récupère que
 par le bouton « Rendre la main ». Frappes, images et textes de page ne sont ni journalisés ni écrits sur disque."""
-import base64
 import fcntl
 import json
 import os
@@ -321,11 +320,6 @@ class Navigateur:
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill(); p.wait()
-        if cdp:
-            try:
-                os.close(cdp.w)
-            except OSError:
-                pass
         self.xvfb = None
         if self.dossier:
             shutil.rmtree(self.dossier, ignore_errors=True)
@@ -854,7 +848,8 @@ class Navigateur:
                 raise MainPrise()
             self.demarrer()
             self.action = libelles[op]; self._change()
-            return self._expurger(self._agir(op, b, ep))
+            r = self._agir(op, b, ep)
+            return r if op == 'capture' else self._expurger(r)      # une image est masquée dans la page ; y remplacer du texte l'abîmerait
         finally:
             self.action = ''; self._change()
             self.ordre.release()
@@ -863,8 +858,8 @@ class Navigateur:
         if op in ('lire', 'capture'):
             with self.saisie:
                 self._tour(ep, True)
-                if op == 'lire':
-                    self.revoir = False
+                if self.dialogue:
+                    self.revoir = False     # la page est illisible derrière sa boîte de dialogue, que « etat » décrit
                 sensible = self._sensible()
                 if op == 'capture':
                     return {'jpeg': self._capture(ep, sensible)}
@@ -873,7 +868,7 @@ class Navigateur:
                     d = self._js('__gona.lire(%d,%s)' % (self.numero, 'true' if sensible else 'false'), 4)
                     if not isinstance(d, dict):
                         raise NavErreur('La page n’est pas prête : réessaie', 409, 'page')
-                    self.numero += len(d['elements'])
+                    self.numero += len(d['elements']); self.revoir = False
                 except Exception:
                     self.relire = True
                     raise

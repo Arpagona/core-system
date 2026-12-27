@@ -119,6 +119,8 @@ class _Client(socketserver.BaseRequestHandler):
                 buf += d
             tete, reste = buf.split(b'\r\n\r\n', 1)
             lignes = tete.decode('latin-1').split('\r\n')
+            if '\r' in lignes[0] or '\n' in lignes[0]:
+                return self._fin(400, 'Requête refusée')
             methode, cible, _ = lignes[0].split(' ', 2)
             try:
                 if methode == 'CONNECT':

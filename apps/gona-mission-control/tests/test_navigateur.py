@@ -1,5 +1,6 @@
 """Navigateur partagé : filtre réseau, accès réservé, règle de la main, secrets. Les essais avec un vrai Chrome sont
 ignorés si Chrome ou Xvfb manque."""
+import base64
 import http.client
 import io
 import json
@@ -64,6 +65,8 @@ class Proxy(unittest.TestCase):
             for e in (b'Content-Length: 3\r\nContent-Length: 5', b'Content-Length: -5', b'Content-Length: +5', b'Content-Length : 5', b'X: a\r\n b: c', b'X: a\nY: b', b'sans-deux-points', b'Transfer-Encoding: chunked'):
                 s = F.socket.create_connection(('127.0.0.1', f.port)); s.sendall(b'POST http://a.example/ HTTP/1.1\r\n' + e + b'\r\n\r\nabc')
                 self.assertRegex(s.recv(100), rb'^HTTP/1.1 4(00|11|03)', e); s.close()
+            s = F.socket.create_connection(('127.0.0.1', f.port)); s.sendall(b'GET http://a.example/ HTTP/1.1\nX: y\r\n\r\n')
+            self.assertRegex(s.recv(100), rb'^HTTP/1.1 400'); s.close()
         finally:
             f.shutdown(); f.server_close()
 
@@ -385,6 +388,19 @@ class VraiChrome(unittest.TestCase):
                 with self.assertRaises(S.MainPrise, msg=etape):
                     self.nav.agent({'op': 'remplir', 'ref': ref, 'texte': 'X'})
         self.assertEqual((apres, self.js('nom.value')), ([], ''))
+
+    def test_image_intacte_malgre_un_secret_court(self):
+        with patch.dict(self.nav.secrets, {('x', 0, i): c for i, c in enumerate(('AAA', 'a', '/9j'))}):
+            d = base64.b64decode(self.nav.agent({'op': 'capture'})['jpeg'], validate=True)
+        self.assertEqual((d[:2], d[-2:]), (b'\xff\xd8', b'\xff\xd9'))
+
+    def test_lecture_ratee_ne_vaut_pas_lecture(self):
+        self.nav.humain('prendre', {}); self.nav.humain('rendre', {})
+        with patch.object(self.nav, '_js', side_effect=S.NavErreur('x', 409, 'page')), self.assertRaises(S.NavErreur):
+            self.nav.agent({'op': 'lire'})
+        with self.assertRaises(S.NavErreur) as c:
+            self.nav.agent({'op': 'nav', 'sens': 'recharger'})
+        self.assertEqual(c.exception.code, 'relire')
 
     def test_relire_apres_avoir_recupere_la_main(self):
         self.nav.humain('prendre', {}); self.nav.humain('rendre', {})
