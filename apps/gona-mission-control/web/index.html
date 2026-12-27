@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="fr" data-px="menu fermer couleur mouvement relief">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ARPAGONA · GONA</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="alpha.css"><link rel="stylesheet" href="pdca.css"><link rel="stylesheet" href="task-tracking.css"><link rel="stylesheet" href="spirit.css"><link rel="stylesheet" href="candidatures.css"><link rel="stylesheet" href="proto.css"><script src="proto.js"></script></head>
+<title>ARPAGONA · GONA</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="alpha.css"><link rel="stylesheet" href="pdca.css"><link rel="stylesheet" href="task-tracking.css"><link rel="stylesheet" href="spirit.css"><link rel="stylesheet" href="candidatures.css"><link rel="stylesheet" href="proto.css"><script src="proto.js"></script><link rel="stylesheet" href="formation.css"></head>
 <body>
 <header class="bar">
  <button id="nav-toggle" class="btn ghost nav-toggle" type="button" aria-controls="nav" aria-expanded="false">☰ Menu<span id="nav-badge" class="badge" hidden></span></button>
@@ -36,6 +36,7 @@
   <button class="tab tab-sec" data-view="freelance" data-g="reglages" hidden>Freelance</button>
   <button class="tab tab-sec" data-view="marche" data-g="reglages" hidden>Marché</button>
   <button class="tab tab-sec" data-view="relances" data-g="compta">Relances<span id="relances-badge" class="badge" hidden></span></button>
+  <button class="tab tab-sec" data-view="formation" data-g="reglages" hidden>Bonnes pratiques</button>
   <button class="tab tab-sec" data-view="memoire" data-g="reglages" hidden>Mémoire de l'agent</button>
   <button class="tab tab-sec" data-view="settings" data-g="reglages">Paramètres</button>
   <section id="quota-box" class="quota-box" aria-label="Quotas OpenAI et OpenCode" hidden></section>
@@ -120,6 +121,7 @@
  <section id="view-pilotage" class="page panel" hidden><p class="eyebrow">Du cap à la prochaine action</p><h2>Stratégie</h2>
   <p class="hint">GONA décide les priorités et prépare. Tu gardes le veto, les envois, l'argent et les engagements. Cocher une case écrit dans le fichier de pilotage ; rien n'est envoyé d'ici.</p>
   <div id="pilotage-root" class="cards" aria-live="polite"></div></section>
+ <section id="view-formation" class="page panel" hidden><div id="pratiques"></div></section>
  <section id="view-memoire" class="page panel" hidden><p class="eyebrow">Transparence</p><h2>Ce que l'agent retient</h2>
   <p class="hint">Chaque souvenir indique sa portée et sa source. Tu peux en corriger ou en faire oublier : le moteur de mémoire est modifié, pas seulement l'écran. Rien n'est partagé avec Atlas ni avec l'équipe depuis cette installation.</p>
   <div class="kanban-tools"><label class="sr" for="memoire-search">Rechercher un souvenir</label><input id="memoire-search" type="search" placeholder="Rechercher un souvenir…" autocomplete="off">
@@ -164,4 +166,4 @@
   <p><label class="inline-check"><input id="memoire-confirm" type="checkbox"><span id="memoire-confirm-label"></span></label></p>
   <div class="actions"><button id="memoire-go" class="btn danger" type="submit" disabled>Confirmer</button></div>
   <div id="memoire-result" role="status" class="memoire-result"></div><p id="memoire-error" role="alert" class="error"></p></form></dialog>
-<script src="markdown.js"></script><script src="navigation.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="task-tracking.js"></script><script src="notifs.js"></script><script src="app.js"></script><script src="report-decisions.js"></script><script src="voice.js"></script><script src="live-rt.js"></script><script src="live.js"></script><script src="composer-menu.js"></script><script src="relances.js"></script><script src="pilotage-ui.js"></script><script src="pdca-ui.js"></script><script src="compta-ui.js"></script><script src="candidatures-ui.js"></script><script src="freelance-ui.js"></script><script src="marche-ui.js"></script><script src="ryzen-audio.js"></script><script src="quotas-ui.js"></script><script src="kiosk.js"></script></body></html>
+<script src="markdown.js"></script><script src="navigation.js"></script><script src="memoire-view.js"></script><script src="memoire-ui.js"></script><script src="task-tracking.js"></script><script src="notifs.js"></script><script src="formation.js"></script><script src="app.js"></script><script src="report-decisions.js"></script><script src="voice.js"></script><script src="live-rt.js"></script><script src="live.js"></script><script src="composer-menu.js"></script><script src="relances.js"></script><script src="pilotage-ui.js"></script><script src="pdca-ui.js"></script><script src="compta-ui.js"></script><script src="candidatures-ui.js"></script><script src="freelance-ui.js"></script><script src="marche-ui.js"></script><script src="ryzen-audio.js"></script><script src="quotas-ui.js"></script><script src="kiosk.js"></script></body></html>

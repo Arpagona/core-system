@@ -30,6 +30,7 @@ import live_voice
 import live_rt
 import feed
 import memoire
+import formation
 import report_decisions
 import report_images
 import report_net
@@ -53,6 +54,7 @@ import bridge_token
 
 ROOT = Path(__file__).resolve().parent
 PROFILE = config.PROFILE
+FORMATION = PROFILE / 'refonte' / 'formation'
 TOKEN_FILE = config.TOKEN_FILE
 TOKEN = TOKEN_FILE.read_text().strip()
 COOKIE = hashlib.sha256(('gona-mc-v1:' + TOKEN).encode()).hexdigest()
@@ -1434,12 +1436,12 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -1453,6 +1455,7 @@ class Handler(BaseHTTPRequestHandler):
                       'candidatures': CANDS is not None and self.cand_owner_quiet(),
                       'freelance': FREE is not None and self.cand_owner_quiet('free'),
                       'marche': MARCHE is not None and self.cand_owner_quiet('marche'),
+                      'formation': self.ryzen_owner() and formation.present(FORMATION),
                       'quotas': quotas.enabled() and self.ryzen_owner(),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
@@ -1499,6 +1502,8 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     snap['calcul']['projets'] = []
                 return self.send(200, dict(snap, enabled=True))
+            if u.path == '/api/formation':
+                return self.send(200, formation.lire(FORMATION) if self.ryzen_owner() else {'absent': True})
             if u.path == '/api/memoire':
                 return self.memoire_call('list', q)
             if u.path == '/api/memoire/source':
@@ -1886,6 +1891,13 @@ class Handler(BaseHTTPRequestHandler):
                 if op == 'threshold':
                     return self.send(200, {'ok': True, 'threshold': API.tasks.set_threshold(b.get('value'))})
                 return self.send(404, {'error': 'Opération inconnue'})
+            if self.path == '/api/formation':
+                if not self.ryzen_owner():
+                    return self.send(403, {'error': 'Accès réservé'})
+                try:
+                    return self.send(200, formation.marquer(FORMATION, b.get('id'), b.get('lue')))
+                except (ValueError, OSError):
+                    return self.send(400, {'error': 'Lecture non enregistrée'})
             if self.path in ('/api/memoire/corriger', '/api/memoire/oublier'):
                 return self.memoire_call(self.path.rsplit('/', 1)[1], None, b)
             if self.path == '/api/kanban/create':
