@@ -14,7 +14,7 @@
     { id: "travail", nom: "Travail", vues: ["tasks", "kanban", "reports", "engagements", "pilotage"] },
     { id: "argent", nom: "Argent", vues: ["compta", "relances"] },
     { id: "carriere", nom: "Carrière", vues: ["candidatures", "freelance", "marche"] },
-    { id: "systeme", nom: "Agent et réglages", vues: ["memoire", "settings"] }
+    { id: "systeme", nom: "Agent et réglages", vues: ["formation", "memoire", "settings"] }
   ];
   var DEFAUT_PLIE = { carriere: true, systeme: true };
 

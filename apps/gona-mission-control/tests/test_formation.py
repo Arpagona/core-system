@@ -17,6 +17,10 @@ class FormationTest(unittest.TestCase):
                          lecons=[dict(id=str(n), titre='Action', geste='Clique', raison='Vérifie', exemple='Hier')
                                  for n in range(6)])
 
+    def test_menu(self):
+        web = Path(__file__).resolve().parents[1] / 'web'
+        self.assertRegex((web / 'proto.js').read_text(), r'id: "systeme"[^}]+"formation"')
+
     def test_reload(self):
         self.assertFalse(formation.present(self.root))
         self.assertTrue(formation.lire(self.root)['absent'])
