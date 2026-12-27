@@ -418,6 +418,64 @@ class FenetreDeCourseLotNeuf(Base):
         self.assertEqual(out2['cree'], [])
         self.assertEqual([i['set'] for i in qcm.snapshot()['items']], [res['lot']])
 
+    def bloquer(self, lot, n=1):
+        """Blocage natif daté de maintenant (motif neutre qui cite le lot), 2e blocage = triage."""
+        kind = 'block_loop_detected' if n > 1 else 'blocked'
+        self.k.set(status='triage' if n > 1 else 'blocked', block_kind='needs_input')
+        self.k.ev(kind=kind, payload={'kind': 'needs_input', 'recurrences': n,
+                                      'reason': 'En attente de ta réponse dans À toi (lot %s)' % lot})
+        c = self.k.conn()
+        c.execute('update task_events set created_at=? where id=(select max(id) from task_events)', (int(time.time()),))
+        c.commit(); c.close()
+
+    def repondre(self, lot):
+        qcm.answer(lot, atoi.etat_lot(lot)['items'][0]['id'], 'oui')
+
+    def test_deuxieme_question_dans_l_heure_attend_sa_propre_reponse(self):
+        """Essai C2 : la réponse à la 1re question ne doit ni relancer la carte ni ranger la 2e question."""
+        self.k.carte(status='running', kind=None, events=[('created', None), ('claimed', None)])
+        lot1 = atoi.demander(CARD, QUESTION, contexte=CONSEQ)['lot']
+        self.bloquer(lot1); atoi.balayer(); self.repondre(lot1)
+        self.assertEqual(self.k.statut(), 'ready')
+        liens = atoi._liens(); liens[atoi.cle_carte(CARD, QUESTION)]['ts'] -= 300     # lot il y a 5 min,
+        atoi._ecrire(atoi._fichier_liens(), liens)
+        c = self.k.conn(); c.execute("update task_events set created_at=created_at-240 where kind='blocked'")  # bloqué 1 min après
+        c.commit(); c.close()
+        self.k.set(status='running'); self.k.ev(kind='claimed')
+        self.assertEqual(atoi.balayer()['ferme'], [lot1])               # réponse consommée : lot rangé pendant le run
+        lot2 = atoi.demander(CARD, 'Peux-tu passer le contrôle du site sur ton iMac ?', contexte=CONSEQ)['lot']
+        self.assertEqual(atoi.balayer()['ferme'], [])                   # la 2e question, neuve, est protégée
+        self.bloquer(lot2, 2)
+        out = atoi.balayer()
+        self.assertEqual((out['cree'], out['repris'], out['erreurs']), ([], [], []))
+        self.assertEqual(self.k.statut(), 'triage')                     # toujours en attente de Thibaud
+        self.assertEqual(atoi.etat_carte(CARD)['lot'], lot2)
+        self.repondre(lot2)
+        self.assertEqual(self.k.statut(), 'ready')
+
+    def test_deuxieme_question_avant_tout_balayage(self):
+        """Run très court : la 2e question bloque avant que l'ancien lot soit rangé ; elle prime quand même."""
+        self.k.carte(status='running', kind=None, events=[('created', None), ('claimed', None)])
+        lot1 = atoi.demander(CARD, QUESTION, contexte=CONSEQ)['lot']
+        self.bloquer(lot1); self.repondre(lot1)
+        self.k.set(status='running'); self.k.ev(kind='claimed')
+        lot2 = atoi.demander(CARD, 'Peux-tu passer le contrôle du site sur ton iMac ?', contexte=CONSEQ)['lot']
+        self.bloquer(lot2, 2)
+        self.assertEqual(atoi.balayer()['repris'], [])
+        self.assertEqual((self.k.statut(), atoi.etat_carte(CARD)['lot']), ('triage', lot2))
+
+    def test_reponse_donnee_avant_le_blocage_reprend_la_carte_sans_doublon(self):
+        """Thibaud répond pendant que le worker tourne encore : pas de seconde question au blocage, reprise directe."""
+        self.k.carte(status='running', kind=None, events=[('created', None), ('claimed', None)])
+        lot = atoi.demander(CARD, QUESTION, contexte=CONSEQ)['lot']
+        self.repondre(lot)
+        self.assertEqual(atoi.balayer()['ferme'], [])
+        self.bloquer(lot)
+        out = atoi.balayer()
+        self.assertEqual(out['cree'], [])
+        self.assertEqual([r['lot'] for r in out['repris']], [lot])
+        self.assertEqual(self.k.statut(), 'ready')
+
     def test_lot_deja_ferme_d_une_carte_finie_reste_range(self):
         self.k.carte(events=bloquee())
         atoi.balayer(); lot = self.lot_de(CARD)['lot']
