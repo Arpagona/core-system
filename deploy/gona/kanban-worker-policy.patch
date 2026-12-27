@@ -1,0 +1,14 @@
+--- a/agent/managed_worker.py
++++ b/agent/managed_worker.py
+@@ -515,2 +515,11 @@
+     construct = {'ephemeral_system_prompt': policy.skills_prompt, **construct_kwargs(frame)}
++    # GONA: per-card policy, never a gateway/chat/cron default.
++    if (policy.source == 'kanban' and policy.kanban_json and os.environ.get('HERMES_PROFILE') == 'gpt5'
++            and Path(frame['home']).resolve() == (Path.home() / '.hermes/profiles/gpt5').resolve()):
++        import runpy
++        prepare = runpy.run_path(str(Path.home() / 'projects/gona-mission-control/worker_policy.py'))['prepare']
++        selected = prepare(policy, construct, frame['home'])
++        if selected is not policy:
++            frame = {**frame, 'api_key': None}
++            policy = selected
+     if controls is None:

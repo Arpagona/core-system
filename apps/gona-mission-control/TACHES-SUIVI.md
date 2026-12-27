@@ -1,5 +1,11 @@
 # Onglet Tâches GONA
 
+## Opus 5.6 jusqu’au 30/12, puis Astra
+
+Cartes gpt5 : le chat et les décisions appellent `worker_policy.choose` à chaque création. Bascule le 31/12/2026 à minuit à Paris, sans cron. `mc_task.py start --model opus|astra|deepseek|qwen` (`model` facultatif sur `/api/task/start`) prime sur la date ; aucune réécriture à la reprise. La fiche (`worker_route`) distingue demande et reçus des sessions principales, toutes tentatives confondues. Les appels auxiliaires ne comptent pas.
+
+Installation GONA : après sauvegarde, installer le module et appliquer `deploy/gona/kanban-worker-policy.patch` au worker privé Hermes (base a6a7059). Les scripts créateurs utilisent `choose()`. Pour les cartes natives du board gona, la lecture de l’événement de création distingue le défaut SQL historique de DeepSeek d’un choix explicite. Le worker applique alors le défaut à la date de création, sans modifier la base. Toute épingle explicite ultérieure reste prioritaire. Le moteur gère les erreurs dans la même tentative : Opus sur abonnement uniquement, puis Astra et DeepSeek. Un contrôle de quota indisponible, une limite proche ou un supplément activé écarte Opus. Le repli est affiché dès réception de la consommation. Après mise à jour Hermes, contrôler le patch avant de réactiver Opus. Retour arrière : inverse du patch puis restauration MC.
+
 La liste, la pastille et la fiche s'appuient sur les cartes déjà liées au chat dans `bg_tasks`. La liste reprend les confirmations, les tâches ouvertes et l’historique récent ; le texte complet reste dans Comptes rendus.
 
 La ligne d’état sépare la file (`ready`, `todo`), les pauses (`triage`, revue, planification ou garde du dispatcher) et l’activité non confirmée (carte `running` sans worker déclaré et battement récent). Seul un run avec un worker déclaré et un battement de moins de 3 min compte comme « en cours ». Aucun de ces états ne clôt ni ne relance la carte.

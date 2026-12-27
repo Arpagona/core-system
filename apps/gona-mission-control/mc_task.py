@@ -49,6 +49,8 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = p.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('start'); s.add_argument('--title', required=True); s.add_argument('--done-when', required=True)
+    from worker_policy import WORKERS
+    s.add_argument('--model', choices=tuple(WORKERS))
     g = s.add_mutually_exclusive_group(required=True); g.add_argument('--brief'); g.add_argument('--brief-file')
     r = sub.add_parser('reply'); r.add_argument('task'); r.add_argument('--text', required=True)
     sub.add_parser('list')
@@ -56,7 +58,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.cmd == 'start':
         brief = a.brief if a.brief is not None else (sys.stdin.read() if a.brief_file == '-' else Path(a.brief_file).read_text())
-        out = call('/api/task/start', {'title': a.title, 'done_when': a.done_when, 'brief': brief})
+        out = call('/api/task/start', {'title': a.title, 'done_when': a.done_when, 'brief': brief, 'model': a.model})
     elif a.cmd == 'reply':
         out = call('/api/task/reply', {'task': a.task, 'text': a.text})
     elif a.cmd == 'stop':

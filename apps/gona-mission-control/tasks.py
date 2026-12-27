@@ -23,15 +23,13 @@ from pathlib import Path
 import atoi
 from feed import _ro, failure_cause, one_line
 from task_progress import normalize_plan
+from worker_policy import WORKER_NAMES, choose, implicit_pair
 from closure import closure as closure_of
 
 BOARD = 'gona'
 TENANT = 'arpagona'
 ASSIGNEE = 'gpt5'
-# Exécution des tâches de fond (Kanban) : DeepSeek par défaut. Astra 6.3 garde le pilotage, les décisions
-# et la vérification finale du livrable ; Qwen3.8 local reste le secours (et les traitements privés locaux).
-TASK_WORKER_MODEL = 'deepseek-v4.1-flash'
-TASK_WORKER_PROVIDER = 'opencode-go'
+
 DEFAULT_THRESHOLD = 5.0       # dollars par tâche avant un point d'étape
 OPEN_CAP = 8                  # tâches ouvertes lancées depuis le chat, au plus
 ID_RE = re.compile(r't_[0-9a-f]{8,32}')
@@ -150,11 +148,58 @@ AGENT_INSTRUCTIONS = (
 )
 
 
-def create_args(title, key):
-    """Arguments CLI de création d'une carte de fond, exécutée par DeepSeek (openCode Go)."""
+def worker_route(board_db, state_db, task, requested):
+    """Reçus des sessions principales seulement, sans vision, compression ou sous-agents."""
+    if requested not in WORKER_NAMES:
+        return ''
+    name = WORKER_NAMES[requested]
+    pending = name + ' demandé · modèle effectif non confirmé'
+    if not state_db:
+        return pending
+    try:
+        with _ro(board_db) as c:
+            events = c.execute("select kind,payload,created_at from task_events where task_id=? and "
+                               "kind in ('created','model_override_set','owner_admitted') order by id", (task,))
+            target = requested
+            sessions = {}
+            for kind, raw, created_at in events:
+                data = json.loads(raw or '{}')
+                if kind == 'owner_admitted' and data.get('session_id'):
+                    sessions[data['session_id']] = target
+                elif kind == 'model_override_set':
+                    target = data.get('model') or requested
+                elif kind == 'created':
+                    default = implicit_pair(data, created_at)
+                    target = default[0] if default else data.get('model_override') or requested
+        if not sessions:
+            return pending
+        labels = []
+        with _ro(state_db) as s:
+            marks = ','.join('?' * len(sessions))
+            for sid, model in s.execute("select session_id,model from session_model_usage "
+                                        "where session_id in (%s) and coalesce(task,'')='' "
+                                        "and api_call_count>0 order by first_seen" % marks, tuple(sessions)):
+                actual = WORKER_NAMES.get(model, 'autre modèle')
+                expected = WORKER_NAMES.get(sessions[sid])
+                label = ('Repli %s → %s' % (expected, actual)
+                         if expected and actual != expected else actual)
+                if expected == 'Opus' and actual != expected:
+                    label += ' (Opus indisponible ou abonnement non garanti, sans supplément)'
+                if label not in labels:
+                    labels.append(label)
+        return ' · '.join(labels) or pending
+    except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError):
+        return pending
+
+
+def create_args(title, key, model=None):
+    try:
+        worker, provider = choose(model)
+    except ValueError as exc:
+        raise TaskError(str(exc)) from exc
     return ('create', '--body-file', '-', '--assignee', ASSIGNEE, '--tenant', TENANT,
             '--created-by', 'gona-chat', '--idempotency-key', key,
-            '--model', TASK_WORKER_MODEL, '--provider', TASK_WORKER_PROVIDER,
+            '--model', worker, '--provider', provider,
             '--json', '--', title)
 
 
@@ -509,6 +554,8 @@ class TaskBoard:
                 'parents': [p['id'] for p in (card or {}).get('parents') or []],
                 'result': plain_result((card or {}).get('result')) if finished else ''}
         if detail:
+            item['worker_route'] = worker_route(self.kanban_path(board), self.state_db, task,
+                                                (card or {}).get('model_override'))
             steps, comments = self._steps(board, task)
             item.update(steps=steps, comments=comments, cost=self.cost(board, task), threshold=self.threshold())
         return item
@@ -625,7 +672,7 @@ class TaskBoard:
         return link
 
     # -- actions ------------------------------------------------------------
-    def start(self, title, done_when, brief, conv, origin):
+    def start(self, title, done_when, brief, conv, origin, model=None):
         title, done_when, brief = (str(x or '').strip() for x in (title, done_when, brief))
         if not title or len(title) > 160:
             raise TaskError('Titre requis (160 caractères max).')
@@ -673,7 +720,7 @@ class TaskBoard:
                 'ou en grand. Pour une vidéo, dépose une affiche image à côté (Apercu.jpg) : elle sert de vignette. '
                 'Ne cite jamais un chemin dans « En clair » : le média s’affiche tout seul. S’il n’y a ni vidéo ni image '
                 'pertinente, n’en invente pas : le texte court suffit.' % (brief, done_when, origin or 'inconnu', atoi_py))
-        out = self._cli(*create_args(title, key), stdin=body)
+        out = self._cli(*create_args(title, key, model), stdin=body)
         try:
             data = json.loads(out)
             task = data.get('id') or data.get('task_id') or (data.get('task') or {}).get('id')

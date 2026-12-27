@@ -38,6 +38,8 @@ import threading
 import time
 from pathlib import Path
 
+from worker_policy import choose
+
 import config
 
 PROFILE = Path(os.environ.get('GONA_PROFILE', str(config.PROFILE)))
@@ -47,10 +49,7 @@ ACTIF = 'actif-depuis.json'
 BOARD_DEFAUT = os.environ.get('GONA_DECLENCHEMENT_BOARD', 'gona')
 ASSIGNEE = 'gpt5'
 TENANT = 'arpagona'
-# Toute mission de fond créée par le déclencheur est exécutée par DeepSeek. Astra 6.3 garde le pilotage,
-# les décisions et la vérification finale du livrable ; Qwen3.8 local reste le secours.
-WORKER_MODEL = 'deepseek-v4.1-flash'
-WORKER_PROVIDER = 'opencode-go'
+
 MAX_ESSAIS = 3
 HOOK_WAIT_S = 300
 SCRIPT = Path(__file__).resolve()
@@ -217,13 +216,14 @@ def _kanban(*args, entree=None, timeout=40):
 
 
 def carte_args(titre, cle, assignee, tenant, priorite, parent=None):
-    """Arguments CLI d'une carte de mission (hors board) : exécutant DeepSeek épinglé."""
+    """Arguments CLI d'une carte de mission (hors board) : exécutant gpt5 épinglé à la création."""
     args = ['create', '--idempotency-key', cle, '--created-by', 'mission-control', '--tenant', tenant,
             '--priority', str(priorite), '--body-file', '-', '--json']
     if assignee:
         args += ['--assignee', assignee]
         if assignee == ASSIGNEE:
-            args += ['--model', WORKER_MODEL, '--provider', WORKER_PROVIDER]
+            model, provider = choose()
+            args += ['--model', model, '--provider', provider]
     if parent and CARD_RE.fullmatch(parent):
         args += ['--parent', parent]
     args.append(titre)

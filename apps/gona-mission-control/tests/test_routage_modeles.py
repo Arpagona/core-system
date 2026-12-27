@@ -1,4 +1,7 @@
-"""Routage des modèles (décision Thibaud du 23/12/2026) : Astra 6.3 orchestre, DeepSeek exécute, Qwen secours."""
+"""Routage des cartes et reçus du moteur, indépendants du chat."""
+import sqlite3
+import json
+from unittest.mock import patch
 import os
 import sys
 import tempfile
@@ -12,6 +15,10 @@ _tok.close()
 os.environ.setdefault('GONA_MC_TOKEN_FILE', _tok.name)
 os.environ.setdefault('GONA_MC_LEGACY_TOKEN_FILE', _tok.name)
 
+from dataclasses import dataclass
+from datetime import datetime
+import worker_policy as wp
+import mc_task
 import server
 import tasks
 import declencheur
@@ -25,23 +32,98 @@ class RoutageModelesTests(unittest.TestCase):
             'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3')})
         self.assertEqual(set(server.MODEL_ALIASES), {'astra', 'deepseek', 'qwen'})
 
-    def test_tache_de_fond_epingle_deepseek(self):
-        args = tasks.create_args('Titre témoin', 'cle-1')
-        i = args.index('--model')
-        self.assertEqual(args[i:i + 2], ('--model', 'deepseek-v4.1-flash'))
-        i = args.index('--provider')
-        self.assertEqual(args[i:i + 2], ('--provider', 'opencode-go'))
-        self.assertEqual(args[-2:], ('--', 'Titre témoin'))
+    def test_frontiere_paris_et_creation_native(self):
+        event = dict(assignee='gpt5', model_override=None, provider_override=None)
+        for iso, expected in [('2026-12-30T22:59:59+00:00', ('claude-opus-5-6', 'claude-subscription-directsdk-experimental')),
+                              ('2026-12-30T23:00:00+00:00', ('gpt-6.3-astra', 'openai-codex'))]:
+            instant = datetime.fromisoformat(iso)
+            self.assertEqual(wp.implicit_pair(event, instant.timestamp()), expected)
+            with patch.object(wp, 'datetime') as clock:
+                clock.now.return_value = instant
+                chat = tasks.create_args('Titre témoin', 'cle-1')
+                mission = declencheur.carte_args('Titre', 'cle', 'gpt5', 'arpagona', 5, 't_12345678')
+                for args in (chat, mission):
+                    self.assertEqual((args[args.index('--model')+1], args[args.index('--provider')+1]), expected)
+                self.assertEqual(chat[-2:], ('--', 'Titre témoin'))
+                self.assertEqual(mission[-3:], ['--parent', 't_12345678', 'Titre'])
+        self.assertIsNone(wp.implicit_pair(dict(event, model_override='explicit'), instant.timestamp()))
 
-    def test_mission_declencheur_epingle_deepseek(self):
-        args = declencheur.carte_args('Titre', 'cle', 'gpt5', 'arpagona', 5, 't_12345678')
-        i = args.index('--model')
-        self.assertEqual(args[i:i + 2], ['--model', 'deepseek-v4.1-flash'])
-        i = args.index('--provider')
-        self.assertEqual(args[i:i + 2], ['--provider', 'opencode-go'])
-        i = args.index('--parent')
-        self.assertEqual(args[i + 1], 't_12345678')
-        self.assertEqual(args[-1], 'Titre')
+    def test_carte_native_ancien_defaut_et_choix_explicite(self):
+        with tempfile.TemporaryDirectory() as root:
+            db = Path(root) / 'board.db'
+            context = json.dumps(dict(board='gona', db=str(db), task_id='t'))
+            with sqlite3.connect(db) as c:
+                c.execute('create table task_events(id integer primary key, task_id, kind, payload, created_at)')
+                event = dict(assignee='gpt5', model_override=None, provider_override=None)
+                c.execute("insert into task_events values(1,'t','created',?,?)", (json.dumps(event), wp.SWITCH.timestamp()-1))
+                c.commit()
+                self.assertEqual(wp.native_default(context), wp.WORKERS['opus'])
+                c.execute("insert into task_events values(2,'t','model_override_set','{}',1)")
+                c.commit()
+                self.assertIsNone(wp.native_default(context))
+
+    def test_abonnement_et_chaine_privee(self):
+        for paid, percent, ok in [(False, 5, True), (True, 5, False), (None, 5, False), (False, 97, False)]:
+            self.assertEqual(wp.allowed(paid, {'session': percent, 'weekly_all': 10}), ok)
+        self.assertFalse(wp.allowed(False, {}))
+
+        @dataclass
+        class Policy:
+            source: str = 'kanban'
+            kanban_json: str = '{}'
+            model: str = wp.WORKERS['opus'][0]
+            provider: str = wp.WORKERS['opus'][1]
+            config_json: str = '{}'
+            request_json: str = '{}'
+            credential_ref: str = None
+        cfg = {}
+        p = Policy()
+        self.assertIs(wp.prepare(p, cfg, '', lambda _: True), p)
+        self.assertEqual([x['model'] for x in cfg['fallback_model']], ['gpt-6.3-astra', 'deepseek-v4.1-flash'])
+        safe = wp.prepare(p, cfg, '', lambda _: False)
+        self.assertEqual(safe.model, 'gpt-6.3-astra')
+        self.assertEqual(json.loads(safe.config_json)['model']['provider'], 'openai-codex')
+        self.assertEqual([x['model'] for x in cfg['fallback_model']], ['deepseek-v4.1-flash'])
+        for source in ('cron', 'cli'):
+            cfg = {}
+            wp.prepare(Policy(source=source), cfg, '', lambda _: True)
+            self.assertEqual(cfg, {})
+
+    def test_choix_cli_et_validation_serveur(self):
+        base = ['start', '--title', 'T', '--brief', 'B', '--done-when', 'C']
+        with patch.object(mc_task, 'call', return_value={'ok': True}) as api:
+            for alias, pair in wp.WORKERS.items():
+                mc_task.main(base + ['--model', alias])
+                args = tasks.create_args('T', 'k', api.call_args.args[1]['model'])
+                self.assertEqual((args[args.index('--model')+1], args[args.index('--provider')+1]), pair)
+            with self.assertRaises(SystemExit):
+                mc_task.main(base + ['--model', 'autre'])
+        for invalid in ('autre', [], ''):
+            with self.assertRaises(tasks.TaskError):
+                tasks.create_args('T', 'k', invalid)
+
+    def test_repli_reel_du_worker_pas_des_auxiliaires(self):
+        with tempfile.TemporaryDirectory() as root:
+            db = Path(root) / 'fixture.db'
+            with sqlite3.connect(db) as c:
+                c.executescript("""
+                    create table task_events(id integer primary key, task_id, kind, payload, created_at);
+                    create table session_model_usage(session_id, model, task, api_call_count, first_seen);
+                    insert into session_model_usage values ('s','deepseek-v4.1-flash','vision',1,1);
+                    insert into session_model_usage values ('other','deepseek-v4.1-flash','',1,2);
+                """)
+                c.execute("insert into task_events values (1,'t','owner_admitted',?,1)", (json.dumps({'session_id':'s'}),))
+                c.commit()
+                route = lambda: tasks.worker_route(db, db, 't', 'gpt-6.3-astra')
+                self.assertIn('non confirmé', route())
+                c.execute("insert into session_model_usage values ('s','gpt-6.3-astra','',1,3)")
+                c.commit()
+                self.assertEqual(route(), 'Astra')
+                self.assertIn('Repli Opus → Astra', tasks.worker_route(db, db, 't', 'claude-opus-5-6'))
+                c.execute("insert into session_model_usage values ('s','deepseek-v4.1-flash','',1,4)")
+                c.commit()
+                self.assertIn('Repli Astra → DeepSeek', route())
+                self.assertIn('non confirmé', tasks.worker_route(db, None, 't', 'gpt-6.3-astra'))
 
     def test_mission_autre_assignee_sans_epingle(self):
         args = declencheur.carte_args('Titre', 'cle', 'task', 'arpagona', 5)

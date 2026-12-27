@@ -1739,7 +1739,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(signature !== ficheSig) { ficheSig = signature; TaskTracking.detail($("task-plan"), t.progress, "fiche:" + t.task); }
     ficheDecision = null;   // règle À toi : aucune décision ne se répond dans la fiche
     $("task-title").textContent = Suivi.subject(t.title);
-    $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
+    $("task-meta").textContent = ICON[t.state] + " " + LABEL[t.state] + " · " + (t.worker_route ? t.worker_route + " · " : "") + t.task + " · coût " + (t.cost || 0).toFixed(2) + " $ (point d’étape à " + (t.threshold || 0).toFixed(2) + " $)";
     $("task-done").textContent = t.done_when ? "Condition de fin : " + t.done_when : "";
     const att = t.atoi || {};
     const neutral = att.texte || why(t);
