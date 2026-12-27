@@ -494,11 +494,15 @@ def questions_closes(card):
 def _lot_ouvert_carte(card, liens=None):
     """Lien ouvert d’origine « carte » pour cette carte, quel que soit le libellé exact de la question."""
     liens = _liens() if liens is None else liens
+    repondu = (None, None)
     for k, v in liens.items():
         if (v.get('carte') == card and v.get('etat') == 'ouvert' and v.get('origine') == 'carte'
                 and v.get('lot') and _lot_existe(v['lot']) and not (etat_lot(v['lot']) or {}).get('ferme')):
-            return k, v
-    return None, None
+            if not qcm._complet(etat_lot(v['lot'])):
+                return k, v                 # la question sans réponse prime sur une ancienne déjà répondue
+            if not repondu[0]:
+                repondu = (k, v)
+    return repondu
 
 
 def carte_attend(conn, card):
@@ -1116,7 +1120,13 @@ def balayer(boards=('gona',), reprendre=True):
                     # efface la vraie question et le balayage recrée ensuite un doublon « En attente de ta
                     # réponse dans À toi (lot …) » que Thibaud seul peut voir. On laisse au worker le temps
                     # de bloquer (1 h : durée p90 d'un passage = 43 min).
-                    if etat == 'running' and (int(time.time()) - int(v.get('ts') or 0)) < 3600:
+                    # La protection cesse dès que la carte a bloqué sur ce lot (essai C2, 27/12/2026, t_f6f6b1f4) :
+                    # sinon un lot déjà répondu reste ouvert, et sa vieille réponse relance la carte à la place de
+                    # la réponse attendue à la question suivante.
+                    ts_lot = int(v.get('ts') or 0)
+                    if etat == 'running' and int(time.time()) - ts_lot < 3600 and not conn.execute(
+                            "select 1 from task_events where task_id=? and kind in ('blocked','block_loop_detected') "
+                            "and created_at>=? limit 1", (v.get('carte'), ts_lot)).fetchone():
                         continue
                     s = etat_lot(v['lot']) or {}
                     motif = ('réponse dans À toi traitée ; carte plus en attente (%s)' if (s.get('ferme') or qcm._complet(s))
