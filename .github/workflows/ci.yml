@@ -49,6 +49,8 @@ jobs:
           node --check apps/gona-mission-control/web/candidatures-ui.js
           node --check apps/gona-mission-control/web/freelance-ui.js
           node --check apps/gona-mission-control/web/marche-ui.js
+          node --check apps/gona-mission-control/web/navigateur-ui.js
+          node --check apps/gona-mission-control/navigateur_page.js
           node --check apps/gona-mission-control/web/live.js
           node --check apps/gona-mission-control/web/proto.js
           node --check apps/gona-mission-control/web/notifs.js

@@ -37,6 +37,7 @@ html[data-px~="menu"] .rail .tab[data-view="kanban"]{order:12}
 html[data-px~="menu"] .rail .tab[data-view="reports"]{order:13}
 html[data-px~="menu"] .rail .tab[data-view="engagements"]{order:14}
 html[data-px~="menu"] .rail .tab[data-view="pilotage"]{order:15}
+html[data-px~="menu"] .rail .tab[data-view="navigateur"]{order:16}
 html[data-px~="menu"] .rail .tab[data-view="compta"]{order:21}
 html[data-px~="menu"] .rail .tab[data-view="relances"]{order:22}
 html[data-px~="menu"] .rail .tab[data-view="candidatures"]{order:31}
@@ -86,7 +87,7 @@ html[data-px~="fermer"] .media-lightbox .media-close{width:52px;height:52px;font
 /* ============ COULEUR : un thème par groupe, accents plus vifs. Charte et bandeau blanc inchangés ============ */
 html[data-px~="couleur"] .rail .tab[data-view="chat"]{--c:var(--px-c-chat)}
 html[data-px~="couleur"] .rail .tab[data-view="pdca"]{--c:var(--px-c-atoi)}
-html[data-px~="couleur"] .rail .tab:is([data-view="tasks"],[data-view="kanban"],[data-view="reports"],[data-view="engagements"],[data-view="pilotage"]){--c:var(--px-c-travail)}
+html[data-px~="couleur"] .rail .tab:is([data-view="tasks"],[data-view="kanban"],[data-view="reports"],[data-view="engagements"],[data-view="pilotage"],[data-view="navigateur"]){--c:var(--px-c-travail)}
 html[data-px~="couleur"] .rail .tab:is([data-view="compta"],[data-view="relances"]){--c:var(--px-c-argent)}
 html[data-px~="couleur"] .rail .tab:is([data-view="candidatures"],[data-view="freelance"],[data-view="marche"]){--c:var(--px-c-carriere)}
 html[data-px~="couleur"] .rail .tab:is([data-view="memoire"],[data-view="settings"]){--c:var(--px-c-systeme)}
