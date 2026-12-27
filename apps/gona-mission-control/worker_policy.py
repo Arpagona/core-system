@@ -1,0 +1,95 @@
+"""Politique des cartes gpt5, jamais du chat, des auxiliaires ou des crons."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+PARIS = ZoneInfo('Europe/Paris')
+SWITCH = datetime(2026, 12, 31, tzinfo=PARIS)
+WORKERS = {
+    'opus': ('claude-opus-5-6', 'claude-subscription-directsdk-experimental'),
+    'astra': ('gpt-6.3-astra', 'openai-codex'),
+    'deepseek': ('deepseek-v4.1-flash', 'opencode-go'),
+    'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3'),
+}
+WORKER_NAMES = {pair[0]: ('DeepSeek' if key == 'deepseek' else key.title())
+                for key, pair in WORKERS.items()}
+
+
+def choose(alias=None, now=None):
+    if alias is None:
+        alias = 'opus' if (now or datetime.now(PARIS)) < SWITCH else 'astra'
+    if not isinstance(alias, str) or alias not in WORKERS:
+        raise ValueError('Modèle de tâche inconnu.')
+    return WORKERS[alias]
+
+
+def default_trigger():
+    """DDL à régénérer au déploiement pour les insertions natives sans épingle."""
+    before, after = WORKERS['opus'], WORKERS['astra']
+    def field(i):
+        return ("CASE WHEN unixepoch() < %d THEN '%s' ELSE '%s' END"
+                % (int(SWITCH.timestamp()), before[i], after[i]))
+    return f"""CREATE TRIGGER gona_worker_default_model AFTER INSERT ON tasks
+    WHEN NEW.model_override IS NULL AND NEW.provider_override IS NULL AND NEW.assignee='gpt5'
+    BEGIN UPDATE tasks SET model_override={field(0)}, provider_override={field(1)}
+    WHERE id=NEW.id; END"""
+
+
+def allowed(paid, windows):
+    return (paid is False and {'session', 'weekly_all'} <= windows.keys()
+            and all(type(p) in (float, int) and 0 <= p < 97 for p in windows.values()))
+
+
+def subscription_ok(home):
+    """Sonde Claude Code sans inférence. Aucun doute accepté sur la facturation."""
+    import json
+    import subprocess
+    import sys
+    try:
+        probe = """import json, sys
+from pathlib import Path
+from ruamel.yaml import YAML
+home = Path(sys.argv[1])
+plugin = sys.argv[2]
+cfg = YAML(typ='safe').load((home / 'config.yaml').read_text())['plugins']
+settings = cfg['entries'][plugin]['settings']
+if plugin not in cfg['enabled'] or settings['extra_usage'] != 'stop' or not 0 < settings['extra_usage_reserve_percent'] <= 97:
+    sys.exit(1)
+sys.path[:0] = [str(home / 'plugins' / plugin), sys.argv[3]]
+import directsdk_setup
+limits, error = directsdk_setup.fetch_usage()
+print(json.dumps([limits['extra_usage']['is_enabled'], limits['limits']]))"""
+        from pathlib import Path
+        import agent.managed_worker as worker
+        result = subprocess.run([sys.executable, '-I', '-c', probe, str(home), WORKERS['opus'][1],
+                                 str(Path(worker.__file__).resolve().parents[1])],
+                                capture_output=True, timeout=14, check=True)
+        paid, limits = json.loads(result.stdout)
+        windows = {w['kind']: w['percent'] for w in limits}
+        return allowed(paid, windows)
+    except (OSError, ImportError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def prepare(policy, construct, home, probe=subscription_ok):
+    """Dans le processus privé de la carte, avant résolution des identifiants."""
+    from dataclasses import replace
+    import json
+    if policy.source != 'kanban' or not policy.kanban_json:
+        return policy
+    pair = policy.model, policy.provider
+    if pair not in (WORKERS['opus'], WORKERS['astra']):
+        return policy
+    chain = [dict(model=m, provider=p) for m, p in (WORKERS['astra'], WORKERS['deepseek'])]
+    if pair == WORKERS['opus'] and probe(home):
+        construct['fallback_model'] = chain
+        return policy
+    construct['fallback_model'] = chain[1:]
+    if pair == WORKERS['astra']:
+        return policy
+    config = json.loads(policy.config_json)
+    config['model'] = dict(default=chain[0]['model'], provider=chain[0]['provider'])
+    request = json.loads(policy.request_json)
+    request.pop('base_url', None)
+    request.update(chain[0])
+    return replace(policy, model=chain[0]['model'], config_json=json.dumps(config),
+                   request_json=json.dumps(request), credential_ref=None)

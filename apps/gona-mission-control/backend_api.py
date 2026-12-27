@@ -1145,11 +1145,11 @@ class ApiBackend:
                           (sid,)).fetchone()
         return r['submission'] if r else None
 
-    def start_task(self, title, done_when, brief):
+    def start_task(self, title, done_when, brief, model=None):
         if not self.tasks:
             raise ValueError('Tâches de fond indisponibles')
         sid = self.active_id()
-        return self.tasks.start(title, done_when, brief, sid, self.origin_of_turn(sid))
+        return self.tasks.start(title, done_when, brief, sid, self.origin_of_turn(sid), model)
 
     def reply_to_task(self, sid, text, submission, task, origin='mc', decision_id=None):
         """Réponse ciblée (reply) : le message va à la carte (commentaire + reprise), pas à l'agent du chat."""

@@ -1878,7 +1878,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise UserError('Tâches de fond indisponibles')
                 op = self.path.rsplit('/', 1)[-1]
                 if op == 'start':
-                    return self.send(200, API.start_task(b.get('title'), b.get('done_when'), b.get('brief')))
+                    return self.send(200, API.start_task(b.get('title'), b.get('done_when'), b.get('brief'), b.get('model')))
                 if op == 'reply':
                     sid = API.active_id()
                     decision_id = b.get('decision_id')
