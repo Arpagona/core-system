@@ -543,6 +543,7 @@ async function start() {
       : location.protocol + "//" + location.hostname + ":" + (parseInt(location.port || "80", 10) - 10) + "/";
     sw.hidden = false;
   }
+  document.querySelector('.tab[data-view="formation"]').hidden = !me.formation;
   $("who-name").textContent = me.name; document.querySelector('.tab[data-view="memoire"]').hidden = !me.memoire;
   document.querySelector('.tab[data-view="pilotage"]').hidden = !me.pilotage; document.querySelector('.tab[data-view="pdca"]').hidden = !me.pdca; window.MC_BACKEND = me.backend || "telegram";
   document.querySelector('.tab[data-view="compta"]').hidden = !me.compta;
@@ -1183,7 +1184,7 @@ async function openReportTarget(key) {
 }
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
-const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "engagements", "settings"];
+const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "formation", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "engagements", "settings"];
 // Continuité spatiale (Sillage) : la rubrique entre du côté où se trouve son onglet dans le menu ; jamais bloquant.
 function glisseVue(from, to) {
   if(!from || from === to || !$("app-view") || $("app-view").hidden) return;
@@ -1213,6 +1214,7 @@ function openView(name, focus) {
   if (view === "relances") Relances.load();
   if (view === "reports") loadReports(true);
   if (view === "tasks") Tasks.refresh();
+  if (view === "formation") ouvrirFormation();
   if (view === "memoire") loadMemoire();
   if (view === "pdca") PdcaUI.load();
   if (view === "pilotage") Cap.load();

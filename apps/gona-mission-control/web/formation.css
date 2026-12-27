@@ -1,0 +1,16 @@
+#pratiques {max-width:640px;margin:0 auto;padding:10px 0 42px;overflow-wrap:anywhere;scroll-margin-top:70px}
+#pratiques article {margin:20px 0;padding:clamp(16px,4vw,28px);background:var(--panel);border:1px solid var(--line);border-radius:18px}
+#pratiques h3 {font-size:clamp(22px,4vw,30px);line-height:1.15;margin:10px 0 16px;text-wrap:balance}
+#pratiques p,#pratiques blockquote {color:var(--dim);font-size:15px;margin:8px 0 16px}
+#pratiques .geste-jour {font-size:18px;color:var(--ink)}
+#pratiques blockquote {padding-left:14px;border-left:2px solid var(--accent);margin:20px 0}
+#pratiques details {border-top:1px solid var(--line)}
+#pratiques summary {cursor:pointer;font-size:16px;padding:15px 0;font-weight:600}
+#pratiques .gestes-lecture {display:flex;flex-wrap:wrap;gap:8px}
+#pratiques button {min-height:44px;cursor:pointer;white-space:normal}
+#pratiques details button {display:block;width:100%;text-align:left;color:var(--ink);font:inherit;background:transparent;border:none}
+@media (hover:hover) and (pointer:fine) {#pratiques details button:hover {color:var(--accent)}}
+@media (prefers-reduced-motion:no-preference) {
+  #pratiques button {transition:transform 140ms cubic-bezier(.23,1,.32,1)}
+  #pratiques button:active:not(:focus-visible) {transform:scale(.97)}
+}
