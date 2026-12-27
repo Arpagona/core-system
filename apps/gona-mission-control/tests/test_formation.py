@@ -21,6 +21,8 @@ class FormationTest(unittest.TestCase):
         web = Path(__file__).resolve().parents[1] / 'web'
         self.assertRegex((web / 'proto.js').read_text(), r'id: "systeme"[^}]+"formation"')
 
+        self.assertIn('[data-view="formation"]{order:41}', (web / 'proto.css').read_text())
+
     def test_reload(self):
         self.assertFalse(formation.present(self.root))
         self.assertTrue(formation.lire(self.root)['absent'])

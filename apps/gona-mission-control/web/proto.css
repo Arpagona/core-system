@@ -42,6 +42,7 @@ html[data-px~="menu"] .rail .tab[data-view="relances"]{order:22}
 html[data-px~="menu"] .rail .tab[data-view="candidatures"]{order:31}
 html[data-px~="menu"] .rail .tab[data-view="freelance"]{order:32}
 html[data-px~="menu"] .rail .tab[data-view="marche"]{order:33}
+html[data-px~="menu"] .rail .tab[data-view="formation"]{order:41}
 html[data-px~="menu"] .rail .tab[data-view="memoire"]{order:41}
 html[data-px~="menu"] .rail .tab[data-view="settings"]{order:42}
 html[data-px~="menu"] .rail .tab.px-plie:not(.on){display:none}
