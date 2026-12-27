@@ -23,7 +23,7 @@ from pathlib import Path
 import atoi
 from feed import _ro, failure_cause, one_line
 from task_progress import normalize_plan
-from worker_policy import WORKER_NAMES, choose
+from worker_policy import WORKER_NAMES, choose, implicit_pair
 from closure import closure as closure_of
 
 BOARD = 'gona'
@@ -158,18 +158,19 @@ def worker_route(board_db, state_db, task, requested):
         return pending
     try:
         with _ro(board_db) as c:
-            events = c.execute("select kind,payload from task_events where task_id=? and "
+            events = c.execute("select kind,payload,created_at from task_events where task_id=? and "
                                "kind in ('created','model_override_set','owner_admitted') order by id", (task,))
             target = requested
             sessions = {}
-            for kind, raw in events:
+            for kind, raw, created_at in events:
                 data = json.loads(raw or '{}')
                 if kind == 'owner_admitted' and data.get('session_id'):
                     sessions[data['session_id']] = target
                 elif kind == 'model_override_set':
                     target = data.get('model') or requested
                 elif kind == 'created':
-                    target = data.get('model_override') or requested
+                    default = implicit_pair(data, created_at)
+                    target = default[0] if default else data.get('model_override') or requested
         if not sessions:
             return pending
         labels = []

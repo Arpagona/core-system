@@ -22,16 +22,33 @@ def choose(alias=None, now=None):
     return WORKERS[alias]
 
 
-def default_trigger():
-    """DDL à régénérer au déploiement pour les insertions natives sans épingle."""
-    before, after = WORKERS['opus'], WORKERS['astra']
-    def field(i):
-        return ("CASE WHEN unixepoch() < %d THEN '%s' ELSE '%s' END"
-                % (int(SWITCH.timestamp()), before[i], after[i]))
-    return f"""CREATE TRIGGER gona_worker_default_model AFTER INSERT ON tasks
-    WHEN NEW.model_override IS NULL AND NEW.provider_override IS NULL AND NEW.assignee='gpt5'
-    BEGIN UPDATE tasks SET model_override={field(0)}, provider_override={field(1)}
-    WHERE id=NEW.id; END"""
+def implicit_pair(event, created_at):
+    """L'ancien défaut SQL du board n'est pas un choix humain. Ne jamais déduire d'un événement incomplet."""
+    if (event.get('assignee') == 'gpt5' and event.get('model_override', '') is None
+            and event.get('provider_override', '') is None and created_at):
+        return choose(now=datetime.fromtimestamp(created_at, PARIS))
+    return None
+
+
+def native_default(context):
+    """Lecture seule : une épingle explicite à la création ou ultérieure est prioritaire."""
+    import json
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    try:
+        card = json.loads(context)
+        if card.get('board') != 'gona':
+            return None
+        with closing(sqlite3.connect(Path(card['db']).resolve().as_uri() + '?mode=ro', uri=True)) as c:
+            row = c.execute("select kind,payload,created_at from task_events where task_id=? "
+                            "and kind in ('created','model_override_set') order by id desc limit 1",
+                            (card['task_id'],)).fetchone()
+        if row and row[0] == 'created':
+            return implicit_pair(json.loads(row[1]), row[2])
+    except (sqlite3.Error, OSError, TypeError, ValueError, KeyError, AttributeError):
+        return None
+    return None
 
 
 def allowed(paid, windows):
@@ -76,20 +93,23 @@ def prepare(policy, construct, home, probe=subscription_ok):
     import json
     if policy.source != 'kanban' or not policy.kanban_json:
         return policy
-    pair = policy.model, policy.provider
+    original = policy.model, policy.provider
+    pair = original
+    if pair == WORKERS['deepseek']:
+        pair = native_default(policy.kanban_json) or original
     if pair not in (WORKERS['opus'], WORKERS['astra']):
         return policy
-    chain = [dict(model=m, provider=p) for m, p in (WORKERS['astra'], WORKERS['deepseek'])]
-    if pair == WORKERS['opus'] and probe(home):
-        construct['fallback_model'] = chain
+    if pair == WORKERS['opus'] and not probe(home):
+        pair = WORKERS['astra']
+    backups = ['astra', 'deepseek'] if pair == WORKERS['opus'] else ['deepseek']
+    construct['fallback_model'] = [dict(model=WORKERS[k][0], provider=WORKERS[k][1]) for k in backups]
+    if pair == original:
         return policy
-    construct['fallback_model'] = chain[1:]
-    if pair == WORKERS['astra']:
-        return policy
+    model, provider = pair
     config = json.loads(policy.config_json)
-    config['model'] = dict(default=chain[0]['model'], provider=chain[0]['provider'])
+    config['model'] = dict(default=model, provider=provider)
     request = json.loads(policy.request_json)
     request.pop('base_url', None)
-    request.update(chain[0])
-    return replace(policy, model=chain[0]['model'], config_json=json.dumps(config),
+    request.update(model=model, provider=provider)
+    return replace(policy, model=model, config_json=json.dumps(config),
                    request_json=json.dumps(request), credential_ref=None)

@@ -33,16 +33,11 @@ class RoutageModelesTests(unittest.TestCase):
         self.assertEqual(set(server.MODEL_ALIASES), {'astra', 'deepseek', 'qwen'})
 
     def test_frontiere_paris_et_creation_native(self):
-        c = sqlite3.connect(':memory:')
-        self.addCleanup(c.close)
-        c.execute('create table tasks(id integer primary key, assignee, model_override, provider_override)')
-        c.execute(wp.default_trigger())
+        event = dict(assignee='gpt5', model_override=None, provider_override=None)
         for iso, expected in [('2026-12-30T22:59:59+00:00', ('claude-opus-5-6', 'claude-subscription-directsdk-experimental')),
                               ('2026-12-30T23:00:00+00:00', ('gpt-6.3-astra', 'openai-codex'))]:
             instant = datetime.fromisoformat(iso)
-            c.create_function('unixepoch', 0, lambda: int(instant.timestamp()))
-            c.execute("insert into tasks(assignee) values ('gpt5')")
-            self.assertEqual(c.execute('select model_override,provider_override from tasks order by id desc').fetchone(), expected)
+            self.assertEqual(wp.implicit_pair(event, instant.timestamp()), expected)
             with patch.object(wp, 'datetime') as clock:
                 clock.now.return_value = instant
                 chat = tasks.create_args('Titre témoin', 'cle-1')
@@ -51,8 +46,21 @@ class RoutageModelesTests(unittest.TestCase):
                     self.assertEqual((args[args.index('--model')+1], args[args.index('--provider')+1]), expected)
                 self.assertEqual(chat[-2:], ('--', 'Titre témoin'))
                 self.assertEqual(mission[-3:], ['--parent', 't_12345678', 'Titre'])
-        c.execute("insert into tasks values (3, 'gpt5', 'explicit', 'p')")
-        self.assertEqual(c.execute('select model_override from tasks where id=3').fetchone()[0], 'explicit')
+        self.assertIsNone(wp.implicit_pair(dict(event, model_override='explicit'), instant.timestamp()))
+
+    def test_carte_native_ancien_defaut_et_choix_explicite(self):
+        with tempfile.TemporaryDirectory() as root:
+            db = Path(root) / 'board.db'
+            context = json.dumps(dict(board='gona', db=str(db), task_id='t'))
+            with sqlite3.connect(db) as c:
+                c.execute('create table task_events(id integer primary key, task_id, kind, payload, created_at)')
+                event = dict(assignee='gpt5', model_override=None, provider_override=None)
+                c.execute("insert into task_events values(1,'t','created',?,?)", (json.dumps(event), wp.SWITCH.timestamp()-1))
+                c.commit()
+                self.assertEqual(wp.native_default(context), wp.WORKERS['opus'])
+                c.execute("insert into task_events values(2,'t','model_override_set','{}',1)")
+                c.commit()
+                self.assertIsNone(wp.native_default(context))
 
     def test_abonnement_et_chaine_privee(self):
         for paid, percent, ok in [(False, 5, True), (True, 5, False), (None, 5, False), (False, 97, False)]:
@@ -99,12 +107,12 @@ class RoutageModelesTests(unittest.TestCase):
             db = Path(root) / 'fixture.db'
             with sqlite3.connect(db) as c:
                 c.executescript("""
-                    create table task_events(id integer primary key, task_id, kind, payload);
+                    create table task_events(id integer primary key, task_id, kind, payload, created_at);
                     create table session_model_usage(session_id, model, task, api_call_count, first_seen);
                     insert into session_model_usage values ('s','deepseek-v4.1-flash','vision',1,1);
                     insert into session_model_usage values ('other','deepseek-v4.1-flash','',1,2);
                 """)
-                c.execute("insert into task_events values (1,'t','owner_admitted',?)", (json.dumps({'session_id':'s'}),))
+                c.execute("insert into task_events values (1,'t','owner_admitted',?,1)", (json.dumps({'session_id':'s'}),))
                 c.commit()
                 route = lambda: tasks.worker_route(db, db, 't', 'gpt-6.3-astra')
                 self.assertIn('non confirmé', route())
