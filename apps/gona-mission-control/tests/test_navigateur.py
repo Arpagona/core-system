@@ -27,7 +27,7 @@ VRAI = os.path.exists(S.CHROME) and shutil.which('Xvfb')
 class Filtre(unittest.TestCase):
     def test_adresses_internes(self):
         for ip in ('127.0.0.1', '10.68.100.1', '192.168.68.66', '172.16.0.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '255.255.255.255',
-                   '::1', '::', 'fe80::1%eth0', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::7f00:1', '2002:7f00:1::', '::127.0.0.1', 'ff02::1', '212.27.38.253', 'x'):
+                   '::1', '::', 'fe80::1%eth0', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::7f00:1', '2002:7f00:1::', '::127.0.0.1', 'ff02::1', 'fec0::1', '212.27.38.253', 'x'):
             self.assertFalse(F.publique(ip), ip)
         for ip in ('1.1.1.1', '2606:4700:4700::1111'):
             self.assertTrue(F.publique(ip), ip)
@@ -51,6 +51,21 @@ class Filtre(unittest.TestCase):
         self.assertEqual(S.adresse('exemple.fr'), 'https://exemple.fr')
         self.assertEqual(S.adresse('exemple.fr:8080/a?b'), 'https://exemple.fr:8080/a?b')
         self.assertTrue(S.adresse('météo à Bordeaux').startswith('https://duckduckgo.com/?q=m%C3%A9t'))
+
+
+class Proxy(unittest.TestCase):
+    def test_requetes_ambigues_refusees(self):
+        recu = []
+
+        def resolveur(h, p):
+            recu.append(h); raise F.Refus('non')
+        f = F.Filtre(resolveur)
+        try:
+            for e in (b'Content-Length: 3\r\nContent-Length: 5', b'Content-Length: -5', b'Content-Length: +5', b'Content-Length : 5', b'X: a\r\n b: c', b'Transfer-Encoding: chunked'):
+                s = F.socket.create_connection(('127.0.0.1', f.port)); s.sendall(b'POST http://a.example/ HTTP/1.1\r\n' + e + b'\r\n\r\nabc')
+                self.assertRegex(s.recv(100), rb'^HTTP/1.1 4(00|11|03)', e); s.close()
+        finally:
+            f.shutdown(); f.server_close()
 
 
 HUMAIN = {'Cookie': 'gona_mc=cookie-essai', 'X-Gona': '1', 'Content-Type': 'application/json'}
@@ -107,7 +122,7 @@ class Acces(unittest.TestCase):
         pont = lambda login: {'Cookie': 'gona_bridge=' + server.bridge_token.issue(b'k' * 32, login, 60), 'X-Gona': '1'}
         acces = lambda qui: {'X-Gona-Access': 'secret-access', 'X-Auth-User': qui, 'X-Gona': '1'}
         autres = [({'X-Gona': '1'}, 401), (acces('mael@arpagona.com'), 403), (acces('laura'), 403), (pont('mael'), 403),
-                  (dict(acces('mael@arpagona.com'), Cookie=HUMAIN['Cookie']), 403), (dict(acces('mael@arpagona.com'), **{'X-MC-Token': 'jeton-essai'}), 403),
+                  (dict(acces('mael@arpagona.com'), Cookie=HUMAIN['Cookie']), 403), (dict(pont('mael'), Cookie=pont('mael')['Cookie'] + '; ' + HUMAIN['Cookie']), 403), (dict(acces('mael@arpagona.com'), **{'X-MC-Token': 'jeton-essai'}), 403),
                   (dict(acces('contact@arpagona.com'), **{'X-MC-Token': 'jeton-essai'}), 403), ({'X-Auth-User': 'thibaud', 'X-Gona': '1'}, 401)]
         for h, code in autres:
             self.assertEqual(self.call('GET', 'flux', h)[0], code, h)
@@ -166,6 +181,7 @@ class VraiChrome(unittest.TestCase):
 
     def setUp(self):
         self.nav.humain('rendre', {})
+        self.nav.revoir = False
         self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/'})
         self.attendre(lambda: 'Formulaire' in self.lire()['titre'])
 
@@ -252,15 +268,131 @@ class VraiChrome(unittest.TestCase):
         self.js('mdp.type="text"; res.textContent="echo "+mdp.value; ville.value=mdp.value; document.title=mdp.value; 1')      # « afficher » puis recopie par la page
         self.nav.humain('rendre', {})
         p = self.nav.agent({'op': 'lire'})
-        self.assertNotIn(secret, json.dumps(p['page'], ensure_ascii=False))
+        self.assertNotIn(secret, json.dumps([p, self.nav.agent({'op': 'etat'})], ensure_ascii=False))
+        self.assertIn('masque', p); self.assertEqual(p['page']['texte'], '')
         champ = next(e for e in p['page']['elements'] if e['nom'] == 'Mot de passe')
         self.assertEqual((champ.get('secret'), champ.get('rempli'), 'valeur' in champ), (True, True, False))
+        with self.assertRaises(S.NavErreur) as c:
+            self.nav.agent({'op': 'capture'})
+        self.assertEqual(c.exception.code, 'secret')
+        self.js('mdp.value=""; ville.value=""; 1')                 # champ vidé : la page redevient lisible, l'écho reste effacé
+        p = self.nav.agent({'op': 'lire'})
+        self.assertIn('Formulaire', p['page']['texte']); self.assertIn('echo •••', p['page']['texte'])
         with self.nav.saisie:
-            self.nav._js('__gona.masquer()')
-            self.assertEqual(self.js('[getComputedStyle(mdp).opacity,getComputedStyle(ville).opacity,getComputedStyle(nom).opacity].join()'), '0,0,1')
+            self.nav._js('__gona.masquer(%s)' % json.dumps([secret.lower()]))
+            self.assertEqual(self.js('[getComputedStyle(mdp).opacity,getComputedStyle(res).opacity,getComputedStyle(nom).opacity].join()'), '0,0,1')
             self.nav._js('__gona.demasquer()')
         self.assertTrue(self.nav.agent({'op': 'capture'})['jpeg'])
         self.assertEqual(self.js('getComputedStyle(mdp).opacity'), '1')
+
+    # ---- défauts trouvés au contrôle de sécurité indépendant ----
+    def aller(self, chemin):
+        self.nav.humain('rendre', {}); self.nav.revoir = False
+        self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test' + chemin})
+
+    def taper_secret(self, secret, viser='mdp.focus()', lu='mdp.value'):
+        self.attendre(lambda: self.js(viser + ';document.hasFocus()'))
+        time.sleep(.15); self.geste({'t': 't', 'v': secret})
+        if lu:
+            self.attendre(lambda: self.js(lu) == secret)
+        time.sleep(.15)
+
+    def tout_ce_que_gona_voit(self):
+        self.nav.humain('rendre', {})
+        vu = [self.nav.agent({'op': 'etat'})]
+        try:
+            vu.append(self.nav.agent({'op': 'lire'}))
+        except S.NavErreur as e:
+            vu.append(str(e))
+        return json.dumps(vu + [self.nav.agent({'op': 'etat'})], ensure_ascii=False).lower()
+
+    def test_fuite_adresse_page_suivante_et_disque(self):
+        for secret in ('Zèbre Violet+42', 'x7q'):
+            self.aller('/get'); self.taper_secret(secret); self.geste({'t': 'k', 'k': 'Enter'})
+            self.attendre(lambda: self.js('location.pathname') == '/affiche' and self.js('document.title') == secret)
+            time.sleep(.3); vu = self.tout_ce_que_gona_voit()
+            for forme in (secret, S.quote(secret), S.quote_plus(secret)):
+                self.assertNotIn(forme.lower(), vu)
+            self.assertIn('recu •••', vu)
+        self.nav.arreter()
+        for p in Path(self.d, 'p').rglob('*'):
+            if p.is_file():
+                d = p.read_bytes().lower()
+                self.assertFalse([p for f in ('violet+42', 'violet%2b42', 'mdp=x7q') if f.encode() in d or f.encode('utf-16-le') in d], p)
+        self.nav.demarrer()
+
+    def test_fuite_valeur_transformee(self):
+        self.aller('/transforme'); self.taper_secret('Zebre-Violet-42')
+        vu = self.tout_ce_que_gona_voit()
+        self.assertNotIn('zebre-violet-42', vu)
+        self.assertNotIn('24-teloiv', json.dumps(self.nav.agent({'op': 'lire'})).lower())
+
+    def test_fuite_dialogue(self):
+        self.aller('/dialogue'); self.taper_secret('Zebre-Violet-42'); self.geste({'t': 'k', 'k': 'Enter'})
+        self.attendre(lambda: self.nav.etat()['dialogue'])
+        vu = self.tout_ce_que_gona_voit()
+        self.nav.humain('dialogue', {'ok': False})
+        self.assertNotIn('zebre', vu); self.assertIn('prompt', vu)
+
+    def test_fuite_code_non_declare(self):
+        self.aller('/code')
+        e = {x['nom']: x for x in self.attendre(lambda: self.lire()['elements'])}
+        self.assertTrue(e['Code secret'].get('secret')); self.assertFalse(e['Code postal'].get('secret'))
+        with self.assertRaises(S.NavErreur):
+            self.nav.agent({'op': 'remplir', 'ref': e['Code secret']['ref'], 'texte': 'x'})
+
+    def test_fuite_cadre_et_composant_ferme(self):
+        self.aller('/cadre'); self.attendre(lambda: self.js('!!f.contentDocument.getElementById("mdp")'))
+        self.taper_secret('Zebre-Violet-42', 'f.contentWindow.focus();f.contentDocument.getElementById("mdp").focus()', 'res.textContent')
+        self.assertNotIn('zebre', self.tout_ce_que_gona_voit())
+        self.aller('/ferme'); self.taper_secret('Girafe-Bleue-77', 'viser()', 'res.textContent')
+        self.assertNotIn('girafe', self.tout_ce_que_gona_voit())
+        with self.assertRaises(S.NavErreur):
+            self.nav.agent({'op': 'capture'})
+
+    def test_gona_ne_derape_pas_dans_un_autre_champ(self):
+        self.aller('/avance'); self.attendre(lambda: self.lire()['titre'] == 'Avance')
+        with self.assertRaises(S.NavErreur) as c:
+            self.nav.agent({'op': 'remplir', 'ref': self.ref('A'), 'texte': 'bonjour'})
+        self.assertEqual((c.exception.code, self.js('a.value'), self.js('b.value')), ('element', 'b', ''))
+
+    def test_deux_ordres_de_gona_ne_se_melangent_pas(self):
+        n, v = self.ref('Nom'), None
+        e = {x['nom']: x['ref'] for x in self.lire()['elements']}
+        with self.assertRaises(S.NavErreur):                       # numéro d'une lecture précédente
+            self.nav.agent({'op': 'cliquer', 'ref': n})
+        r = []
+        ts = [threading.Thread(target=lambda a=a, t=t: r.append(self.nav.agent({'op': 'remplir', 'ref': e[a], 'texte': t})['conforme'])) for a, t in (('Nom', 'a' * 80), ('Ville', 'z' * 80))]
+        [t.start() for t in ts]; [t.join(30) for t in ts]
+        self.assertEqual((r, self.js('nom.value'), self.js('ville.value')), ([True, True], 'a' * 80, 'z' * 80))
+
+    def test_prise_de_main_au_milieu_d_un_geste(self):
+        ref, js, apres = self.ref('Nom'), self.nav._js, []
+        souris, touche = self.nav._souris, self.nav._touche
+
+        def espion(etape):
+            def f(x, *a):
+                r = js(x, *a)
+                if x.startswith('__gona.' + etape):
+                    self.nav.prendre()
+                return r
+            return f
+        for etape in ('cible', 'vise', 'toutSelectionner'):
+            self.nav.humain('rendre', {}); ref = self.ref('Nom')
+            with patch.object(self.nav, '_js', espion(etape)), \
+                    patch.object(self.nav, '_souris', lambda *a, **k: (apres.append(a) if self.nav.main == 'thibaud' else None, souris(*a, **k))), \
+                    patch.object(self.nav, '_touche', lambda *a, **k: (apres.append(a) if self.nav.main == 'thibaud' else None, touche(*a, **k))):
+                with self.assertRaises(S.MainPrise, msg=etape):
+                    self.nav.agent({'op': 'remplir', 'ref': ref, 'texte': 'X'})
+        self.assertEqual((apres, self.js('nom.value')), ([], ''))
+
+    def test_relire_apres_avoir_recupere_la_main(self):
+        self.nav.humain('prendre', {}); self.nav.humain('rendre', {})
+        for o in ({'op': 'ouvrir', 'url': 'http://essai.test/simple'}, {'op': 'nav', 'sens': 'recharger'}, {'op': 'onglet', 'sous': 'nouveau'}, {'op': 'dialogue', 'ok': True}):
+            with self.assertRaises(S.NavErreur) as c:
+                self.nav.agent(o)
+            self.assertEqual(c.exception.code, 'relire')
+        self.lire(); self.assertTrue(self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/simple'})['ok'])
 
     def test_adresses_internes_bloquees(self):
         port = self.page.server_port; banc.Page.vus.clear()
@@ -268,7 +400,7 @@ class VraiChrome(unittest.TestCase):
             for f in (lambda: self.nav.agent({'op': 'ouvrir', 'url': u}), lambda: self.nav.humain('aller', {'url': u})):
                 with self.assertRaises(S.NavErreur, msg=u):
                     f()
-            self.nav.humain('rendre', {})
+            self.nav.humain('rendre', {}); self.nav.revoir = False
         # Le port de la page interne est ouvert exprès : seule l'adresse doit provoquer le refus.
         with patch.object(F, 'PORTS', F.PORTS | {port}):
             self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/vers?http://127.0.0.1:%d/interne' % port})
@@ -321,6 +453,7 @@ class VraiChrome(unittest.TestCase):
         self.nav.arreter()
         self.assertFalse(self.nav.etat()['marche'])
         self.nav.demarrer()
+        self.attendre(lambda: self.nav.etat()['url'] == 'http://essai.test/')      # onglet rouvert
         self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/cookie'})
         self.attendre(lambda: 'session=abc' in self.lire()['texte'])
 

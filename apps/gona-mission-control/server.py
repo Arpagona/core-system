@@ -1336,6 +1336,8 @@ class Handler(BaseHTTPRequestHandler):
             c = SimpleCookie(self.headers.get('Cookie', ''))
             local = 'gona_mc' in c and hmac.compare_digest(c['gona_mc'].value, COOKIE)
             login = bridge_token.verify(BRIDGE_KEY, c[bridge_token.COOKIE].value, config.BRIDGE_LOGINS) if pont else ''
+            if pont and (login or '').lower() not in navigateur.PROPRIETAIRES:
+                return None, 403
         except Exception:
             return None, 403
         if local or acces or (login or '').lower() in navigateur.PROPRIETAIRES:

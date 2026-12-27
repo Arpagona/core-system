@@ -5,6 +5,7 @@ Petit proxy HTTP en boucle locale. Il résout lui-même chaque nom, refuse toute
 une sous-ressource, un WebSocket ou un DNS qui change de réponse passent tous par ce contrôle.
 Aucune adresse visitée n'est journalisée."""
 import ipaddress
+import re
 import select
 import socket
 import socketserver
@@ -46,7 +47,7 @@ def publique(ip):
                         ipaddress.ip_address(int(a) & 0xffffffff) if a in NAT64 else None):
             if interne is not None:
                 return publique(interne)
-        if int(a) >> 32 == 0 or any(a in n for n in _prefixes_locaux()):
+        if a.is_site_local or int(a) >> 32 == 0 or any(a in n for n in _prefixes_locaux()):
             return False
     return bool(a.is_global and not a.is_multicast and not a.is_reserved and a != FREEBOX)
 
@@ -141,11 +142,14 @@ class _Client(socketserver.BaseRequestHandler):
                 amont = connecter(self.server.resolveur(hote, port))
             except Refus as e:
                 return self._fin(403, str(e))
-            entetes, taille = [], 0
+            entetes, taille, vus = [], 0, set()
             for l in lignes[1:]:
                 nom, _, val = l.partition(':'); n = nom.strip().lower()
                 if n == 'transfer-encoding':
                     return self._fin(411, 'Requête refusée')
+                if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-z-]+", nom, re.I) or (n == 'content-length' and (n in vus or not re.fullmatch(r' *[0-9]{1,15} *', val))):
+                    return self._fin(400, 'Requête refusée')      # en-tête replié, longueur double ou négative
+                vus.add(n)
                 if n == 'content-length':
                     taille = int(val)
                 if n not in ('connection', 'keep-alive', 'host') and not n.startswith('proxy-'):
@@ -181,13 +185,24 @@ class Filtre(socketserver.ThreadingTCPServer):
     request_queue_size = 128
 
     def __init__(self, resolveur=resoudre):
-        self.resolveur = resolveur
+        self.resolveur, self.places = resolveur, threading.BoundedSemaphore(400)
         super().__init__(('127.0.0.1', 0), _Client)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
     def port(self):
         return self.server_address[1]
+
+    def process_request(self, request, client_address):
+        if not self.places.acquire(blocking=False):
+            return self.shutdown_request(request)
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.places.release()
 
     def handle_error(self, request, client_address):
         pass   # jamais de trace réseau dans le journal
