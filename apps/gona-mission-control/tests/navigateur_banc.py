@@ -24,7 +24,7 @@ PIEGES = {
     '/affiche': '<title>x</title><p id=res></p><input id=recu aria-label=Recu><select id=sel aria-label=Choix><option></option></select><script>const v=new URLSearchParams(location.search).get("mdp")||"";document.title=v;res.textContent="recu "+v;recu.value=v;sel.options[0].text=v</script>',
     '/transforme': '<title>Transforme</title>' + MDP + '<p id=res></p><input id=ville aria-label=Ville><script>mdp.oninput=()=>{res.textContent=ville.value=document.title=[...mdp.value].reverse().join("")}</script>',
     '/dialogue': '<title>Dialogue</title>' + MDP + '<script>mdp.onkeydown=e=>{if(e.key=="Enter")setTimeout(()=>prompt("vu "+mdp.value.toUpperCase(),mdp.value),50)}</script>',
-    '/code': '<title>Code</title><label for=c1>Code secret</label><input id=c1><label for=c2>Code postal</label><input id=c2>',
+    '/code': '<title>Code</title><label for=c1>Code secret</label><input id=c1><label for=c2>Code postal</label><input id=c2><label for=c3>Code confidentiel</label><input id=c3><label for=c4>Code</label><input id=c4>',
     '/cadre': '<title>Cadre</title><p id=res></p><iframe id=f src=/dans style="width:300px;height:120px"></iframe><script>setInterval(()=>{res.textContent=f.contentDocument.getElementById("mdp")?.value||""},50)</script>',
     '/dans': '<title>Dans</title>' + MDP + '<script>if(location.hash)mdp.focus()</script>',
     '/ferme': '<title>Ferme</title><p id=res></p><div id=h></div><script>const r=h.attachShadow({mode:"closed"});r.innerHTML="<input type=password>";const i=r.firstChild;i.oninput=()=>{res.textContent=i.value};window.viser=()=>i.focus()</script>',

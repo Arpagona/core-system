@@ -14,6 +14,7 @@ import os
 import queue
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -131,6 +132,7 @@ class Cdp:
                     self.file.put(m)
         with self.verrou:
             self.vivant = False
+            os.close(self.w)
             restes, self.attente = list(self.attente.values()), {}
         for q in restes:
             q.put({'error': {'message': 'arrêt'}})
@@ -159,14 +161,25 @@ class Cdp:
                 self.attente[self.n] = q
             d = memoryview(json.dumps(m).encode() + b'\0')
             while d:
-                d = d[os.write(self.w, d):]
+                try:
+                    d = d[os.write(self.w, d):]
+                except OSError:                  # Chrome vient de se fermer ; _lire s'en rend compte aussi
+                    self.attente.pop(self.n, None)
+                    raise NavErreur('Navigateur arrêté', 409, 'arrete')
 
     def poster(self, methode, params=None, sid=None):
         self._ecrire(methode, params, sid, None)
 
-    def cmd(self, methode, params=None, sid=None, delai=10):
+    def lancer(self, methode, params=None, sid=None):
         q = queue.Queue(1)
         self._ecrire(methode, params, sid, q)
+        return q
+
+    def cmd(self, methode, params=None, sid=None, delai=10):
+        return self.reponse(self.lancer(methode, params, sid), delai)
+
+    @staticmethod
+    def reponse(q, delai):
         try:
             r = q.get(timeout=delai)
         except queue.Empty:
@@ -249,7 +262,7 @@ class Navigateur:
                 try:
                     if i:
                         self._onglet('nouveau')
-                    self._aller(u)
+                    self._aller(self._resoudre(u))
                 except NavErreur:
                     pass
             self.reprise = []
@@ -273,9 +286,13 @@ class Navigateur:
         self.xvfb = subprocess.Popen(['Xvfb', '-displayfd', str(w), '-screen', '0', '1600x1200x24', '-nolisten', 'tcp', '-auth', str(chemin)],
                                      pass_fds=(w,), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.close(w)
-        import select
-        pret, _, _ = select.select([r], [], [], 10)
-        n = os.read(r, 16).strip().decode() if pret else ''
+        n, fin = b'', time.monotonic() + 10      # Xvfb écrit le numéro puis le retour à la ligne : fermer entre les deux le tuerait
+        while not n.endswith(b'\n') and select.select([r], [], [], max(0, fin - time.monotonic()))[0]:
+            d = os.read(r, 16)
+            if not d:
+                break
+            n += d
+        n = n.strip().decode()
         os.close(r)
         if not n.isdigit():
             self._tuer()
@@ -493,12 +510,17 @@ class Navigateur:
             raise NavErreur('Navigateur arrêté', 409, 'arrete')
         return cdp, o
 
-    def _js(self, expression, delai=3):
+    def _js(self, expression, delai=3, ep=None):
+        """`ep` : l'expression agit sur la page pour GONA ; elle ne part que si GONA a encore la main."""
         cdp, o = self._pret()
         if self.dialogue:
             raise NavErreur('Une boîte de dialogue attend une réponse', 409, 'dialogue')
         ctx = cdp.cmd('Page.createIsolatedWorld', {'frameId': o['id'], 'worldName': MONDE}, o['sid'], delai)['executionContextId']
-        r = cdp.cmd('Runtime.evaluate', {'expression': expression, 'contextId': ctx, 'returnByValue': True, 'awaitPromise': True}, o['sid'], delai)
+        with self.cond:
+            if ep is not None:
+                self._tour(ep)
+            q = cdp.lancer('Runtime.evaluate', {'expression': expression, 'contextId': ctx, 'returnByValue': True, 'awaitPromise': True}, o['sid'])
+        r = cdp.reponse(q, delai)
         if 'exceptionDetails' in r:
             raise NavErreur('La page n’est pas prête : réessaie', 409, 'page')
         return r['result'].get('value')
@@ -516,7 +538,7 @@ class Navigateur:
         for v in valeurs:
             formes = {v, quote(v), quote(v, safe=''), quote_plus(v), json.dumps(v)[1:-1]}
             for f in sorted(formes, key=len, reverse=True):
-                motif = re.escape(f) if len(v) >= 4 else r'(?<!\w)' + re.escape(f) + r'(?!\w)'
+                motif = re.escape(f) if len(v) >= 3 else r'(?<!\w)' + re.escape(f) + r'(?!\w)'
                 x = re.sub(motif, lambda _: '•••', x, flags=re.I)
         return x
 
@@ -566,18 +588,25 @@ class Navigateur:
         p.pop('text', None); p.pop('commands', None)
         cdp.poster('Input.dispatchKeyEvent', dict(p, type='keyUp'), o['sid'])
 
-    def _taper(self, texte, attendre=False):
+    def _taper(self, texte, ep=None):
+        """`ep` : frappe de GONA. Contrôle de la main et envoi sont inséparables ; on attend ensuite que la page ait traité le caractère."""
         cdp, o = self._pret()
-        envoi = (lambda m, p, s: cdp.cmd(m, p, s, 2)) if attendre else cdp.poster     # GONA attend que la page ait traité le caractère
         if len(texte) == 1 and (texte.isascii() and texte.isalnum() or texte == ' '):   # vraie frappe : certaines pages écoutent les touches
             p = {'key': texte, 'code': 'Space' if texte == ' ' else ('Digit' if texte.isdigit() else 'Key') + texte.upper(),
                  'windowsVirtualKeyCode': ord(texte.upper()), 'modifiers': 8 if texte.isupper() else 0}
-            envoi('Input.dispatchKeyEvent', dict(p, type='keyDown', text=texte), o['sid'])
-            envoi('Input.dispatchKeyEvent', dict(p, type='keyUp'), o['sid'])
+            envois = [('Input.dispatchKeyEvent', dict(p, type='keyDown', text=texte)), ('Input.dispatchKeyEvent', dict(p, type='keyUp'))]
         else:
-            envoi('Input.insertText', {'text': texte}, o['sid'])
+            envois = [('Input.insertText', {'text': texte})]
+        with self.cond:
+            if ep is not None:
+                self._tour(ep)
+            attentes = [cdp.lancer(m, p, o['sid']) for m, p in envois]
+        if ep is not None:
+            for q in attentes:
+                cdp.reponse(q, 2)
 
-    def _aller(self, url):
+    def _resoudre(self, url):
+        """Adresse complète et permise. Hors de tout verrou : un DNS lent ne doit retarder personne."""
         u = adresse(url)
         if u != 'about:blank':
             p = urlsplit(u)
@@ -585,26 +614,31 @@ class Navigateur:
                 self.resolveur(p.hostname, p.port or (443 if p.scheme.lower() == 'https' else 80))
             except navigateur_filtre.Refus as e:
                 raise NavErreur(str(e), 403, 'adresse')
+        return u
+
+    def _aller(self, u):
         cdp, o = self._pret()
         cdp.poster('Page.navigate', {'url': u}, o['sid'])
 
-    def _nav(self, sens):
+    def _nav_cible(self, sens):
         cdp, o = self._pret()
-        if sens == 'recharger':
-            return cdp.poster('Page.reload', None, o['sid'])
-        if sens == 'stop':
-            return cdp.poster('Page.stopLoading', None, o['sid'])
-        h = cdp.cmd('Page.getNavigationHistory', None, o['sid'])
+        h = cdp.cmd('Page.getNavigationHistory', None, o['sid'], 4)
         i = h['currentIndex'] + {'precedent': -1, 'suivant': 1}[sens]
-        if 0 <= i < len(h['entries']) and url_permise(h['entries'][i]['url']):
-            cdp.poster('Page.navigateToHistoryEntry', {'entryId': h['entries'][i]['id']}, o['sid'])
+        return (o['sid'], h['entries'][i]['id']) if 0 <= i < len(h['entries']) and url_permise(h['entries'][i]['url']) else None
+
+    def _nav(self, sens, cible=None):
+        cdp, o = self._pret()
+        if sens in ('recharger', 'stop'):
+            cdp.poster({'recharger': 'Page.reload', 'stop': 'Page.stopLoading'}[sens], None, o['sid'])
+        elif cible and cible[0] == o['sid']:
+            cdp.poster('Page.navigateToHistoryEntry', {'entryId': cible[1]}, o['sid'])
 
     def _onglet(self, op, tid=None, url=None):
         cdp, _ = self._pret()
         if op == 'nouveau':
             if len(self.onglets) >= ONGLETS_MAX:
                 raise NavErreur('%d onglets au plus' % ONGLETS_MAX)
-            cdp.cmd('Target.createTarget', {'url': 'about:blank'})
+            cdp.poster('Target.createTarget', {'url': 'about:blank'})
             return
         if tid not in self.onglets:
             raise NavErreur('Onglet inconnu', 404)
@@ -690,11 +724,12 @@ class Navigateur:
             self.prendre()
             return {'ok': True}
         self.prendre()
+        url = self._resoudre(b.get('url')) if op == 'aller' else None
         with self.saisie:
             if op == 'aller':
-                self._aller(b.get('url'))
+                self._aller(url)
             elif op == 'nav' and b.get('sens') in ('precedent', 'suivant', 'recharger', 'stop'):
-                self._nav(b['sens'])
+                self._nav(b['sens'], self._nav_cible(b['sens']) if b['sens'] in ('precedent', 'suivant') else None)
             elif op == 'onglet':
                 self._onglet(b.get('op'), b.get('id'))
             elif op == 'dialogue':
@@ -782,7 +817,7 @@ class Navigateur:
 
     # ---- GONA ----
     def _tour(self, epoque, lecture=False):
-        """À appeler sous `saisie`, avant chaque geste élémentaire de GONA."""
+        """À appeler sous `saisie`, avant chaque geste de GONA, et sous `cond` avec l'envoi : `prendre` passe par `cond`."""
         if self.main != 'gona' or self.epoque != epoque:
             raise MainPrise()
         if self.relire and not lecture:
@@ -828,7 +863,8 @@ class Navigateur:
         if op in ('lire', 'capture'):
             with self.saisie:
                 self._tour(ep, True)
-                self.revoir = False
+                if op == 'lire':
+                    self.revoir = False
                 sensible = self._sensible()
                 if op == 'capture':
                     return {'jpeg': self._capture(ep, sensible)}
@@ -847,15 +883,18 @@ class Navigateur:
                     r['masque'] = 'Un champ secret est rempli : texte et valeurs masqués tant qu’il est à l’écran.'
             return r
         if op in ('ouvrir', 'nav', 'onglet', 'dialogue'):
-            with self.saisie:
+            url = self._resoudre(b.get('url')) if op == 'ouvrir' else None
+            sens = b.get('sens')
+            histoire = self._nav_cible(sens) if op == 'nav' and sens in ('precedent', 'suivant') else None
+            with self.saisie, self.cond:        # contrôle de la main et envoi inséparables ; rien n'attend la page ici
                 if self.revoir:
                     raise NavErreur('Thibaud vient de rendre la main : fais « lire » avant d’agir', 409, 'relire')
                 self._tour(ep, True)
                 self.relire = True
                 if op == 'ouvrir':
-                    self._aller(b.get('url'))
-                elif op == 'nav' and b.get('sens') in ('precedent', 'suivant', 'recharger', 'stop'):
-                    self._nav(b['sens'])
+                    self._aller(url)
+                elif op == 'nav' and sens in ('precedent', 'suivant', 'recharger', 'stop'):
+                    self._nav(sens, histoire)
                 elif op == 'onglet':
                     self._onglet(b.get('sous'), b.get('id'))
                 elif op == 'dialogue':
@@ -868,11 +907,11 @@ class Navigateur:
                     time.sleep(.1)
             return {'ok': True, 'url': self.etat()['url']}
         if op == 'touche':
-            with self.saisie:
+            with self.saisie, self.cond:
                 self._tour(ep); self._touche(str(b.get('touche')))
             return {'ok': True}
         if op == 'defiler':
-            with self.saisie:
+            with self.saisie, self.cond:
                 self._tour(ep)
                 self._souris('mouseWheel', self.vue['w'] / 2, self.vue['h'] / 2, dy=max(-3000, min(3000, float(b.get('dy', 600)))))
             return {'ok': True}
@@ -882,9 +921,8 @@ class Navigateur:
             c = self._js('__gona.cible(%d)' % ref)
             if not isinstance(c, dict) or c.get('erreur'):
                 raise NavErreur((c or {}).get('erreur') or 'Élément introuvable', 409, 'element')
-            self._tour(ep)                  # chaque aller-retour avec la page laisse à Thibaud le temps d'arriver
             if op == 'choisir':
-                if not self._js('__gona.choisir(%d,%s)' % (ref, json.dumps(str(b.get('texte'))))):
+                if not self._js('__gona.choisir(%d,%s)' % (ref, json.dumps(str(b.get('texte')))), ep=ep):
                     raise NavErreur('Choix introuvable dans la liste', 409, 'element')
                 return {'ok': True}
             if c['select']:
@@ -894,20 +932,29 @@ class Navigateur:
                     raise NavErreur('Champ secret : réservé à Thibaud', 403, 'secret')
                 if not c['saisissable']:
                     raise NavErreur('Cet élément ne se remplit pas', 409, 'element')
-            self._clic(c['x'], c['y'])      # appui et relâché ne se séparent pas : un bouton resterait enfoncé
+            with self.cond:                 # contrôle, appui et relâché inséparables
+                self._tour(ep); self._clic(c['x'], c['y'])
             if op == 'cliquer':
                 return {'ok': True}
         texte = str(b.get('texte') or '')
         if len(texte) > 20000:
             raise NavErreur('Texte trop long')
+        fin = time.monotonic() + 3           # la page traite le clic à son rythme avant de donner le curseur au champ
+        while time.monotonic() < fin:
+            with self.saisie:
+                self._tour(ep)
+                if self._js('__gona.vise(%d)' % ref) is True:
+                    break
+            time.sleep(.03)
         with self.saisie:
             self._viser(ref, ep)
-            self._js('__gona.toutSelectionner(%d)' % ref)
+            self._js('__gona.toutSelectionner(%d)' % ref, ep=ep)
             self._viser(ref, ep)
-            self._touche('Delete')
+            with self.cond:
+                self._tour(ep); self._touche('Delete')
         for car in texte:                    # un caractère par prise de verrou : Thibaud peut passer entre deux
             with self.saisie:
-                self._viser(ref, ep); self._taper(car, True)
+                self._viser(ref, ep); self._taper(car, ep)
         with self.saisie:
             self._tour(ep)
             v = self._js('__gona.valeur(%d)' % ref)
@@ -917,7 +964,6 @@ class Navigateur:
         self._tour(ep)
         if self._js('__gona.vise(%d)' % ref) is not True:
             raise NavErreur('La page a déplacé le curseur vers un autre champ : relis la page', 409, 'element')
-        self._tour(ep)
 
     def _capture(self, ep, sensible):
         if sensible:

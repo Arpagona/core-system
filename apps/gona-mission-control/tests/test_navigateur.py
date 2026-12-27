@@ -61,7 +61,7 @@ class Proxy(unittest.TestCase):
             recu.append(h); raise F.Refus('non')
         f = F.Filtre(resolveur)
         try:
-            for e in (b'Content-Length: 3\r\nContent-Length: 5', b'Content-Length: -5', b'Content-Length: +5', b'Content-Length : 5', b'X: a\r\n b: c', b'Transfer-Encoding: chunked'):
+            for e in (b'Content-Length: 3\r\nContent-Length: 5', b'Content-Length: -5', b'Content-Length: +5', b'Content-Length : 5', b'X: a\r\n b: c', b'X: a\nY: b', b'sans-deux-points', b'Transfer-Encoding: chunked'):
                 s = F.socket.create_connection(('127.0.0.1', f.port)); s.sendall(b'POST http://a.example/ HTTP/1.1\r\n' + e + b'\r\n\r\nabc')
                 self.assertRegex(s.recv(100), rb'^HTTP/1.1 4(00|11|03)', e); s.close()
         finally:
@@ -337,7 +337,7 @@ class VraiChrome(unittest.TestCase):
     def test_fuite_code_non_declare(self):
         self.aller('/code')
         e = {x['nom']: x for x in self.attendre(lambda: self.lire()['elements'])}
-        self.assertTrue(e['Code secret'].get('secret')); self.assertFalse(e['Code postal'].get('secret'))
+        self.assertTrue(all(e[n].get('secret') for n in ('Code secret', 'Code confidentiel', 'Code'))); self.assertFalse(e['Code postal'].get('secret'))
         with self.assertRaises(S.NavErreur):
             self.nav.agent({'op': 'remplir', 'ref': e['Code secret']['ref'], 'texte': 'x'})
 
@@ -371,8 +371,8 @@ class VraiChrome(unittest.TestCase):
         souris, touche = self.nav._souris, self.nav._touche
 
         def espion(etape):
-            def f(x, *a):
-                r = js(x, *a)
+            def f(x, *a, **k):
+                r = js(x, *a, **k)
                 if x.startswith('__gona.' + etape):
                     self.nav.prendre()
                 return r
@@ -392,7 +392,35 @@ class VraiChrome(unittest.TestCase):
             with self.assertRaises(S.NavErreur) as c:
                 self.nav.agent(o)
             self.assertEqual(c.exception.code, 'relire')
+        self.nav.agent({'op': 'capture'})                          # une image ne remplace pas la lecture
+        with self.assertRaises(S.NavErreur):
+            self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/simple'})
         self.lire(); self.assertTrue(self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/simple'})['ok'])
+
+    def test_aucun_envoi_de_gona_apres_prendre(self):
+        """Course réelle : dès que `prendre` est revenu, plus aucun message de GONA n'entre dans le tube de Chrome."""
+        cdp = self.nav.cdp; ecrire, envois = cdp._ecrire, []
+        with patch.object(cdp, '_ecrire', lambda m, p, s, q: (envois.append((time.perf_counter(), m)), ecrire(m, p, s, q))[1]):
+            for i in range(25):
+                self.nav.humain('rendre', {}); e = {x['nom']: x['ref'] for x in self.lire()['elements']}
+                o = [{'op': 'remplir', 'ref': e['Nom'], 'texte': 'a' * 200}, {'op': 'cliquer', 'ref': e['Valider']}, {'op': 'choisir', 'ref': e['Pays'], 'texte': 'France'}][i % 3]
+
+                def agir():
+                    try:
+                        self.nav.agent(o)
+                    except S.NavErreur:
+                        pass
+                t = threading.Thread(target=agir); t.start(); time.sleep(.0004 * i)
+                self.nav.prendre(); t0 = time.perf_counter(); t.join(10)
+                self.assertFalse([m for x, m in envois if x > t0 and m.startswith('Input.')], (i, o['op']))
+
+    def test_dns_lent_ne_bloque_pas_thibaud(self):
+        def lent(h, p):
+            time.sleep(1.5); return self.nav.filtre.resolveur(h, p)
+        with patch.object(self.nav, 'resolveur', lent):
+            t = threading.Thread(target=lambda: self.assertRaises(S.MainPrise, self.nav.agent, {'op': 'ouvrir', 'url': 'http://essai.test/simple'})); t.start(); time.sleep(.2)
+            t0 = time.monotonic(); self.geste({'t': 'k', 'k': 'Tab'}); self.assertLess(time.monotonic() - t0, .5); t.join(5)
+        self.assertEqual(self.js('location.pathname'), '/')
 
     def test_adresses_internes_bloquees(self):
         port = self.page.server_port; banc.Page.vus.clear()

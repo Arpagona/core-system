@@ -144,7 +144,9 @@ class _Client(socketserver.BaseRequestHandler):
                 return self._fin(403, str(e))
             entetes, taille, vus = [], 0, set()
             for l in lignes[1:]:
-                nom, _, val = l.partition(':'); n = nom.strip().lower()
+                nom, sep, val = l.partition(':'); n = nom.strip().lower()
+                if not sep or '\r' in l or '\n' in l:
+                    return self._fin(400, 'Requête refusée')
                 if n == 'transfer-encoding':
                     return self._fin(411, 'Requête refusée')
                 if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-z-]+", nom, re.I) or (n == 'content-length' and (n in vus or not re.fullmatch(r' *[0-9]{1,15} *', val))):

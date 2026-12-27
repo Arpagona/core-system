@@ -3,7 +3,7 @@
 (() => {
   if (globalThis.__gona) return;
   const secrets = new WeakSet(), valeurs = new Map(); let numero = 0;
-  const NOM = /pass(word|wd|phrase|code)|mot.?de.?passe|\b(mdp|pwd|pin|cvv|cvc|csc|otp|totp|2fa|mfa|token|jeton)\b|one.?time|secret|cryptogramme|code.{0,12}(s[ée]cu|confirm|v[ée]rif|valid|acc[èe]s|sms|re[çc]u|unique|auth|perso|bancaire)|(verif\w*|security|auth\w*|confirm\w*|access|login).{0,3}code/i;
+  const NOM = /pass(word|wd|phrase|code)|mot.?de.?passe|\b(mdp|pwd|pin|cvv|cvc|csc|otp|totp|2fa|mfa|token|jeton)\b|one.?time|secret|cryptogramme|\bcode\b(?!.{0,5}\b(postal|post|promo\w*|pays|ape|naf|insee|produit|article|client|barres?|r[ée]duction|parrain\w*|avantage|langue|country|zip|coupon|discount|source)\b)|(verif\w*|security|auth\w*|confirm\w*|access|login).{0,3}code/i;
   // Par nom de balise et non par classe : un cadre de même origine a ses propres classes.
   const champ = e => !!e && (e.tagName === "INPUT" || e.tagName === "TEXTAREA");
   const libelles = e => [...(e.labels || [])].map(l => l.textContent).join(" ") + " " + (e.getAttribute("aria-labelledby") || "").split(/\s+/).map(i => i && e.ownerDocument.getElementById(i)).filter(Boolean).map(x => x.textContent).join(" ");
@@ -66,7 +66,7 @@
         if (!e.matches(ACTIFS) || !visible(e)) continue;
         refs.push(e); const o = { ref: base + refs.length, genre: e.tagName.toLowerCase() + (e.type && e.tagName === "INPUT" ? ":" + e.type : ""), nom: nom(e) };
         if (champ(e)) { if (secret(e)) { o.secret = true; o.rempli = !!e.value; } else if (/checkbox|radio/.test(e.type)) o.coche = e.checked; else if (!sensible) o.valeur = e.value.slice(0, 2000); }
-        if (e.tagName === "SELECT") o.options = options(e).map(x => (x.sel ? "* " : "") + x.t).slice(0, 60);
+        if (e.tagName === "SELECT" && !sensible) o.options = options(e).map(x => (x.sel ? "* " : "") + x.t).slice(0, 60);
         if (e.disabled) o.inactif = true;
         el.push(o);
       }
