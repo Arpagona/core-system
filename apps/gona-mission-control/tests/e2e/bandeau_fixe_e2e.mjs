@@ -10,7 +10,7 @@ const BASE = process.env.BASE || "http://127.0.0.1:8742", TOKEN = process.env.TO
 const b = await launch(Number(process.env.CDP_PORT || 9391));
 let fails = 0;
 const check = (k, ok, x = "") => { console.log((ok ? "PASS " : "FAIL ") + k + (x ? " · " + x : "")); if (!ok) fails++; };
-const VIEWS = ["chat", "kanban", "reports", "memoire", "pdca", "pilotage", "compta", "relances", "settings"];
+const VIEWS = ["chat", "reports", "memoire", "pdca", "compta", "relances", "settings"];
 
 // Remplit la vue de contenu long et renvoie la liste des zones défilantes (page + conteneurs internes).
 const FILL = (v) => `(()=>{

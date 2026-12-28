@@ -18,7 +18,7 @@ try {
   await p.goto(BASE + "/?t=" + TOKEN, 2500);
   check(name + " : appli chargée", await p.waitFor(`!document.getElementById("app-view").hidden`, 8000));
   if (vp.mobile) await p.eval(`document.getElementById("nav-toggle") && document.getElementById("nav-toggle").click()`);
-  await p.eval(`document.querySelector('.tab[data-view="pilotage"]').click()`);
+  await p.eval(`openView("pilotage")`);
   check(name + " : bandeau rendu", await p.waitFor(`!!document.querySelector("#cap-bandeau .cap-serie")`, 8000));
   const api = JSON.parse(await p.eval(`fetch("/api/pilotage").then(r => r.text())`));
   check(name + " : API : série 6 jours (avant la coche du jour)", api.calcul.serie.jours === 6 && api.calcul.serie.aujourdhui_fait === false, JSON.stringify(api.calcul.serie));

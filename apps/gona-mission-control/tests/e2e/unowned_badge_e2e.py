@@ -14,7 +14,7 @@ async def run(vp, name):
         ev = lambda e: cmd('Runtime.evaluate', expression=e, returnByValue=True, awaitPromise=True)
         await cmd('Emulation.setDeviceMetricsOverride', width=vp[0], height=vp[1], deviceScaleFactor=1, mobile=vp[0] < 700)
         await cmd('Page.navigate', url=BASE + '/?t=' + TOK); await asyncio.sleep(2)
-        await ev('document.querySelector(\'[data-view=kanban]\').click()'); await asyncio.sleep(2)
+        await ev('openView("kanban")'); await asyncio.sleep(2)
         js = '''JSON.stringify([...document.querySelectorAll("#board .task")].map(b=>({t:[...b.childNodes].find(n=>n.nodeType===3).textContent,
           badge:[...b.querySelectorAll(".badge-unowned")].map(x=>x.textContent),cls:b.className,vis:[...b.querySelectorAll(".badge-unowned")].every(x=>x.getBoundingClientRect().width>0),
           col:b.closest(".column").dataset.status})))'''

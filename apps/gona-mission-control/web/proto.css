@@ -25,6 +25,8 @@ html[data-px~="menu"] .rail-brand{order:0}
 html[data-px~="menu"] .rail-title{display:none}
 html[data-px~="menu"] .px-gt{display:flex}
 html[data-px~="menu"] .px-gt[hidden]{display:none}
+html[data-px~="menu"] .rail .px-label{display:inline-flex;align-items:center;gap:7px;min-width:0;text-align:left}
+html[data-px~="menu"] .rail .px-label svg{flex:none;color:var(--c,currentColor);pointer-events:none}
 html[data-px~="menu"] .rail .tab[data-view="chat"]{order:1}
 html[data-px~="menu"] .rail .tab[data-view="pdca"]{order:2}
 @media (max-width:1000px){   /* tiroir large : deux tuiles côte à côte ; bureau (colonne de 208 px) : empilées */
@@ -90,7 +92,7 @@ html[data-px~="couleur"] .rail .tab[data-view="pdca"]{--c:var(--px-c-atoi)}
 html[data-px~="couleur"] .rail .tab:is([data-view="tasks"],[data-view="kanban"],[data-view="reports"],[data-view="engagements"],[data-view="pilotage"],[data-view="navigateur"]){--c:var(--px-c-travail)}
 html[data-px~="couleur"] .rail .tab:is([data-view="compta"],[data-view="relances"]){--c:var(--px-c-argent)}
 html[data-px~="couleur"] .rail .tab:is([data-view="candidatures"],[data-view="freelance"],[data-view="marche"]){--c:var(--px-c-carriere)}
-html[data-px~="couleur"] .rail .tab:is([data-view="memoire"],[data-view="settings"]){--c:var(--px-c-systeme)}
+html[data-px~="couleur"] .rail .tab:is([data-view="formation"],[data-view="memoire"],[data-view="settings"]){--c:var(--px-c-systeme)}
 html[data-px~="couleur"] .rail .tab{--stripe:color-mix(in srgb,var(--c,#8fb4ff) 85%,transparent);background-image:linear-gradient(var(--stripe),var(--stripe));background-repeat:no-repeat;background-size:3px 55%;background-position:4px 50%}
 html[data-px~="couleur"] .rail .tab.on{--stripe:var(--c,#fff);background-size:3px 100%;background-position:0 50%;background-color:color-mix(in srgb,var(--c,#fff) 22%,transparent)}
 html[data-px~="couleur"] .rail .tab:not([data-pxg]).on{background-color:color-mix(in srgb,var(--c,#fff) 22%,transparent)}

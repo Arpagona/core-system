@@ -543,14 +543,12 @@ async function start() {
       : location.protocol + "//" + location.hostname + ":" + (parseInt(location.port || "80", 10) - 10) + "/";
     sw.hidden = false;
   }
-  document.querySelector('.tab[data-view="formation"]').hidden = !me.formation;
-  $("who-name").textContent = me.name; document.querySelector('.tab[data-view="memoire"]').hidden = !me.memoire;
-  document.querySelector('.tab[data-view="pilotage"]').hidden = !me.pilotage; document.querySelector('.tab[data-view="pdca"]').hidden = !me.pdca; window.MC_BACKEND = me.backend || "telegram";
-  document.querySelector('.tab[data-view="compta"]').hidden = !me.compta;
-  document.querySelector('.tab[data-view="candidatures"]').hidden = !me.candidatures;
-  document.querySelector('.tab[data-view="freelance"]').hidden = !me.freelance;
-  document.querySelector('.tab[data-view="marche"]').hidden = !me.marche;
-  document.querySelector('.tab[data-view="navigateur"]').hidden = !me.navigateur;
+  $("who-name").textContent = me.name;
+  window.MC_BACKEND = me.backend || "telegram";
+  for (const view of ["formation", "memoire", "pilotage", "pdca", "compta", "candidatures", "freelance", "marche", "navigateur"]) {
+    const tab = document.querySelector(`.tab[data-view="${view}"]`);
+    if (tab) tab.hidden = !me[view]; // Une vue interne n’a pas forcément de bouton.
+  }
   if (me.atlas) {
     // Même hôte, port voisin : 8710 → 8700. La session de 90 jours émise par Atlas reste valable des deux côtés.
     const sw = $("switch-atlas");

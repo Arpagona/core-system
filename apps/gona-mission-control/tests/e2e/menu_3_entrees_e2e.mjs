@@ -1,5 +1,4 @@
-// Menu à 3 entrées (08/12/2026) : Conversation, À toi, Compta en premier plan ; Kanban, Tâches, Comptes rendus (Atelier) puis
-// Stratégie, Relances, Mémoire, Paramètres (Plus) en second plan, à 1 clic ; badges conservés ; Décisions fusionné dans « À toi ».
+// Classes tab-main / tab-sec, badges et décisions. Kanban et Stratégie sont des vues internes.
 // Usage : TOKEN=<jeton> node menu_3_entrees_e2e.mjs <dossier captures> ; env GONA (défaut http://127.0.0.1:8751), VP=desktop|mobile,
 //   CDP_INSECURE=1, ACTIONS=1 : joue « Vu » sur une question (banc isolé SEULEMENT : GONA_LOOP_DIR/GONA_PROPOSITIONS_DIR jetables).
 import { launch, newPage, sleep } from "./cdp.mjs";
@@ -22,12 +21,12 @@ try {
   const main = await p.eval(visibles(".rail .tab.tab-main"));
   check(name + " : premier plan = Conversation, À toi, Compta", JSON.stringify(main) === JSON.stringify(["Conversation", "À toi", "Compta"]), main.join("|"));
   const sec = await p.eval(visibles(".rail .tab.tab-sec"));
-  for (const t of ["Kanban", "Tâches", "Comptes rendus", "Stratégie", "Relances", "Paramètres"]) check(name + " : « " + t + " » en second plan", sec.includes(t));
+  for (const t of ["Tâches", "Comptes rendus", "Relances", "Paramètres"]) check(name + " : « " + t + " » en second plan", sec.includes(t));
   check(name + " : second plan plus discret que le premier plan (taille de texte)", await p.eval(`(() => { const f = (s) => parseFloat(getComputedStyle(document.querySelector(s)).fontSize); return f(".rail .tab-sec") < f(".rail .tab-main"); })()`));
   check(name + " : plus d'onglet ni de vue Décisions", await p.eval(`!document.querySelector('.tab[data-view="drafts"]') && !document.getElementById("view-drafts") && !/Décisions/.test(document.getElementById("nav").textContent)`));
   check(name + " : onglet caché Engagements intact", await p.eval(`!!document.querySelector('.tab[data-view="engagements"]') && document.querySelector('.tab[data-view="engagements"]').hidden && !!document.getElementById("view-engagements")`));
   // 1 clic depuis le menu (mobile : menu déjà ouvert) vers chaque entrée de second plan
-  for (const [v, titre] of [["kanban", "Kanban"], ["tasks", "Tâches"], ["reports", "Comptes rendus"], ["pilotage", "Stratégie"], ["relances", "Relances"], ["settings", "Paramètres"], ["pdca", "À toi"], ["compta", "Compta"], ["chat", "Conversation"]]) {
+  for (const [v, titre] of [["tasks", "Tâches"], ["reports", "Comptes rendus"], ["relances", "Relances"], ["settings", "Paramètres"], ["pdca", "À toi"], ["compta", "Compta"], ["chat", "Conversation"]]) {
     await ouvrirMenu();
     await p.eval(`document.querySelector('.rail .tab[data-view="${v}"]').click()`);
     await sleep(250);

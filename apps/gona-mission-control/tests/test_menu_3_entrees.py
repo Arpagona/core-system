@@ -1,4 +1,4 @@
-"""Menu à 3 entrées (08/12/2026) : Décisions fusionné dans « À toi », second plan pour Kanban/Tâches/Comptes rendus. Contrôles statiques."""
+"""Menu : Décisions dans « À toi », Kanban et Stratégie hors du rail."""
 import json, re, shutil, subprocess, unittest
 from pathlib import Path
 
@@ -19,7 +19,14 @@ class MenuTrois(unittest.TestCase):
 
     def test_second_plan_accessible(self):
         sec = {re.search(r'data-view="(\w+)"', a).group(1) for a, _ in tabs() if 'tab-sec' in a}
-        self.assertTrue({'kanban', 'tasks', 'reports', 'pilotage', 'relances', 'memoire', 'settings'} <= sec)
+        self.assertTrue({'tasks', 'reports', 'relances', 'memoire', 'settings'} <= sec)
+
+    def test_vues_internes_sans_bouton(self):
+        nav = HTML.split('<nav id="nav"', 1)[1].split('</nav>', 1)[0]
+        for view in ('kanban', 'pilotage'):
+            self.assertNotIn(f'data-view="{view}"', nav)
+            self.assertIn(f'id="view-{view}"', HTML)
+            self.assertIn(f'"{view}"', (WEB / 'navigation.js').read_text())
 
     def test_decisions_supprime_engagements_intact(self):
         self.assertNotIn('data-view="drafts"', HTML)

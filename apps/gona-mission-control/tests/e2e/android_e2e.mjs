@@ -44,7 +44,7 @@ check("composeur : tous les boutons dans le cadre", geo.every(g => g.inside), JS
 check("composeur : cibles tactiles ≥ 44 px", geo.every(g => g.h >= 44));
 check("pas de débordement horizontal", (await p.ev(`document.documentElement.scrollWidth-innerWidth`)) <= 0);
 shot("04-gona-chat");
-await p.ev(`document.querySelector('.tab[data-view=kanban]').click()`); await sleep(3500);
+await p.ev(`openView("kanban")`); await sleep(3500);
 check("Kanban : colonnes en défilement horizontal", await p.ev(`getComputedStyle(document.getElementById("board")).display==="flex"`));
 const ov = await p.ev(`(()=>{const c=[...document.querySelectorAll("#board>.column")].map(c=>c.getBoundingClientRect());for(let i=1;i<c.length;i++) if(c[i].left<c[i-1].right-1 && c[i].top<c[i-1].bottom-1) return true; return false})()`);
 check("Kanban : aucune colonne superposée", !ov);
