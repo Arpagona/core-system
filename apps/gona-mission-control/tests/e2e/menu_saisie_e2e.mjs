@@ -19,16 +19,19 @@ try {
     await sleep(500);
     await p.eval(`document.getElementById("livebtn").hidden=false;1`);   // le banc n'active pas le Live : on l'affiche comme en production
     const minH = 40;
-    // 1. visibles au repos : Envoyer, micro, Live, ＋ ; cachés : joindre, modèle, haut-parleur
-    for (const id of ["send", "livebtn", "morebtn"]) { const r = await p.eval(R(id)); check(`${name} : ${id} visible, cible ≥ ${minH} px, non masqué`, r && r.vis && r.h >= minH && r.w >= minH && r.hit, JSON.stringify(r)); }
-    for (const id of ["attachbtn", "modelbtn", "speakerbtn"]) { const r = await p.eval(R(id)); check(`${name} : ${id} rangé dans le menu (invisible au repos)`, r && !r.vis); }
+    // 1. visibles au repos : Envoyer (remplacé par le micro quand vide), Live et ＋ reposent dans le composeur.
+    for (const id of ["livebtn", "morebtn", "voicebtn"]) { const r = await p.eval(R(id)); check(`${name} : ${id} visible, cible ≥ ${minH} px, non masqué`, r && r.vis && r.h >= minH && r.w >= minH && r.hit, JSON.stringify(r)); }
+    for (const id of ["attachbtn", "modelbtn", "speakerbtn", "send", "voicecancel"]) { const r = await p.eval(R(id)); check(`${name} : ${id} invisible au repos`, r && !r.vis, JSON.stringify(r)); }
     const nvis = await p.eval(`[...document.querySelectorAll(".composer-actions button")].filter(e=>e.offsetParent!==null&&!e.closest("#composer-menu")).length`);
-    check(`${name} : 3 boutons visibles au repos (＋, Live, Envoyer, partout)`, nvis === 3, String(nvis));
+    check(`${name} : 2 boutons visibles dans la saisie vide (＋, micro)`, nvis === 2, String(nvis));
     {
-      const m = await p.eval(R("voicebtn")); check(name + " : micro supprimé", m && !m.vis);
-      const sd = await p.eval(R("send")); check(name + " : Envoyer rond (56×56)", sd && Math.abs(sd.w - sd.h) < 1 && sd.w >= 40 && (await p.eval(`getComputedStyle(document.getElementById("send")).borderRadius`)) === "50%", JSON.stringify(sd));
-      const g = await p.eval(`(()=>{const a=["morebtn","livebtn","send"].map(i=>document.getElementById(i).getBoundingClientRect()); return [a[1].left-a[0].right, a[2].left-a[1].right]})()`);
-      check(name + " : boutons espacés (≥ 12 px)", g.every(x => x >= 12), JSON.stringify(g));
+      const mb = await p.eval(R("morebtn")), vb = await p.eval(R("voicebtn"));
+      check(name + " : ＋ à gauche et micro à droite", mb.x < vb.x && Math.abs(mb.y - vb.y) < 2, JSON.stringify([mb.x, vb.x]));
+      const sd = await p.eval(R("send")); check(name + " : Envoyer masqué au repos", sd && !sd.vis, JSON.stringify(sd));
+      await p.eval(`(()=>{const ta=document.getElementById("text");ta.value="a";ta.dispatchEvent(new Event("input"));return 1})()`);
+      const s2 = await p.eval(R("send")), m2 = await p.eval(R("voicebtn"));
+      check(name + " : flèche ronde visible quand le texte est saisi, micro remplacé", s2 && s2.vis && Math.abs(s2.w - s2.h) < 1 && s2.w >= 40 && !m2.vis, JSON.stringify([s2, m2]));
+      await p.eval(`(()=>{const ta=document.getElementById("text");ta.value="";ta.dispatchEvent(new Event("input"));return 1})()`);
     }
     await p.shot(`${OUT}/${PRE}-${name}-ferme.png`);
     // 2. ouverture / fermeture

@@ -138,13 +138,29 @@ function appendToChat(el) {
   chatLog.append(el);
   if(follow) chatLog.scrollTop = chatLog.scrollHeight;
 }
+const chatMenu = $("chat-menu");
+if(chatMenu) chatMenu.onclick = () => {
+  if(matchMedia("(max-width:1000px)").matches) { $("nav-toggle")?.click(); return; }
+  const first = document.querySelector("#nav .tab:not([hidden])");
+  if(first) { first.focus({preventScroll:true}); first.scrollIntoView({block:"nearest"}); }
+};
+function updateDelivery() {
+  const users = [...chatLog.querySelectorAll(".msg.user")];
+  users.forEach(el => { el.classList.remove("last-user"); el.removeAttribute("data-receipt"); });
+  const last = users.at(-1);
+  if(!last || last.classList.contains("failed")) return;
+  last.classList.add("last-user");
+  const after = [...chatLog.children].filter(el => last.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const seen = after.some(el => el.classList.contains("assistant") && !el.classList.contains("streaming") && !el.classList.contains("failed") && el.textContent.trim());
+  last.dataset.receipt = seen ? "Vu" : "Envoyé";
+}
 function addMessage(role, text, status, extra, ts) {
   const el = document.createElement("div");
   el.className = "msg " + role + (status === "failed" || status === "error" ? " failed" : "") + (extra ? " " + extra : "");
   if(role === "assistant" || role === "system") el.innerHTML = fmt(text);
   else el.textContent = text;
   if(ts && (role === "user" || role === "assistant")) { const t = document.createElement("time"); t.className = "msg-time"; t.textContent = stamp(ts); el.appendChild(t); }
-  appendToChat(el);
+  appendToChat(el); updateDelivery();
   return el;
 }
 // Règle « À toi » (24/12/2026) : les questions à Thibaud vivent uniquement dans l'onglet « À toi ».
@@ -353,6 +369,7 @@ function finishStreamBubble() {
   const el = stream.bubble;
   el.classList.remove("streaming");
   el.innerHTML = fmt(stream.raw);
+  updateDelivery();
   return el;
 }
 
