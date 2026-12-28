@@ -25,8 +25,8 @@ html[data-px~="menu"] .rail-brand{order:0}
 html[data-px~="menu"] .rail-title{display:none}
 html[data-px~="menu"] .px-gt{display:flex}
 html[data-px~="menu"] .px-gt[hidden]{display:none}
-.rail .px-label{display:inline-flex;align-items:center;gap:7px;min-width:0;text-align:left}
-.rail .px-label svg{flex:none;color:var(--c,currentColor);pointer-events:none}
+html[data-px~="menu"] .rail .px-label{display:inline-flex;align-items:center;gap:7px;min-width:0;text-align:left}
+html[data-px~="menu"] .rail .px-label svg{flex:none;color:var(--c,currentColor);pointer-events:none}
 html[data-px~="menu"] .rail .tab[data-view="chat"]{order:1}
 html[data-px~="menu"] .rail .tab[data-view="pdca"]{order:2}
 @media (max-width:1000px){   /* tiroir large : deux tuiles côte à côte ; bureau (colonne de 208 px) : empilées */
