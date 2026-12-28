@@ -17,7 +17,7 @@ try {
       await p.eval(`document.getElementById("nav-toggle").click(); document.getElementById("user-toggle").click()`); await sleep(500);
       await p.shot(`${OUT}/${ui.toUpperCase()}-${n}-compte.png`);
     } else {
-      await p.eval(`document.querySelector('.rail .tab[data-view="kanban"]')?.click()`); await sleep(700);
+      await p.eval(`openView("kanban")`); await sleep(700);
       await p.shot(`${OUT}/${ui.toUpperCase()}-${n}-kanban-menu.png`);
     }
     p.close();

@@ -45,7 +45,7 @@ try {
     const sw = await ev(`(()=>{const a=document.getElementById("switch-atlas");return a&&!a.hidden?a.href:""})()`);
     check(`firefox ${label} : lien ⇄ Atlas présent`, !!sw, sw);
     await shot(`firefox-${label}-gona`);
-    if (label === "mobile") { await ev(`document.querySelector('.tab[data-view=kanban]').click()`); await sleep(1500); await shot(`firefox-${label}-kanban`); }
+    if (label === "mobile") { await ev(`openView("kanban")`); await sleep(1500); await shot(`firefox-${label}-kanban`); }
   }
   if (ATLAS) {
     await cmd("browsingContext.setViewport", { context: ctx, viewport: { width: 2560, height: 1440 } });

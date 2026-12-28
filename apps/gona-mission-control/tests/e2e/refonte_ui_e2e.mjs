@@ -9,7 +9,7 @@ const b = await launch(Number(process.env.CDP_PORT || 9381));
 let fails = 0;
 const check = (k, ok, x = "") => { console.log((ok ? "PASS " : "FAIL ") + k + (x ? " · " + x : "")); if (!ok) fails++; };
 const rect = (p, sel) => p.eval(`(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return null; const r=e.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height,r:r.right,b:r.bottom,shown:e.offsetParent!==null||getComputedStyle(e).position==="fixed"};})()`);
-const VIEWS = ["chat", "kanban", "reports", "memoire", "pdca", "pilotage", "compta", "relances", "settings"];
+const VIEWS = ["chat", "reports", "memoire", "pdca", "compta", "relances", "settings"];
 try {
   // ---- Bureau 1440 et iMac 1920
   for (const [name, vp] of [["bureau1440", { width: 1440, height: 900 }], ["imac1920", { width: 1920, height: 1000 }]]) {

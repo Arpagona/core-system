@@ -15,9 +15,9 @@ try {
   const p = await newPage(b.port, vp);
   await p.goto(BASE + "/?t=" + TOKEN, 2500);
   check(name + " : appli chargée", await p.waitFor(`!document.getElementById("app-view").hidden`, 8000));
-  check(name + " : onglet Pilotage visible", await p.eval(`!document.querySelector('.tab[data-view="pilotage"]').hidden`));
+  check(name + " : Pilotage hors menu", await p.eval(`!document.querySelector('.tab[data-view="pilotage"]')`));
   if (vp.mobile) await p.eval(`document.getElementById("nav-toggle").click()`);
-  await p.eval(`document.querySelector('.tab[data-view="pilotage"]').click()`);
+  await p.eval(`openView("pilotage")`);
   check(name + " : vue rendue", await p.waitFor(`document.querySelectorAll("#pilotage-root .cap-block").length >= 6`, 8000));
   const txt = await p.eval(`document.getElementById("pilotage-root").textContent`);
   for (const k of ["Amorçage", "Vision", "Objectifs par horizon", "Missions de la semaine", "Dernier bilan hebdo", "Échéances", "Opportunités", "Historique des points"])

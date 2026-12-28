@@ -112,7 +112,7 @@ try {
 
   // ---------- 8. menu : toutes les rubriques restent accessibles, groupes repliables persistants ----------
   const vues = await p.eval(`JSON.stringify([...document.querySelectorAll("#nav .tab")].map(t=>t.dataset.view))`);
-  const att = ["chat", "pdca", "compta", "kanban", "tasks", "reports", "engagements", "pilotage", "candidatures", "freelance", "marche", "relances", "memoire", "settings"];
+  const att = ["chat", "pdca", "compta", "tasks", "reports", "engagements", "candidatures", "freelance", "navigateur", "marche", "relances", "formation", "memoire", "settings"];
   check("menu : toutes les rubriques existantes sont toujours présentes", att.every(v => JSON.parse(vues).includes(v)), vues);
   await p.eval(`document.getElementById("nav-toggle")&&getComputedStyle(document.getElementById("nav-toggle")).display!=="none"&&document.getElementById("nav-toggle").click()`); await sleep(500);
   const direct = await p.eval(`(()=>{const c=document.querySelector('#nav .tab[data-view="chat"]'),a=document.querySelector('#nav .tab[data-view="pdca"]');const top=el=>el.getBoundingClientRect().top;const gts=[...document.querySelectorAll(".px-gt:not([hidden])")].map(g=>g.getBoundingClientRect().top);return JSON.stringify({chatH:c.getBoundingClientRect().height,atoiH:a.getBoundingClientRect().height,firstGroup:Math.min(...gts),chatTop:top(c),atoiTop:top(a)})})()`);

@@ -38,8 +38,35 @@
     return e;
   }
 
+  // Tracés locaux sur une grille de 24. Le badge reste un enfant direct du bouton.
+  const ICONES = {
+    chat: "M5 4h14q2 0 2 2v10q0 2-2 2H9l-6 4V6q0-2 2-2ZM8 9h8M8 13h5",
+    pdca: "M9 5H5v16h14V5h-4M9 3h6v4H9ZM8 14l3 3 5-6",
+    compta: "M5 3h14v18H5ZM9 7h6M9 12h.2M12 12h.2M15 12h.2M9 16h.2M12 16h.2M15 16h.2",
+    tasks: "M3 6l2 2 4-5M12 6h9M3 16l2 2 4-5M12 16h9",
+    reports: "M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6M9 17h4",
+    engagements: "M3 6h18v15H3ZM7 3v5M17 3v5M3 11h18M9 16l2 2 4-4",
+    relances: "M4 10a8 8 0 1 1 1 7M4 4v6h6M12 8v5l3 2",
+    navigateur: "M3 4h18v16H3ZM3 9h18M7 6.5h.2M10 6.5h.2",
+    candidatures: "M3 5h18v14H3ZM3 6l9 7 9-7",
+    freelance: "M3 7h18v13H3ZM8 7V4h8v3M3 11q9 5 18 0M12 13v3",
+    marche: "M3 4v16h18M7 15l4-5 4 2 6-7M16 5h5v5",
+    formation: "M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14",
+    memoire: "M6 6h12v12H6ZM10 10h4v4h-4ZM10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3",
+    settings: "M3 7h4m5 0h9M3 17h9m5 0h4M7 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M12 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"
+  };
+  function illustrer(t) {
+    const d = ICONES[t.dataset.view];
+    if (!d) return;
+    const label = el("span", "px-label");
+    label.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+    label.append(t.firstChild);
+    t.prepend(label);
+  }
+
   function buildMenu() {
     var nav = document.getElementById("nav"); if (!nav || nav.querySelector(".px-gt")) return;
+    nav.querySelectorAll(".tab").forEach(illustrer);
     var plies = groupesPlies();
     GROUPES.forEach(function (g, i) {
       var b = el("button", "px-gt", null, { type: "button", "data-pxg": g.id, "aria-expanded": String(!plies[g.id]) });
