@@ -47,7 +47,7 @@ class Page(BaseHTTPRequestHandler):
                  }.get(self.path.split('?')[0] if self.path.startswith('/affiche') else self.path, 'autre').encode()
         self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8')
         if self.path == '/':
-            self.send_header('Set-Cookie', 'session=abc')
+            self.send_header('Set-Cookie', 'session=abc'); self.send_header('Set-Cookie', 'durable=1; Max-Age=99999')
         self.send_header('Content-Length', str(len(corps))); self.end_headers(); self.wfile.write(corps)
 
 

@@ -21,6 +21,11 @@
 .nav-outils{display:flex;gap:6px;margin-left:auto}
 .nav-mains .btn{min-height:40px}
 .nav-message{margin:0;padding:8px 12px;border-radius:8px;background:#b69cff24;overflow-wrap:anywhere}
+.nav-google{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:10px 12px;border-radius:8px;background:#ffc85724}
+.nav-google[hidden]{display:none}
+.nav-google div{flex:1 1 320px;min-width:0}
+.nav-google p{margin:0;overflow-wrap:anywhere}
+.nav-google .btn{min-height:44px}
 .nav-scene{position:relative;flex:1;min-height:0;overflow:hidden;border-radius:10px;background:#0a1020;outline:2px solid var(--etat);outline-offset:-2px}
 .nav-toile{display:block;width:100%;height:100%;object-fit:fill;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:default}
 .nav-glisse .nav-scene{outline-width:4px}

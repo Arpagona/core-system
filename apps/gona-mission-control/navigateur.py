@@ -9,7 +9,7 @@ import socket
 ACTIF = os.environ.get('GONA_MC_NAVIGATEUR', '') == '1'
 SOCKET = os.environ.get('GONA_NAV_SOCKET', os.path.join(os.environ.get('XDG_RUNTIME_DIR', '/run/user/%d' % os.getuid()), 'gona-navigateur.sock'))
 PROPRIETAIRES = {x.strip().lower() for x in os.environ.get('GONA_MC_NAVIGATEUR_OWNERS', os.environ.get('GONA_MC_CANDIDATURES_OWNERS', 'thibaud')).split(',') if x.strip()}
-OPS = {'entree', 'vu', 'vue', 'aller', 'nav', 'onglet', 'dialogue', 'choisir', 'copier', 'demarrer', 'arreter', 'prendre', 'rendre', 'fichier_annuler'}
+OPS = {'entree', 'vu', 'vue', 'aller', 'nav', 'onglet', 'dialogue', 'choisir', 'copier', 'demarrer', 'arreter', 'prendre', 'rendre', 'fichier_annuler', 'connexion', 'connexion_finie'}
 CORPS_MAX = 1 << 20
 FICHIER_MAX = 20 * 1024 * 1024
 

@@ -54,6 +54,28 @@ class Filtre(unittest.TestCase):
         self.assertTrue(S.adresse('météo à Bordeaux').startswith('https://duckduckgo.com/?q=m%C3%A9t'))
 
 
+class ConnexionGoogle(unittest.TestCase):
+    def test_pages_reconnues(self):
+        a = 'https://accounts.google.com'
+        for u, r in ((a + '/v3/signin/rejected?rrk=46', 'refusee'), (a + '/v3/signin/identifier?x=1', 'requise'), (a + '/ServiceLogin?continue=x', 'requise'),
+                     (a + '/signin/oauth/consent?x', ''), (a + '/Logout', ''), ('https://accounts.google.com.mechant.fr/v3/signin/rejected', ''),
+                     ('http://accounts.google.com/v3/signin/rejected', ''), ('https://exemple.fr/?u=' + a + '/signin/rejected', ''), ('', ''), ('https://[', '')):
+            self.assertEqual(S.connexion_google(u), r, u)
+
+    def test_retour_seulement_vers_google(self):
+        a, compte = 'https://accounts.google.com/v3/signin/rejected?continue=', 'https://myaccount.google.com/'
+        self.assertEqual(S.apres_connexion(a + S.quote('https://business.google.com/locations?a=b', safe='')), 'https://business.google.com/locations?a=b')
+        for c in ('', 'https://mechant.fr/', 'https://google.com.mechant.fr/', 'https://google.com@mechant.fr/', 'http://google.com/', 'https://accounts.google.com/x', 'https://['):
+            self.assertEqual(S.apres_connexion(a + S.quote(c, safe='')), compte, c)
+
+    def test_sans_session_graphique(self):
+        with patch.object(S.subprocess, 'run') as r:
+            r.return_value.stdout = 'WAYLAND_DISPLAY=wayland-absent\nDISPLAY=:0\n'
+            with self.assertRaises(S.NavErreur) as c:
+                S.bureau()
+        self.assertEqual(c.exception.code, 'bureau')
+
+
 class Proxy(unittest.TestCase):
     def test_requetes_ambigues_refusees(self):
         recu = []
@@ -500,6 +522,39 @@ class VraiChrome(unittest.TestCase):
         self.attendre(lambda: self.nav.etat()['url'] == 'http://essai.test/')      # onglet rouvert
         self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/cookie'})
         self.attendre(lambda: 'session=abc' in self.lire()['texte'])
+
+    def test_connexion_dans_un_chrome_normal(self):
+        """Même profil, sans pilotage ; l'onglet garde la session posée dans la fenêtre et retrouve ses pages."""
+        ecran = S.Navigateur(self.d + '/ecran', self.nav.resolveur, 3600); ecran.dossier = Path(self.d)
+        env = {'DISPLAY': ecran._ecran(), 'XAUTHORITY': self.d + '/xauth'}
+        depart = 'http://127.0.0.1:%d/' % self.page.server_port        # pose le cookie session=abc pour 127.0.0.1
+        try:
+            with patch.object(S, 'bureau', side_effect=S.NavErreur('non', 409, 'bureau')), self.assertRaises(S.NavErreur):
+                self.nav.humain('connexion', {})
+            self.assertTrue(self.nav.etat()['marche'])                 # refus : rien n'a été fermé
+            banc.Page.vus.clear()
+            with patch.object(S, 'bureau', return_value=env), patch.object(S, 'CONNEXION_URL', depart), patch.object(S, 'apres_connexion', return_value='http://essai.test/simple'):
+                self.nav.humain('connexion', {})
+                p = self.nav.fenetre
+                self.attendre(lambda: banc.Page.vus, 20)
+                options = Path('/proc/%d/cmdline' % p.pid).read_bytes()
+                self.assertFalse([x for x in (b'remote-debugging', b'automation', b'headless', b'user-agent') if x in options])
+                e = self.nav.etat(); self.assertEqual((e['marche'], e['connexion'], e['main']), (False, 'ouverte', 'thibaud'))
+                with self.assertRaises(S.MainPrise):
+                    self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/'})
+                with self.assertRaises(S.NavErreur) as c:
+                    self.nav.humain('demarrer', {})
+                self.assertEqual(c.exception.code, 'connexion')
+                self.nav.humain('connexion_finie', {})             # tout de suite : les cookies ne sont pas encore écrits
+                self.assertEqual(self.nav.etat()['connexion'], 'fermeture')
+                self.attendre(lambda: self.nav.etat()['url'] == 'http://essai.test/simple', 70)
+            self.assertEqual(p.returncode, 0)                          # fermeture propre
+            self.assertEqual([o['url'] for o in self.nav.onglets.values()], ['http://essai.test/', 'http://essai.test/simple'])
+            self.assertEqual(self.nav.etat()['connexion'], '')
+            self.nav.arreter(); self.nav.demarrer()                    # et la session tient au redémarrage
+            self.assertIn(('127.0.0.1', 'durable', '1'), [(c['domain'], c['name'], c['value']) for c in self.nav.cdp.cmd('Storage.getCookies')['cookies']])
+        finally:
+            ecran.xvfb.terminate(); ecran.xvfb.wait(); ecran.filtre.shutdown(); ecran.filtre.server_close()
 
 
 if __name__ == '__main__':
