@@ -837,27 +837,6 @@ header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;bo
   .report-main .report-point{font-size:1.06rem}
 }
 
-/* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
-   sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
-   bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */
-header.bar{background:#fff;color:#0f172a;border-bottom-color:#d3d7e0;-webkit-backdrop-filter:none;backdrop-filter:none}
-body.app-on>header.bar{background:#fff;border-left-color:#d3d7e0}
-header.bar h1,header.bar .brand{color:#0f172a}
-header.bar small{color:#526079}
-header.bar .brand-logo{background:#fff}
-header.bar .btn,header.bar .kiosk-close{background:#fff;color:#0f172a;border-color:#d3d7e0}
-header.bar .btn:hover{border-color:#0f172a}
-header.bar .kiosk-close:hover{background:#c62828;border-color:#c62828;color:#fff}
-header.bar #clock{color:#334155}
-header.bar #clock .clock-time{color:#0f172a}
-body.app-on header.bar #clock{border-color:#d3d7e0;background:#fff}
-body header.bar #who-name{color:#0f172a;border-bottom-color:#d3d7e0}
-@media (max-width:1000px){
-  header.bar{background:#fff}
-  body.user-open header.bar .bar-right{background:#fff;border-color:#d3d7e0;box-shadow:0 18px 50px #0f172a59}
-}
-@media (prefers-reduced-motion:reduce){.cp-prep-flash{animation:none;background:#f59e5144}}
-
 /* Conversation : conserver la géométrie de la navigation et du bandeau. */
 .layout[data-view="chat"] #view-chat{
   max-width:824px;padding:12px;min-width:0;min-height:0;
@@ -923,3 +902,24 @@ body header.bar #who-name{color:#0f172a;border-bottom-color:#d3d7e0}
   #view-chat .msg.user{max-width:85%}
   #view-chat .assistant :is(td,th){padding:6px 8px}
 }
+
+/* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
+   sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
+   bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */
+header.bar{background:#fff;color:#0f172a;border-bottom-color:#d3d7e0;-webkit-backdrop-filter:none;backdrop-filter:none}
+body.app-on>header.bar{background:#fff;border-left-color:#d3d7e0}
+header.bar h1,header.bar .brand{color:#0f172a}
+header.bar small{color:#526079}
+header.bar .brand-logo{background:#fff}
+header.bar .btn,header.bar .kiosk-close{background:#fff;color:#0f172a;border-color:#d3d7e0}
+header.bar .btn:hover{border-color:#0f172a}
+header.bar .kiosk-close:hover{background:#c62828;border-color:#c62828;color:#fff}
+header.bar #clock{color:#334155}
+header.bar #clock .clock-time{color:#0f172a}
+body.app-on header.bar #clock{border-color:#d3d7e0;background:#fff}
+body header.bar #who-name{color:#0f172a;border-bottom-color:#d3d7e0}
+@media (max-width:1000px){
+  header.bar{background:#fff}
+  body.user-open header.bar .bar-right{background:#fff;border-color:#d3d7e0;box-shadow:0 18px 50px #0f172a59}
+}
+@media (prefers-reduced-motion:reduce){.cp-prep-flash{animation:none;background:#f59e5144}}
