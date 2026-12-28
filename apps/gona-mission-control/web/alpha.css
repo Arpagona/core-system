@@ -837,6 +837,81 @@ header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;bo
   .report-main .report-point{font-size:1.06rem}
 }
 
+/* Conversation : style messagerie sombre, cyan de la charte, colonne de lecture étroite. */
+.layout[data-view="chat"] #view-chat{max-width:820px;width:100%;margin:0 auto;padding:0 10px 10px;min-width:0;min-height:0;position:relative;background:none;border:0;box-shadow:none}
+/* En-tête flottant translucide, limité à la largeur de la colonne et au-dessus du fil. */
+#view-chat .section-head{position:absolute;z-index:4;top:6px;left:10px;right:10px;height:48px;padding:0 4px;border-radius:999px;background:color-mix(in srgb,var(--bg) 76%,transparent);border:1px solid color-mix(in srgb,var(--ink) 10%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);justify-content:space-between}
+#view-chat .section-head .head-id{margin:0 auto;height:40px;padding:2px 14px 2px 4px;gap:4px;border-radius:999px;background:color-mix(in srgb,var(--bg) 78%,transparent)}
+#view-chat .head-id .eyebrow{display:none}
+#view-chat .chat-name{font-size:15px;font-weight:700;line-height:1;color:var(--ink)}
+#view-chat .head-id .spirit{background:none;border:0;height:32px;min-width:32px;margin:0;padding:0;color:var(--ink)}
+#view-chat .head-id .spirit:is(:hover,:active,[aria-expanded=true]){background:none;border-color:transparent}
+#view-chat .section-head .live{display:none}
+#view-chat .chat-circle{width:40px;height:40px;min-width:40px;min-height:40px;padding:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font:inherit;font-size:18px;line-height:1;color:var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent);border:1px solid color-mix(in srgb,var(--ink) 11%,transparent);cursor:pointer;box-shadow:none}
+#view-chat .chat-circle:focus-visible,#view-chat button:focus-visible{outline:2px solid var(--px-c-chat);outline-offset:2px}
+/* Fil : bulles cyan à droite pour Thibaud, cartes anthracite à gauche pour GONA. */
+#view-chat #log{flex:1 1 auto;min-height:0;padding:72px 6px 12px;gap:15px;scrollbar-width:thin}
+#view-chat #log>*{flex-shrink:0;min-width:0}
+#view-chat .msg:is(.assistant,.user){border:0;font-size:16px;line-height:1.55;overflow-wrap:anywhere}
+#view-chat .msg.user{position:relative;align-self:flex-end;max-width:78%;padding:11px 18px;border-radius:22px;color:#fff;background:color-mix(in srgb,var(--px-c-chat) 52%,var(--bg));white-space:pre-wrap}
+#view-chat .msg.user :is(a,code){color:#fff}
+#view-chat .msg.user .msg-time{display:none}
+#view-chat .msg.user.last-user{margin-bottom:14px}
+#view-chat .msg.user.last-user::after{content:attr(data-receipt);position:absolute;top:calc(100% + 4px);right:9px;color:var(--dim);font-size:12px;line-height:1;font-weight:400}
+#view-chat .msg.assistant{align-self:flex-start;max-width:88%;padding:11px 16px;border-radius:18px;background:color-mix(in srgb,var(--ink) 8%,var(--bg));color:var(--ink);white-space:normal}
+#view-chat .assistant .msg-time{text-align:left;color:var(--dim);opacity:.55}
+#view-chat .assistant :is(pre,.md-table){overflow:auto;border:1px solid var(--line);border-radius:12px;margin:12px 0;background:color-mix(in srgb,var(--bg) 72%,transparent)}
+#view-chat .assistant pre{max-width:100%;padding:12px}
+#view-chat .assistant table{width:100%;border-collapse:collapse;text-align:left}
+#view-chat .assistant :is(td,th){padding:7px 12px;border:0;border-bottom:1px solid var(--line)}
+#view-chat .assistant tr:last-child td{border-bottom:0}
+#view-chat .assistant th{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+#view-chat .assistant p{margin:0 0 .65em;white-space:pre-wrap}
+#view-chat .assistant p:last-child{margin-bottom:0}
+#view-chat .assistant a{color:var(--px-c-chat)}
+/* État vide : suggestions centrées dans la colonne, jamais envoyées sans clic. */
+#view-chat #log:empty,#view-chat #log:not(:empty)+.chat-start{display:none}
+#view-chat .chat-start{flex:1;overflow:auto;display:flex;flex-wrap:wrap;gap:10px;justify-content:center;align-content:safe center;padding:76px 12px 24px}
+#view-chat .chat-start h2{width:100%;text-align:center;font-size:clamp(22px,3vw,30px);margin:0 0 16px}
+#view-chat :is(.chat-start,.chat-jump) button{font:inherit;cursor:pointer;background:color-mix(in srgb,var(--ink) 6%,var(--panel));color:var(--ink);border:1px solid var(--line);min-height:44px;border-radius:24px;padding:0 16px}
+#view-chat .chat-jump{position:relative;height:0;z-index:2;align-self:center}
+#view-chat #chat-bottom{position:absolute;bottom:6px;left:-22px;width:44px;padding:0;font-size:22px}
+@media (hover:hover) and (pointer:fine){#view-chat :is(.chat-start,.chat-jump,.chat-circle) button:hover{border-color:var(--px-c-chat)}}
+/* Saisie : une pilule, + à gauche, texte centré au repos, micro puis envoi à droite. */
+#view-chat #chat-form{position:relative;display:flex;flex-direction:column;flex:none;margin:0 4px 4px;padding:6px;border-radius:26px;background:color-mix(in srgb,var(--ink) 7%,var(--panel));border:1px solid color-mix(in srgb,var(--ink) 11%,transparent)}
+#view-chat #chat-form:focus-within{border-color:color-mix(in srgb,var(--px-c-chat) 55%,transparent)}
+#view-chat #reply-chip,#view-chat #report-reply-chip{order:-3}
+#view-chat #attach-list{order:-2;padding:2px 8px}
+#view-chat #text{display:block;width:100%;font:inherit;font-size:16px;line-height:1.45;min-height:44px;max-height:28dvh;padding:10px 52px;border:0;background:transparent;resize:none;field-sizing:content;box-shadow:none;outline:none}
+#view-chat #text:placeholder-shown{text-align:center}
+#view-chat .composer-bottom,#view-chat .composer-actions{display:contents}
+#view-chat .more-wrap{position:absolute;left:6px;bottom:6px;display:flex;margin:0}
+#view-chat :is(#send,#stop){position:absolute;right:6px;bottom:6px;width:44px;min-width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;border:0;display:none;align-items:center;justify-content:center;color:var(--bg);background:var(--px-c-chat);box-shadow:none;cursor:pointer}
+#view-chat #send:not(:disabled){display:inline-flex}
+#view-chat #stop:not([hidden]){display:inline-flex}
+#view-chat #send{font-size:0}
+#view-chat #send::before{display:none!important}
+#view-chat #send svg{display:block;width:22px;height:22px}
+#view-chat #stop{font-size:0}
+#view-chat #stop::before{content:"";width:15px;height:15px;border-radius:3px;background:currentColor}
+#view-chat #voicebtn:not([hidden]),#view-chat #voicecancel:not([hidden]){position:absolute;right:6px;bottom:6px;width:44px;min-width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;display:inline-flex!important;align-items:center;justify-content:center;font-size:20px;line-height:1;background:transparent;border:0;color:var(--ink);box-shadow:none}
+#view-chat #voicecancel:not([hidden]){right:56px;font-size:16px}
+#view-chat #chat-form:has(#send:not(:disabled)) #voicebtn:not(.rec),#view-chat #chat-form:has(#stop:not([hidden])) #voicebtn:not(.rec){display:none!important}
+#view-chat :is(#morebtn,#morebtn[aria-expanded=true]){width:44px;min-width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:24px;line-height:1;color:var(--ink);background:transparent;border:0;box-shadow:none}
+#view-chat #morebtn[aria-expanded=true]{background:color-mix(in srgb,var(--ink) 9%,transparent)}
+#view-chat #morebtn.has-on::after{right:7px;top:7px}
+#view-chat #morebtn:focus-visible{outline:2px solid var(--px-c-chat);outline-offset:2px}
+@media (max-width:600px){
+  .layout[data-view="chat"] #view-chat{max-width:none;padding:0 0 2px}
+  #view-chat .section-head{left:8px;right:8px}
+  #view-chat #log{padding:68px 4px 10px}
+  #view-chat .msg.assistant{max-width:92%}
+  #view-chat .msg.user{max-width:82%}
+  #view-chat .assistant :is(td,th){padding:6px 8px}
+  #view-chat #chat-form{margin:0 6px 4px;padding:5px;border-radius:26px}
+  #view-chat #text{padding:10px 50px}
+}
+
 /* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
    sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
    bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */

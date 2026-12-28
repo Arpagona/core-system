@@ -114,14 +114,53 @@ function stamp(ts) {
   const hm = d.toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
   return d.toDateString() === now.toDateString() ? hm : d.toLocaleDateString("fr-FR", {day:"2-digit", month:"2-digit"}) + " " + hm;
 }
+const chatLog = $("log");
+const chatBottom = $("chat-bottom");
+function nearBottom() {
+  return chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 100;
+}
+function updateJump() { chatBottom.hidden = nearBottom(); }
+chatLog.addEventListener("scroll", updateJump, { passive: true });
+new ResizeObserver(updateJump).observe(chatLog);
+new MutationObserver(updateJump).observe(chatLog, {childList: true});
+chatBottom.onclick = () => chatLog.scrollTo({top: chatLog.scrollHeight,
+  behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+for(const suggestion of document.querySelectorAll(".chat-start button")) {
+  suggestion.onclick = () => {
+    const field = $("text");
+    if(!field.value.trim()) field.value = suggestion.textContent + " : ";
+    field.dispatchEvent(new Event("input", {bubbles:true}));
+    field.focus();
+  };
+}
+function appendToChat(el) {
+  const follow = nearBottom() || el.classList.contains("user");
+  chatLog.append(el);
+  if(follow) chatLog.scrollTop = chatLog.scrollHeight;
+}
+const chatMenu = $("chat-menu");
+if(chatMenu) chatMenu.onclick = () => {
+  if(matchMedia("(max-width:1000px)").matches) { $("nav-toggle")?.click(); return; }
+  const first = document.querySelector("#nav .tab:not([hidden])");
+  if(first) { first.focus({preventScroll:true}); first.scrollIntoView({block:"nearest"}); }
+};
+function updateDelivery() {
+  const users = [...chatLog.querySelectorAll(".msg.user")];
+  users.forEach(el => { el.classList.remove("last-user"); el.removeAttribute("data-receipt"); });
+  const last = users.at(-1);
+  if(!last || last.classList.contains("failed")) return;
+  last.classList.add("last-user");
+  const after = [...chatLog.children].filter(el => last.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const seen = after.some(el => el.classList.contains("assistant") && !el.classList.contains("streaming") && !el.classList.contains("failed") && el.textContent.trim());
+  last.dataset.receipt = seen ? "Vu" : "Envoyé";
+}
 function addMessage(role, text, status, extra, ts) {
   const el = document.createElement("div");
   el.className = "msg " + role + (status === "failed" || status === "error" ? " failed" : "") + (extra ? " " + extra : "");
   if(role === "assistant" || role === "system") el.innerHTML = fmt(text);
   else el.textContent = text;
   if(ts && (role === "user" || role === "assistant")) { const t = document.createElement("time"); t.className = "msg-time"; t.textContent = stamp(ts); el.appendChild(t); }
-  $("log").appendChild(el);
-  $("log").scrollTop = $("log").scrollHeight;
+  appendToChat(el); updateDelivery();
   return el;
 }
 // Règle « À toi » (24/12/2026) : les questions à Thibaud vivent uniquement dans l'onglet « À toi ».
@@ -161,7 +200,7 @@ function addNotice(m) {
   }
   if(window.Tasks && ref.task && (ref.type === "kanban" || ref.type === "checkpoint")) Tasks.noticeButtons(el, ref);
   if(m.ts) { const t = document.createElement("time"); t.className = "msg-time"; t.textContent = stamp(m.ts); el.appendChild(t); }
-  $("log").appendChild(el); $("log").scrollTop = $("log").scrollHeight;
+  appendToChat(el);
   return el;
 }
 
@@ -195,7 +234,7 @@ async function loadConversation(force) {
   if(stream && stream.active && !force) return;
   const sig=JSON.stringify(data.messages);
   if($("log").dataset.signature===sig) return;
-  const bottom=$("log").scrollHeight-$("log").scrollTop-$("log").clientHeight<100;
+  const previousTop = nearBottom() ? null : chatLog.scrollTop;
   $("log").replaceChildren();
   const fresh = renduCount >= 0 && Date.now() - lastStreamSign > 20000;   // 1er rendu = historique ; flux récent = déjà vu
   const prevCount = renduCount; renduCount = (data.messages || []).length;
@@ -211,7 +250,7 @@ async function loadConversation(force) {
   for(const b of cmdBubbles) $("log").append(b);
   $("log").dataset.signature=sig;
   if(window.Tasks) Tasks.paint();
-  if(bottom) $("log").scrollTop=$("log").scrollHeight;
+  chatLog.scrollTop = previousTop ?? chatLog.scrollHeight;
 }
 async function pollReply() {
   const saved=sessionStorage.getItem(PENDING); if(!saved) return;
@@ -330,15 +369,15 @@ function finishStreamBubble() {
   const el = stream.bubble;
   el.classList.remove("streaming");
   el.innerHTML = fmt(stream.raw);
+  updateDelivery();
   return el;
 }
 
 function addToolLine(name, preview, failed) {
   const text = (name || "outil") + (preview ? " · " + preview : "");
   const el = node("div", text, "tool-line" + (failed ? " failed" : ""));
-  $("log").append(el);
+  appendToChat(el);
   lastToolLine = el;
-  $("log").scrollTop = $("log").scrollHeight;
   return el;
 }
 

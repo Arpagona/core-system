@@ -54,15 +54,13 @@ class MenuSaisie(unittest.TestCase):
         self.assertRegex(CSS, r"@media \(max-width:720px\)\{\s*\.composer-actions #morebtn\{height:56px")
         self.assertIn("#composer-menu>.btn{min-height:48px", CSS)
 
-    def test_trois_boutons_toutes_largeurs_envoyer_rond(self):
-        # 05/12 : la règle ne doit plus dépendre d'un @media étroit (Pixel Fold ouvert ≈ 841 px, bureau iMac).
-        bloc = CSS[CSS.rindex("Toutes largeurs et toutes interfaces (05/12"):]
-        corps = bloc[bloc.index("*/") + 2:].lstrip()
-        self.assertTrue(corps.startswith(".composer-actions{width:100%"), "règle hors @media")
-        self.assertIn("\n.composer-actions #voicebtn{display:none!important}", bloc)
+    def test_saisie_une_ligne_micro_et_envoi_circulaires(self):
+        bloc = CSS[CSS.rindex("/* Saisie : une pilule"):]
+        self.assertIn("#view-chat #text:placeholder-shown{text-align:center}", bloc)
+        self.assertIn("#view-chat #voicebtn:not([hidden])", bloc)
+        self.assertRegex(bloc, r"#view-chat #send:not\(:disabled\)\{display:inline-flex\}")
+        self.assertRegex(bloc, r"#chat-form:has\(#send:not\(:disabled\)\) #voicebtn[^{]*\{display:none!important\}")
         self.assertIn("border-radius:50%", bloc)
-        self.assertIn("width:56px", bloc)
-        self.assertRegex(bloc, r"@media \(min-width:721px\)\{\s*\.composer-actions\{[^}]*justify-content:flex-end")
 
 
 if __name__ == "__main__":
