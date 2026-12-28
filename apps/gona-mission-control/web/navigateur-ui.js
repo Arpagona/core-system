@@ -73,17 +73,21 @@ const Navigateur = (() => {
   // ---- état ----
   function appliquer(e) {
     const avant = etat; etat = e;
-    if (!e.marche && !demarrage && !avant.type) return demarrer();
+    const fin = e.connexion === "fermeture", fen = fin || e.connexion === "ouverte"; if (fen) demarrage = false;
+    if (!e.marche && !fen && !demarrage && !avant.type) return demarrer();
     if (e.marche) demarrage = false;
     if (avant.actif !== e.actif) { image = null; file = []; }
     const moi = e.main === "thibaud";
     ui.racine.dataset.main = e.marche ? e.main : "arret";
-    ui.etat.textContent = !e.marche ? (demarrage ? "Démarrage…" : "Navigateur arrêté") : moi ? "Thibaud a la main" : e.action || "GONA peut agir";
+    ui.etat.textContent = fen ? "Connexion sur le Ryzen" : !e.marche ? (demarrage ? "Démarrage…" : "Navigateur arrêté") : moi ? "Thibaud a la main" : e.action || "GONA peut agir";
     ui.main.textContent = moi ? "Rendre la main à GONA" : "Prendre la main"; ui.main.hidden = !e.marche; ui.main.classList.toggle("primary", moi);
     ui.message.textContent = e.message ? "GONA : " + e.message : ""; ui.message.hidden = !e.message;
     ui.attente.hidden = !!(e.marche && image);
-    ui.attenteTexte.textContent = e.marche || demarrage ? "Ouverture du navigateur…" : "Le navigateur est arrêté. Tes sessions sont gardées.";
-    ui.relancer.hidden = !!(e.marche || demarrage); ui.arreter.hidden = !e.marche;
+    ui.attenteTexte.textContent = fin ? "Enregistrement de la connexion, moins d’une minute…" : fen ? "Une fenêtre Chrome est ouverte sur l’écran du Ryzen. Connecte-toi à Google dedans, puis ferme-la. La page revient ici toute seule." : e.marche || demarrage ? "Ouverture du navigateur…" : "Le navigateur est arrêté. Tes sessions sont gardées.";
+    ui.relancer.hidden = !!(e.marche || demarrage || fen); ui.fini.hidden = !fen || fin;
+    ui.google.hidden = !(e.marche && e.connexion);
+    ui.googleTexte.textContent = e.connexion === "refusee" ? "Google refuse la connexion ici, car ce navigateur est piloté par un logiciel." : "Google n’accepte pas la connexion dans cet onglet. Passe par une fenêtre Chrome normale, sur l’écran du Ryzen.";
+    ui.arreter.hidden = !e.marche;
     if (document.activeElement !== ui.adresse) ui.adresse.value = e.url === "about:blank" ? "" : e.url || "";
     ui.recharger.textContent = e.charge ? "×" : "↻"; ui.recharger.setAttribute("aria-label", e.charge ? "Arrêter le chargement" : "Recharger");
     if (e.avis && e.avis !== avant.avis) dire(e.avis);
@@ -207,13 +211,17 @@ const Navigateur = (() => {
     outils.append(btn("btn ghost nav-clavier", "Clavier", "Ouvrir le clavier", () => { dernierGeste = Date.now(); ui.saisie.focus({ preventScroll: true }); }), btn("btn ghost", "Copier", "Copier la sélection", copier), ui.arreter);
     bas.append(ui.etat, ui.main, outils);
     ui.message = el("p", "nav-message", "", { role: "status" }); ui.message.hidden = true;
+    ui.google = el("div", "nav-google", null, { role: "status" }); ui.google.hidden = true; ui.googleTexte = el("p", "");
+    const ouvrir = btn("btn primary", "Se connecter sur le Ryzen", "", async () => { ouvrir.disabled = true; await faire("connexion"); ouvrir.disabled = false; });
+    const texte = el("div", ""); texte.append(ui.googleTexte, el("p", "hint", "Les onglets se ferment puis se rouvrent : un formulaire non envoyé serait perdu."));
+    ui.google.append(texte, ouvrir);
     ui.scene = el("div", "nav-scene"); ui.toile = el("canvas", "nav-toile", null, { role: "img", "aria-label": "Page du navigateur partagé" });
     ui.saisie = el("input", "nav-saisie", null, { type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", "aria-label": "Saisie dans la page", "data-lpignore": "true" });
-    ui.attente = el("div", "nav-attente"); ui.attenteTexte = el("p", "", "Ouverture du navigateur…"); ui.relancer = btn("btn primary", "Ouvrir le navigateur", "", demarrer); ui.relancer.hidden = true; ui.attente.append(ui.attenteTexte, ui.relancer);
+    ui.attente = el("div", "nav-attente"); ui.attenteTexte = el("p", "", "Ouverture du navigateur…"); ui.relancer = btn("btn primary", "Ouvrir le navigateur", "", demarrer); ui.relancer.hidden = true; ui.fini = btn("btn", "J’ai terminé", "Fermer la fenêtre de connexion", () => faire("connexion_finie")); ui.fini.hidden = true; ui.attente.append(ui.attenteTexte, ui.relancer, ui.fini);
     ui.fenetre = el("div", "nav-fenetre", null, { role: "dialog", "aria-label": "Demande de la page" }); ui.fenetre.hidden = true;
     ui.avis = el("p", "nav-avis", "", { role: "alert" }); ui.avis.hidden = true;
     ui.scene.append(ui.toile, ui.saisie, ui.attente, ui.fenetre, ui.avis);
-    racine.append(ui.onglets, form, bas, ui.message, ui.scene);
+    racine.append(ui.onglets, form, bas, ui.message, ui.google, ui.scene);
     ui.saisie.addEventListener("keydown", touche); ui.saisie.addEventListener("input", differe);
     ui.saisie.addEventListener("compositionstart", () => { compose = true; }); ui.saisie.addEventListener("compositionend", () => { compose = false; differe(); });
     ui.saisie.addEventListener("paste", ev => { ev.preventDefault(); const t = ev.clipboardData.getData("text/plain"); if (t) envoyer({ t: "t", v: t.slice(0, 100000) }); });

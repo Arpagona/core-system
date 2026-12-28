@@ -25,7 +25,7 @@ import time
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
+from urllib.parse import parse_qs, quote, quote_plus, unquote, unquote_plus, urlsplit
 
 import navigateur_filtre
 
@@ -34,8 +34,11 @@ MONDE = 'gona_nav'
 INJECTION = (ICI / 'navigateur_page.js').read_text(encoding='utf-8')
 CHROME = os.environ.get('GONA_NAV_CHROME', '/opt/google/chrome/chrome')
 PROFIL = Path(os.environ.get('GONA_NAV_PROFIL', str(Path.home() / '.config/gona-navigateur-partage')))
+CONNEXION_URL = 'https://accounts.google.com/'
 SOCKET = os.environ.get('GONA_NAV_SOCKET', os.path.join(os.environ.get('XDG_RUNTIME_DIR', '/run/user/%d' % os.getuid()), 'gona-navigateur.sock'))
 REPOS = int(os.environ.get('GONA_NAV_REPOS_S', '1800'))
+CONNEXION_MAX = 1800        # secondes : une fenêtre de connexion oubliée se ferme seule
+CONNEXION_ECRITURE = 35     # Chrome n'écrit ses cookies que toutes les 30 s, et un signal d'arrêt perd les derniers
 ONGLETS_MAX = 12
 FICHIER_MAX = 20 * 1024 * 1024
 CADENCE = 1 / 18            # images par seconde au plus
@@ -43,7 +46,7 @@ TOUCHES = {'Enter': 13, 'Tab': 9, 'Backspace': 8, 'Delete': 46, 'Escape': 27, 'A
            'ArrowDown': 40, 'Home': 36, 'End': 35, 'PageUp': 33, 'PageDown': 34}
 # Traces de navigation effacées à chaque arrêt et avant chaque départ (une adresse peut contenir ce que Thibaud a tapé).
 # Cookies et stockage des sites restent : ce sont les sessions.
-TRACES = ('History', 'History-journal', 'Sessions', 'Cache', 'Code Cache', 'GPUCache', 'Top Sites', 'Top Sites-journal', 'Visited Links', 'Shortcuts',
+TRACES = ('History', 'History-journal', 'Sessions', 'Sessions_Encrypted', 'Cache', 'Code Cache', 'GPUCache', 'Top Sites', 'Top Sites-journal', 'Visited Links', 'Shortcuts',
           'Shortcuts-journal', 'Favicons', 'Favicons-journal', 'Network Action Predictor', 'Network Action Predictor-journal', 'Web Data', 'Web Data-journal',
           'Login Data', 'Login Data-journal', 'Reporting and NEL', 'Reporting and NEL-journal', 'BrowsingTopicsState', 'Site Characteristics Database',
           'optimization_guide_hint_cache_store', 'Segmentation Platform', 'Feature Engagement Tracker', 'DIPS', 'DIPS-journal', 'DIPS-wal')
@@ -88,6 +91,56 @@ def adresse(texte):
 
 def url_permise(url):
     return bool(re.match(r'(https?:|about:(blank|srcdoc)|chrome-error:|blob:https?:)', url or 'about:blank', re.I))
+
+
+def connexion_google(url):
+    """Page de connexion Google : « refusee » (Google a dit non), « requise », ou ''. Google n'accepte pas une connexion
+    dans un navigateur piloté par un logiciel (support.google.com/accounts/answer/7675428) : on ne le contourne pas."""
+    try:
+        u = urlsplit(url or '')
+        if u.scheme != 'https' or u.hostname != 'accounts.google.com':
+            return ''
+    except ValueError:
+        return ''
+    if re.search(r'/signin/rejected\b', u.path):
+        return 'refusee'
+    if '/oauth/consent' in u.path:      # déjà connecté : simple accord à donner
+        return ''
+    return 'requise' if re.search(r'/(signin|ServiceLogin|InteractiveLogin|AddSession)\b', u.path) else ''
+
+
+def apres_connexion(url):
+    """Où revenir une fois connecté : la page Google demandée au départ, sinon la page du compte."""
+    try:
+        c = parse_qs(urlsplit(url).query).get('continue', [''])[0]
+        u = urlsplit(c)
+        if u.scheme == 'https' and u.username is None and re.search(r'(^|\.)(google\.com|youtube\.com)$', u.hostname or '') and u.hostname != 'accounts.google.com':
+            return c
+    except ValueError:
+        pass
+    return 'https://myaccount.google.com/'
+
+
+def bureau():
+    """Variables d'affichage de la session graphique ouverte sur cette machine, ou refus si personne n'y est connecté."""
+    try:
+        t = subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        t = ''
+    v = dict(l.split('=', 1) for l in t.splitlines() if '=' in l)
+    env = {k: v[k] for k in ('WAYLAND_DISPLAY', 'DISPLAY', 'XAUTHORITY', 'XDG_CURRENT_DESKTOP', 'XDG_SESSION_TYPE', 'DBUS_SESSION_BUS_ADDRESS') if v.get(k)}
+    if env.get('WAYLAND_DISPLAY'):
+        chemin = os.path.join(os.environ.get('XDG_RUNTIME_DIR', '/run/user/%d' % os.getuid()), env['WAYLAND_DISPLAY'])
+    else:
+        chemin = '/tmp/.X11-unix/X' + env.get('DISPLAY', ':absent').split(':')[-1].split('.')[0]
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)      # ces variables survivent à la fermeture de session : l'écran répond-il ?
+    try:
+        s.settimeout(2); s.connect(chemin)
+    except OSError:
+        raise NavErreur('Ouvre d’abord ta session sur le Ryzen, puis réessaie', 409, 'bureau')
+    finally:
+        s.close()
+    return env
 
 
 class Cdp:
@@ -203,6 +256,7 @@ class Navigateur:
         self.ordre = threading.Lock()       # un ordre de GONA à la fois, du début à la fin
         self.secrets = OrderedDict()        # valeurs des champs secrets, en mémoire seulement : effacées de tout ce que GONA reçoit
         self.revoir, self.numero, self.reprise = False, 0, []
+        self.fenetre, self.fermeture, self.quitte = None, False, False     # fenêtre de connexion : Chrome normal, sans aucun pilotage
         self._vider()
         threading.Thread(target=self._veille, daemon=True).start()
 
@@ -215,6 +269,8 @@ class Navigateur:
     # ---- vie du navigateur ----
     def demarrer(self):
         with self.cycle:
+            if self.fenetre:
+                raise NavErreur('Connexion en cours dans la fenêtre du Ryzen', 409, 'connexion')
             if self.cdp and self.cdp.vivant:
                 return
             self.profil.mkdir(parents=True, exist_ok=True); self.profil.chmod(0o700)
@@ -260,7 +316,13 @@ class Navigateur:
             for i, u in enumerate(self.reprise[:ONGLETS_MAX]):      # onglets d'avant l'arrêt
                 try:
                     if i:
+                        avant, fin = self.actif, time.monotonic() + 5
                         self._onglet('nouveau')
+                        with self.cond:
+                            while self.actif == avant and time.monotonic() < fin:    # sinon l'adresse remplacerait l'onglet précédent
+                                self.cond.wait(.2)
+                        if self.actif == avant:
+                            continue
                     self._aller(self._resoudre(u))
                 except NavErreur:
                     pass
@@ -308,6 +370,66 @@ class Navigateur:
                 except (NavErreur, subprocess.TimeoutExpired, OSError):
                     pass
             self._tuer()
+
+    # ---- connexion Google : même profil, Chrome normal sur l'écran du Ryzen, Thibaud seul au clavier ----
+    def connecter(self):
+        with self.cycle:
+            if self.fenetre:
+                return
+            env = {k: v for k, v in os.environ.items() if k in ('HOME', 'PATH', 'USER', 'LOGNAME', 'XDG_RUNTIME_DIR', 'TZ')}
+            env.update(bureau(), LANG='fr_FR.UTF-8', LANGUAGE='fr')     # refus éventuel avant de fermer quoi que ce soit
+            o = self.onglets.get(self.actif)
+            retour = apres_connexion(o['url'] if o else '')
+            self.arreter()                      # un profil ne sert qu'à un Chrome à la fois
+            self.reprise = [u for u in self.reprise if not connexion_google(u)][:ONGLETS_MAX - 1] + [retour]
+            try:
+                # Ni port, ni tube, ni option d'automatisation. Même coffre de cookies que l'onglet (password-store).
+                self.fenetre = subprocess.Popen([CHROME, '--user-data-dir=' + str(self.profil), '--no-first-run', '--no-default-browser-check',
+                                                 '--password-store=basic', '--disable-background-mode', '--lang=fr-FR', CONNEXION_URL],
+                                                env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                raise NavErreur('La fenêtre de connexion ne s’ouvre pas', 502, 'connexion')
+            threading.Thread(target=self._suivre, args=(self.fenetre,), daemon=True).start()
+        self._change()
+
+    def fermer_connexion(self):
+        """Depuis Mission Control, sans la croix de la fenêtre : laisser d'abord Chrome écrire ses cookies. `_suivre` rouvre ensuite l'onglet."""
+        with self.cond:
+            p = self.fenetre
+            if not p or self.fermeture:
+                return
+            self.fermeture = True
+        self._change()
+        t = threading.Timer(CONNEXION_ECRITURE, lambda: p.poll() is None and p.terminate()); t.daemon = True; t.start()
+
+    def _suivre(self, p):
+        try:
+            p.wait(timeout=CONNEXION_MAX)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+        try:
+            p.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            p.kill(); p.wait()
+        with self.cycle:
+            self.fenetre, self.fermeture = None, False
+            if not self.quitte:
+                try:
+                    self.demarrer()
+                except Exception as e:
+                    print('navigateur : reprise après connexion impossible (%s)' % type(e).__name__, flush=True)
+        self._change()
+
+    def quitter(self):
+        self.quitte = True
+        p = self.fenetre
+        if p:
+            p.terminate()
+            try:
+                p.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                pass
+        self.arreter()
 
     def _tuer(self):
         cdp, self.cdp = self.cdp, None
@@ -657,6 +779,7 @@ class Navigateur:
         with self.cond:
             o = self.onglets.get(self.actif)
             e = {'type': 'etat', 'marche': bool(self.cdp and o), 'main': self.main, 'action': self.action, 'message': self.message,
+                 'connexion': ('fermeture' if self.fermeture else 'ouverte') if self.fenetre else connexion_google(o['url']) if o else '',
                  'actif': self.actif, 'url': o['url'] if o else '', 'charge': bool(o and o['charge']),
                  'onglets': [{'id': x['id'], 'titre': x['titre'], 'url': x['url']} for x in self.onglets.values()],
                  'dialogue': {k: self.dialogue[k] for k in ('genre', 'texte', 'defaut')} if self.dialogue else None}
@@ -685,6 +808,12 @@ class Navigateur:
             return {'ok': True}
         if op == 'arreter':
             self.prendre(); self.arreter()
+            return {'ok': True}
+        if op == 'connexion':
+            self.prendre(); self.connecter()
+            return {'ok': True}
+        if op == 'connexion_finie':
+            self.fermer_connexion()
             return {'ok': True}
         if op == 'rendre':
             with self.saisie, self.cond:
@@ -1106,4 +1235,4 @@ if __name__ == '__main__':
     signal.signal(signal.SIGTERM, finir); signal.signal(signal.SIGINT, finir)
     print('navigateur partagé : prêt, Chrome à la demande', flush=True)
     serveur.serve_forever()
-    navigateur.arreter()
+    navigateur.quitter()
