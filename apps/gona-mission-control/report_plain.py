@@ -81,10 +81,12 @@ def _cap(text, limit=MAX_RESULT):
     if len(s) <= limit:
         return s
     cut = s.rfind(' ', 0, limit)
-    s = s[:cut if cut > limit * 0.6 else limit].rstrip(' ,;:–—-')
+    if cut < 1:
+        return ''
+    s = s[:cut].rstrip(' ,;:–—-')
     if not _AWAIT.search(s):
         dot = max(s.rfind('. '), s.rfind('! '), s.rfind('? '), s.rfind('… '))
-        if dot > limit * 0.4:
+        if dot >= 0:
             return s[:dot + 1]
     return s if _AWAIT.search(s) else s + ' …'
 

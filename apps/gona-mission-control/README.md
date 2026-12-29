@@ -1,5 +1,12 @@
 # GONA Mission Control (alpha)
 
+### Synthèses locales de rapports
+Une passe de rattrapage au démarrage complète l’historique déjà affiché dans l’onglet et les nouvelles clôtures ; elle ne touche pas la file aux tables. Elle traite d’abord les lectures interactives. Les messages planifiés sans lien cité sont associés uniquement par date et type pour brief du jour, bilan du soir, veille et revue stratégique. Un contenu bref n’est pas gonflé. Une clé déjà calculée n’est jamais relancée ; un échec est réessayé après le délai de 15 minutes.
+
+Sur une clôture ou une lecture, les Markdown directement sous `reports/` du profil peuvent alimenter une file privée (16 places, un seul traitement à la fois). Les réponses de fiche et de liste incluent alors `local_summary`, tableau facultatif de trois paragraphes. Sans résultat, le client utilise le rendu antérieur. Même comportement si le serveur Qwen de boucle locale est absent. Aucun service distant. Les synthèses sont des aides de lecture : le document original fait foi.
+
+Cache privé `DATA_DIR/report-summaries-v1` par clé et contenu, réessai après 15 minutes en cas d’échec. La synthèse devient visible à la prochaine ouverture après génération. Aucun changement des rapports ni de la planification.
+
 Interface web locale pour piloter un Hermes personnel : chat branché sur la vraie conversation Telegram, Kanban, décisions, voix.
 Alpha : HTTP local uniquement (127.0.0.1), authentification par jeton, pas d'exposition réseau.
 

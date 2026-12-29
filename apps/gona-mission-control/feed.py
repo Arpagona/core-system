@@ -24,6 +24,7 @@ import report_images
 import report_net
 import report_plain
 import report_summary
+import report_local_summary
 from gateway_live import redact
 
 KANBAN_KINDS = ('completed', 'blocked', 'gave_up', 'crashed', 'timed_out')
@@ -119,6 +120,9 @@ def card_report(path, task_id, home=None, media=None):
                     r = None
                 if r:
                     summary, origin = str(r[0]).strip(), 'dernier essai'
+            if card.get('status') == 'done':
+                artifacts = report_net.candidate_paths(report_net.completed_payloads(c, task_id), (result_txt,))
+                report_local_summary.attach(out, task_id, result_txt, artifacts)
             if len(str(card.get('result') or '').strip()) < report_net.SHORT_RESULT:
                 extra, extra_from = report_net.find_report(c, card, home)
     except sqlite3.Error:
@@ -320,6 +324,10 @@ class Feed:
                             continue
                         closed = closure_of(c, dict(task)) if task and r['kind'] == 'completed' else None
                         n = kanban_notice(board, dict(task) if task else {'id': r['task_id']}, r['kind'], r['payload'], r['id'], closed)
+                        if r['kind'] == 'completed' and task:
+                            text = dict(task).get('result') or ''
+                            paths = report_net.candidate_paths([r['payload']], (text,))
+                            report_local_summary.attach({}, r['task_id'], text, paths)
                         if n:
                             notices.append(n)
                     cursors[key] = str((rows[-1]['id'] if len(rows) == 200 else top))

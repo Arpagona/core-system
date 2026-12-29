@@ -50,8 +50,11 @@ def _short(text, limit=POINT_CHARS):
     s = plain(text)
     if len(s) <= limit:
         return s
+    ends = [m.end() for m in re.finditer(r'[.!?…][»”"]?(?=\s|$)', s) if m.end() <= limit]
+    if ends:
+        return s[:ends[-1]]
     cut = s.rfind(' ', 0, limit)
-    return s[:cut if cut > limit * 0.6 else limit].rstrip(' ,;:') + ' …'
+    return s[:cut].rstrip(' ,;:') + ' …' if cut > 0 else s.split(' ', 1)[0]
 
 
 def _sentences(text):

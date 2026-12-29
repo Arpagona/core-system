@@ -942,7 +942,7 @@ function cutWords(text, max) {
   text = original.replace(/\s+/g, " "); // compact même si la source contient des retours à la ligne
   if(text.length <= max) return {text, cut: /\n/.test(original)};
   const k = text.lastIndexOf(" ", max);
-  return {text: text.slice(0, k > max * 0.6 ? k : max).replace(/[\s,;:(\[]+$/, "") + " …", cut: true};
+  return {text: text.slice(0, Math.max(k, 0)).replace(/[\s,;:(\[]+$/, "") + " …", cut: true};
 }
 function reportParts(rp) {
   const none = {state: "absent", conclusion: "", lead: "", body: "", size: 0, cut: false};
@@ -1057,7 +1057,15 @@ function reportMedia(rp, where) {
   }
   return box;
 }
-// Texte en clair : une ou deux phrases de français courant. Les preuves, chiffres et diagnostics restent dans la carte.
+// Même synthèse sur la fiche et dans la liste. Jamais de HTML produit par le modèle.
+function localSummary(rp) {
+  const paragraphs = rp?.local_summary;
+  if(!Array.isArray(paragraphs) || paragraphs.length !== 3) return null;
+  const box = node("section", "", "report-en-clair local-summary");
+  box.setAttribute("aria-label", "Synthèse locale");
+  for(const text of paragraphs) box.append(node("p", text, "report-en-clair-text"));
+  return box;
+}
 function reportEnClair(rp) {
   const s = rp && rp.simple;
   const txt = s && s.result ? Suivi.plain(s.result) || "Compte rendu disponible dans la fiche." : "";
@@ -1076,7 +1084,7 @@ function reportHead(rp, task, where) {
   const parts = reportParts(rp);
   if(parts.state === "absent") nodes.push(node("p", "Aucun compte rendu n'est enregistré dans cette carte terminée.", "report-note"));
   else if(parts.state === "summary" && !(rp.simple && rp.simple.result)) nodes.push(node("p", "Seul un résumé de clôture est enregistré ; le rapport complet n'a pas été conservé dans la carte.", "report-note"));
-  const plain = reportEnClair(rp); if(plain) nodes.push(plain);
+  const plain = localSummary(rp) || reportEnClair(rp); if(plain) nodes.push(plain);
   const docs = Suivi.documents(rp?.content); if(docs) nodes.push(docs);
   return nodes;
 }
@@ -1114,6 +1122,7 @@ function renderReportCard(it) {
     return el;
   }
   // brief, rapport planifié, délégation : « À retenir », puis le texte du message, aperçu replié + bouton pour tout lire
+  const summary = localSummary(it); if(summary) el.append(summary);
   const shown = reportTextAll(it);
   const pts = aRetenirPoints(it, null);
   if(pts.length) el.append(aRetenirBlock(pts));
