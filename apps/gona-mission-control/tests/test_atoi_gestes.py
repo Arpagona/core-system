@@ -117,6 +117,49 @@ class Base(unittest.TestCase):
 
 
 class GestesTests(Base):
+    def test_oui_brief_arrete_par_thibaud_sans_ordre(self):
+        self.k.carte(body=VALIDE + 'Ne relance jamais une carte arrêtée par Thibaud.')
+        atoi.balayer()
+        lot = self.lot_de()['lot']
+        qcm.answer(lot, 'q1', 'oui', run_hook=False, resume=False)
+        self.assertEqual(qcm.reprendre(lot)['reprise']['etat'], 'faite')
+        self.assertEqual(qcm._diag('gona', T1)['status'], 'ready')
+
+    def test_oui_apres_commentaire_stop_ou_verrou(self):
+        for card in (T1, T2):
+            self.k.carte(card)
+            atoi.balayer()
+            lot = self.lot_de(card)['lot']
+            if card == T1:
+                self.k.commenter(card, 'mission-control', 'Arrêtée par Thibaud depuis le chat', 2)
+                self.k.commenter(card, 'thibaud', 'QCM À toi — Geste fait ? : Oui, c’est fait')
+            else:
+                atoi.ajouter_verrou(card, 'STOP SÉCURITÉ')
+            qcm.answer(lot, 'q1', 'oui', run_hook=False, resume=False)
+            self.assertEqual(qcm.reprendre(lot)['reprise']['etat'], 'ignoree')
+            self.assertEqual(qcm._diag('gona', card)['status'], 'blocked')
+
+    def test_ordre_chronologique_et_reprise_explicite(self):
+        self.k.carte(commentaires=[('gpt5', 'Arrêtée par Thibaud depuis le chat', 6)])
+        self.assertFalse(qcm._garde_geste('gona', T1))
+        self.k.commenter(T1, 'thibaud', '/stop', 5)
+        self.k.commenter(T1, 'gpt5', 'Je valide la reprise', 4)
+        self.assertTrue(qcm._garde_geste('gona', T1))
+        self.k.commenter(T1, 'thibaud', 'Je valide la reprise', 3)
+        self.assertFalse(qcm._garde_geste('gona', T1))
+        c = self.k.conn()
+        self.addCleanup(c.close)
+        with c:
+            c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)',
+                      (T1, 'human_stop_requested', '{"human_stop":true,"by":"thibaud"}', int(time.time())))
+        self.assertTrue(qcm._garde_geste('gona', T1))
+
+    def test_motif_historique_sans_commentaire(self):
+        self.k.carte(motif='Arrêtée par Thibaud depuis le chat')
+        self.assertIsNone(qcm._diag_geste('gona', T1)['mode'])
+        self.k.carte(kind='needs_input', motif='Arrêtée par Thibaud depuis le chat')
+        self.assertIsNone(qcm._diag('gona', T1)['mode'])
+
     def test_question_unique_pour_action_validee_avec_geste(self):
         self.k.carte(T1)
         r = atoi.balayer()

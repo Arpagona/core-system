@@ -19,7 +19,8 @@ import kanban_attente
 import qcm
 
 CARD = 't_0a0a0a0a'
-SCHEMA = """create table tasks(id text primary key, status text, assignee text, block_kind text, worker_pid integer);
+SCHEMA = """create table task_comments(id integer primary key, task_id text, author text, body text, created_at integer);
+create table tasks(id text primary key, status text, assignee text, block_kind text, worker_pid integer);
 create table task_events(id integer primary key autoincrement, task_id text, run_id integer, kind text, payload text, created_at integer);"""
 
 
