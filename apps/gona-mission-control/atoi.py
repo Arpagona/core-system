@@ -246,7 +246,7 @@ def est_technique(q):
     """Budget de tour ou blocage technique récupérable : jamais de sollicitation. Une vraie question à Thibaud passe par
     le producteur (`demander`), pas par un motif de blocage technique adopté après coup."""
     q = str(q or '')
-    return bool(BUDGET.search(q) or TECHNIQUE.search(q) or ARRET.match(q))
+    return bool(BUDGET.search(q) or TECHNIQUE.search(q) or ARRET.search(q))
 
 
 def _decouper(reason):

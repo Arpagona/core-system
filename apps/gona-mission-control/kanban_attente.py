@@ -28,8 +28,8 @@ def _payload(raw):
 
 # Ancien motif du chat, avant les événements atomiques de gona_human_stop.
 ARRET = re.compile(r"(?:(?:carte|action) )?arr[eê]t(?:[eé]e? par thibaud| humain| demand[eé] par thibaud)\b", re.I)
-_ORDRE = re.compile(r"(?:/stop|stop|arr[eê]te|pause|annule|ne relance pas)\b", re.I)
-_REPRISE = re.compile(r"(?:je (?:valide|autorise) la reprise|reprends|relance)(?: (?:de )?(?:cette |la )?(?:carte|tâche|mission))?[.! ]*", re.I)
+_ORDRE = re.compile(r"(?:non\s*[,;:]?\s*)?(/stop|stop|arr[eê]te|pause|annule|ne relance pas)\b", re.I)
+_REPRISE = re.compile(r"(?:oui\s*[,;:]?\s*)?(?:je (?:valide|autorise) la reprise|reprends|relance)(?: (?:de )?(?:cette |la )?(?:carte|tâche|mission))?[.! ]*", re.I)
 
 
 def arret_humain(conn, card):
