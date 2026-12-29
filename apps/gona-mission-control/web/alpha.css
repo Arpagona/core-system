@@ -728,6 +728,7 @@ body{background:radial-gradient(700px 700px at 0% 0%,var(--halo-violet),transpar
 .report-media-tile .report-video{max-height:34vh}
 .report-media-tile .report-img{max-height:40vh;object-fit:contain}
 .report-en-clair{margin:10px 0 6px}
+.local-summary .report-en-clair-text + p{margin-top:.85em}
 .report-en-clair-text{margin:0;font-size:1.12rem;line-height:1.5;color:#fff;overflow-wrap:anywhere}
 .card.report .report-en-clair-text{font-size:1.05rem}
 .rd-help{margin:0 0 10px}

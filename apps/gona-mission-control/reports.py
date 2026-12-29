@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from gateway_live import redact
+import report_local_summary
 
 TEXT_MAX = 30000
 WINDOW_S = 2 * 86400        # fenêtre de relecture des exécutions récentes (idempotent grâce à la clé)
@@ -153,6 +154,10 @@ class Reports:
                     added += n
             if first:
                 c.execute("insert or ignore into feed_cursors(k,v) values('reports',?)", (repr(now),))
+        if added and not first:
+            for row in new:
+                if row[2] != 'ignored' and row[5] == 'done':
+                    report_local_summary.attach({}, row[0], row[7])
         if added:
             self.be.publish_active({'type': 'reports'})
         return added

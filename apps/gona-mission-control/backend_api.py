@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 import report_summary
+import report_local_summary
 
 # Autorisations (fichiers protégés, commandes dangereuses) : Hermes émet « approval.request » sur le flux du tour.
 # Le chat affiche la demande, l'annonce à voix haute et répond. Sans réponse en délai court, l'action est REFUSÉE
@@ -600,6 +601,8 @@ class ApiBackend:
                 it['a_retenir'] = rep.get('a_retenir') or report_summary.a_retenir(rep.get('content') or '', rep.get('conclusion') or '')
             else:
                 it['a_retenir'] = report_summary.a_retenir(it.get('text') or '')
+                if it.get('state') == 'done' and it.get('key', '').startswith('cron:'):
+                    report_local_summary.attach(it, it['key'], it.get('text') or '')
         return page
 
     def report_reply_context(self, key):
