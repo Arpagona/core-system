@@ -32,20 +32,28 @@ class RoutageModelesTests(unittest.TestCase):
             'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3')})
         self.assertEqual(set(server.MODEL_ALIASES), {'astra', 'deepseek', 'qwen'})
 
-    def test_frontiere_paris_et_creation_native(self):
+    def test_defaut_deepseek_et_explicite_opus_astra(self):
+        self.assertEqual(wp.choose(), ('deepseek-v4.1-flash', 'opencode-go'))
+        self.assertEqual(wp.choose('deepseek'), wp.choose())
+        self.assertEqual(wp.choose('opus'), ('claude-opus-5-6', 'claude-subscription-directsdk-experimental'))
+        self.assertEqual(wp.choose('astra'), ('gpt-6.3-astra', 'openai-codex'))
+        self.assertEqual(wp.choose('qwen'), ('qwen3.8-27b-exl3', 'custom:b70-exl3'))
+        for invalid in ('autre', '', []):
+            with self.assertRaises(ValueError):
+                wp.choose(invalid)
+
+    def test_creation_native_sans_alias_deepseek(self):
         event = dict(assignee='gpt5', model_override=None, provider_override=None)
-        for iso, expected in [('2026-12-30T22:59:59+00:00', ('claude-opus-5-6', 'claude-subscription-directsdk-experimental')),
-                              ('2026-12-30T23:00:00+00:00', ('gpt-6.3-astra', 'openai-codex'))]:
+        for iso in ('2026-12-29T12:00:00+00:00', '2026-12-30T22:59:59+00:00',
+                    '2026-12-30T23:00:00+00:00', '2027-06-01T12:00:00+00:00'):
             instant = datetime.fromisoformat(iso)
-            self.assertEqual(wp.implicit_pair(event, instant.timestamp()), expected)
-            with patch.object(wp, 'datetime') as clock:
-                clock.now.return_value = instant
-                chat = tasks.create_args('Titre témoin', 'cle-1')
-                mission = declencheur.carte_args('Titre', 'cle', 'gpt5', 'arpagona', 5, 't_12345678')
-                for args in (chat, mission):
-                    self.assertEqual((args[args.index('--model')+1], args[args.index('--provider')+1]), expected)
-                self.assertEqual(chat[-2:], ('--', 'Titre témoin'))
-                self.assertEqual(mission[-3:], ['--parent', 't_12345678', 'Titre'])
+            self.assertEqual(wp.implicit_pair(event, instant.timestamp()), wp.WORKERS['deepseek'])
+        chat = tasks.create_args('Titre témoin', 'cle-1')
+        mission = declencheur.carte_args('Titre', 'cle', 'gpt5', 'arpagona', 5, 't_12345678')
+        for args in (chat, mission):
+            self.assertEqual((args[args.index('--model')+1], args[args.index('--provider')+1]), wp.WORKERS['deepseek'])
+        self.assertEqual(chat[-2:], ('--', 'Titre témoin'))
+        self.assertEqual(mission[-3:], ['--parent', 't_12345678', 'Titre'])
         self.assertIsNone(wp.implicit_pair(dict(event, model_override='explicit'), instant.timestamp()))
 
     def test_carte_native_ancien_defaut_et_choix_explicite(self):
@@ -55,10 +63,14 @@ class RoutageModelesTests(unittest.TestCase):
             with sqlite3.connect(db) as c:
                 c.execute('create table task_events(id integer primary key, task_id, kind, payload, created_at)')
                 event = dict(assignee='gpt5', model_override=None, provider_override=None)
-                c.execute("insert into task_events values(1,'t','created',?,?)", (json.dumps(event), wp.SWITCH.timestamp()-1))
+                c.execute("insert into task_events values(1,'t','created',?,?)", (json.dumps(event), 1798600000))
                 c.commit()
-                self.assertEqual(wp.native_default(context), wp.WORKERS['opus'])
+                self.assertEqual(wp.native_default(context), wp.WORKERS['deepseek'])
                 c.execute("insert into task_events values(2,'t','model_override_set','{}',1)")
+                c.commit()
+                self.assertIsNone(wp.native_default(context))
+                explicit = dict(assignee='gpt5', model_override='gpt-6.3-astra', provider_override='openai-codex')
+                c.execute("insert into task_events values(3,'t','created',?,2)", (json.dumps(explicit),))
                 c.commit()
                 self.assertIsNone(wp.native_default(context))
 
