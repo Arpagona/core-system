@@ -57,6 +57,7 @@ try {
   for (const [w, inset] of [[360, 0], [390, 0], [390, 47]]) {
     const p = await ouvrir({ width: w, height: 844, mobile: true }, { inset });
     await p.eval(`openView('reports',false)`);
+    await sleep(600); // mesurer après la transition horizontale de la rubrique
     const hAtt = 50 + inset;
     const m = await p.eval(CONTRASTE);
     const tag = `${w} px${inset ? " + encoche " + inset : ""}`;
