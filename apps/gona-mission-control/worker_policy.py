@@ -1,9 +1,10 @@
-"""Politique des cartes gpt5, jamais du chat, des auxiliaires ou des crons."""
-from datetime import datetime
-from zoneinfo import ZoneInfo
+"""Politique des cartes gpt5, jamais du chat, des auxiliaires ou des crons.
 
-PARIS = ZoneInfo('Europe/Paris')
-SWITCH = datetime(2026, 12, 31, tzinfo=PARIS)
+Défaut unique, quelle que soit la date : DeepSeek V4.1 Flash. Opus et Astra
+ne s'obtiennent que par choix explicite (--model opus / --model astra), pour
+les tâches à valeur ajoutée : audit, architecture, conception délicate,
+rédaction stratégique.
+"""
 WORKERS = {
     'opus': ('claude-opus-5-6', 'claude-subscription-directsdk-experimental'),
     'astra': ('gpt-6.3-astra', 'openai-codex'),
@@ -14,19 +15,22 @@ WORKER_NAMES = {pair[0]: ('DeepSeek' if key == 'deepseek' else key.title())
                 for key, pair in WORKERS.items()}
 
 
-def choose(alias=None, now=None):
+def choose(alias=None):
+    """Sans alias : DeepSeek V4.1 Flash, défaut des cartes gpt5 à toute date.
+    Opus et Astra restent accessibles par choix explicite seulement."""
     if alias is None:
-        alias = 'opus' if (now or datetime.now(PARIS)) < SWITCH else 'astra'
+        alias = 'deepseek'
     if not isinstance(alias, str) or alias not in WORKERS:
         raise ValueError('Modèle de tâche inconnu.')
     return WORKERS[alias]
 
 
-def implicit_pair(event, created_at):
-    """L'ancien défaut SQL du board n'est pas un choix humain. Ne jamais déduire d'un événement incomplet."""
+def implicit_pair(event, created_at=None):
+    """L'ancien défaut SQL du board n'est pas un choix humain. Ne jamais déduire d'un événement incomplet.
+    Sans choix explicite, le défaut est DeepSeek, quelle que soit la date de création."""
     if (event.get('assignee') == 'gpt5' and event.get('model_override', '') is None
             and event.get('provider_override', '') is None and created_at):
-        return choose(now=datetime.fromtimestamp(created_at, PARIS))
+        return choose()
     return None
 
 
