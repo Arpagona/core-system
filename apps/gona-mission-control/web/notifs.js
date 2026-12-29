@@ -48,6 +48,7 @@
     if (nb) {
       var open = document.body.classList.contains("nav-open");
       paintBadge(nb, open ? 0 : tot.a, open ? 0 : tot.u);
+      paintBadge($("chat-badge"), open ? 0 : tot.a, open ? 0 : tot.u);
     }
     var all = $("reports-readall"); if (all) all.hidden = !(rub.reports && rub.reports.unread - localExtra() > 0);
     decorate();
@@ -84,6 +85,7 @@
   function clear() {
     Object.keys(BADGES).forEach(function (v) { paintBadge($(BADGES[v]), 0, 0); });
     paintBadge($("nav-badge"), 0, 0);
+    paintBadge($("chat-badge"), 0, 0);
     document.querySelectorAll("#reports-list article.report[data-unread]").forEach(function (a) { a.removeAttribute("data-unread"); var m = a.querySelector(".report-new"); if (m) m.remove(); });
   }
   function jfetch(path, body) {

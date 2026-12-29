@@ -1,0 +1,41 @@
+// Banc local sandbox.py exclusivement, session jetable.
+import {launch,newPage,sleep} from './cdp.mjs';
+import assert from 'node:assert/strict';
+const base=process.env.BASE || 'http://127.0.0.1:8745';
+assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
+const b=await launch(9487);
+try {
+  const p=await newPage(b.port,{width:390,height:844,mobile:true});
+  const check=async expr=>assert.ok(await p.waitFor(expr,6000),expr);
+  const shot=async label=>{await sleep(300);await p.shot(`${process.argv[2] || '.'}/${label}.png`);};
+  await p.goto(base+'/?t=sandbox-token',1800);
+  await p.eval(`runCommand('/new')`);
+  await check(`!document.querySelector('header.bar').offsetHeight && $('chat-menu').offsetWidth>=40`);
+  await p.eval(`$('text').value='lent exemple de préparation du devis'; $('text').dispatchEvent(new Event('input',{bubbles:true})); $('chat-form').requestSubmit(); true`);
+  await check(`stream?.active && $('spirit').dataset.state==='thinking'`);
+  await shot('travail');
+  await p.click('#stop');
+  await check(`$('stop-info').classList.contains('shown') && stopInfo($('stop-info').textContent)`);
+  await shot('interruption');
+  await sleep(5050);
+  await check(`getComputedStyle($('stop-info')).visibility==='hidden' && !$('log').innerText.includes('Interruption demandée')`);
+  await p.eval(`saveBubbles()`);
+  assert.ok(await p.eval(`!sessionStorage.getItem(CMDKEY).includes('/stop')`));
+  await p.eval(`sessionStorage.setItem(CMDKEY,JSON.stringify(['<small>/stop</small><pre>Interruption demandée sur le tour en cours.</pre>']))`);
+  await p.goto(base+'/',1800);
+  await check(`$('chat-menu').offsetWidth && !$('log').innerText.includes('Interruption demandée') && !sessionStorage.getItem(CMDKEY).includes('/stop')`);
+  await shot('apres');
+  assert.ok(await p.eval(`stopInfo('Interruption demandée sur le tour en cours.') && !stopInfo('Interruption demandée sur le tour en cours. Suite')`));
+  await p.eval(`controlCard({kind:'clarify',prompt_id:'test',question:'Quel format utiliser ?'});true`);
+  await check(`getComputedStyle($('view-chat')).getPropertyValue('--signal').trim()==='#ffcf70'`);
+  await shot('attente');
+  await p.eval(`settleControls('clarify','test','');handleStream({type:'complete',status:'error',text:'Erreur de test'});true`);
+  await check(`getComputedStyle($('view-chat')).getPropertyValue('--signal').trim()==='#ff909c'`);
+  await shot('erreur');
+  await p.click('#chat-menu'); await check(`$('nav').offsetHeight>0`);
+  await p.eval(`document.querySelector('#nav [data-view="reports"]').click()`);
+  await check(`document.querySelector('header.bar').offsetHeight===50`);
+  assert.deepEqual(p.consoleErrors(),[]);
+  console.log('PASS mobile 390 : arrêt, expiration, historique, états, navigation');
+  p.close();
+} finally { b.close(); }

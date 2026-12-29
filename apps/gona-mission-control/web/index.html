@@ -42,7 +42,8 @@
  </nav>
  <div class="workspace">
  <section id="view-chat" class="chat panel">
-  <div class="section-head"><button id="chat-menu" class="chat-circle" type="button" aria-label="Parcourir les rubriques" title="Rubriques">☰</button><div class="head-id"><p class="eyebrow">Votre copilote</p><button id="spirit" class="spirit" type="button" data-state="rest" data-n="0" aria-controls="tasks-line" aria-expanded="false" aria-label="GONA est au repos. Afficher les tâches."><svg class="spirit-svg" viewBox="2 22 252 212" width="30" height="26" aria-hidden="true" focusable="false">
+  <div id="stop-info" role="status"></div>
+  <div class="section-head"><button id="chat-menu" class="chat-circle" type="button" aria-label="Parcourir les rubriques" title="Rubriques" aria-controls="nav">☰<span id="chat-badge" class="badge" hidden></span></button><div class="head-id"><p class="eyebrow">Votre copilote</p><button id="spirit" class="spirit" type="button" data-state="rest" data-n="0" aria-controls="tasks-line" aria-expanded="false" aria-label="GONA est au repos. Afficher les tâches."><svg class="spirit-svg" viewBox="2 22 252 212" width="30" height="26" aria-hidden="true" focusable="false">
     <defs>
      <radialGradient id="sp-light"><stop stop-color="#fff"/><stop offset=".38" stop-color="#4cd7f6"/><stop offset="1" stop-color="#4cd7f6" stop-opacity="0"/></radialGradient>
      <radialGradient id="sp-gold"><stop stop-color="#fff"/><stop offset=".38" stop-color="#ffdc51"/><stop offset="1" stop-color="#ffdc51" stop-opacity="0"/></radialGradient>
@@ -54,7 +55,12 @@
     </defs>
     <g class="sp-halo"><ellipse class="sp-breath" cx="128" cy="128" rx="147" ry="130"/></g>
     <g class="sp-amber"><ellipse cx="128" cy="128" rx="147" ry="130"/></g>
-    <image class="sp-logo" href="logo.png" width="256" height="256"/>
+    <!-- Tracé du lanceur Android, sans les aplats du prisme. -->
+    <g class="sp-logo" fill="none" stroke="white" stroke-linejoin="round" stroke-linecap="round">
+     <path stroke-width="12" d="M127 30 L9 228 H246 Z"/>
+     <path stroke-width="6" d="M127 30V228 M9 228L66 194L127 93L160 144L246 228L127 164L66 194 M127 164L198 122"/>
+     <g stroke-width="6" fill="var(--bg)"><circle cx="127" cy="93" r="11"/><circle cx="127" cy="164" r="11"/><circle cx="66" cy="194" r="11"/><circle cx="160" cy="144" r="11"/></g>
+    </g>
     <g class="sp-rest"><g class="sp-breath"><use href="#sp-t"/><use href="#sp-l"/><use href="#sp-c"/><use href="#sp-r"/></g></g>
     <g class="sp-network" stroke-linecap="round">
      <g class="sp-chain sp-one">

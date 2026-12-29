@@ -63,6 +63,15 @@ function makeEphemeral(b) {
   b.addEventListener("focusout", () => { setTimeout(() => { focus = b.contains(document.activeElement); arm(); }, 0); });
   return arm;
 }
+const stopInfo = text => /^Interruption demandée sur le tour en cours(?: \(même mécanisme que \/stop dans Telegram\))?\.$/.test(String(text).trim());
+let stopTimer;
+function showStopInfo(message) {
+  const toast = $("stop-info");
+  clearTimeout(stopTimer);
+  toast.textContent = message || "Interruption demandée sur le tour en cours.";
+  toast.classList.add("shown");
+  stopTimer = setTimeout(() => toast.classList.remove("shown"), 5000);
+}
 function saveBubbles() {
   try { sessionStorage.setItem(CMDKEY, JSON.stringify(cmdBubbles.filter(b => !b.dataset.eph).map(b => { const c = b.cloneNode(true); c.querySelectorAll("button,input,select").forEach(x => x.remove()); return c.innerHTML; }))); } catch(e) {}
 }
@@ -72,7 +81,7 @@ function restoreBubbles() {
     for(const h of JSON.parse(sessionStorage.getItem(CMDKEY) || "[]")) {
       const b = document.createElement("div"); b.className = "msg system cmd"; b.innerHTML = h;
       const head = b.querySelector("small");   // anciens encarts /status et /model : retirés dès le chargement
-      if(head && isEphemeralCmd(head.textContent)) { dropped = true; continue; }
+      if(head && (isEphemeralCmd(head.textContent) || (head.textContent.trim() === "/stop" && !b.querySelector("pre")?.textContent.startsWith("⚠")))) { dropped = true; continue; }
       cmdBubbles.push(b);
     }
     if(dropped) sessionStorage.setItem(CMDKEY, JSON.stringify(cmdBubbles.map(b => b.innerHTML)));
@@ -229,6 +238,7 @@ function autoSpeak() {
 async function loadConversation(force) {
   if(!session) return;
   const data = await api("/api/channel/messages?id="+encodeURIComponent(session));
+  data.messages = (data.messages || []).filter(m => m.role !== "assistant" || !stopInfo(m.text || m.content));
   lastMessages = data.messages || [];
   autoSpeak();
   if(stream && stream.active && !force) return;
@@ -300,6 +310,7 @@ let sending = false, lastFailed = null;
 function setBusy(on, label) {
   const changed = busy !== !!on;
   busy = on;
+  if(on) $("view-chat").removeAttribute("data-error");
   if(changed && window.Tasks && Tasks.repaintSpirit) Tasks.repaintSpirit();
   $("send").disabled = sending || (!$("text").value.trim() && !attached.length);
   $("stop").hidden = !on;
@@ -509,6 +520,12 @@ function handleStream(data) {
     sessionStorage.removeItem(PENDING);
     setBusy(false, "");
     const text = data.text || stream.raw || "";
+    $("view-chat").toggleAttribute("data-error", data.status === "error");
+    if(data.status !== "error" && stopInfo(text)) {
+      stream.bubble?.remove();
+      closeStream();
+      return showStopInfo();
+    }
     if(stream.bubble && text) {
       finishStreamBubble();
       stream.bubble.innerHTML = fmt(text);
@@ -796,6 +813,10 @@ async function runCommand(text) {
     startStream();
     $("text").value = "";
     return;
+  }
+  if(out.ok && out.kind === "info" && text.trim() === "/stop") {
+    $("text").value = "";
+    return showStopInfo(stopInfo(out.text) ? null : out.text);
   }
   const b = node("div", "", "msg system cmd");
   const eph = isEphemeralCmd(text);
@@ -1238,6 +1259,7 @@ function glisseVue(from, to) {
 function openView(name, focus) {
   const view = GONA_VIEWS.includes(name) ? name : "chat";
   const prevView = $("app-view").dataset.view;
+  if(view !== "chat") $("stop-info").classList.remove("shown");
   document.querySelectorAll(".tab").forEach(t => {
     const on = t.dataset.view === view;
     t.classList.toggle("on", on);
