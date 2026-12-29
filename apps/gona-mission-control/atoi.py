@@ -59,7 +59,7 @@ TECHNIQUE = re.compile(r"timeout|hors d[eé]lai|quota|provider|cr[eé]dentiel(?:
                        r"erreur (?:r[eé]seau|api|transitoire|temporaire)|outils? indisponibles?|"
                        r"worker .*exited|code d.exit|connexion (?:refus|perdue)|ressource indisponible", re.I)
 SECURITE = re.compile(r"STOP\s+S[EÉ]CURIT[EÉ]|arr[eê]t\s+(?:de\s+)?s[eé]curit[eé]|collision", re.I)
-ARRET = re.compile(r"arr[eê]t[eé]e? par thibaud|arr[eê]t humain|arr[eê]t demand[eé] par thibaud", re.I)
+ARRET = kanban_attente.ARRET
 SECURITE_LEVEE = re.compile(r"STOP\s+LEV[EÉ]|reprise autoris[eé]e|feu vert s[eé]curit[eé]", re.I)
 # Une question d’ancien compte rendu n’est réconciliée que si elle est récente ; sinon elle est classée périmée.
 FRAICHEUR_JOURS = 7
@@ -246,7 +246,7 @@ def est_technique(q):
     """Budget de tour ou blocage technique récupérable : jamais de sollicitation. Une vraie question à Thibaud passe par
     le producteur (`demander`), pas par un motif de blocage technique adopté après coup."""
     q = str(q or '')
-    return bool(BUDGET.search(q) or TECHNIQUE.search(q) or ARRET.search(q))
+    return bool(BUDGET.search(q) or TECHNIQUE.search(q) or ARRET.match(q))
 
 
 def _decouper(reason):
@@ -749,7 +749,7 @@ def actions_avec_geste(conn, board='gona', maintenant=None):
             constat['securite'].append(card)
             continue
         coms = _commentaires(conn, card)
-        if ARRET.search(str(carte.get('body') or '')) or any(ARRET.search(str(b or '')) for _, b, _ in coms):
+        if kanban_attente.arret_humain(conn, card):
             constat['arret'].append(card)
             continue
         if depot_prouve(conn, card):

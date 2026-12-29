@@ -272,18 +272,12 @@ def _garde_geste(board, card):
         try:
             if atoi.verrou_securite(c, card):
                 return 'arrêt de sécurité inscrit sur cette carte'
-            row = c.execute('select body from tasks where id=?', (card,)).fetchone()
-            textes = [str(row[0] or '') if row else '']
-            try:
-                textes += [str(r[0] or '') for r in c.execute('select body from task_comments where task_id=? order by id', (card,))]
-            except sqlite3.Error:
-                pass
-            if any(atoi.ARRET.search(t) for t in textes):
+            if kanban_attente.arret_humain(c, card):
                 return 'arrêt humain inscrit sur cette carte'
         finally:
             c.close()
     except (sqlite3.Error, OSError):
-        pass
+        return 'vérification des arrêts impossible'
     return ''
 
 
@@ -411,6 +405,9 @@ def _reprendre_verrouille(s):
         if g is not None:
             return g
         return _noter_reprise(sid, 'ignoree', 'Carte non reprise : %s.' % d['why'], card)
+    garde = _garde_geste(board, card)
+    if garde:
+        return _noter_reprise(sid, 'ignoree', 'Carte non reprise : %s.' % garde, card)
     if d['event'] in _lire_reprise(sid).get('faits', []):
         return _noter_reprise(sid, 'faite', 'Cette attente a déjà été reprise : rien de plus à faire.', card)
     try:

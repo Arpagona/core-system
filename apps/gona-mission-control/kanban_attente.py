@@ -11,6 +11,7 @@ Tout le reste (pause manuelle, arrêt demandé, planifiée, `capability`, `trans
 carte sans responsable, carte en cours, terminée, archivée) n'est jamais repris.
 """
 import json
+import re
 import sqlite3
 
 # Événements sans effet sur l'état de la carte : ils peuvent suivre le blocage sans l'invalider.
@@ -23,6 +24,40 @@ def _payload(raw):
     except (TypeError, ValueError):
         return {}
     return p if isinstance(p, dict) else {}
+
+
+# Ancien motif du chat, avant les événements atomiques de gona_human_stop.
+ARRET = re.compile(r"(?:(?:carte|action) )?arr[eê]t(?:[eé]e? par thibaud| humain| demand[eé] par thibaud)\b", re.I)
+_ORDRE = re.compile(r"(?:/stop|stop|arr[eê]te|pause|annule|ne relance pas)\b", re.I)
+_REPRISE = re.compile(r"(?:je (?:valide|autorise) la reprise|reprends|relance)(?: (?:de )?(?:cette |la )?(?:carte|tâche|mission))?[.! ]*", re.I)
+
+
+def arret_humain(conn, card):
+    """Seul un ordre explicite plus récent annule un arrêt. À égalité, l'arrêt prime.
+
+    Ne jamais interpréter le brief ni le Oui d'un lot (recopié avant la garde).
+    Les événements d'état et le verrou sécurité restent contrôlés séparément.
+    """
+    stop = reprise = -1
+    for kind, raw, ts in conn.execute(
+            "select kind,payload,created_at from task_events where task_id=? and kind in "
+            "('blocked','block_loop_detected','human_stop_requested','human_stop_killed')", (card,)):
+        data = _payload(raw)
+        if kind.startswith('human_stop_') or data.get('human_stop') or ARRET.match(str(data.get('reason') or '').strip()):
+            if ts is None:
+                return True
+            stop = max(stop, ts)
+    for author, body, ts in conn.execute(
+            "select author,body,created_at from task_comments where task_id=? and lower(author) in ('thibaud','mission-control')", (card,)):
+        text = (body or '').strip()
+        humain = author.lower() == 'thibaud'
+        if ARRET.match(text) or (humain and _ORDRE.match(text)):
+            if ts is None:
+                return True
+            stop = max(stop, ts)
+        elif humain and ts is not None and _REPRISE.fullmatch(text):
+            reprise = max(reprise, ts)
+    return stop >= 0 and stop >= reprise
 
 
 def diagnostic(conn, card):
@@ -39,6 +74,8 @@ def diagnostic(conn, card):
         return out('carte sans responsable : jamais relancée automatiquement')
     if t['block_kind'] != 'needs_input':
         return out('pause ou sécurité (%s) : non reprise' % (t['block_kind'] or 'sans type'))
+    if arret_humain(conn, card):
+        return out('arrêt humain inscrit sur cette carte')
     marks = ','.join('?' * len(BENIGN))
     last = conn.execute('select id, kind, payload from task_events where task_id=? and kind not in (%s) order by id desc limit 1' % marks,
                         (card, *BENIGN)).fetchone()
@@ -75,6 +112,8 @@ def diagnostic_geste(conn, card):
         return out('blocage %s : pas un geste en attente' % (t['block_kind'] or 'sans type'))
     if t['worker_pid']:
         return out('un worker est encore actif')
+    if arret_humain(conn, card):
+        return out('arrêt humain inscrit sur cette carte')
     marks = ','.join('?' * len(BENIGN))
     last = conn.execute('select id, kind, payload from task_events where task_id=? and kind not in (%s) order by id desc limit 1' % marks,
                         (card, *BENIGN)).fetchone()
