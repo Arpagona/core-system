@@ -61,6 +61,7 @@ const TaskTracking = (() => {
     ['En cours', t => t.state === 'running' || t.state === 'unconfirmed'],
     ['Bloquée côté GONA', t => t.state === 'blocked'],
     ['Attend son tour', t => t.state === 'queued'],
+    ['Reportées', t => t.state === 'scheduled'],
     ['Échec ou arrêtée', t => t.state === 'failed' || t.state === 'stopped'],
     ['Terminées (24 h)', t => t.state === 'done' || t.state === 'partial' || t.closed === true],
   ];
@@ -144,7 +145,7 @@ const Suivi = (() => {
     waiting: ['◆ À toi','ambre'], running: ['▶ En cours','cyan'], done: ['✓ Terminées','lime'],
     queued: ['◷ En file','iris'], blocked: ['! GONA bloquée','rose'], paused: ['! À vérifier','rose'],
     unconfirmed: ['◌ Sans nouvelles','ambre'], partial: ['◐ Incomplètes','ambre'],
-    failed: ['× Échecs','rose'], stopped: ['■ Arrêtées','gris']
+    scheduled: ['◷ Reportées','iris'], failed: ['× Échecs','rose'], stopped: ['■ Arrêtées','gris']
   };
   // Certains anciens titres recopient la demande de décision, et certains résumés son historique.
   function subject(raw) {
@@ -242,6 +243,61 @@ const Suivi = (() => {
     s.root.querySelector('[aria-current=true]')?.removeAttribute('aria-current');
     s.chosen='';
   }
+  function management(x,root) {
+    root.replaceChildren();
+    if(!x.manageable) return;
+    if(x.can_retry) {
+      root.append(button('Continuer avec une consigne',()=>manage(x,'continue')));
+      if(x.status!=='scheduled') root.append(button('Reporter',()=>manage(x,'schedule')));
+    } else root.append(make('p','hint','Arrêt protégé · reprise et report indisponibles.'));
+    if(x.status!=='scheduled') root.append(button('Supprimer',()=>manage(x,'archive')));
+  }
+  function manage(x,op) {
+    const d=make('dialog','sv-palette task-manage'), form=make('form'), msg=make('p','hint');
+    const schedule=op==='schedule', archive=op==='archive';
+    const title=archive?'Supprimer de la liste ?':schedule?'Reporter':'Continuer avec une consigne';
+    d.setAttribute('aria-label',title); msg.setAttribute('role','status');
+    form.append(make('h3','',title),make('strong','',x.title));
+    if(x.atoi?.lot) form.append(make('p','hint','La demande dans « À toi » sera classée sans valider de choix.'));
+    const choice=make('select','sv-search'), date=make('input','sv-search'), text=make('textarea','sv-search');
+    if(archive) form.append(make('p','','La carte sera archivée. Tu pourras la restaurer.'));
+    else if(schedule) {
+      choice.setAttribute('aria-label','Reprise');
+      for(const [label,value] of [['Demain à 9 h','1'],['Dans une semaine à 9 h','7'],['Date libre','date'],['Sans échéance','none']]) choice.add(new Option(label,value));
+      date.type='datetime-local'; date.hidden=true; date.setAttribute('aria-label','Date et heure locales');
+      choice.onchange=()=>{date.hidden=choice.value!=='date';date.required=!date.hidden;};
+      form.append(choice,date);
+    } else {
+      text.placeholder='Ta consigne…'; text.setAttribute('aria-label','Consigne'); text.maxLength=8000; text.required=true;
+      form.append(text);
+    }
+    const buttons=make('div','sv-tools'), cancel=button('Annuler',()=>d.close());
+    const send=button(archive?'Archiver':schedule?'Confirmer le report':'Envoyer',null);send.type='submit';
+    buttons.append(cancel,send);form.append(msg,buttons);d.append(form);
+    form.onsubmit=async e=>{
+      e.preventDefault();if(send.disabled)return;
+      const body={task:x.task,lot:x.atoi?.lot};
+      if(schedule && choice.value!=='none') {
+        const when=choice.value==='date'?new Date(date.value):new Date();
+        if(choice.value!=='date'){when.setDate(when.getDate()+Number(choice.value));when.setHours(9,0,0,0);}
+        if(!(when>Date.now())){msg.textContent='Choisis une date future.';return;}
+        body.until=when.toISOString();
+      }
+      if(op==='continue') body.text=text.value.trim();
+      send.disabled=cancel.disabled=true;msg.textContent='Enregistrement…';
+      try {
+        const result=await api('/api/task/'+op,body);
+        form.replaceChildren(make('strong','',x.title),make('p','',result.note));
+        if(body.text) form.append(make('p','',body.text));
+        if(schedule) form.append(make('p','',body.until?new Date(body.until).toLocaleString('fr-FR'):'Sans échéance'));
+        const ok=button('Fermer',()=>d.close());form.append(ok);ok.focus();
+        const view=views.get('tasks');
+        if(view?.chosen===x.task) close(view);
+        await Tasks.refresh();
+      } catch(err){msg.textContent=err.message;send.disabled=cancel.disabled=false;}
+    };
+    d.onclose=()=>d.remove(); document.body.append(d);d.showModal();if(op==='continue')text.focus();
+  }
   function preview(s,x,trigger,mouse,refresh=false) {
     const hadFocus=s.side.contains(document.activeElement);
     const side=s.side, back=button('← Liste',()=>{const id=trigger.dataset.id;close(s); ([...s.root.querySelectorAll('.sv-open')].find(n=>n.dataset.id===id) || s.search).focus();});
@@ -253,13 +309,13 @@ const Suivi = (() => {
     } else {
       const actions=make('div','sv-tools');
       side.append(make('h3','',x.title),actions);
+      management(x,actions);
       if(x.atoi?.etat==='atoi' || x.state==='waiting') actions.append(button('Ouvrir À toi',ouvrirAtoi));
       else if(['running','queued','blocked','paused','unconfirmed'].includes(x.state)) {
-        const retry=x.can_retry===true;
-        if(x.state==='running' || retry) actions.append(button(retry?'Relancer avec une consigne':'Donner une consigne',()=>{
+        if(x.state==='running') actions.append(button('Donner une consigne',()=>{
           openView('chat',false); Tasks.setTarget(x.task,x.title);
         }));
-        if(x.can_stop ?? (x.conv || x.origin)) actions.append(button('Arrêter',async e=>{
+        if(x.can_stop ?? (x.conv || x.origin)) actions.append(button('Arrêter sans archiver',async e=>{
           const ok=await Tasks.stopTask(x.task,e.currentTarget);
           if(ok) close(s);
           else if(ok!==false) side.append(make('p','','Arrêt non confirmé. Actualise la liste.'));
@@ -382,5 +438,5 @@ const Suivi = (() => {
     }
   }
   if(typeof document!=='undefined') {settings();document.addEventListener('keydown',shortcuts);}
-  return {tasks,reports,classic,documents,plain,subject,reveal(){const s=views.get('reports');if(s){close(s);reset(s);}}};
+  return {management,tasks,reports,classic,documents,plain,subject,reveal(){const s=views.get('reports');if(s){close(s);reset(s);}}};
 })();

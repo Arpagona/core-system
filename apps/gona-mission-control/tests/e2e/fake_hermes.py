@@ -31,9 +31,14 @@ if cmd == 'create':
 elif cmd == 'comment':
     author = rest[rest.index('--author') + 1]; tid = next(x for x in rest if x.startswith('t_')); text = rest[-1]
     db.execute('insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)', (tid, author, text, now)); db.commit()
+elif cmd in ('schedule', 'archive'):
+    tid = rest[0]
+    state = 'scheduled' if cmd == 'schedule' else 'archived'
+    db.execute('update tasks set status=? where id=?', (state, tid))
+    ev(tid, state, {'args': rest}); db.commit()
 elif cmd == 'unblock':
     tid = rest[0]
-    db.execute("update tasks set status='ready', block_kind=null where id=? and status='blocked'", (tid,)); ev(tid, 'unblocked'); db.commit()
+    db.execute("update tasks set status='ready', block_kind=null where id=? and status in ('blocked','scheduled')", (tid,)); ev(tid, 'unblocked'); db.commit()
 elif cmd == 'reclaim':
     tid = rest[0]; db.execute("update tasks set status='ready' where id=?", (tid,)); ev(tid, 'reclaimed'); db.commit()
 elif cmd == 'block':

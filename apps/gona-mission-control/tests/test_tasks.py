@@ -143,7 +143,7 @@ class TasksTests(unittest.TestCase):
     def test_never_counts_queue_triage_or_lost_signal_as_running(self):
         task = self.start()
         for status, expected in [('ready', 'queued'), ('todo', 'queued'), ('triage', 'blocked'),
-                                 ('review', 'blocked'), ('scheduled', 'blocked'), ('running', 'unconfirmed')]:
+                                 ('review', 'blocked'), ('running', 'unconfirmed')]:
             with self.subTest(status=status):
                 self.sql('update tasks set status=? where id=?', status, task)
                 snap = self.tb.snapshot()
@@ -217,6 +217,54 @@ class TasksTests(unittest.TestCase):
         with self.assertRaises(tasks.TaskError):
             self.tb.reply(task, 'Oui')
         self.assertEqual(self.tb.get(task)['state'], 'waiting')
+
+    def test_park_and_archive_outside_active_list(self):
+        a, b = self.start(), self.start('Autre', 'imac-mc-s2')
+        self.sql("update tasks set status='blocked'")
+        self.assertEqual(self.tb.snapshot()['presence']['mode'], 'rest')
+        with self.assertRaises(tasks.TaskError):
+            self.tb.manage(a, 'schedule', until='2020-01-01T10:00:00Z')
+        self.tb.manage(a, 'schedule', until=None)
+        self.tb.manage(b, 'archive')
+        snap = self.tb.snapshot()
+        self.assertEqual(snap['tasks'], [])
+        self.assertEqual([x['task'] for x in snap['deferred']], [a])
+        self.tb.manage(a, 'continue', text='Reprendre le dossier')
+        self.assertEqual(self.tb.get(a)['status'], 'ready')
+        with self.assertRaises(tasks.TaskError):
+            self.tb.manage(b, 'continue', text='Ne pas reprendre')
+
+    def test_report_date_et_presence_sans_fausse_alerte(self):
+        t = self.start()
+        self.sql("update tasks set status='blocked' where id=?", t)
+        self.tb.manage(t, 'schedule', until='2090-01-05T09:00:00+01:00')
+        payload = self.sql("select payload from task_events where task_id=? and kind='scheduled'", t)[0][0]
+        self.assertEqual(json.loads(payload)['args'][1:3], ['--until', '2090-01-05T09:00:00+01:00'])
+        self.assertEqual(self.tb.snapshot()['presence']['blocked'], 0)
+        self.assertEqual(self.tb.get(t)['state'], 'scheduled')
+
+    def test_instruction_sans_vote_sur_carte_non_liee(self):
+        t = 't_abcdef12'
+        self.sql("insert into tasks(id,title,status,assignee,tenant,block_kind) values(?, 'Banc','blocked','gpt5','arpagona','needs_input')", t)
+        atoi.demander(t, 'Valider le test ?', contexte='Oui = on continue ; non = on arrête.', recommandation='oui')
+        self.assertEqual(self.tb.get(t)['state'], 'waiting')
+        with patch.object(atoi, 'verrou_securite', return_value='sécurité'):
+            for op in ('continue', 'schedule'):
+                with self.assertRaises(tasks.TaskError):
+                    self.tb.manage(t, op, text='Essai', lot=atoi.etat_carte(t)['lot'])
+        self.tb.manage(t, 'continue', text='Explorer une autre piste', lot=atoi.etat_carte(t)['lot'])
+        self.assertEqual(self.tb.get(t)['status'], 'ready')
+        self.assertEqual(atoi.etat_carte(t)['etat'], 'ferme')
+        self.assertEqual(self.sql('select body from task_comments where task_id=?', t), [('Explorer une autre piste',)])
+
+    def test_stop_interdit_report_et_consigne(self):
+        t = self.start()
+        self.tb.stop(t)
+        for op in ('continue', 'schedule'):
+            with self.assertRaises(tasks.TaskError):
+                self.tb.manage(t, op, text='Essai')
+        self.tb.manage(t, 'archive')
+        self.assertEqual(self.tb.get(t)['status'], 'archived')
 
     def test_failed_when_gave_up(self):
         a = self.start()

@@ -21,6 +21,8 @@ from contextlib import closing
 from pathlib import Path
 
 import atoi
+import kanban_attente
+from datetime import datetime
 from feed import _ro, failure_cause, one_line
 from task_progress import normalize_plan
 from worker_policy import WORKER_NAMES, choose, implicit_pair
@@ -45,7 +47,7 @@ create table if not exists bg_tasks(task text primary key, board text not null, 
 create index if not exists bg_origin on bg_tasks(origin);
 """
 
-LABELS = {'running': 'en cours', 'waiting': 'attend ton geste', 'blocked': 'bloquée côté GONA', 'done': 'terminée',
+LABELS = {'scheduled': 'reportée', 'running': 'en cours', 'waiting': 'attend ton geste', 'blocked': 'bloquée côté GONA', 'done': 'terminée',
           'failed': 'échec', 'stopped': 'arrêtée', 'queued': 'attend son tour', 'unconfirmed': 'signal perdu',
           'partial': 'clôture incomplète'}
 # Qui doit agir, dit par l'état lui-même (la question, elle, vit uniquement dans « À toi »).
@@ -245,6 +247,9 @@ def explain(card, state, reason='', att=None, stopped=False):
                 text += ' : ' + nxt
             return text
         return 'démarrage'
+    if state == 'scheduled':
+        wake = card.get('scheduled_until')
+        return time.strftime('Reprise le %d/%m/%Y à %H:%M', time.localtime(wake)) if wake else 'Sans échéance · reprise manuelle'
     if state == 'queued':
         parents = [p for p in (card.get('parents') or []) if p.get('status') != 'done' and p.get('id') != card.get('id')]
         if parents:
@@ -297,7 +302,9 @@ def pill_state(row, last_kind, stopped, decision_open=False):
         return 'blocked'
     if status in ('ready', 'todo'):
         return 'blocked' if last_kind == 'respawn_guarded' else 'queued'
-    if status in ('triage', 'review', 'scheduled'):
+    if status == 'scheduled':
+        return 'scheduled'
+    if status in ('triage', 'review'):
         return 'waiting' if decision_open else 'blocked'
     if status == 'running':
         signal = row.get('last_heartbeat_at')
@@ -371,6 +378,8 @@ class TaskBoard:
                         reason = ''
                 card = dict(row)
                 card['board'] = board
+                if card['status'] in ('blocked', 'scheduled') or (last and last['kind'] == 'respawn_guarded'):
+                    card['locked'] = bool(kanban_attente.arret_humain(c, task) or atoi.verrou_securite(c, task))
                 card['decision_id'] = str(why['id']) if why else None
                 card['progress'] = self._progress(c, task)
                 card['closure'] = closure_of(c, card)
@@ -538,14 +547,20 @@ class TaskBoard:
             state = 'stopped'   # arrêtée par Thibaud ou depuis le chat : personne n'a à agir
         title = readable_title(link.get('title') or (card or {}).get('title') or task)
         detail_text = explain(card, state, reason, att=att, stopped=bool(stopped))
+        if state == 'blocked' and last == 'respawn_guarded':
+            detail_text = 'En file, démarrage suspendu. Une consigne ne lève pas cette protection.'
         finished = state in ('done', 'failed', 'partial', 'stopped')
+        status = (card or {}).get('status')
+        manageable = bool(board == BOARD and card and card.get('tenant') == TENANT and card.get('assignee') == ASSIGNEE
+                          and (status in ('blocked', 'scheduled') or (status == 'ready' and last == 'respawn_guarded')))
         item = {'task': task, 'board': board, 'title': title,
                 'done_when': link.get('done_when') or '', 'origin': link.get('origin'), 'conv': link.get('conv'),
                 'created': link.get('created') or (card or {}).get('created_at'),
                 'closed_at': (card or {}).get('completed_at'),
                 'last_heartbeat_at': (card or {}).get('last_heartbeat_at'),
-                'can_stop': 'stopped' in link and state in OPEN_STATES and not decision_open and att.get('etat') != 'securite',
-                'can_retry': (card or {}).get('status') == 'scheduled' and state == 'blocked' and att.get('etat') == 'aucune',
+                'can_stop': bool(link.get('conv') or link.get('origin')) and state in OPEN_STATES and not decision_open and att.get('etat') != 'securite',
+                'manageable': manageable,
+                'can_retry': manageable and not card.get('locked') and state != 'stopped' and att.get('etat') != 'securite',
                 'state': state, 'label': LABELS[state], 'who': WHO.get(state, ''), 'status': (card or {}).get('status'),
                 'question': '',   # règle À toi : la question n'est jamais affichée hors de « À toi »
                 'detail': detail_text, 'reason': detail_text,
@@ -597,7 +612,8 @@ class TaskBoard:
         groups = {'working': working, 'waiting': by.get('waiting', set()), 'blocked': by.get('blocked', set()),
                   'stale': by.get('unconfirmed', set()), 'queued': by.get('queued', set())}
         n = {k: len(v) for k, v in groups.items()}
-        mode = next((k for k in ('working', 'waiting', 'blocked', 'stale', 'queued') if n[k]), 'rest')
+        # Le compteur des blocages reste consultable, sans piloter le voyant.
+        mode = next((k for k in ('working', 'waiting', 'stale', 'queued') if n[k]), 'rest')
         return dict(n, mode=mode, count=n[mode] if mode != 'rest' else 0,
                     tasks={k: sorted(v) for k, v in groups.items()})
 
@@ -605,14 +621,17 @@ class TaskBoard:
         with self.be._db() as c:
             links = {l['task']: dict(l) for l in self._links(c)}
         present = self._board_cards()
-        items, seen = [], set()
+        items, seen, deferred = [], set(), []
         for tid in present:
             card, last, reason = self._card(BOARD, tid)
             if card is None:
                 continue
             link = links.get(tid) or {'task': tid, 'board': BOARD, 'title': '', 'done_when': '', 'origin': None,
                                       'conv': None, 'created': card.get('created_at'), 'stopped': 0}
-            items.append(self._item(card, link, last, reason))
+            if card['status'] == 'archived':
+                continue
+            target = deferred if card['status'] == 'scheduled' else items
+            target.append(self._item(card, link, last, reason))
             seen.add(tid)
         # Cartes liées au chat absentes du board (autre board, archivée) : gardées pour l'historique du fil, bornées.
         others = []
@@ -638,7 +657,7 @@ class TaskBoard:
         for i in items:
             if i['state'] in OPEN_STATES:
                 open_counts[i['state']] = open_counts.get(i['state'], 0) + 1
-        return {'tasks': shown, 'running': open_counts.get('running', 0),
+        return {'tasks': shown, 'deferred': deferred, 'running': open_counts.get('running', 0),
                 'waiting': open_counts.get('waiting', 0),
                 'blocked': open_counts.get('blocked', 0),
                 'queued': open_counts.get('queued', 0),
@@ -734,11 +753,47 @@ class TaskBoard:
                       (task, BOARD, conv, origin, title, done_when, time.time()))
         return {'ok': True, 'task': task, 'board': BOARD, 'title': title, 'state': 'queued'}
 
+    def manage(self, task, action, *, text=None, until=None, lot=None):
+        """Action du propriétaire dans le suivi, jamais un vote À toi."""
+        with self._reply_lock:
+            item = self.get(task)
+            if not item['manageable'] or item['atoi'].get('lot') != lot:
+                raise TaskError('Carte ou décision modifiée. Actualise la fiche.')
+            if action == 'continue' and item['can_retry']:
+                if not isinstance(text, str):
+                    raise TaskError('Consigne attendue.')
+                return self._reply(task, text, None, follow=item)
+            if item['status'] == 'scheduled':
+                raise TaskError('Carte déjà reportée.')
+            if action == 'archive':
+                self._cli('archive', task)
+                expected, note = 'archived', 'Carte archivée. Son historique est conservé.'
+            elif action == 'schedule' and item['can_retry']:
+                args = []
+                if until is not None:
+                    try:
+                        date = datetime.fromisoformat(str(until).replace('Z', '+00:00'))
+                        if date.tzinfo is None or date.timestamp() <= time.time():
+                            raise ValueError
+                    except (ValueError, OverflowError, OSError):
+                        raise TaskError('Choisis une date future.')
+                    args = ['--until', date.isoformat(timespec='seconds')]
+                self._cli('schedule', task, *args, 'Report demandé par Thibaud depuis le suivi')
+                expected, note = 'scheduled', 'Carte reportée.'
+            else:
+                raise TaskError('Action indisponible sur cette carte.')
+            card, _, _ = self._card(BOARD, task)
+            if not card or card['status'] != expected:
+                raise TaskError('Changement non confirmé. Actualise la liste.')
+            if lot:
+                atoi.fermer(card=task, motif=note)
+            return {'ok': True, 'task': task, 'status': expected, 'note': note}
+
     def reply(self, task, text, decision_id=None):
         with self._reply_lock:
             return self._reply(task, text, decision_id)
 
-    def _reply(self, task, text, decision_id):
+    def _reply(self, task, text, decision_id, follow=None):
         """Réponse ciblée : commentaire + reprise de la carte qui attend. Jamais d'effet sur une autre carte."""
         text = str(text or '').strip()
         if not text:
@@ -746,10 +801,12 @@ class TaskBoard:
         if len(text) > 8000:
             raise TaskError('Réponse trop longue (8 000 caractères max).')
         link = self._link(task) if decision_id is not None else None
-        board = link['board'] if link else self._board_of(task)
+        board = BOARD if follow else (link['board'] if link else self._board_of(task))
         card, last, reason = self._card(board, task)
         if card is None:
             raise TaskError('Carte introuvable.')
+        if follow and (card['status'] != follow['status'] or card.get('locked')):
+            raise TaskError('Reprise refusée. Actualise la fiche.')
         # La carte a pu changer depuis l’ouverture du brouillon de consigne.
         with self.be._db() as c:
             stopped = c.execute('select stopped from bg_tasks where task=?', (task,)).fetchone()
@@ -757,9 +814,9 @@ class TaskBoard:
             raise TaskError('Cette tâche est arrêtée ou terminée.')
         if card.get('status') in ('blocked', 'scheduled'):
             gate = atoi.etat_carte(task, board).get('etat')
-            if gate == 'securite' or STOPPED_BY_HUMAN_RE.search(reason or ''):
+            if card.get('locked') or gate == 'securite' or STOPPED_BY_HUMAN_RE.search(reason or ''):
                 raise TaskError('Cette tâche est arrêtée. Aucune reprise autorisée.')
-            if gate == 'atoi':
+            if gate == 'atoi' and not follow:
                 raise TaskError('Cette carte attend une réponse dans « À toi ».')
         if decision_id is not None:
             decision = self._decision(card, pill_state(card, last, link['stopped'] if link else 0), reason)
@@ -778,12 +835,24 @@ class TaskBoard:
                 self._cli('comment', '--author', 'thibaud', task, '--', text + suffix)
         else:
             self._cli('comment', '--author', 'thibaud', task, '--', text)
+        if follow:
+            fresh, _, _ = self._card(board, task)
+            if not fresh or fresh.get('locked') or fresh['status'] != card['status']:
+                raise TaskError('Consigne enregistrée. État modifié ou arrêt protégé, aucune reprise demandée.')
+        if follow and follow['atoi'].get('lot'):
+            lot = atoi.etat_lot(follow['atoi']['lot']) or {}
+            if lot.get('card') != task or not lot.get('source_key') or lot.get('ferme'):
+                raise TaskError('Consigne enregistrée. Décision modifiée, actualise la fiche.')
+            atoi.fermer(cle=lot['source_key'], motif='Consigne libre reçue à la place du choix, sans validation.')
         if (card.get('status') == 'blocked' and (card.get('block_kind') or '') == 'needs_input'
                 and atoi.etat_carte(task, board).get('etat') in ('atoi', 'repondu')):
             raise TaskError('Cette carte attend une réponse dans « À toi » : réponds-y, la carte reprendra seule.')
         resumed = False
         if card['status'] in ('blocked', 'scheduled'):
             self._cli('unblock', task, '--reason', 'Réponse de Thibaud dans le chat')
+            current, _, _ = self._card(board, task)
+            if not current or current['status'] in ('blocked', 'scheduled', 'archived'):
+                raise TaskError('Consigne enregistrée, reprise non confirmée.')
             resumed = True
         with self.be._lock, self.be._db() as c:
             c.execute('update bg_tasks set stopped=0 where task=?', (task,))
