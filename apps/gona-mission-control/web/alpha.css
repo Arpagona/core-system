@@ -912,6 +912,29 @@ header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;bo
   #view-chat #text{padding:10px 50px}
 }
 
+/* Conversation : la présence existante pilote les accents, sans nouveau polling. */
+#view-chat{--signal:#c7d5e5}
+#view-chat:has(#spirit:is([data-state=working],[data-state=thinking])){--signal:#4cd7f6}
+#view-chat:has(#spirit[data-state=waiting],.control-card:not(.resolved)){--signal:#ffcf70}
+#view-chat:has(#spirit:is([data-state=blocked],[data-state=stale],[data-state=unknown])),#view-chat[data-error]{--signal:#ff909c}
+#view-chat .section-head{border-color:color-mix(in srgb,var(--signal) 45%,transparent);transition:border-color 220ms ease}
+#view-chat #voicebtn:not([hidden]):not(.rec),#view-chat .spirit-n,#view-chat .sp-logo g{color:var(--signal);transition:color 220ms ease}
+#view-chat .sp-logo g{stroke:currentColor}
+#view-chat .sp-halo,#view-chat .sp-amber{fill:var(--signal);filter:opacity(.22)}
+#view-chat .spirit-svg stop:not(:first-child){stop-color:var(--signal)}
+#chat-menu{position:relative}
+#chat-badge{display:none}
+#stop-info{position:absolute;z-index:5;top:30px;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:calc(100% - 148px);text-align:center;line-height:16px;color:var(--signal);font-size:13px;pointer-events:none;opacity:0;visibility:hidden;transition:opacity 200ms ease,visibility 0s 200ms}
+#view-chat .section-head .head-id{transition:visibility 0s 200ms}
+#stop-info.shown + .section-head .head-id{visibility:hidden;transition-delay:0s}
+#stop-info.shown{opacity:1;visibility:visible;transition-delay:0s}
+@media(max-width:1000px){
+  body:has(#app-view[data-view=chat]:not([hidden])){--bar-h:var(--safe-top)}
+  body:has(#app-view[data-view=chat]:not([hidden])) header.bar{display:none}
+  #app-view[data-view=chat] .rail{top:calc(var(--safe-top) + 68px);max-height:calc(100dvh - var(--safe-top) - 80px)}
+  #chat-badge:not([hidden]){position:absolute;display:block;right:-10px;top:0;min-width:18px;padding:1px 4px;border-radius:20px;font:700 12px/16px system-ui;background:var(--signal);color:#101929;transition:background-color 220ms ease}
+}
+
 /* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
    sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
    bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */

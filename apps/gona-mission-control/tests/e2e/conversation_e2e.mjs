@@ -8,7 +8,7 @@ try {
   const name=mobile?'mobile':'bureau';
   const p=await newPage(b.port,mobile?{width:390,height:844,mobile}:{width:1440,height:900});
   const shot=async label=>{await sleep(250);await p.shot(`${out}/${phase}-${name}-${label}.png`);};
-  await p.goto('http://127.0.0.1:8745/?t=sandbox-token',1600);
+  await p.goto((process.env.BASE || 'http://127.0.0.1:8745')+'/?t=sandbox-token',1600);
   await p.eval(`runCommand('/new')`); await sleep(250);
   assert.ok(await p.waitFor(`document.querySelector('#text')?.offsetWidth>0`));
   const question='Comment préparer la démonstration de vendredi ?';
@@ -66,7 +66,7 @@ Garde les dernières minutes pour les questions. Prévois aussi une copie du dev
   await shot('piece');
   if(mobile){
     await p.click('#chat-menu'); await check(`getComputedStyle(document.querySelector('#nav')).display!=='none'`);
-    await p.click('#nav-toggle'); await check(`getComputedStyle(document.querySelector('#nav')).display==='none'`);
+    await p.click('#chat-menu'); await check(`getComputedStyle(document.querySelector('#nav')).display==='none'`);
   } else {
     await p.click('#chat-menu'); await check(`document.activeElement.closest('#nav')!==null`);
   }

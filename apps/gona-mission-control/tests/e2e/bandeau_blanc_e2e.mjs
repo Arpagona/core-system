@@ -56,6 +56,8 @@ try {
   // ---- mobile 360 / 390, avec encoche simulée ou non : bandeau blanc 50 px fixe dans chaque onglet
   for (const [w, inset] of [[360, 0], [390, 0], [390, 47]]) {
     const p = await ouvrir({ width: w, height: 844, mobile: true }, { inset });
+    await p.eval(`openView('reports',false)`);
+    await sleep(600); // mesurer après la transition horizontale de la rubrique
     const hAtt = 50 + inset;
     const m = await p.eval(CONTRASTE);
     const tag = `${w} px${inset ? " + encoche " + inset : ""}`;
@@ -70,7 +72,8 @@ try {
       await sleep(600);
       await p.eval(FILL); await p.eval(SCROLL_ALL("bottom")); await sleep(250);
       const s = await p.eval(CONTRASTE);
-      check(`${tag} · ${v} : bandeau blanc fixe en haut après défilement`, Math.abs(s.bar.t) < 0.5 && Math.abs(s.bar.h - hAtt) < 0.5 && s.bg === "rgb(255, 255, 255)", J(s.bar));
+      if(v === 'chat') check(`${tag} : seul le menu du chat reste visible`, s.bar.h === 0 && await p.eval(`document.querySelector('#chat-menu').offsetWidth > 0`), J(s.bar));
+      else check(`${tag} · ${v} : bandeau blanc fixe en haut après défilement`, Math.abs(s.bar.t) < 0.5 && Math.abs(s.bar.h - hAtt) < 0.5 && s.bg === "rgb(255, 255, 255)", J(s.bar));
       await p.eval(`document.querySelectorAll(".filler").forEach(e=>e.remove())`);
     }
     // panneau compte (👤) : blanc lui aussi, texte lisible

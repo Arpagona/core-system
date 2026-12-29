@@ -30,8 +30,10 @@ class EspritTests(unittest.TestCase):
         fragment, = re.findall(r'<svg class="spirit-svg".*?</svg>', html, re.S)
         svg = ET.fromstring(fragment)
         self.assertEqual(svg.get('viewBox'), '2 22 252 212')
-        image, = svg.findall('image')
-        self.assertEqual(image.get('href'), 'logo.png')
+        logo = svg.find("g[@class='sp-logo']")
+        self.assertEqual((logo.get('stroke'), logo.get('fill')), ('white', 'none'))
+        self.assertEqual(len(logo.findall('.//circle')), 4)
+        self.assertIsNone(svg.find('image'))
         self.assertTrue((ROOT / 'web/logo.png').is_file())
         nodes = {c.attrib['id'][-1]: f"{c.get('cx')} {c.get('cy')}" for c in svg.findall('defs/circle')}
         self.assertEqual(nodes, dict(t='126.5 93', c='126.7 164', l='66 194', r='160.4 144'))
