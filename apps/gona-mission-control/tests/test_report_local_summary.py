@@ -13,6 +13,7 @@ class SummaryTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        self.enterContext(patch.object(local, 'enabled', True))
         self.root = Path(tmp.name)
         self.enterContext(patch.multiple(local.config, PROFILE=self.root, DATA_DIR=self.root))
         self.parts = [('Le dossier reste en cours. ' * 11).strip()] * 3
@@ -62,12 +63,13 @@ class SummaryTest(unittest.TestCase):
     def test_profile_only(self):
         path = self.root / 'reports' / 'doc.md'
         path.parent.mkdir()
-        path.write_text('Source')
+        source = 'Source ' * 150
+        path.write_text(source)
         (path.parent / 'link.md').symlink_to(path)
         with patch.object(local, 'cached', return_value=self.parts) as cache:
             item = {}
             local.attach(item, 'a', 'reports/link.md reports/../doc.md')
             cache.assert_not_called()
             local.attach(item, 'a', '`reports/doc.md`')
-            cache.assert_called_once_with('a', 'Source')
+            cache.assert_called_once_with('a', source.strip())
             self.assertEqual(item['local_summary'], self.parts)

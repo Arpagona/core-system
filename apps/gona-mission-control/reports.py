@@ -157,7 +157,8 @@ class Reports:
         if added and not first:
             for row in new:
                 if row[2] != 'ignored' and row[5] == 'done':
-                    report_local_summary.attach({}, row[0], row[7])
+                    item = dict(ts=row[1], type=row[2], source=row[4], state=row[5])
+                    report_local_summary.attach(item, row[0], row[7])
         if added:
             self.be.publish_active({'type': 'reports'})
         return added
