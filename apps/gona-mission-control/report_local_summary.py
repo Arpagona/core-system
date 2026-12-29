@@ -48,7 +48,7 @@ def validate(text, source):
     text = text.replace('fichiers SKILL.md', 'fiches de compétence').replace('SKILL.md', 'fiches')
     # Neutraliser les identifiants de dossier ou fichier, pas les noms de projets ou d'entreprises.
     text = re.sub(r'`(?!\s)[^`\n]{1,140}`', lambda m: m.group(0) if re.fullmatch(r'`[\d\s.,€%h:/-]+`', m.group(0)) else '', text)
-    text = re.sub(r'\b\w+[./_]\w+[./\w_-]+|[\w-]+\.(?:py|md|json|yaml)', '', text)
+    text = re.sub(r'\b[A-Za-zÀ-ÿ]\w*(?:[./_][A-Za-zÀ-ÿ0-9]\w*){2,}|[\w-]+\.(?:py|md|json|yaml)', '', text)
     if len(text.split()) > 250:
         return []
     paragraphs = [line.strip() for line in text.splitlines() if line.strip()]
@@ -90,7 +90,7 @@ def _run():
 def cached(key, source):
     global _worker
     digest = hashlib.sha256((key + '\0' + source).encode()).hexdigest()
-    path = config.DATA_DIR / 'report-summaries-v1' / digest
+    path = config.DATA_DIR / 'report-summaries-v2' / digest
     try:
         data = json.loads(path.read_text())
         if data or time.time() - path.stat().st_mtime < 900:
