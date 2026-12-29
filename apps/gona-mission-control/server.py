@@ -1978,6 +1978,11 @@ class Handler(BaseHTTPRequestHandler):
                         raise UserError('Décision invalide')
                     return self.send(200, API.reply_to_task(sid, str(b.get('text') or ''),
                         'imac-mc-task-' + __import__('secrets').token_hex(8), b.get('task'), decision_id=decision_id))
+                if op in ('archive', 'schedule', 'continue'):
+                    if not self.humain():
+                        return self.send(403, {'error': 'Session propriétaire requise'})
+                    return self.send(200, API.tasks.manage(b.get('task'), op, text=b.get('text'),
+                                                           until=b.get('until'), lot=b.get('lot')))
                 if op == 'stop':
                     return self.send(200, API.tasks.stop(b.get('task')))
                 if op == 'threshold':

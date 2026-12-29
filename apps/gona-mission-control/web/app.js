@@ -1665,9 +1665,9 @@ if(typeof module!=='undefined')module.exports=Pilotage;
 
 // Tâches de fond (fil vivant T2) : pastille sous le message d'origine, ligne d'état, fiche, réponse ciblée.
 (function(){
-  const LABEL = {running:"en cours", waiting:"attend ton geste", blocked:"bloquée côté GONA", queued:"attend son tour",
+  const LABEL = {scheduled:"reportée", running:"en cours", waiting:"attend ton geste", blocked:"bloquée côté GONA", queued:"attend son tour",
     done:"terminée", failed:"échec", stopped:"arrêtée", unconfirmed:"signal perdu", partial:"clôture incomplète"};
-  const ICON = {running:"⏳", waiting:"👉", blocked:"⛔", queued:"⌛", done:"✅", failed:"❌", stopped:"⏹", unconfirmed:"⚠", partial:"⚠"};
+  const ICON = {scheduled:"◷", running:"⏳", waiting:"👉", blocked:"⛔", queued:"⌛", done:"✅", failed:"❌", stopped:"⏹", unconfirmed:"⚠", partial:"⚠"};
   const active = s => ["running", "waiting", "blocked", "queued", "unconfirmed"].includes(s);
   const say = t => t.label || LABEL[t.state] || t.state;
   const why = t => t.detail || t.reason || "";
@@ -1763,13 +1763,14 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     }
   }
   function renderTracking() {
-    const list = data.tasks.map(t => ({id:t.task, title:t.title, label:say(t), detail:why(t), state:t.state,
-      closed: !active(t.state), progress:t.progress, closure:t.closure, result:t.result || ""}));
-    const next = JSON.stringify(data.tasks);
+    const tracking = data.tasks.concat(data.deferred || []);
+    const list = tracking.map(t => ({id:t.task, title:t.title, label:say(t), detail:why(t), state:t.state,
+      closed: !active(t.state) && t.state !== "scheduled", progress:t.progress, closure:t.closure, result:t.result || ""}));
+    const next = JSON.stringify(tracking);
     if(next !== trackingSig) {
       trackingSig = next;
       if(Suivi.classic()) TaskTracking.list($("tracking-list"), list, openFiche);
-      else Suivi.tasks($("tracking-list"), data.tasks);
+      else Suivi.tasks($("tracking-list"), tracking);
     }
     $("tracking-status").textContent = data.enabled ? "" : "Le suivi des tâches est désactivé.";
   }
@@ -1814,6 +1815,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("task-steps").replaceChildren(...(t.steps || []).map(s => node("li", stamp(s.ts) + " · " + s.text)));
     $("task-comments").replaceChildren(...(t.comments || []).map(c => node("p", c.author + " · " + c.text)));
     const open = active(t.state);
+    Suivi.management(t, $("task-management"));
     $("task-stop").hidden = !open || !(t.can_stop ?? (t.conv || t.origin)) || att.etat === "atoi";
   }
   async function openFiche(id) {
@@ -1825,7 +1827,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(ficheId === id && !$("task-dialog").open) $("task-dialog").showModal();
   }
   async function stopTask(id, btn) {
-    if(!confirm("Arrêter cette tâche définitivement ?")) return false;
+    if(!confirm("Arrêter sans archiver ? La carte restera dans « Arrêtées ».")) return false;
     if(btn) btn.disabled = true;
     try { await api("/api/task/stop", {task:id}); await refresh(); if($("task-dialog").open) await fillFiche(id); return true; }
     catch(e) { $("task-error").textContent = e.message; $("chat-status").textContent = "⚠ " + e.message; }
