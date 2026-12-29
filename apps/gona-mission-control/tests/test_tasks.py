@@ -234,6 +234,15 @@ class TasksTests(unittest.TestCase):
         with self.assertRaises(tasks.TaskError):
             self.tb.manage(b, 'continue', text='Ne pas reprendre')
 
+    def test_report_date_et_presence_sans_fausse_alerte(self):
+        t = self.start()
+        self.sql("update tasks set status='blocked' where id=?", t)
+        self.tb.manage(t, 'schedule', until='2090-01-05T09:00:00+01:00')
+        payload = self.sql("select payload from task_events where task_id=? and kind='scheduled'", t)[0][0]
+        self.assertEqual(json.loads(payload)['args'][1:3], ['--until', '2090-01-05T09:00:00+01:00'])
+        self.assertEqual(self.tb.snapshot()['presence']['blocked'], 0)
+        self.assertEqual(self.tb.get(t)['state'], 'scheduled')
+
     def test_instruction_sans_vote_sur_carte_non_liee(self):
         t = 't_abcdef12'
         self.sql("insert into tasks(id,title,status,assignee,tenant,block_kind) values(?, 'Banc','blocked','gpt5','arpagona','needs_input')", t)

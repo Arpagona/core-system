@@ -840,7 +840,10 @@ class TaskBoard:
             if not fresh or fresh.get('locked') or fresh['status'] != card['status']:
                 raise TaskError('Consigne enregistrée. État modifié ou arrêt protégé, aucune reprise demandée.')
         if follow and follow['atoi'].get('lot'):
-            atoi.fermer(card=task, motif='Consigne libre reçue à la place du choix, sans validation.')
+            lot = atoi.etat_lot(follow['atoi']['lot']) or {}
+            if lot.get('card') != task or not lot.get('source_key') or lot.get('ferme'):
+                raise TaskError('Consigne enregistrée. Décision modifiée, actualise la fiche.')
+            atoi.fermer(cle=lot['source_key'], motif='Consigne libre reçue à la place du choix, sans validation.')
         if (card.get('status') == 'blocked' and (card.get('block_kind') or '') == 'needs_input'
                 and atoi.etat_carte(task, board).get('etat') in ('atoi', 'repondu')):
             raise TaskError('Cette carte attend une réponse dans « À toi » : réponds-y, la carte reprendra seule.')

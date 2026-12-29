@@ -1732,7 +1732,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(line.hidden) panel.hidden = true;
     let rest = $("tasks-rest");
     if(!rest) { rest = node("p", "", "tasks-rest"); rest.id = "tasks-rest"; panel.after(rest); }
-    rest.textContent = p.mode === "rest" ? "Aucune tâche ouverte : GONA est au repos." : "";
+    rest.textContent = p.mode === "rest" ? (p.blocked ? "GONA est au repos." : "Aucune tâche ouverte : GONA est au repos.") : "";
     rest.hidden = p.mode !== "rest";
   }
   function pill(t) {
