@@ -23,6 +23,13 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(_short('Retour Kokoro non retrouvé demain', 21), 'Retour Kokoro non …')
         self.assertEqual(_short('Indivisible', 4), 'Indivisible')
 
+    def test_dates_kept_and_filenames_removed(self):
+        text = 'Le rappel est prévu le 05/01 et la commande le 10/12. ' * 5
+        self.assertEqual(len(local.validate(text + '\n\n' + text + '\n\n' + text, '05/01 10/12 1 2 3')), 3)
+        for token in ['skills/diagramming/moteur/', 'audit.json']:
+            sample = ' '.join(['Fait.'] * 20) + ' ' + token + ' ' + ' '.join(['Sans.'] * 20)
+            self.assertNotIn(token, '\n\n'.join(local.validate('a\n\n' + sample + '\n\n' + sample, '')))
+
     def test_response(self):
         text = '\n\n'.join(self.parts)
         self.assertEqual(local.validate(text, ''), self.parts)
