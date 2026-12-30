@@ -1,0 +1,317 @@
+// Contrôle ciblé de la refonte LBW de L'Atelier — lot 1 (coupe nocturne, enseignes, passages).
+// Usage : BASE=https://127.0.0.1:8719 TOKEN=<jeton> node tests/e2e/atelier_maquette.mjs <captures> <préfixe>
+//   BASE     : url du banc (sandbox.py ou prod locale). Le jeton peut être passé par TOKEN.
+//   captures : dossier des captures (créé au besoin). préfixe : lot-1, etc.
+// Ce script NE TOUCHE À AUCUNE DONNÉE : uniquement GET + gestes de souris sur la scène.
+// Code de sortie : 0 si tous les contrôles passent, 1 sinon (liste imprimée).
+import { mkdirSync, readFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
+import { join } from "node:path";
+import { launch, newPage, sleep } from "./cdp.mjs";
+
+const BASE = (process.env.BASE || "http://127.0.0.1:8719").replace(/\/$/, "");
+const TOKEN = process.env.TOKEN || "";
+const CAPTURES = process.argv[2] || process.env.ATELIER_CAPTURES || ".";
+const PREFIXE = process.argv[3] || "lot-1";
+const PORT_CDP = Number(process.env.CDP_PORT || 9392);
+const LARGEUR = 1440, HAUTEUR = 900;
+const ZONES = ["reception", "production", "atoi", "reporte", "termine"];
+const LIBELLES = { reception: "Réception", production: "Production", atoi: "À toi", reporte: "Reporté", termine: "Terminé" };
+
+const controles = [];
+function controle(nom, ok, detail) {
+  controles.push({ nom, ok: !!ok, detail: detail === undefined ? "" : String(detail) });
+}
+
+// -- décodage PNG minimal (8 bits RGB/RGBA, filtres 0-4) pour lire les pixels des captures --------
+function decoderPng(chemin) {
+  const buf = readFileSync(chemin);
+  let pos = 8, w = 0, h = 0, prof = 0, typeCouleur = 0;
+  const idat = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString("ascii", pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === "IHDR") { w = data.readUInt32BE(0); h = data.readUInt32BE(4); prof = data[8]; typeCouleur = data[9]; }
+    else if (type === "IDAT") idat.push(data);
+    pos += 12 + len;
+  }
+  if (prof !== 8) throw new Error("PNG 8 bits attendu, reçu " + prof);
+  const canaux = typeCouleur === 6 ? 4 : typeCouleur === 2 ? 3 : 0;
+  if (!canaux) throw new Error("type de couleur PNG non géré : " + typeCouleur);
+  const brut = inflateSync(Buffer.concat(idat));
+  const largeurOctets = w * canaux;
+  const pixels = Buffer.alloc(h * largeurOctets);
+  let p = 0;
+  for (let y = 0; y < h; y++) {
+    const filtre = brut[p++];
+    const ligne = brut.subarray(p, p + largeurOctets); p += largeurOctets;
+    for (let x = 0; x < largeurOctets; x++) {
+      const a = x >= canaux ? pixels[y * largeurOctets + x - canaux] : 0;
+      const b = y > 0 ? pixels[(y - 1) * largeurOctets + x] : 0;
+      const c = (x >= canaux && y > 0) ? pixels[(y - 1) * largeurOctets + x - canaux] : 0;
+      let v = ligne[x];
+      if (filtre === 1) v = (v + a) & 255;
+      else if (filtre === 2) v = (v + b) & 255;
+      else if (filtre === 3) v = (v + ((a + b) >> 1)) & 255;
+      else if (filtre === 4) {
+        const pp = a + b - c, pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c);
+        v = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      }
+      pixels[y * largeurOctets + x] = v;
+    }
+  }
+  return {
+    w, h,
+    pixel(x, y) {
+      const px = Math.max(0, Math.min(w - 1, Math.round(x))), py = Math.max(0, Math.min(h - 1, Math.round(y)));
+      const i = (py * w + px) * canaux;
+      return [pixels[i], pixels[i + 1], pixels[i + 2]];
+    },
+    luminance(x, y) { const c = this.pixel(x, y); return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; },
+  };
+}
+
+// -- gestes de souris réels via CDP -----------------------------------------------------------------
+const souris = (p, params) => p.cmd("Input.dispatchMouseEvent", params);
+async function cliquer(p, x, y) {
+  await souris(p, { type: "mouseMoved", x, y, button: "none", buttons: 0 });
+  await souris(p, { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+  await sleep(45);
+  await souris(p, { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+}
+async function molette(p, x, y, deltaY) {
+  await souris(p, { type: "mouseWheel", x, y, deltaX: 0, deltaY, button: "none", buttons: 0 });
+}
+async function glisser(p, x0, y0, dx, dy, pas = 5) {
+  await souris(p, { type: "mousePressed", x: x0, y: y0, button: "left", buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= pas; i++) {
+    await souris(p, { type: "mouseMoved", x: x0 + dx * i / pas, y: y0 + dy * i / pas, button: "left", buttons: 1 });
+    await sleep(25);
+  }
+  await souris(p, { type: "mouseReleased", x: x0 + dx, y: y0 + dy, button: "left", buttons: 0, clickCount: 1 });
+}
+
+const navigateur = await launch(PORT_CDP);
+const p = await newPage(navigateur.port, { width: LARGEUR, height: HAUTEUR });
+const requetesNonGet = [];
+p.on(ev => {
+  if (ev.method === "Network.requestWillBeSent") {
+    const m = ev.params.request.method;
+    if (m !== "GET" && m !== "HEAD" && m !== "OPTIONS") requetesNonGet.push(m + " " + ev.params.request.url);
+  }
+});
+
+try {
+  mkdirSync(CAPTURES, { recursive: true });
+  // Journal des violations CSP (aucune ressource externe, aucun style inline).
+  await p.cmd("Page.addScriptToEvaluateOnNewDocument", {
+    source: "window.__csp=[];document.addEventListener('securitypolicyviolation',function(e){window.__csp.push(e.violatedDirective+' '+e.blockedURI);});",
+  });
+  await p.goto(BASE + "/?t=" + TOKEN, 900);
+  await p.goto(BASE + "/atelier", 2600);
+  const pret = await p.waitFor("!!(window.__atelier && window.__atelier.etat && window.__atelier.etat.snap)", 15000);
+  controle("scène prête (instantané reçu)", pret === true);
+  await p.waitFor("(()=>{const c=document.querySelector('#canvas').getBoundingClientRect(); return c.width>600 && c.height>400;})()", 8000);
+  await sleep(1000);                                  // laisse la caméra se stabiliser avant la capture
+
+  const captureInitiale = join(CAPTURES, `${PREFIXE}-01-scene-initiale.png`);
+  await p.shot(captureInitiale);
+  const image = decoderPng(captureInitiale);
+  requetesNonGet.length = 0;                          // on ne juge que les requêtes émises pendant les gestes
+
+  const depart = await p.eval(`(()=>{
+    const a = window.__atelier;
+    const r = document.querySelector('#canvas').getBoundingClientRect();
+    const ens = a.enseignes();
+    return {
+      cam: a.cam,
+      canvas: { x: r.left, y: r.top, w: r.width, h: r.height },
+      taches: a.etat.tachesListe.map(t => t.id).sort(),
+      agents: [...a.etat.agents.keys()].sort(),
+      monde: a.etat.monde, board: a.etat.board,
+      enseignes: ens.map(e => ({ ...e, attendu: a.etat.tachesListe.filter(t => t.zone === e.zone && !t.disparue).length })),
+      passages: a.passages(),
+      zones: a.zones,
+    };
+  })()`);
+
+  // 1) Cinq enseignes (icône + nom + compteur) séparées dans le cadre 1440 px ----------------------
+  const enseignes = depart.enseignes || [];
+  controle("cinq enseignes présentes", enseignes.length === 5 && enseignes.every(e => !e.absente), `reçu ${enseignes.length}`);
+  for (const e of enseignes) {
+    if (e.absente) { controle(`enseigne ${e.zone} : présente`, false); continue; }
+    controle(`enseigne ${e.zone} : nom exact`, e.nom === e.label, `${e.nom} / ${e.label}`);
+    controle(`enseigne ${e.zone} : icône dessinée`, e.icone === true);
+    controle(`enseigne ${e.zone} : visible`, e.visible === true);
+    controle(`enseigne ${e.zone} : au-dessus des pièces`, e.rang > e.rangSalleMax && e.couche > e.salleMax,
+      `rang ${e.rang} > salles ${e.rangSalleMax}, zIndex ${e.couche} > ${e.salleMax}`);
+    controle(`enseigne ${e.zone} : compteur conforme aux données`, e.compte === "· " + e.attendu, `${e.compte} attendu "· ${e.attendu}"`);
+    const d = depart.canvas, b = e.boite;
+    controle(`enseigne ${e.zone} : dans le cadre 1440 px`,
+      b.x0 >= 0 && b.x1 <= LARGEUR && b.y0 >= d.y && b.y1 <= HAUTEUR, JSON.stringify(b));
+    let clairs = 0;
+    for (let y = Math.max(0, Math.ceil(b.y0)); y <= Math.min(image.h - 1, Math.floor(b.y1)); y++) {
+      for (let x = Math.max(0, Math.ceil(b.x0)); x <= Math.min(image.w - 1, Math.floor(b.x1)); x++) {
+        if (image.luminance(x, y) > 120) clairs++;
+      }
+    }
+    controle(`enseigne ${e.zone} : peinte sur la capture`, clairs >= 30, `${clairs} pixels clairs dans le cartouche`);
+  }
+  for (let i = 0; i < enseignes.length; i++) for (let j = i + 1; j < enseignes.length; j++) {
+    if (enseignes[i].absente || enseignes[j].absente) continue;
+    const a = enseignes[i].boite, b = enseignes[j].boite;
+    const separees = (a.x1 + 2 <= b.x0) || (b.x1 + 2 <= a.x0) || (a.y1 + 2 <= b.y0) || (b.y1 + 2 <= a.y0);
+    controle(`enseignes ${enseignes[i].zone} / ${enseignes[j].zone} séparées`, separees,
+      `${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+  }
+
+  // 2) Quatre passages continus entre Production et les quatre autres pièces -----------------------
+  const passages = depart.passages || [];
+  controle("quatre passages déclarés", passages.length === 4, `reçu ${passages.length}`);
+  for (const pas of passages) {
+    controle(`passage ${pas.index} : jointure des deux bouts`, pas.jointures && pas.jointures.de && pas.jointures.vers,
+      `${pas.de} → ${pas.vers}`);
+    controle(`passage ${pas.index} : deux pièces distinctes`, !!pas.de && !!pas.vers && pas.de !== pas.vers, `${pas.de} → ${pas.vers}`);
+    controle(`passage ${pas.index} : flèches au sol`, pas.fleches >= 2, `${pas.fleches} flèches`);
+    const lums = pas.points.map(pt => image.luminance(pt.x, pt.y));
+    const min = Math.min(...lums), max = Math.max(...lums);
+    let ecart = 0;
+    for (let k = 1; k < lums.length; k++) ecart = Math.max(ecart, Math.abs(lums[k] - lums[k - 1]));
+    // aucun point du vide (#081422, luminance ~20) sur l'axe : le dallage relie les deux pièces
+    controle(`passage ${pas.index} : dallage continu`, min >= 38, `luminance min ${min.toFixed(1)} (max ${max.toFixed(1)})`);
+    controle(`passage ${pas.index} : teinte régulière`, ecart <= 110, `écart max entre points ${ecart.toFixed(1)}`);
+  }
+
+  // 3) Entrées et retours au bon titre --------------------------------------------------------------
+  for (const zone of ZONES) {
+    // Le centre de l'enseigne est relu juste avant le clic : le cadre change quand le panneau s'ouvre.
+    const cible = await p.eval(`(()=>{const a=window.__atelier; const e=a.enseignes().find(x=>x.zone===${JSON.stringify(zone)});
+      return e && !e.absente ? {centre:e.centre, cadre:a.cadreSalle(${JSON.stringify(zone)}), global:a.cadreGlobal()} : null;})()`);
+    if (!cible) { controle(`entrée ${zone}`, false, "enseigne absente"); continue; }
+    await sleep(300);
+    await cliquer(p, cible.centre.x, cible.centre.y);
+    await sleep(1250);                               // animation de caméra 0,75 s + marge
+    const st = await p.eval(`(()=>{const a=window.__atelier; const t=document.querySelector('#p-titre'); const l=document.querySelector('#lieu');
+      const pn=document.querySelector('#panneau'); const r=document.querySelector('#retour');
+      return { salle:a.etat.salle, titre:t?t.textContent:'', lieu:l?l.textContent:'', panneau:pn?pn.className:'', retour:!!r&&!r.hidden, cam:a.cam };})()`);
+    controle(`entrée ${zone} : pièce ouverte`, st.salle === zone, `salle=${st.salle}`);
+    controle(`entrée ${zone} : titre du panneau`, st.titre === LIBELLES[zone], `"${st.titre}" / "${LIBELLES[zone]}"`);
+    controle(`entrée ${zone} : bandeau lieu`, st.lieu.indexOf(LIBELLES[zone]) === 0, `"${st.lieu}"`);
+    controle(`entrée ${zone} : panneau visible`, st.panneau.indexOf("ouvert") >= 0, st.panneau);
+    controle(`entrée ${zone} : bouton retour`, st.retour === true);
+    controle(`entrée ${zone} : caméra cadrée sur la pièce`,
+      Math.abs(st.cam.x - cible.cadre.x) < 2 && Math.abs(st.cam.y - cible.cadre.y) < 2 && Math.abs(st.cam.z - cible.cadre.z) < 0.02,
+      `${JSON.stringify(st.cam)} vs ${JSON.stringify(cible.cadre)}`);
+    if (zone === "production") await p.shot(join(CAPTURES, `${PREFIXE}-02-salle-production.png`));
+    const btn = await p.eval(`(()=>{const b=document.querySelector('#retour'); const r=b.getBoundingClientRect(); return {x:r.left+r.width/2, y:r.top+r.height/2, l:r.width, h:r.height};})()`);
+    await cliquer(p, btn.x, btn.y);
+    await sleep(1200);
+    const rt = await p.eval(`(()=>{const a=window.__atelier; const t=document.querySelector('#p-titre');
+      return { salle:a.etat.salle, titre:t?t.textContent:'', retour:document.querySelector('#retour').hidden, cam:a.cam, global:a.cadreGlobal() };})()`);
+    controle(`retour ${zone} : vue globale`, rt.salle === null, `salle=${rt.salle}`);
+    controle(`retour ${zone} : titre Sélection`, rt.titre === "Sélection", `"${rt.titre}"`);
+    controle(`retour ${zone} : bouton retour masqué`, rt.retour === true);
+    controle(`retour ${zone} : caméra revenue au cadrage global`,
+      Math.abs(rt.cam.x - rt.global.x) < 2 && Math.abs(rt.cam.y - rt.global.y) < 2 && Math.abs(rt.cam.z - rt.global.z) < 0.02,
+      `${JSON.stringify(rt.cam)} vs ${JSON.stringify(rt.global)}`);
+  }
+
+  // 4) Zoom et glisser sur les seuils ---------------------------------------------------------------
+  const seuil = await p.eval("(()=>{const p=(window.__atelier.passages()||[])[0]; return p ? p.points[4] : null;})()");
+  if (!seuil) controle("seuil disponible", false);
+  else {
+    const cam0 = await p.eval("window.__atelier.cam");
+    await molette(p, seuil.x, seuil.y, -260);
+    await sleep(250);
+    const cam1 = await p.eval("window.__atelier.cam");
+    controle("molette sur un seuil : zoom avant", cam1.z > cam0.z * 1.2, `${cam0.z.toFixed(3)} → ${cam1.z.toFixed(3)}`);
+    await p.shot(join(CAPTURES, `${PREFIXE}-03-zoom-seuil.png`));
+    await molette(p, seuil.x, seuil.y, 260);
+    await sleep(250);
+    const cam2 = await p.eval("window.__atelier.cam");
+    controle("molette sur un seuil : retour au zoom initial", Math.abs(cam2.z - cam0.z) < cam0.z * 0.03,
+      `${cam2.z.toFixed(3)} vs ${cam0.z.toFixed(3)}`);
+    await glisser(p, seuil.x, seuil.y, 90, 45);
+    await sleep(250);
+    const apres = await p.eval("({cam: window.__atelier.cam, salle: window.__atelier.etat.salle})");
+    controle("glisser sur un seuil : caméra déplacée",
+      Math.abs(apres.cam.x - cam2.x) > 20 && Math.abs(apres.cam.y - cam2.y) > 10, JSON.stringify(apres.cam));
+    controle("glisser sur un seuil : aucune pièce ouverte", apres.salle === null, `salle=${apres.salle}`);
+    await p.shot(join(CAPTURES, `${PREFIXE}-04-glisser.png`));
+    const dedans = await p.eval("window.__atelier.coordsPoint(9.5, 8)");
+    await glisser(p, dedans.x, dedans.y, 80, 40);
+    await sleep(250);
+    const salleApres = await p.eval("window.__atelier.etat.salle");
+    controle("glisser depuis une pièce : pas d'entrée intempestive", salleApres === null, `salle=${salleApres}`);
+  }
+
+  // 5) Cache de textures ArtAtelier.sprite ----------------------------------------------------------
+  const art = await p.eval(`(()=>{
+    const A = window.__atelier.art; if (!A) return { absent: true };
+    const avant = A.tailleCache();
+    const s1 = A.sprite('plante','arbre'), s2 = A.sprite('plante','arbre'), s3 = A.sprite('plante','buisson');
+    const tex = s1.texture;
+    let coinTransparent = null;
+    try { const cv = tex.source.resource; const d = cv.getContext('2d').getImageData(0, 0, 1, 1).data; coinTransparent = d[3] === 0; } catch (e) { coinTransparent = null; }
+    const r = {
+      avant, apres: A.tailleCache(),
+      instancesDistinctes: s1 !== s2 && s1 !== s3,
+      texturePartagee: s1.texture === s2.texture,
+      variantesSeparees: s3.texture !== s1.texture,
+      ancrage: [s1.anchor.x, s1.anchor.y],
+      resolution: tex.source.resolution,
+      tailleTexture: [tex.width, tex.height],
+      tailleLogique: [tex.width / tex.source.resolution, tex.height / tex.source.resolution],
+      marge: A.MARGE,
+      coinTransparent,
+    };
+    let erreurType = null;
+    try { A.sprite('type_inexistant'); } catch (e) { erreurType = String(e && e.message || e); }
+    r.typeInconnuRefuse = !!erreurType && erreurType.indexOf('type_inexistant') >= 0;
+    s1.destroy(); s2.destroy();
+    r.apresDestruction = A.tailleCache();
+    r.textureToujoursVivante = !!s3.texture && !!s3.texture.source;
+    s3.destroy();
+    return r;
+  })()`);
+  if (art.absent) controle("ArtAtelier.sprite disponible", false);
+  else {
+    controle("cache : aucune nouvelle entrée pour un type/variante déjà vu", art.apres === art.avant, `${art.avant} → ${art.apres}`);
+    controle("cache : au moins deux variantes de décor", art.avant >= 2, `${art.avant} entrées`);
+    controle("cache : mêmes texture partagée entre instances", art.texturePartagee === true);
+    controle("cache : instances distinctes", art.instancesDistinctes === true);
+    controle("cache : variantes séparées", art.variantesSeparees === true);
+    controle("sprite : pivot bas-centre", art.ancrage[0] === 0.5 && art.ancrage[1] === 1, JSON.stringify(art.ancrage));
+    controle("sprite : texture à 2×", art.resolution === 2, `resolution=${art.resolution}`);
+    controle("sprite : marge transparente pour l'ombre", art.coinTransparent === true && art.marge > 0, `marge=${art.marge}`);
+    controle("cache : vie inchangée après destruction d'instances", art.apresDestruction === art.avant, `${art.apresDestruction} / ${art.avant}`);
+    controle("cache : type inconnu refusé explicitement", art.typeInconnuRefuse === true);
+  }
+
+  // 6) Aucune donnée modifiée, aucune erreur --------------------------------------------------------
+  const fin = await p.eval(`(()=>{const a=window.__atelier; return {
+    taches: a.etat.tachesListe.map(t => t.id).sort(), agents: [...a.etat.agents.keys()].sort(),
+    monde: a.etat.monde, board: a.etat.board, csp: window.__csp || [] };})()`);
+  controle("aucune écriture réseau (GET seulement)", requetesNonGet.length === 0, requetesNonGet.slice(0, 4).join(" | "));
+  controle("mêmes dossiers qu'au départ", JSON.stringify(fin.taches) === JSON.stringify(depart.taches),
+    `${JSON.stringify(depart.taches)} → ${JSON.stringify(fin.taches)}`);
+  controle("mêmes agents qu'au départ", JSON.stringify(fin.agents) === JSON.stringify(depart.agents),
+    `${JSON.stringify(depart.agents)} → ${JSON.stringify(fin.agents)}`);
+  controle("même monde et même board", fin.monde === depart.monde && fin.board === depart.board, `${fin.monde}/${fin.board}`);
+  controle("aucune violation CSP", (fin.csp || []).length === 0, (fin.csp || []).slice(0, 3).join(" | "));
+  const erreurs = p.consoleErrors();
+  controle("aucune erreur console", erreurs.length === 0, erreurs.slice(0, 3).join(" | "));
+} finally {
+  p.close();
+  navigateur.close();
+}
+
+// -- rapport ---------------------------------------------------------------------------------------
+let echecs = 0;
+for (const c of controles) {
+  if (!c.ok) echecs++;
+  console.log((c.ok ? "OK   " : "FAIL ") + c.nom + (c.detail ? " — " + c.detail : ""));
+}
+console.log(`\n${controles.length - echecs}/${controles.length} contrôles passés — captures : ${CAPTURES} (préfixe ${PREFIXE})`);
+process.exit(echecs ? 1 : 0);
