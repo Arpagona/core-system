@@ -330,7 +330,8 @@ function synchroniser() {
     if (!o) { o = creerObjetAgent(a); M.agents.set(a.id, o); dyn.addChild(o.c); }
     o.donnee = a;
     const porte = (snap.taches || []).find(t => t.porteur === a.id && !t.disparue);
-    o.etiquette.text = a.nom + (porte && !a.nom.includes(porte.id) ? '\nporte ' + porte.id : '');
+    // Thibaud 30/12/2026 : le nom du worker reste court (« DeepSeek ») — aucun id de carte rajouté autour.
+    o.etiquette.text = a.nom;
     o.bulle.visible = !!a.consigne && a.consigne.etat === 'prise_en_compte';
     o.outil.visible = a.etat === 'travail';
     o.c.zIndex = 1000 + Math.round(iso(o.gx, o.gy).y);
@@ -527,7 +528,7 @@ function panneauTache(key) {
   c.append(badges);
   c.append(ligne('État Kanban', (t.brut && t.brut.status ? t.brut.status : t.etat) + (t.brut && t.brut.qualifier ? ' — ' + t.brut.qualifier : '')));
   if (t.brut && t.brut.raison) c.append(ligne('Motif', t.brut.raison));
-  // Le nom de l'agent porte déjà le modèle (ex. « Qwen 3.8 · t_b7b07b5e ») : pas de doublon.
+  // Le nom de l'agent est déjà le modèle court (ex. « Qwen ») : pas de doublon, aucun numéro de version.
   const nomAgent = agentNom(t.agent_id);
   c.append(ligne('Agent affecté', nomAgent || ('aucun' + (t.modele ? ' · modèle prévu ' + t.modele : ''))));
   c.append(ligne('Origine', t.origine || '—'));
@@ -638,7 +639,8 @@ function panneauAgent(id) {
   const c = $('#p-corps'); c.replaceChildren();
   c.append(el('div', 'cle', id));
   c.append(ligne('Rôle', a.role));
-  c.append(ligne('Modèle sur l’exécution', a.modele + (a.modele_id && a.modele_id !== a.modele ? ' (' + a.modele_id + ')' : '')));
+  // Affichage seul : le libellé court. `modele_id` reste dans le JSON, jamais montré (numéro de version interdit ici).
+  c.append(ligne('Modèle sur l’exécution', a.modele));
   if (a.modele_source) c.append(ligne('Source du modèle', a.modele_source === 'defaut' ? 'défaut des cartes (aucun choix sur la carte)' : 'choix explicite sur la carte'));
   if (a.profil) c.append(ligne('Profil de la carte (information technique)', a.profil));
   c.append(ligne('État', (a.etat_label || a.etat) + ' — l’animation n’est jamais une preuve d’activité'));

@@ -1,12 +1,13 @@
-"""L'Atelier — modèle effectif et libellé lisible des workers (30/12/2026).
+"""L'Atelier — modèle effectif et libellé court des workers (30/12/2026).
 
 Règle de Thibaud : dans L'Atelier, un worker affiché s'appelle par le **modèle
-qui le motorise** (« DeepSeek V4.1 Flash », « Astra 6.3 », « Opus 5.6 »,
-« Qwen 3.8 »), jamais par son profil (`gpt5`).
+qui le motorise**, en libellé **court** (« DeepSeek », « Astra », « Opus »,
+« Qwen ») — sans numéro de version ni identifiant de carte —, jamais par son
+profil (`gpt5`).
 
 Le modèle effectif est résolu ici, côté serveur : `model_override` s'il existe
 (fournisseur `provider_override`), sinon le défaut de la politique des cartes
-(`worker_policy.choose(None)` → DeepSeek V4.1 Flash). Le JavaScript ne résout
+(`worker_policy.choose(None)` → deepseek-v4.1-flash, affiché « DeepSeek »). Le JavaScript ne résout
 rien : il affiche le libellé reçu.
 
 Table explicite et repli : aucun devinette par sous-chaîne. Un identifiant
@@ -18,13 +19,13 @@ INCONNU = 'modèle inconnu'
 
 #: identifiant technique -> libellé lisible (table centrale, testée).
 LIBELLES = {
-    'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash',
-    'deepseek/deepseek-v4.1-flash-1017': 'DeepSeek V4.1 Flash',
-    'gpt-6.3-astra': 'Astra 6.3',
-    'gpt-6-astra': 'Astra 6.3',
-    'claude-opus-5-6': 'Opus 5.6',
-    'qwen3.8-27b-exl3': 'Qwen 3.8',
-    'gpt-6.1-terra': 'Terra 6.1',
+    'deepseek-v4.1-flash': 'DeepSeek',
+    'deepseek/deepseek-v4.1-flash-1017': 'DeepSeek',
+    'gpt-6.3-astra': 'Astra',
+    'gpt-6-astra': 'Astra',
+    'claude-opus-5-6': 'Opus',
+    'qwen3.8-27b-exl3': 'Qwen',
+    'gpt-6.1-terra': 'Terra',
 }
 
 
@@ -65,11 +66,19 @@ def effectif(modele_override, fournisseur_override=None, defaut_modele=None, def
     return modele, fournisseur, SOURCE_DEFAUT
 
 
-def nom_worker(modele, carte_id):
-    """Nom affiché d'un worker : libellé du modèle + courte référence de carte."""
-    return '%s · %s' % (libelle(modele), carte_id)
+def nom_worker(modele, carte_id=None):
+    """Nom affiché d'un worker : libellé court du modèle, rien d'autre.
+
+    `carte_id` est conservé pour la signature : il n'est plus affiché (Thibaud
+    30/12/2026 : ni « · t_xxxx » ni numéro de version derrière le nom).
+    """
+    return libelle(modele)
 
 
-def role_worker(modele):
-    """Rôle affiché d'un worker : le modèle, jamais le profil."""
-    return 'worker Hermes · ' + libelle(modele)
+def role_worker(modele=None):
+    """Rôle affiché d'un worker : jamais le profil, jamais de doublon du modèle.
+
+    Le nom porte déjà le modèle (« DeepSeek », « Qwen ») : le rôle dit seulement
+    ce qu'est le worker (« worker Hermes »).
+    """
+    return 'worker Hermes'
