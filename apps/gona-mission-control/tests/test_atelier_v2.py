@@ -343,8 +343,8 @@ def test_reel_chat_pont_de_conversation():
     r = cmds.chat('gona', {'texte': 'Peux-tu confirmer le plan de coupe ?', 'tache': 't_aaaaaaa1',
                            'agent': 'reel-t_aaaaaaa1', 'agent_nom': 'gpt5 · t_aaaaaaa1'})  # client ancien : nommé par le profil
     assert r['ok'] and r['etat'] == 'deposee', r
-    # le serveur recalcule le nom : libellé du modèle + carte, jamais le profil envoyé par un vieux client
-    assert cmds.chats[-1]['agent_nom'] == 'DeepSeek V4.1 Flash · t_aaaaaaa1', cmds.chats[-1]['agent_nom']
+    # le serveur recalcule le nom : libellé court du modèle, jamais le profil envoyé par un vieux client
+    assert cmds.chats[-1]['agent_nom'] == 'DeepSeek', cmds.chats[-1]['agent_nom']
     assert re.fullmatch(r'imac-mc-atelier-[0-9a-f]{12}', r['submission']), r['submission']
     assert pont.appels[0][0] == '/api/channels' and pont.appels[1][0] == '/api/chat'
     corps = pont.appels[1][1]
@@ -424,12 +424,13 @@ def test_nom_worker_modele_override():
     assert len(s['agents']) == 1, s['agents']
     a = s['agents'][0]
     assert a['id'] == 'reel-t_qwen001' and a['tache'] == 'gona/t_qwen001', a
-    assert a['nom'] == 'Qwen 3.8 · t_qwen001', a['nom']
-    assert a['role'] == 'worker Hermes · Qwen 3.8', a['role']
-    assert a['modele'] == 'Qwen 3.8' and a['modele_id'] == 'qwen3.8-27b-exl3', a
+    assert a['nom'] == 'Qwen', a['nom']
+    assert a['role'] == 'worker Hermes', a['role']
+    assert a['modele'] == 'Qwen' and a['modele_id'] == 'qwen3.8-27b-exl3', a
     assert a['modele_source'] == 'epingle'
+    assert '·' not in a['nom'] and 't_qwen001' not in a['nom'], 'ni id de carte ni suffixe dans le nom : %r' % a['nom']
     t = [x for x in s['taches'] if x['id'] == 't_qwen001'][0]
-    assert t['modele'] == 'Qwen 3.8', t['modele']
+    assert t['modele'] == 'Qwen', t['modele']
 
 
 def test_nom_worker_defaut_politique_sans_override():
@@ -456,12 +457,12 @@ def test_nom_worker_defaut_politique_sans_override():
     s = reel.snapshot_reel(reg, reel.ReelCommandes(cfg), 'gona', now=maintenant)
     par_tache = {a['tache']: a for a in s['agents']}
     defaut = par_tache['gona/t_def0017']
-    assert defaut['nom'] == 'DeepSeek V4.1 Flash · t_def0017', defaut['nom']
-    assert defaut['role'] == 'worker Hermes · DeepSeek V4.1 Flash', defaut['role']
-    assert defaut['modele'] == 'DeepSeek V4.1 Flash' and defaut['modele_id'] == 'deepseek-v4.1-flash', defaut
+    assert defaut['nom'] == 'DeepSeek', defaut['nom']
+    assert defaut['role'] == 'worker Hermes', defaut['role']
+    assert defaut['modele'] == 'DeepSeek' and defaut['modele_id'] == 'deepseek-v4.1-flash', defaut
     assert defaut['modele_source'] == 'defaut'
     astra = par_tache['gona/t_astra09']
-    assert astra['nom'] == 'Astra 6.3 · t_astra09', astra['nom']
+    assert astra['nom'] == 'Astra', astra['nom']
     assert astra['modele_source'] == 'epingle' and astra['modele_id'] == 'gpt-6.3-astra', astra
 
 
@@ -501,20 +502,28 @@ def test_aucun_profil_comme_nom_de_worker():
 def test_libelles_modeles_table_et_repli():
     """Table centrale : libellés lisibles, repli id brut, inconnu sans devinette."""
     import atelier_modeles as am
-    assert am.libelle('deepseek-v4.1-flash') == 'DeepSeek V4.1 Flash'
-    assert am.libelle('deepseek/deepseek-v4.1-flash-1017') == 'DeepSeek V4.1 Flash'
-    assert am.libelle('gpt-6.3-astra') == 'Astra 6.3'
-    assert am.libelle('gpt-6-astra') == 'Astra 6.3'
-    assert am.libelle('claude-opus-5-6') == 'Opus 5.6'
-    assert am.libelle('qwen3.8-27b-exl3') == 'Qwen 3.8'
-    assert am.libelle('gpt-6.1-terra') == 'Terra 6.1'
+    assert am.libelle('deepseek-v4.1-flash') == 'DeepSeek'
+    assert am.libelle('deepseek/deepseek-v4.1-flash-1017') == 'DeepSeek'
+    assert am.libelle('gpt-6.3-astra') == 'Astra'
+    assert am.libelle('gpt-6-astra') == 'Astra'
+    assert am.libelle('claude-opus-5-6') == 'Opus'
+    assert am.libelle('qwen3.8-27b-exl3') == 'Qwen'
+    assert am.libelle('gpt-6.1-terra') == 'Terra'
+    for ident in am.LIBELLES:
+        court = am.libelle(ident)
+        assert not any(c.isdigit() for c in court), 'aucun numéro de version dans le libellé : %r' % court
     assert am.libelle('modele-bidon-42') == 'modele-bidon-42', 'id inconnu = id brut'
     assert am.libelle(None) == 'modèle inconnu' and am.libelle('') == 'modèle inconnu'
     assert am.effectif(None) == ('deepseek-v4.1-flash', 'opencode-go', 'defaut')
     assert am.effectif('claude-opus-5-6', 'claude-subscription-directsdk-experimental') == (
         'claude-opus-5-6', 'claude-subscription-directsdk-experimental', 'epingle')
-    assert am.nom_worker('qwen3.8-27b-exl3', 't_b7b07b5e') == 'Qwen 3.8 · t_b7b07b5e'
-    assert am.role_worker('gpt-6.3-astra') == 'worker Hermes · Astra 6.3'
+    assert am.nom_worker('qwen3.8-27b-exl3', 't_b7b07b5e') == 'Qwen', 'nom = libellé court seul, sans id de carte'
+    assert am.nom_worker('gpt-6.3-astra') == 'Astra', 'signature conservée sans carte_id'
+    assert am.role_worker('gpt-6.3-astra') == 'worker Hermes', 'pas de doublon du modèle dans le rôle'
+    assert 'gpt5' not in am.nom_worker('deepseek-v4.1-flash', 't_b7b07b5e').lower()
+    src = (RACINE / 'web' / 'atelier.js').read_text(encoding='utf-8')
+    assert "porte ' + porte.id" not in src, 'le nom du worker ne recompose plus un id de carte'
+    assert 'a.modele + (a.modele_id' not in src, 'le numéro de version (modele_id) ne s’affiche plus'
 
 
 if __name__ == '__main__':

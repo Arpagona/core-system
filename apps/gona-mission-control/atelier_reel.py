@@ -227,10 +227,10 @@ class ReelCommandes:
             con.close()
 
     def _nom_agent(self, board, tid, fourni=''):
-        """Nom canonique du worker : libellé du modèle + carte (règle 30/12/2026), jamais le profil.
+        """Nom canonique du worker : libellé court du modèle (règle 30/12/2026), jamais le profil.
 
         Recalculé côté serveur depuis la carte : un client ancien qui enverrait encore
-        « gpt5 · t_… » ne peut pas réintroduire le profil comme nom.
+        « gpt5 · t_… » ne peut pas réintroduire le profil ni un id de carte comme nom.
         """
         if not re.fullmatch(r't_[0-9a-f]{8}', str(tid or '')):
             return str(fourni or '')
