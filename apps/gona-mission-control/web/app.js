@@ -601,7 +601,7 @@ async function start() {
   }
   $("who-name").textContent = me.name;
   window.MC_BACKEND = me.backend || "telegram";
-  for (const view of ["formation", "memoire", "pilotage", "pdca", "compta", "candidatures", "freelance", "marche", "navigateur"]) {
+  for (const view of ["formation", "memoire", "pilotage", "pdca", "compta", "candidatures", "freelance", "marche", "navigateur", "atelier"]) {
     const tab = document.querySelector(`.tab[data-view="${view}"]`);
     if (tab) tab.hidden = !me[view]; // Une vue interne n’a pas forcément de bouton.
   }
@@ -1252,7 +1252,17 @@ async function openReportTarget(key) {
 }
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
-const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "formation", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "navigateur", "engagements", "settings"];
+const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "formation", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "navigateur", "atelier", "engagements", "settings"];
+// L'Atelier (30/12) : scène de gestion interactive du Kanban Hermès. Page isolée chargée dans l'onglet par iframe
+// (sa propre session, même origine) ; le chargement n'a lieu qu'à la première ouverture de l'onglet.
+const Atelier = {
+  open() {
+    const f = $("atelier-frame");
+    if (!f) return;
+    const src = f.getAttribute("src") || "";
+    if (src === "about:blank" || !src) f.src = "/atelier?monde=reel";
+  }
+};
 // Continuité spatiale (Sillage) : la rubrique entre du côté où se trouve son onglet dans le menu ; jamais bloquant.
 function glisseVue(from, to) {
   if(!from || from === to || !$("app-view") || $("app-view").hidden) return;
@@ -1292,6 +1302,7 @@ function openView(name, focus) {
   if (view === "freelance") Free.load();
   if (view === "marche") Marche.load();
   if (view === "navigateur") Navigateur.load(); else Navigateur.quitter();
+  if (view === "atelier") Atelier.open();
   if (view === "kanban") loadKanban();
   if (view === "settings") loadSettings();
   if (view === "chat" && focus !== false) $("text").focus();

@@ -34,6 +34,7 @@ html[data-px~="menu"] .rail .tab[data-view="pdca"]{order:2}
   html[data-px~="menu"] .rail .tab[data-view="pdca"]{grid-column:2}
 }
 html[data-px~="menu"] .rail:has(.tab[data-view="pdca"][hidden]) .tab[data-view="chat"]{grid-column:1/-1!important}   /* À toi absent : Conversation prend la ligne */
+html[data-px~="menu"] .rail .tab[data-view="atelier"]{order:10}
 html[data-px~="menu"] .rail .tab[data-view="tasks"]{order:11}
 html[data-px~="menu"] .rail .tab[data-view="kanban"]{order:12}
 html[data-px~="menu"] .rail .tab[data-view="reports"]{order:13}

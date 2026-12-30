@@ -80,6 +80,80 @@ MODEL_ALIASES = {'astra': ('gpt-6.3-astra', 'openai-codex'),
                  'deepseek': ('deepseek-v4.1-flash', 'opencode-go'),
                  'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3')}
 
+# --- L'Atelier (30/12/2026) : scène de gestion interactive, servie par /atelier et /api/atelier/* ---------------
+# Même session que Mission Control, même Kanban (source de vérité unique, clés (board, task id)).
+# La scène et la démo ne consomment aucune inférence ; seules les commandes qui sollicitent un agent réel
+# passent par les mécanismes Hermès existants (mc_task.py, hermes kanban, pont de conversation).
+# Coupure : GONA_MC_ATELIER=0. Installation sans base Kanban lisible (Atlas durci) : onglet fermé, aucun bouton mort.
+try:
+    import atelier_bench as _atelier_bench
+    import atelier_monde as _atelier_monde
+    import atelier_projection as _atelier_proj
+    import atelier_reel as _atelier_reel
+    ATELIER_MODULES = True
+except Exception:   # module absent ou incomplet : le reste de Mission Control reste intact
+    ATELIER_MODULES = False
+_ATELIER = {'cle': None, 'banc': None}
+_ATELIER_VERROU = threading.Lock()
+# Page scène : isolée (iframe, même origine). 'unsafe-eval' est indispensable au moteur PixiJS 8.6.6
+# (il refuse de démarrer sans, message explicite : « use pixi.js/unsafe-eval module ») ; tous les scripts
+# restent servis par 'self', aucune ressource externe, connect-src 'self'. Le reste de Mission Control garde
+# sa CSP stricte sans 'unsafe-eval'.
+ATELIER_PAGE_CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self' 'unsafe-eval'; "
+                    "connect-src 'self'; font-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
+
+
+def atelier_config():
+    """Configuration de L'Atelier alignée sur la vue Kanban de Mission Control (mêmes bases, même profil).
+    None si l'installation interdit la lecture (ex. Atlas durci : Path.home() lève PermissionError)."""
+    try:
+        cfg = _atelier_proj.Config.defaut()
+        cfg.boards['default'] = KANBAN_DB
+        root = KANBAN_DB.parent / 'kanban' / 'boards'
+        cfg.boards['gona'] = Path(os.environ.get('ATELIER_GONA_DB') or (root / 'gona' / 'kanban.db'))
+        cfg.qcm_dir = Path(os.environ.get('ATELIER_QCM_DIR') or (PROFILE / 'refonte' / 'qcm'))
+        return cfg
+    except Exception:
+        return None
+
+
+def atelier_banc():
+    """Banc unique du serveur : monde démo local + lecture réelle + commandes. None si désactivé."""
+    if not ATELIER_MODULES or os.environ.get('GONA_MC_ATELIER', '1') == '0':
+        return None
+    cfg = atelier_config()
+    if cfg is None:
+        return None
+    cle = (str(cfg.boards.get('gona')), str(cfg.boards.get('default')), str(cfg.qcm_dir))
+    with _ATELIER_VERROU:
+        if _ATELIER['cle'] != cle or _ATELIER['banc'] is None:
+            banc = _atelier_bench.Banc(cfg, token=None, mode_reel=True)
+            banc.demarrer_ticker()
+            _ATELIER.update(cle=cle, banc=banc)
+        return _ATELIER['banc']
+
+
+def atelier_boards():
+    """Boards réellement lisibles sur cette installation (fichier présent), sans ouvrir la base."""
+    if not ATELIER_MODULES:
+        return []
+    cfg = atelier_config()
+    if cfg is None:
+        return []
+    boards = cfg.boards
+    out = []
+    for b in _atelier_proj.BOARDS:
+        try:
+            if Path(boards[b]).is_file():
+                out.append(b)
+        except OSError:
+            pass
+    return out
+
+
+def atelier_disponible():
+    return bool(atelier_boards())
+
 
 def hermes_goal_ready():
     """Vrai seulement si l'interpréteur du Hermes local est lisible (instance durcie : $HOME interdit -> OSError)."""
@@ -1146,6 +1220,134 @@ class Handler(BaseHTTPRequestHandler):
     def notif_views(self):
         return None if self.ryzen_owner() else set(notifs.VIEWS) - NOTIFS_OWNER_VIEWS
 
+    # -- L'Atelier : page de la scène + API (même session, même Kanban) ---------------------------------
+    def send_atelier_page(self):
+        """Scène L'Atelier : page isolée, chargée dans l'onglet par iframe (CSP frame-ancestors 'self')."""
+        try:
+            body = (ROOT / 'web' / 'atelier.html').read_bytes()
+        except OSError:
+            return self.send(404, {'error': 'L’Atelier est absent de cette installation.'})
+        self.send_response(200)
+        for k, v in (('Content-Type', 'text/html; charset=utf-8'), ('Content-Length', str(len(body))),
+                     ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'),
+                     ('Referrer-Policy', 'no-referrer'), ('Content-Security-Policy', ATELIER_PAGE_CSP)):
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def atelier_get(self, path, q):
+        """GET /api/atelier/* — lecture de la scène et des commandes (session Mission Control obligatoire)."""
+        def arg(nom, defaut=None):
+            v = (q.get(nom) or [defaut])[0]
+            return v if v not in ('', None) else defaut
+        if path == '/api/atelier/health':
+            boards = atelier_boards()
+            return self.send(200, {'ok': True, 'disponible': bool(boards), 'boards': boards,
+                                   'mondes': ['demo', 'reel'] if boards else ['demo'],
+                                   'mode_reel': bool(boards), 'porte': 6, 'demo': True})
+        banc = atelier_banc()
+        if banc is None:
+            return self.send(503, {'ok': False, 'erreur': 'L’Atelier est désactivé sur cette installation.'})
+        try:
+            if path == '/api/atelier/snapshot':
+                mon, board = arg('monde', 'reel'), arg('board', 'gona')
+                try:
+                    snap = banc.instantane(mon, board, tenant=arg('tenant'), responsable=arg('responsable'))
+                except _atelier_proj.AtelierError as e:
+                    return self.send(409, {'ok': False, 'erreur': str(e)})
+                return self.send(200, snap)
+            if path == '/api/atelier/closes':
+                reg = banc.registre(arg('board', 'gona'))
+                return self.send(200, _atelier_proj.closes(
+                    reg, generation=arg('generation'), statut=arg('statut', 'tous'), apres=arg('apres'),
+                    limite=arg('limite', 100), tenant=arg('tenant'), responsable=arg('responsable'), zone=arg('zone')))
+            if path == '/api/atelier/chat':
+                if not banc.mode_reel:
+                    return self.send(409, {'ok': False, 'erreur': 'Mode réel coupé sur cette installation.'})
+                return self.send(200, banc.commandes.chat_etat(arg('submission')))
+            if path == '/api/atelier/events':
+                return self.atelier_events(arg('monde', 'reel'), arg('board', 'gona'), arg('apres'))
+        except _atelier_proj.AtelierError as e:
+            return self.send(409, {'ok': False, 'erreur': str(e)})
+        except (sqlite3.Error, OSError) as e:
+            return self.send(503, {'ok': False, 'erreur': 'Lecture du Kanban indisponible (%s)' % type(e).__name__})
+        return self.send(404, {'ok': False, 'erreur': 'Route inconnue.'})
+
+    def atelier_events(self, mon, board, apres_brut):
+        """Flux SSE de L'Atelier : événements réels (ou démo) après le curseur, rejouables sans doublon."""
+        banc = atelier_banc()
+        if mon not in ('demo', 'reel'):
+            return self.send(409, {'ok': False, 'erreur': 'Monde inconnu.'})
+        if mon == 'reel' and not banc.mode_reel:
+            return self.send(409, {'ok': False, 'erreur': 'Mode réel coupé sur cette installation.'})
+        try:
+            apres = int(apres_brut) if apres_brut is not None else None
+        except ValueError:
+            return self.send(409, {'ok': False, 'erreur': 'Curseur invalide.'})
+        if apres is None:
+            try:
+                apres = int(self.headers.get('Last-Event-ID') or 0)
+            except ValueError:
+                apres = 0
+        apres = max(apres, 0)
+        if mon == 'reel':
+            try:
+                banc.registre(board)
+            except _atelier_proj.AtelierError as e:
+                return self.send(409, {'ok': False, 'erreur': str(e)})
+        self.close_connection = True
+        self.send_response(200)
+        for k, v in (('Content-Type', 'text/event-stream; charset=utf-8'), ('Cache-Control', 'no-cache, no-store'),
+                     ('Connection', 'close'), ('X-Accel-Buffering', 'no'), ('X-Content-Type-Options', 'nosniff'),
+                     ('Referrer-Policy', 'no-referrer'), ('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")):
+            self.send_header(k, v)
+        self.end_headers()
+
+        def ecrire(txt):
+            self.wfile.write(txt.encode('utf-8'))
+            self.wfile.flush()
+
+        try:
+            ecrire('retry: 2000\n\n')
+            dernier_ping = time.time()
+            while True:
+                if mon == 'demo':
+                    evts, cur = banc.demo.events_apres(apres)
+                else:
+                    evts, cur = _atelier_reel.evenements_reels(banc.registre(board), board, apres)
+                for e in evts:
+                    apres = e['id']
+                    charge = dict(e)
+                    charge['monde'] = mon
+                    charge['board'] = board
+                    ecrire('id: %d\nevent: change\ndata: %s\n\n' % (e['id'], json.dumps(charge, ensure_ascii=False)))
+                if len(evts) >= 200:
+                    ecrire('event: resync\ndata: {"raison":"rattrapage volumineux"}\n\n')
+                if time.time() - dernier_ping > 10:
+                    ecrire('event: ping\ndata: {"t": %d}\n\n' % int(time.time()))
+                    dernier_ping = time.time()
+                if not evts:
+                    time.sleep(0.35 if mon == 'demo' else 1.2)
+                else:
+                    time.sleep(0.05)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
+    def atelier_post(self, b):
+        """POST /api/atelier/cmd — commandes réelles de L'Atelier (session humaine de Thibaud seulement)."""
+        if not self.humain():
+            return self.send(403, {'ok': False, 'erreur': 'Commandes de L’Atelier réservées à la session humaine de Thibaud.'})
+        banc = atelier_banc()
+        if banc is None:
+            return self.send(503, {'ok': False, 'erreur': 'L’Atelier est désactivé sur cette installation.'})
+        try:
+            rep = banc.commande(b)
+        except _atelier_proj.AtelierError as e:
+            return self.send(409, {'ok': False, 'erreur': str(e)})
+        except (sqlite3.Error, OSError) as e:
+            return self.send(503, {'ok': False, 'erreur': 'Kanban indisponible (%s)' % type(e).__name__})
+        return self.send(200, rep)
+
     def notif_stream(self, user, views):
         """Flux SSE : l'état complet à l'ouverture, puis à chaque changement (lecture sur un autre appareil, action résolue)."""
         self.close_connection = True
@@ -1531,12 +1733,14 @@ class Handler(BaseHTTPRequestHandler):
             if hmac.compare_digest(q['t'][0], TOKEN):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css', '/navigateur-ui.js', '/navigateur.css'):
+        if u.path in ('/atelier', '/atelier.html'):   # scène L'Atelier : page isolée (iframe de l'onglet, CSP frame-ancestors 'self')
+            return self.send_atelier_page()
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css', '/navigateur-ui.js', '/navigateur.css', '/atelier.js', '/atelier.css', '/atelier-logo.png', '/vendor/pixi.min.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css', 'navigateur-ui.js', 'navigateur.css'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css', 'navigateur-ui.js', 'navigateur.css', 'atelier.html', 'atelier.js', 'atelier.css'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -1555,10 +1759,13 @@ class Handler(BaseHTTPRequestHandler):
                       'formation': self.ryzen_owner() and formation.present(FORMATION),
                       'navigateur': self.nav_role()[0] == 'humain',
                       'quotas': quotas.enabled() and self.ryzen_owner(),
+                      'atelier': atelier_disponible(),
                       'live_fast': {'available': bool(RT and RT.available()), 'enabled': bool(RT and API.settings().get('live_fast') == '1')}}
                 if self.via_bridge():
                     me['atlas'] = True  # arrivé par Atlas : le bouton « ⇄ Atlas » ramène sur le banc, même session
                 return self.send(200, me)
+            if u.path.startswith('/api/atelier/'):
+                return self.atelier_get(u.path, q)
             if u.path in ('/api/notifs', '/api/notifs/stream'):   # pastilles : à traiter (source) + non lus (état partagé par utilisateur)
                 user = self.notif_user()
                 if not NOTIFS or not user:
@@ -1800,6 +2007,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == '/api/qcm/answer':
                     qcm.journaliser_refus('', 'auth_requise', self.appareil())
                 return self.send(401, {'error':'Authentification requise'})
+            if self.path == '/api/atelier/cmd':
+                return self.atelier_post(b)
             if self.path == '/api/kiosk/close':
                 try:
                     import imac_kiosk_api
