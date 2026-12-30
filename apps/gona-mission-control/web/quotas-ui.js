@@ -54,6 +54,7 @@
       return;
     }
     for (const w of block.windows) box.appendChild(gauge(w));
+    if (block.note) box.appendChild(el("div", "quota-sub", block.note));
     box.appendChild(fresh(block, name, extra));
     if (block.stale) box.appendChild(el("div", "quota-sub", staleMsg));
   }

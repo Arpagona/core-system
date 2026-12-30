@@ -4,9 +4,10 @@ Jauges compactes dans le menu (bureau : colonne de gauche ; téléphone et appli
 
 ## Sources
 
-### OpenAI Codex (fait vérifié le 20/12/2026)
-Le suivi **fournisseur** du compte ChatGPT/Codex utilisé par GONA : l'« usage API » de Codex, celle que lit `/usage` dans Hermes (`agent.account_usage._fetch_codex_account_usage_read_only`). Ce n'est **ni** le décompte local de jetons, **ni** la facturation de l'API OpenAI. Lecture seule : aucun rafraîchissement ni rotation de jeton.
+### OpenAI Codex (fait vérifié le 20/12/2026, offre Pro vérifiée le 30/12/2026)
+Le suivi **fournisseur** du compte ChatGPT/Codex utilisé par GONA : l'« usage API » de Codex, celle que lit `/usage` dans Hermes (`agent.account_usage`). Ce n'est **ni** le décompte local de jetons, **ni** la facturation de l'API OpenAI. Lecture d'abord en lecture seule (`_fetch_codex_account_usage_read_only`) ; si elle échoue (jeton expiré, 401), repli sur la lecture Hermes normale (`_fetch_codex_account_usage`), qui rafraîchit le jeton du compte avant de relire (rotation de jeton Hermes standard, verrou du magasin d'authentification ; aucun changement de compte).
 Fenêtres reconnues par leur **durée** (`limit_window_seconds` : 18 000 s = 5 h, 604 800 s = 7 j), pas par leur position (une réponse à une seule fenêtre ne mélange pas les libellés).
+Offre **Codex Pro** (relevé le 30/12/2026 : `plan_type` = `prolite`) : OpenAI ne publie **que la fenêtre hebdomadaire** (604 800 s). Une fenêtre non publiée n'est pas affichée en jauge fantôme : elle est retirée quand une autre est publiée, avec une note (« Offre Pro : OpenAI publie seulement la limite hebdomadaire. »). Si aucune fenêtre n'est publiée, les deux restent affichées « indisponible », sans estimation. Nom d'offre lisible : `prolite`/`pro` → **Pro**, `plus` → **Plus** (`PLAN_LABELS`).
 
 ### OpenCode Go / DeepSeek (fait vérifié le 22/12/2026)
 `GET https://opencode.ai/inference/go/v1/usage` avec `Authorization: Bearer $OPENCODE_GO_API_KEY`. La clé est lue **côté serveur** dans le fichier `.env` du profil (`GONA_MC_OPENCODE_ENV_FILE`, défaut `/home/thibaud/.hermes/profiles/gpt5/.env`, ligne `OPENCODE_GO_API_KEY=`) : le service ne l'a pas dans son environnement. Elle ne sort jamais du serveur : ni dans la réponse JSON, ni dans le cache, ni dans un journal, ni dans un message d'erreur.
