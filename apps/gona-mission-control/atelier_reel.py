@@ -28,6 +28,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import atelier_modeles as am
 import atelier_monde as monde
 import atelier_projection as ap
 
@@ -225,6 +226,28 @@ class ReelCommandes:
         finally:
             con.close()
 
+    def _nom_agent(self, board, tid, fourni=''):
+        """Nom canonique du worker : libellé du modèle + carte (règle 30/12/2026), jamais le profil.
+
+        Recalculé côté serveur depuis la carte : un client ancien qui enverrait encore
+        « gpt5 · t_… » ne peut pas réintroduire le profil comme nom.
+        """
+        if not re.fullmatch(r't_[0-9a-f]{8}', str(tid or '')):
+            return str(fourni or '')
+        try:
+            con = self._ro(board)
+            try:
+                r = con.execute('select model_override, provider_override from tasks where id=?',
+                                (tid,)).fetchone()
+            finally:
+                con.close()
+            if r is not None:
+                modele = am.effectif(r['model_override'], r['provider_override'])[0]
+                return am.nom_worker(modele, tid)
+        except (sqlite3.Error, OSError, ap.AtelierError):
+            pass
+        return str(fourni or '')
+
     # -- commandes ----------------------------------------------------------------------------
     def commander(self, commande, params, board='gona'):
         if commande == 'consigne':
@@ -297,7 +320,8 @@ class ReelCommandes:
                   'service': {k: reponse.get(k) for k in ('ok', 'note', 'resumed', 'state')}}
         self._journaliser(entree)
         cid = len(self.consignes) + 1
-        c = {'id': cid, 'monde': 'reel', 'agent': params.get('agent') or '', 'agent_nom': params.get('agent_nom') or '',
+        c = {'id': cid, 'monde': 'reel', 'agent': params.get('agent') or '',
+             'agent_nom': self._nom_agent(board, tid, params.get('agent_nom')),
              'tache': '%s/%s' % (board, tid), 'texte': texte, 'at': at,
              'etat': etat, 'etat_label': libelle,
              'comment_id': commentaire['id'] if commentaire else None,
@@ -354,7 +378,8 @@ class ReelCommandes:
             etat, libelle = 'incertaine', ('Mission Control a accepté le message mais il n’a pas été '
                                            'retrouvé dans le fil')
         c = {'id': len(self.chats) + 1, 'monde': 'reel', 'canal': 'conversation Mission Control',
-             'agent': params.get('agent') or '', 'agent_nom': params.get('agent_nom') or '',
+             'agent': params.get('agent') or '',
+             'agent_nom': self._nom_agent(board, tache, params.get('agent_nom')),
              'tache': ('%s/%s' % (board, tache)) if tache else None, 'texte': texte, 'at': at,
              'etat': etat, 'etat_label': libelle, 'submission': submission, 'session': sid,
              'state': rep.get('state'), 'reponse': None, 'reponse_at': None}
@@ -551,7 +576,7 @@ def snapshot_reel(registre, commandes, board, tenant=None, responsable=None, now
             'pos': list(slot(zone, idx)), 'porteur': None, 'priorite': c.get('priorite') or 0,
             'etapes': etapes, 'progression': progression,
             'agent_id': ('reel-' + c['id']) if zone == 'production' else None,
-            'modele': c['agent'].get('modele_demande'), 'origine': 'Kanban Hermès · board ' + board,
+            'modele': c['agent'].get('modele_libelle'), 'origine': 'Kanban Hermès · board ' + board,
             'lot': c['lot'], 'badges': badges, 'actions': actions, 'disparue': False,
             'decisions': decisions.get(c['id'], []),
             'historique': historique, 'brut': {
@@ -569,10 +594,15 @@ def snapshot_reel(registre, commandes, board, tenant=None, responsable=None, now
             t = c.get('tentative') or {}
             confirme = bool(t.get('activite_confirmee'))
             profil = c['agent'].get('profil') or 'inconnu'
-            modele = c['agent'].get('modele_demande') or 'modèle par défaut du profil'
+            # Nom du worker : modèle qui le motorise + carte (règle Thibaud 30/12/2026), jamais le profil.
+            modele_id = c['agent'].get('modele_effectif') or am.DEFAUT_MODELE
+            modele_libelle = c['agent'].get('modele_libelle') or am.libelle(modele_id)
             agents.append({
-                'id': 'reel-' + c['id'], 'nom': '%s · %s' % (profil, c['id']),
-                'role': 'worker Hermes · profil ' + profil, 'modele': modele,
+                'id': 'reel-' + c['id'], 'nom': am.nom_worker(modele_id, c['id']),
+                'role': am.role_worker(modele_id), 'modele': modele_libelle,
+                'modele_id': modele_id, 'modele_source': c['agent'].get('modele_source'),
+                'fournisseur': c['agent'].get('fournisseur_effectif'),
+                'profil': profil,
                 'etat': 'travail' if confirme else 'attente',
                 'etat_label': ('activité confirmée par le signal réel du run' if confirme
                                else 'activité non confirmée — signal absent ou périmé'),
@@ -587,7 +617,7 @@ def snapshot_reel(registre, commandes, board, tenant=None, responsable=None, now
             'zone': 'termine', 'etat': 'done', 'etat_label': 'livré — expédié vers les archives',
             'pos': list(slot('termine', i)), 'porteur': None, 'priorite': c.get('priorite') or 0,
             'etapes': [{'label': 'livrée', 'fait': True}], 'progression': None, 'agent_id': None,
-            'modele': c['agent'].get('modele_demande'), 'origine': 'Kanban Hermès · board ' + board,
+            'modele': c['agent'].get('modele_libelle'), 'origine': 'Kanban Hermès · board ' + board,
             'lot': c['lot'], 'badges': list(c['badges']) + ['livré'], 'actions': [],
             'disparue': False,
             'historique': [{'at': e.get('at'), 'kind': e.get('kind'),
