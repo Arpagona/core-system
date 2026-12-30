@@ -341,8 +341,10 @@ def test_reel_chat_pont_de_conversation():
     pont = FauxPont()
     cmds = reel.ReelCommandes(cfg, pont=pont)
     r = cmds.chat('gona', {'texte': 'Peux-tu confirmer le plan de coupe ?', 'tache': 't_aaaaaaa1',
-                           'agent': 'reel-t_aaaaaaa1', 'agent_nom': 'gpt5 · t_aaaaaaa1'})
+                           'agent': 'reel-t_aaaaaaa1', 'agent_nom': 'gpt5 · t_aaaaaaa1'})  # client ancien : nommé par le profil
     assert r['ok'] and r['etat'] == 'deposee', r
+    # le serveur recalcule le nom : libellé du modèle + carte, jamais le profil envoyé par un vieux client
+    assert cmds.chats[-1]['agent_nom'] == 'DeepSeek V4.1 Flash · t_aaaaaaa1', cmds.chats[-1]['agent_nom']
     assert re.fullmatch(r'imac-mc-atelier-[0-9a-f]{12}', r['submission']), r['submission']
     assert pont.appels[0][0] == '/api/channels' and pont.appels[1][0] == '/api/chat'
     corps = pont.appels[1][1]
@@ -398,6 +400,121 @@ def test_projection_decisions_sans_question():
     assert entree['at'].startswith('2026-12-30T12:52:09')
     brut = json.dumps(d, ensure_ascii=False)
     assert 'QUESTION' not in brut, 'le texte de la question ne doit jamais sortir de À toi'
+
+
+def test_nom_worker_modele_override():
+    """model_override qwen3.8-27b-exl3 : le worker s'appelle par son modèle, jamais par son profil."""
+    tmp = Path(tempfile.mkdtemp())
+    maintenant = time.time()
+    cfg = base_sql(tmp, [
+        dict(id='t_qwen001', title='Carte Qwen', status='running', assignee='gpt5', tenant='arpagona',
+             created_at=maintenant - 600, started_at=maintenant - 60, current_run_id=7, worker_pid=4321,
+             last_heartbeat_at=maintenant - 5, model_override='qwen3.8-27b-exl3',
+             provider_override='custom:b70-exl3'),
+    ], events=[('t_qwen001', 7, 'claimed', '{}', maintenant - 60)],
+        runs=[(7, 't_qwen001', 'gpt5', 'running', 4321, maintenant - 60, maintenant - 5, None)])
+    import os
+    con = sqlite3.connect(cfg.boards['gona'])
+    con.execute('update tasks set worker_pid=? where id=?', (os.getpid(), 't_qwen001'))
+    con.execute('update task_runs set worker_pid=? where id=7', (os.getpid(),))
+    con.commit()
+    con.close()
+    reg = ap.Registre(cfg, 'gona')
+    s = reel.snapshot_reel(reg, reel.ReelCommandes(cfg), 'gona', now=maintenant)
+    assert len(s['agents']) == 1, s['agents']
+    a = s['agents'][0]
+    assert a['id'] == 'reel-t_qwen001' and a['tache'] == 'gona/t_qwen001', a
+    assert a['nom'] == 'Qwen 3.8 · t_qwen001', a['nom']
+    assert a['role'] == 'worker Hermes · Qwen 3.8', a['role']
+    assert a['modele'] == 'Qwen 3.8' and a['modele_id'] == 'qwen3.8-27b-exl3', a
+    assert a['modele_source'] == 'epingle'
+    t = [x for x in s['taches'] if x['id'] == 't_qwen001'][0]
+    assert t['modele'] == 'Qwen 3.8', t['modele']
+
+
+def test_nom_worker_defaut_politique_sans_override():
+    """model_override NULL : modèle effectif = défaut des cartes (worker_policy.choose(None))."""
+    tmp = Path(tempfile.mkdtemp())
+    maintenant = time.time()
+    cfg = base_sql(tmp, [
+        dict(id='t_def0017', title='Carte par défaut', status='running', assignee='gpt5', tenant='arpagona',
+             created_at=maintenant - 600, started_at=maintenant - 60, current_run_id=9, worker_pid=4321,
+             last_heartbeat_at=maintenant - 5),
+        dict(id='t_astra09', title='Carte Astra', status='running', assignee='gpt5', tenant='arpagona',
+             created_at=maintenant - 600, started_at=maintenant - 60, current_run_id=10, worker_pid=4321,
+             last_heartbeat_at=maintenant - 5, model_override='gpt-6.3-astra', provider_override='openai-codex'),
+    ], events=[('t_def0017', 9, 'claimed', '{}', maintenant - 60), ('t_astra09', 10, 'claimed', '{}', maintenant - 60)],
+        runs=[(9, 't_def0017', 'gpt5', 'running', 4321, maintenant - 60, maintenant - 5, None),
+              (10, 't_astra09', 'gpt5', 'running', 4321, maintenant - 60, maintenant - 5, None)])
+    import os
+    con = sqlite3.connect(cfg.boards['gona'])
+    con.execute('update tasks set worker_pid=?', (os.getpid(),))
+    con.execute('update task_runs set worker_pid=?', (os.getpid(),))
+    con.commit()
+    con.close()
+    reg = ap.Registre(cfg, 'gona')
+    s = reel.snapshot_reel(reg, reel.ReelCommandes(cfg), 'gona', now=maintenant)
+    par_tache = {a['tache']: a for a in s['agents']}
+    defaut = par_tache['gona/t_def0017']
+    assert defaut['nom'] == 'DeepSeek V4.1 Flash · t_def0017', defaut['nom']
+    assert defaut['role'] == 'worker Hermes · DeepSeek V4.1 Flash', defaut['role']
+    assert defaut['modele'] == 'DeepSeek V4.1 Flash' and defaut['modele_id'] == 'deepseek-v4.1-flash', defaut
+    assert defaut['modele_source'] == 'defaut'
+    astra = par_tache['gona/t_astra09']
+    assert astra['nom'] == 'Astra 6.3 · t_astra09', astra['nom']
+    assert astra['modele_source'] == 'epingle' and astra['modele_id'] == 'gpt-6.3-astra', astra
+
+
+def test_aucun_profil_comme_nom_de_worker():
+    """Le profil gpt5 n'apparaît jamais dans le nom ou le rôle d'un worker (règle Thibaud 30/12/2026)."""
+    tmp = Path(tempfile.mkdtemp())
+    maintenant = time.time()
+    cfg = base_sql(tmp, [
+        dict(id='t_nomprof', title='Carte', status='running', assignee='gpt5', tenant='arpagona',
+             created_at=maintenant - 600, started_at=maintenant - 60, current_run_id=3, worker_pid=1,
+             last_heartbeat_at=maintenant - 5),
+    ], events=[('t_nomprof', 3, 'claimed', '{}', maintenant - 60)],
+        runs=[(3, 't_nomprof', 'gpt5', 'running', 1, maintenant - 60, maintenant - 5, None)])
+    import os
+    con = sqlite3.connect(cfg.boards['gona'])
+    con.execute('update tasks set worker_pid=?', (os.getpid(),))
+    con.execute('update task_runs set worker_pid=?', (os.getpid(),))
+    con.commit()
+    con.close()
+    reg = ap.Registre(cfg, 'gona')
+    s = reel.snapshot_reel(reg, reel.ReelCommandes(cfg), 'gona', now=maintenant)
+    assert s['agents']
+    for a in s['agents']:
+        assert 'gpt5' not in a['nom'].lower(), 'le profil ne doit pas nommer le worker : %r' % a['nom']
+        assert 'profil' not in a['role'].lower(), 'le rôle nomme le modèle, pas le profil : %r' % a['role']
+        assert 'gpt5' not in a['role'].lower(), a['role']
+    src = (RACINE / 'atelier_reel.py').read_text(encoding='utf-8')
+    assert "'nom': '%s · %s' % (profil" not in src, 'construction du nom par le profil encore présente'
+    assert "'worker Hermes · profil '" not in src, 'rôle encore construit sur le profil'
+    # la démo aussi : des noms de modèles lisibles, jamais de profil
+    d = monde.MondeDemo()
+    for a in d.snapshot()['agents']:
+        assert 'gpt5' not in a['nom'].lower(), a['nom']
+        assert a['nom'] == a['modele'], a
+
+
+def test_libelles_modeles_table_et_repli():
+    """Table centrale : libellés lisibles, repli id brut, inconnu sans devinette."""
+    import atelier_modeles as am
+    assert am.libelle('deepseek-v4.1-flash') == 'DeepSeek V4.1 Flash'
+    assert am.libelle('deepseek/deepseek-v4.1-flash-1017') == 'DeepSeek V4.1 Flash'
+    assert am.libelle('gpt-6.3-astra') == 'Astra 6.3'
+    assert am.libelle('gpt-6-astra') == 'Astra 6.3'
+    assert am.libelle('claude-opus-5-6') == 'Opus 5.6'
+    assert am.libelle('qwen3.8-27b-exl3') == 'Qwen 3.8'
+    assert am.libelle('gpt-6.1-terra') == 'Terra 6.1'
+    assert am.libelle('modele-bidon-42') == 'modele-bidon-42', 'id inconnu = id brut'
+    assert am.libelle(None) == 'modèle inconnu' and am.libelle('') == 'modèle inconnu'
+    assert am.effectif(None) == ('deepseek-v4.1-flash', 'opencode-go', 'defaut')
+    assert am.effectif('claude-opus-5-6', 'claude-subscription-directsdk-experimental') == (
+        'claude-opus-5-6', 'claude-subscription-directsdk-experimental', 'epingle')
+    assert am.nom_worker('qwen3.8-27b-exl3', 't_b7b07b5e') == 'Qwen 3.8 · t_b7b07b5e'
+    assert am.role_worker('gpt-6.3-astra') == 'worker Hermes · Astra 6.3'
 
 
 if __name__ == '__main__':

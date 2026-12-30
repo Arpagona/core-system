@@ -28,6 +28,9 @@ try:  # même définition que la production : ce qui est un arrêt humain n'est 
 except Exception:  # pragma: no cover - le banc reste utilisable sans ce module
     _kanban_attente = None
 
+# Modèle effectif et libellé lisible des workers : table centrale, repli id brut (30/12/2026).
+import atelier_modeles as _modeles
+
 PARIS = ZoneInfo('Europe/Paris')
 BOARDS = ('gona', 'default')
 SEUIL_ACTIVITE_S = 180
@@ -409,6 +412,7 @@ class Registre:
         parents = liens_parente.get(tid, [])
         deps_ouvertes = [p for p in parents if statuts.get(p) not in (None, 'done', 'archived')]
         run = tries.get(t['current_run_id']) if t['current_run_id'] else None
+        modele_effectif = _modeles.effectif(t.get('model_override'), t.get('provider_override'))
 
         zone, qualifier, raison, a_controler = 'exception', '', '', False
         badges = []
@@ -529,7 +533,9 @@ class Registre:
             'priorite': (priorites or {}).get(tid) or 0,
             'tentative': tentative,
             'agent': {'profil': t.get('assignee'), 'modele_demande': t.get('model_override'),
-                      'fournisseur_demande': t.get('provider_override'), 'modele_observe': None},
+                      'fournisseur_demande': t.get('provider_override'), 'modele_observe': None,
+                      'modele_effectif': modele_effectif[0], 'modele_libelle': _modeles.libelle(modele_effectif[0]),
+                      'fournisseur_effectif': modele_effectif[1], 'modele_source': modele_effectif[2]},
             'plan': plans.get(tid) if status == 'running' else None,
             'preuves': int(preuves.get(tid) or 0),
             'resultat': ({'present': True, 'resume': expurger(t.get('result')), 'verifie': bool(completes is None or tid in completes)}

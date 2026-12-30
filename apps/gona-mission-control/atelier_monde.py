@@ -83,12 +83,14 @@ class MondeDemo:
         self.horloge = time.time
         self.t0 = self.horloge()
         self.agents = {
-            'astra': {'id': 'astra', 'nom': 'Astra', 'role': 'Pilotage & contrôle qualité',
-                      'modele': 'Astra 6.3', 'etat': 'attente', 'zone': 'production',
+            'astra': {'id': 'astra', 'nom': 'Astra 6.3', 'modele': 'Astra 6.3',
+                      'modele_id': 'gpt-6.3-astra', 'role': 'Pilotage & contrôle qualité',
+                      'etat': 'attente', 'zone': 'production',
                       'pos': list(SPOTS['astra_poste']), 'cible': list(SPOTS['astra_poste']),
                       'tache': None, 'consigne': None},
-            'ds': {'id': 'ds', 'nom': 'DeepSeek', 'role': 'Production',
-                   'modele': 'DeepSeek V4.1 Flash', 'etat': 'attente', 'zone': 'production',
+            'ds': {'id': 'ds', 'nom': 'DeepSeek V4.1 Flash', 'modele': 'DeepSeek V4.1 Flash',
+                   'modele_id': 'deepseek-v4.1-flash', 'role': 'Production',
+                   'etat': 'attente', 'zone': 'production',
                    'pos': list(SPOTS['ds_poste']), 'cible': list(SPOTS['ds_poste']),
                    'tache': None, 'consigne': None},
         }
