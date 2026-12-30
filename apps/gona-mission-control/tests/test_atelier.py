@@ -17,6 +17,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -265,6 +266,231 @@ class AtelierDansMissionControl(unittest.TestCase):
             s, _, d = self.requete('/api/atelier/snapshot?monde=demo', entetes=self.session())
             self.assertEqual(s, 503)
             self.assertFalse(d['ok'])
+
+
+def _base_fixture(tmp, taches, events=None, runs=None):
+    import test_atelier_projection as tap
+    return tap.base(tmp, taches, events=events or [], runs=runs or [])
+
+
+class AtelierPorte6(unittest.TestCase):
+    """Porte 6 : idempotence des commandes, égalité des clés sur toutes les surfaces, zéro inférence
+    induite par l'affichage, fluidité sous charge. Bases jetables sous cache/scratch."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        now = 1798630000.0
+        taches = [
+            dict(id='t_b0000001', title='Porte 6 : en file', status='ready', assignee='gpt5', tenant='arpagona', created_at=now - 600),
+            dict(id='t_b0000002', title='Porte 6 : en cours', status='running', assignee='gpt5', tenant='arpagona',
+                 created_at=now - 500, current_run_id=3),
+            dict(id='t_b0000003', title='Porte 6 : reportée', status='scheduled', assignee='gpt5', tenant='arpagona', created_at=now - 400),
+            dict(id='t_b0000004', title='Porte 6 : livrée', status='done', assignee='gpt5', tenant='arpagona',
+                 created_at=now - 900, completed_at=now - 60, result='ok'),
+            dict(id='t_b0000005', title='Porte 6 : archivée', status='archived', assignee='gpt5', tenant='arpagona',
+                 created_at=now - 1200, completed_at=now - 300, result='ok'),
+        ]
+        cfg = _base_fixture(self.root, taches, events=[('t_b0000002', 3, 'worker_bound', '{}', now - 30)])
+        gona = self.root / 'kanban' / 'boards' / 'gona' / 'kanban.db'
+        gona.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(cfg.boards['gona'], gona)
+        self.default_db = self.root / 'kanban.db'
+        shutil.copyfile(cfg.boards['gona'], self.default_db)
+        self.gona_db = gona
+        self.patches = [
+            patch.object(server, 'TOKEN', 'fixture-token'),
+            patch.object(server, 'COOKIE', 'fixture-cookie'),
+            patch.object(server, 'KANBAN_DB', self.default_db),
+            patch.object(server, 'PROFILE', self.root),
+            patch.dict(os.environ, {'ATELIER_GONA_DB': str(self.gona_db), 'GONA_MC_ATELIER': '1'}),
+        ]
+        for p in self.patches:
+            p.start()
+        server._ATELIER.update(cle=None, banc=None)
+        self.banc = server.atelier_banc()
+        self.http = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        self.thread = threading.Thread(target=self.http.serve_forever)
+        self.thread.start()
+
+    def tearDown(self):
+        self.http.shutdown()
+        self.http.server_close()
+        self.thread.join()
+        for p in reversed(self.patches):
+            p.stop()
+        server._ATELIER.update(cle=None, banc=None)
+        self.tmp.cleanup()
+
+    def requete(self, chemin, corps=None, entetes=None):
+        conn = http.client.HTTPConnection('127.0.0.1', self.http.server_port, timeout=15)
+        h = dict(entetes or {})
+        data = None
+        if corps is not None:
+            data = json.dumps(corps)
+            h.setdefault('Content-Type', 'application/json')
+        conn.request('POST' if corps is not None else 'GET', chemin, data, h)
+        r = conn.getresponse()
+        brut = r.read()
+        statut = r.status
+        conn.close()
+        try:
+            return statut, json.loads(brut)
+        except ValueError:
+            return statut, brut
+
+    def session(self):
+        return dict({'Cookie': 'gona_mc=fixture-cookie', 'X-Gona': '1'})
+
+    def _ordres(self, titre):
+        _, snap = self.requete('/api/atelier/snapshot?monde=demo', entetes={'Cookie': 'gona_mc=fixture-cookie'})
+        return [t for t in snap['taches'] if t.get('titre') == titre]
+
+    # -- 1. idempotence -----------------------------------------------------------------------------
+    def test_rejeu_meme_cid_une_seule_execution(self):
+        corps = {'monde': 'demo', 'commande': 'ordre', 'titre': 'Ordre idempotent', 'cid': 'cid-porte6-0001'}
+        s1, r1 = self.requete('/api/atelier/cmd', corps, self.session())
+        s2, r2 = self.requete('/api/atelier/cmd', corps, self.session())
+        self.assertEqual((s1, s2), (200, 200))
+        self.assertTrue(r1['ok'] and r2['ok'])
+        self.assertNotIn('rejoue', r1)
+        self.assertTrue(r2.get('rejoue'))
+        self.assertEqual(r1.get('tache'), r2.get('tache'))
+        self.assertEqual(len(self._ordres('Ordre idempotent')), 1)
+        # Un autre cid = une autre commande (deux clics volontaires distincts).
+        corps['cid'] = 'cid-porte6-0002'
+        s3, r3 = self.requete('/api/atelier/cmd', corps, self.session())
+        self.assertEqual(s3, 200)
+        self.assertTrue(r3['ok'])
+        self.assertNotIn('rejoue', r3)
+        self.assertEqual(len(self._ordres('Ordre idempotent')), 2)
+
+    def test_envois_simultanes_meme_cid(self):
+        corps = {'monde': 'demo', 'commande': 'ordre', 'titre': 'Ordre simultané', 'cid': 'cid-porte6-0003'}
+        resultats = []
+
+        def envoi():
+            resultats.append(self.requete('/api/atelier/cmd', corps, self.session()))
+
+        fils = [threading.Thread(target=envoi) for _ in range(4)]
+        for f in fils:
+            f.start()
+        for f in fils:
+            f.join()
+        self.assertEqual(len(resultats), 4)
+        self.assertTrue(all(s == 200 and r['ok'] for s, r in resultats), resultats)
+        rejeux = [r for s, r in resultats if r.get('rejoue')]
+        self.assertEqual(len(rejeux), 3)
+        self.assertEqual(len(self._ordres('Ordre simultané')), 1)
+
+    # -- 2. égalité des clés --------------------------------------------------------------------------
+    def test_egalite_des_cles_surfaces(self):
+        for board, db in (('gona', self.gona_db), ('default', self.default_db)):
+            _, snap = self.requete('/api/atelier/snapshot?monde=reel&board=%s' % board, entetes={'Cookie': 'gona_mc=fixture-cookie'})
+            self.assertTrue(snap['ok'])
+            cles = [t['key'] for t in snap['taches']]
+            self.assertEqual(len(cles), len(set(cles)), 'doublon dans la scène : %s' % cles)
+            vues = set(cles)
+            apres, pages = None, 0
+            while True:
+                url = '/api/atelier/closes?board=%s&limite=1&generation=%s' % (board, snap['generation'])
+                if apres:
+                    url += '&apres=' + apres
+                s, c = self.requete(url, entetes={'Cookie': 'gona_mc=fixture-cookie'})
+                self.assertEqual(s, 200, c)
+                pages += 1
+                vues.update(x['key'] for x in c['cartes'])
+                apres = c.get('suivant')
+                if not apres or pages > 20:
+                    break
+            con = sqlite3.connect(db)
+            attendues = {board + '/' + r[0] for r in con.execute('select id from tasks')}
+            statuts = dict(con.execute('select id,status from tasks'))
+            con.close()
+            self.assertEqual(vues, attendues, 'clés scène + closes != SQLite pour %s' % board)
+            self.assertTrue(all(k.startswith(board + '/') for k in vues), 'clé sans board : fuite entre boards')
+            # La scène ne montre que des tâches dont le statut est connu de la projection.
+            source = server._atelier_proj.compteurs_source(server.atelier_config(), board)
+            self.assertEqual(set(source[0]), attendues)
+        self.assertEqual(len(statuts), 5)
+
+    # -- 3. zéro inférence induite par l'affichage ----------------------------------------------------
+    def test_aucun_processus_pendant_l_affichage(self):
+        interdit = AssertionError('un processus externe a été lancé pendant l’affichage')
+        with patch('subprocess.run', side_effect=interdit), patch('subprocess.Popen', side_effect=interdit), \
+             patch('subprocess.check_output', side_effect=interdit):
+            s, h = self.requete('/api/atelier/health', entetes={'Cookie': 'gona_mc=fixture-cookie'})
+            self.assertEqual((s, h['ok']), (200, True))
+            for mon, board in (('demo', 'gona'), ('reel', 'gona'), ('reel', 'default')):
+                s, d = self.requete('/api/atelier/snapshot?monde=%s&board=%s' % (mon, board),
+                                    entetes={'Cookie': 'gona_mc=fixture-cookie'})
+                self.assertEqual((s, d['ok']), (200, True), (mon, board))
+            s, c = self.requete('/api/atelier/closes?board=gona', entetes={'Cookie': 'gona_mc=fixture-cookie'})
+            self.assertEqual((s, c['ok']), (200, True))
+        # Aucun client de modèle dans la chaîne d'affichage (source lue, pas seulement le comportement).
+        for nom in ('atelier_monde.py', 'atelier_projection.py'):
+            src = (Path(__file__).resolve().parents[1] / nom).read_text(encoding='utf-8')
+            for interdit_txt in ('subprocess', 'requests', 'urllib.request', 'openai', 'chat/completions'):
+                self.assertNotIn(interdit_txt, src, '%s ne doit pas contenir %s' % (nom, interdit_txt))
+
+    # -- 4. fluidité sous charge ----------------------------------------------------------------------
+    def test_fluidite_grosse_base(self):
+        grosse = self.root / 'grosse'
+        now = 1798630000.0
+        import random
+        rnd = random.Random(7)
+        taches, events, runs = [], [], []
+        for i in range(600):
+            tid = 't_c%07d' % i
+            st = ('ready', 'running', 'scheduled', 'done', 'archived', 'blocked', 'todo')[i % 7]
+            taches.append(dict(id=tid, title='Charge %04d' % i, status=st, assignee='gpt5', tenant='arpagona',
+                               created_at=now - 10000 + i * 5,
+                               completed_at=(now - 1000 + i) if st in ('done', 'archived') else None,
+                               current_run_id=(i + 1) if st == 'running' else None,
+                               result='ok' if st in ('done', 'archived') else None))
+            if st == 'running':
+                runs.append((i + 1, tid, 'gpt5', 'running', None, now - 300, now - 5, None))
+        for j in range(4000):
+            events.append(('t_c%07d' % rnd.randrange(600), None, rnd.choice(('heartbeat', 'worker_bound', 'progress', 'commented')),
+                           '{}', now - 5000 + j))
+        cfg = _base_fixture(grosse, taches, events=events, runs=runs)
+        gona = grosse / 'kanban' / 'boards' / 'gona' / 'kanban.db'
+        gona.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(cfg.boards['gona'], gona)
+        default = grosse / 'kanban.db'
+        shutil.copyfile(cfg.boards['gona'], default)
+        with patch.object(server, 'KANBAN_DB', default), patch.dict(os.environ, {'ATELIER_GONA_DB': str(gona)}):
+            server._ATELIER.update(cle=None, banc=None)
+            t0 = time.monotonic()
+            s, snap = self.requete('/api/atelier/snapshot?monde=reel&board=gona', entetes={'Cookie': 'gona_mc=fixture-cookie'})
+            t_snap = time.monotonic() - t0
+            self.assertEqual((s, snap['ok']), (200, True))
+            self.assertGreaterEqual(len(snap['taches']), 400)   # ouvertes + quelques livrées récentes
+            t0 = time.monotonic()
+            vus = {t['key'] for t in snap['taches']}
+            apres, pages = None, 0
+            while True:
+                url = '/api/atelier/closes?board=gona&limite=200&generation=%s' % snap['generation']
+                if apres:
+                    url += '&apres=' + apres
+                s, c = self.requete(url, entetes={'Cookie': 'gona_mc=fixture-cookie'})
+                self.assertEqual(s, 200)
+                pages += 1
+                vus.update(x['key'] for x in c['cartes'])
+                apres = c.get('suivant')
+                if not apres:
+                    break
+            t_closes = time.monotonic() - t0
+            self.assertLess(t_snap, 3.0, 'instantané de 600 tâches trop lent : %.2fs' % t_snap)
+            self.assertLess(t_closes, 3.0, 'pagination des closes trop lente : %.2fs' % t_closes)
+            con = sqlite3.connect(gona)
+            attendues = {'gona/' + r[0] for r in con.execute('select id from tasks')}
+            con.close()
+            self.assertEqual(len(attendues), 600)
+            self.assertEqual(vus, attendues)   # scène + closes = toutes les tâches, sans perte sous charge
+            print('[porte6] 600 tâches, 4000 événements : instantané %.0f ms, closes %d pages %.0f ms'
+                  % (t_snap * 1000, pages, t_closes * 1000))
+            server._ATELIER.update(cle=None, banc=None)
 
 
 if __name__ == '__main__':

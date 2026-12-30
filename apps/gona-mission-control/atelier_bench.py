@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -51,6 +52,9 @@ MONDES = ('demo', 'reel')
 class Banc:
     """État partagé par toutes les requêtes du banc."""
 
+    CID_TTL_S = 600      # durée pendant laquelle une commande rejouée (cid) reçoit la même réponse
+    CID_MAX = 300        # borne mémoire du cache d'idempotence
+
     def __init__(self, cfg, token=None, mode_reel=True):
         self.cfg = cfg
         self.token = token
@@ -59,6 +63,8 @@ class Banc:
         self.demo = monde.MondeDemo()
         self.commandes = reel.ReelCommandes(cfg)
         self._ticker = None
+        self._cid = {}               # cid -> (horodatage, réponse) : idempotence des commandes
+        self._cid_verrou = threading.Lock()
 
     def registre(self, board):
         if board not in self.registres:
@@ -93,6 +99,29 @@ class Banc:
         raise ap.AtelierError('Monde inconnu : %s (attendu : demo ou reel)' % mon)
 
     def commande(self, corps):
+        """Exécute une commande. Un `cid` client (8-64 caractères) rend l'envoi idempotent : rejouer la même
+        commande dans les 10 minutes renvoie la réponse d'origine (champ `rejoue: true`) sans ré-exécuter.
+        Les envois portant un cid sont sérialisés : deux requêtes simultanées du même cid n'exécutent qu'une fois."""
+        if not isinstance(corps, dict):
+            return {'ok': False, 'erreur': 'objet JSON attendu'}
+        cid = str(corps.get('cid') or '').strip()
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{8,64}', cid):
+            return self._executer(corps)
+        with self._cid_verrou:
+            maintenant = time.time()
+            self._cid = {k: v for k, v in self._cid.items() if maintenant - v[0] < self.CID_TTL_S}
+            if cid in self._cid:
+                rep = dict(self._cid[cid][1])
+                rep['rejoue'] = True
+                return rep
+            rep = self._executer(corps)
+            self._cid[cid] = (maintenant, dict(rep))
+            if len(self._cid) > self.CID_MAX:
+                for k in sorted(self._cid, key=lambda k: self._cid[k][0])[:len(self._cid) - self.CID_MAX]:
+                    self._cid.pop(k, None)
+            return rep
+
+    def _executer(self, corps):
         mon = corps.get('monde')
         board = corps.get('board') or 'gona'
         nom = corps.get('commande')

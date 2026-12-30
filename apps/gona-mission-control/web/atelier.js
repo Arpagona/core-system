@@ -814,7 +814,16 @@ function agentNom(id) { const a = M.agentsListe.find(x => x.id === id); return a
 function idDepuisCle(cle) { return String(cle).split('/').pop(); }
 
 // -- commandes ---------------------------------------------------------------------------------------
+let envoiEnCours = false;
+function nouvelId() {
+  return 'c' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
 async function executer(payload, bouton) {
+  // Un seul envoi à la fois : un double clic pendant l'envoi est ignoré (aucune commande en double).
+  if (envoiEnCours) { toast('Commande déjà en cours — patiente un instant.', false); return { ok: false, en_cours: true }; }
+  envoiEnCours = true;
+  // Identifiant de la commande (cid) : le serveur le garde 10 min et renvoie la même réponse si le réseau rejoue.
+  const cid = nouvelId();
   if (bouton) bouton.disabled = true;
   let rep;
   try {
@@ -822,19 +831,21 @@ async function executer(payload, bouton) {
     if (M.token) entetes['X-Atelier-Token'] = M.token;
     const r = await fetch('/api/atelier/cmd', {
       method: 'POST', headers: entetes,
-      body: JSON.stringify(Object.assign({ monde: M.monde, board: M.board }, payload)),
+      body: JSON.stringify(Object.assign({ monde: M.monde, board: M.board, cid }, payload)),
     });
     rep = await r.json().catch(() => ({ ok: false, erreur: 'réponse illisible (HTTP ' + r.status + ')' }));
     if (r.status === 401) rep = { ok: false, erreur: 'Session Mission Control expirée : reconnecte-toi à Mission Control, puis rouvre L’Atelier.' };
     else if (r.status === 403) rep = { ok: false, erreur: 'Commande refusée : elle exige la session humaine de Thibaud dans Mission Control (ou le jeton du banc).' };
   } catch (e) {
-    rep = { ok: false, erreur: 'banc injoignable : ' + e };
+    rep = { ok: false, erreur: 'banc injoignable : ' + e, cid };
   }
+  envoiEnCours = false;
   if (bouton) bouton.disabled = false;
   const texte = rep.ok ? '✔ ' + (rep.confirmation || rep.etat_label || 'commande acceptée')
     : '✖ ' + (rep.erreur || rep.raison || 'commande refusée');
   toast(texte, !!rep.ok);
-  M.commande = { ok: !!rep.ok, texte, tache: payload.tache ? M.board + '/' + payload.tache : null, agent: payload.agent || null, commande: payload.commande };
+  M.commande = { ok: !!rep.ok, texte, tache: payload.tache ? M.board + '/' + payload.tache : null, agent: payload.agent || null,
+    commande: payload.commande, cid, rejoue: !!rep.rejoue };
   dessinerPanneau();
   if (rep.ok) setTimeout(() => rafraichir(true), 400);
   return rep;
