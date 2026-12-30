@@ -46,16 +46,36 @@ class QuotasTests(unittest.TestCase):
         d = quotas.snapshot(fetch=lambda: r)
         self.assertEqual([(w['key'], w['remaining_pct']) for w in d['windows']], [('5h', 90), ('7j', 60)])
 
-    def test_une_seule_fenetre_publiee_l_autre_indisponible_sans_estimation(self):
+    def test_une_seule_fenetre_publiee_pas_de_jauge_fantome(self):
         r = raw(); r['raw']['rate_limit'].pop('primary_window')
         d = quotas.snapshot(fetch=lambda: r)
-        self.assertFalse(d['windows'][0]['available']); self.assertIsNone(d['windows'][0]['remaining_pct'])
-        self.assertTrue(d['windows'][1]['available'])
+        self.assertEqual([w['key'] for w in d['windows']], ['7j'])
+        self.assertTrue(d['windows'][0]['available'])
+        self.assertIn('hebdomadaire', d['note'])
+
+    def test_offre_pro_une_fenetre_hebdomadaire_et_plan_lisible(self):
+        # Réponse réelle du compte Codex Pro (30/12/2026) : plan prolite, semaine seule.
+        now = datetime.now(timezone.utc)
+        r = {'plan': 'Prolite', 'raw': {'rate_limit': {
+            'primary_window': {'used_percent': 12, 'limit_window_seconds': 604800,
+                               'reset_at': int((now + timedelta(days=6)).timestamp())},
+            'secondary_window': None}}}
+        d = quotas.snapshot(fetch=lambda: r)
+        self.assertEqual(d['plan'], 'Pro')
+        self.assertEqual([(w['key'], w['remaining_pct']) for w in d['windows']], [('7j', 88)])
+        self.assertIn('Offre Pro', d['note'])
+
+    def test_aucune_fenetre_publiee_reste_indisponible_sans_estimation(self):
+        r = {'plan': 'Plus', 'raw': {'rate_limit': {}}}
+        d = quotas.snapshot(fetch=lambda: r)
+        self.assertEqual([w['key'] for w in d['windows']], ['5h', '7j'])
+        self.assertTrue(all(not w['available'] and w['remaining_pct'] is None for w in d['windows']))
 
     def test_valeurs_aberrantes_refusees(self):
         for bad in (None, 'x', True, -1, 101):
             d = quotas.normalize(raw(used5=bad), datetime.now(timezone.utc))
-            self.assertFalse(d['windows'][0]['available'], bad)
+            self.assertNotIn('5h', [w['key'] for w in d['windows']])
+            self.assertTrue(all(w['remaining_pct'] is not None or not w['available'] for w in d['windows']), bad)
 
     def test_cache_ttl_pas_de_second_appel(self):
         n = []

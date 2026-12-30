@@ -40,7 +40,13 @@ MOIS = ('janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sep
 _FETCH = (
     "import json,sys\n"
     "from agent import account_usage as a\n"
-    "s=a._fetch_codex_account_usage_read_only()\n"
+    "s=None\n"
+    "try:\n"
+    "    s=a._fetch_codex_account_usage_read_only()\n"
+    "except Exception:\n"
+    "    s=None\n"
+    "if s is None:\n"
+    "    s=a._fetch_codex_account_usage()\n"
     "if s is None: print(json.dumps({'error':'non connecté'}))\n"
     "else: print(json.dumps({'raw':s.raw,'plan':s.plan}))\n"
 )
@@ -93,8 +99,21 @@ def _label_paris(dt):
     return '%s %d %s %s' % (JOURS[loc.weekday()], loc.day, MOIS[loc.month - 1], hm)
 
 
+PLAN_LABELS = {'prolite': 'Pro', 'pro': 'Pro', 'plus': 'Plus', 'free': 'Free', 'team': 'Team',
+               'business': 'Business', 'enterprise': 'Enterprise', 'edu': 'Edu'}
+
+
+def _plan_label(plan):
+    """Nom lisible de l'offre (OpenAI publie « prolite » pour Codex Pro)."""
+    if not isinstance(plan, str) or not plan.strip():
+        return None
+    p = plan.strip()
+    return PLAN_LABELS.get(p.lower(), p)
+
+
 def normalize(out, fetched_at):
-    """Réduit la réponse brute aux deux fenêtres publiées (durée 5 h et 7 j). Fenêtre absente ou échue = indisponible."""
+    """Réduit la réponse brute aux fenêtres publiées (durée 5 h et 7 j). Fenêtre absente ou échue = indisponible.
+    Une fenêtre non publiée n'est affichée que si aucune autre ne l'est (ex. Codex Pro : limite hebdomadaire seule)."""
     raw = out.get('raw') or {}
     rate = raw.get('rate_limit') or {}
     found = {}
@@ -102,7 +121,7 @@ def normalize(out, fetched_at):
         w = rate.get(key)
         if isinstance(w, dict) and isinstance(w.get('limit_window_seconds'), (int, float)):
             found[int(w['limit_window_seconds'])] = w
-    wins = []
+    wins, unpublished = [], []
     for seconds, key, label in WINDOWS:
         w = found.get(seconds)
         used, reset = (w or {}).get('used_percent'), (w or {}).get('reset_at')
@@ -112,14 +131,23 @@ def normalize(out, fetched_at):
                 'available': False, 'note': None}
         if not w or not ok_num:
             item['note'] = 'fenêtre non publiée par OpenAI'
+            unpublished.append(item)
+            continue
         elif reset_dt and reset_dt <= datetime.now(timezone.utc):
             item['note'] = 'fenêtre renouvelée, nouvelle mesure attendue'
         else:
             item.update(available=True, used_pct=round(float(used)), remaining_pct=max(0, min(100, round(100 - float(used)))),
                         reset_at=reset_dt.isoformat() if reset_dt else None, reset_paris=_label_paris(reset_dt) if reset_dt else None)
         wins.append(item)
-    plan = out.get('plan')
-    return {'ok': True, 'plan': plan if isinstance(plan, str) else None, 'fetched_at': fetched_at.isoformat(), 'windows': wins}
+    plan = _plan_label(out.get('plan'))
+    note = None
+    if wins and unpublished:
+        # Offre dont OpenAI ne publie qu'une partie des fenêtres (ex. Codex Pro : semaine seule) : pas de jauge fantôme.
+        labels = ', '.join('hebdomadaire' if i['key'] == '7j' else '5 heures' for i in wins)
+        note = 'Offre %s : OpenAI publie seulement la limite %s.' % (plan or 'actuelle', labels)
+    elif not wins:
+        wins = unpublished
+    return {'ok': True, 'plan': plan, 'fetched_at': fetched_at.isoformat(), 'note': note, 'windows': wins}
 
 
 def _read_cache():
