@@ -156,6 +156,26 @@
 #pdca-root .atoi-apercu-ver{font-size:.8rem;color:var(--muted,#9aa3b2)}
 #pdca-root .atoi-apercu-legende{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.85rem;margin:0;max-height:10rem;overflow:auto}
 /* À toi · surfaces et couleurs Sillage */
+#pdca-root .has-mail > * {grid-column:1/-1;min-width:0}
+#pdca-root .mail-box {width:100%;overflow-wrap:anywhere;white-space:normal}
+.mail-panel {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:clamp(10px,2cqi,20px);background:#0b1528;border:1px solid #405374;border-radius:14px;scroll-margin-top:74px;color:#c1cfe5;font-size:.92rem}
+.mail-panel label {display:grid;gap:6px;min-width:0}
+.mail-row {display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.mail-row b {color:#f3f6ff;font-weight:550;min-width:0}
+.mail-row strong {color:#87ebc9;margin-right:auto}
+.mail-row .changed {color:#ffcf77}
+#pdca-root .mail-panel textarea {display:block;box-sizing:border-box;width:100%;min-width:0;min-height:48px;resize:vertical;border-radius:9px;border:1px solid #536785;background:#14223a;color:#f6f9ff;padding:11px;font:400 16px/1.55 system-ui;white-space:pre-wrap}
+#pdca-root .mail-panel textarea[rows="12"] {height:clamp(240px,34dvh,460px)}
+#pdca-root .mail-box button {min-height:44px;white-space:normal;max-width:100%;height:auto}
+#pdca-root .mail-box :focus-visible {outline:3px solid #4cd7f6;outline-offset:3px}
+#pdca-root .mail-box .mail-save,#pdca-root .mail-open {background:#84e4fc;color:#0b1528;font-weight:650}
+#pdca-root .has-mail button:disabled {opacity:.55;cursor:not-allowed}
+#pdca-root .has-mail .atoi-qcm-choix {display:flex;flex-direction:row;flex-wrap:wrap}
+#pdca-root .has-mail .atoi-choix {flex:1 1 130px}
+@media (prefers-reduced-motion:no-preference) {
+ .mail-box button {transition:transform 150ms cubic-bezier(.23,1,.32,1)}
+ .mail-box button:enabled:active:not(:focus-visible) {transform:scale(.97)}
+}
 #pdca-root.at {container-type:inline-size;overflow-wrap:anywhere;line-height:1.45}
 #pdca-root.at [hidden]{display:none!important}
 .at-bar,.at-foot,.at-head,.at-picker,.at-undo{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

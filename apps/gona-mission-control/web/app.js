@@ -1278,6 +1278,8 @@ function glisseVue(from, to) {
 function openView(name, focus) {
   const view = GONA_VIEWS.includes(name) ? name : "chat";
   const prevView = $("app-view").dataset.view;
+  if (prevView === 'pdca' && view !== prevView && PdcaUI.dirtyMail?.() &&
+      !confirm('Un mail n’est pas enregistré. Quitter À toi sans enregistrer ?')) return;
   if(view !== "chat") $("stop-info").classList.remove("shown");
   document.querySelectorAll(".tab").forEach(t => {
     const on = t.dataset.view === view;

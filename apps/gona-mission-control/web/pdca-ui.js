@@ -47,6 +47,9 @@ const PdcaUI = (() => {
       const r = await fetch("/api/qcm");
       if (r.status !== 200) throw new Error("HTTP " + r.status);
       qcm = await r.json();
+      for (const [key, draft] of edits) {
+        if (!draft.dirty() && !draft.saving) edits.delete(key);
+      }
     } catch (e) { qcm = { items: [], lots: [], erreur: "Questions à compléter indisponibles pour le moment." }; }
   }
   // Suivi des lancements : chaque validation démarre sa tâche (declencheur.py) ; on montre ce qui est parti, sur 24 h.
@@ -134,17 +137,94 @@ const PdcaUI = (() => {
     return ap;
   }
 
+  const edits = new Map();
+  const dirtyMail = () => [...edits.values()].some(e => e.dirty() || e.saving);
+  if (typeof window !== 'undefined') window.addEventListener?.('beforeunload', e => {
+    if (dirtyMail()) { e.preventDefault(); e.returnValue = ''; }
+  });
+  const context = c => c.mail ? (c.aide || '').split('----- MESSAGE COMPLET -----')[0].replace(/^À : .*$/m,'') : c.aide;
+
+  function editor(c, card, choices) {
+    const key = keyOf(c);
+    card.classList.add('has-mail');
+    const previous = edits.get(key);
+    if (previous) {
+      card.append(previous.box); previous.sync(); return previous;
+    }
+    const box = el('div', null, 'mail-box');
+    const panel = el('div', null, 'mail-panel');
+    const state = el('strong'); state.setAttribute('role','status');
+    const count = el('span'), error = el('div', null, 'error'); error.setAttribute('role','alert');
+    const subject = el('textarea'), body = el('textarea');
+    subject.rows = 2; body.rows = 12;
+    subject.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+    const field = (name, input) => {
+      const label = el('label',name); label.append(input); return label;
+    };
+    const row = (...kids) => {const node=el('div',null,'mail-row');node.append(...kids);return node;};
+    let saved, loading = false;
+    const dirty = () => !!saved && (subject.value !== saved.subject || body.value !== saved.corps);
+    const fill = d => {subject.value=d.subject; body.value=d.corps; error.textContent=''; sync();};
+    const reset = btn('Annuler', () => fill(saved));
+    const restore = btn('Rétablir le texte d’origine', () => fill(saved.original));
+    const save = btn('Enregistrer', async () => {
+      if (!dirty() || model.saving) return;
+      model.saving = true; error.textContent = ''; sync();
+      try {
+        saved = await api('/api/veille/dossier', {id:c.mail, subject:subject.value, corps:body.value, version:saved.version});
+        fill(saved);
+      } catch (e) { error.textContent = e.message; }
+      finally { model.saving = false; sync(); }
+    }, 'mail-save');
+    function sync() {
+      const changed = dirty(), locked = changed || model.saving;
+      const buttons = box.parentElement?.querySelectorAll('[data-choice]') || choices.children;
+      for (const b of buttons) b.disabled = b.dataset.choice !== 'modif' && (locked || (!saved && b.dataset.choice === 'oui'));
+      if (!saved) return;
+      const n = body.value.match(/\S+/g)?.length || 0;
+      count.textContent = n + (n > 1 ? ' mots' : ' mot');
+      state.textContent = model.saving ? 'Enregistrement…' : changed ? 'Non enregistré' : 'Enregistré';
+      state.classList.toggle('changed', changed);
+      body.readOnly = subject.readOnly = model.saving;
+      save.disabled = model.saving || !changed || !body.value.trim() || !subject.value.trim() || /[\r\n]/.test(subject.value);
+      reset.disabled = model.saving || !changed;
+      restore.disabled = model.saving || (body.value === saved.original.corps && subject.value === saved.original.subject);
+    }
+    async function open() {
+      if (saved) { body.focus(); return; }
+      if (loading) return;
+      loading = true; start.disabled = true; error.textContent = '';
+      try {
+        const d = await api('/api/veille/dossier?id=' + encodeURIComponent(c.mail));
+        if (d.set !== c.set || d.item !== c.id) throw new Error('Proposition remplacée. Recharge la page.');
+        saved = d;
+        start.remove();
+        panel.append(row(el('span','À'), el('b',d.to)), field('Objet',subject),
+          row(el('span','Pièces jointes'), el('b',d.pj.join(' · ') || 'Aucune')),
+          field('Message',body), row(state,count), row(save,reset,restore),
+          el('span','Enregistrer ne déclenche aucun envoi. Seul « Oui » envoie ce mail.'));
+        box.prepend(panel); fill(d); body.oninput = subject.oninput = sync;
+        panel.scrollIntoView({block:'start'});
+      } catch(e) { error.textContent=e.message; }
+      finally { loading=false; start.disabled=false; }
+    }
+    const start = btn('Ouvrir le mail',open,'mail-open');
+    const model = {box, open, dirty, sync, saving:false, version:()=>saved && !dirty() && !model.saving ? saved.version : null};
+    box.append(start,error); card.append(box); sync(); edits.set(key,model);
+    return model;
+  }
+
   function carteQuestion(cur, modern = false) {
     const cle = cur.set + "/" + cur.id;
     const carte = el(modern ? "article" : "div", null, "atoi-qcm-carte"); carte.dataset.item = cur.id; carte.dataset.set = cur.set;
     if (!modern) {
     carte.append(el("span", cur.titre + " · " + cur.position + "/" + cur.total + " · ⏱ " + cur.duree, "atoi-quoi"),
       el("span", cur.question, "atoi-qtexte"));
-    const docs = Suivi.documents([cur.question,cur.aide].join("\n"));
+    const docs = Suivi.documents([cur.question,context(cur)].join("\n"));
     if (docs) carte.append(docs);
     if (cur.aide) {
       const det = el("details", null, "atoi-qaide-det");
-      det.append(el("summary", "Aide", "atoi-qaide-titre"), aideQuestion(String(cur.aide)));
+      det.append(el("summary", "Aide", "atoi-qaide-titre"), aideQuestion(String(context(cur))));
       carte.append(det);
     }
     const ap = apercuQuestion(cur); if (ap) carte.append(ap);
@@ -152,12 +232,14 @@ const PdcaUI = (() => {
     const choix = el("div", null, "atoi-qcm-choix"); choix.setAttribute("role", "group"); choix.setAttribute("aria-label", "Réponses");
     const msg = el("span", null, "atoi-erreur error"); msg.setAttribute("role", "alert");
     const deverrouiller = () => { for (const x of carte.querySelectorAll("button,textarea,input")) x.disabled = false; };
+    const mail = cur.mail && editor(cur, carte, choix);
     const envoyer = async (c, autre) => {
+      if (mail && (mail.dirty() || mail.saving || (c.id === 'oui' && !mail.version()))) return;
       for (const x of carte.querySelectorAll("button,textarea,input")) x.disabled = true;
       msg.textContent = ""; qcmMsg = ""; qcmMsgErr = false;
       try {
-        const r = await api("/api/qcm/answer", Object.assign({ set: cur.set, item: cur.id, choice: c.id }, autre ? { other: autre } : {}));
-        brouillons.delete(cle);
+        const r = await api("/api/qcm/answer", Object.assign({ set: cur.set, item: cur.id, choice: c.id }, mail && c.id === "oui" ? {version:mail.version()} : {}, autre ? { other: autre } : {}));
+        brouillons.delete(cle); edits.delete(cle);
         const rep = r && r.reprise;
         const sansEffet = !!(rep && rep.etat && rep.etat !== "faite");
         const launch = r?.declenchement;
@@ -180,7 +262,7 @@ const PdcaUI = (() => {
           return;
         }
         msg.textContent = e.message || "Réponse refusée, réessaie.";
-        deverrouiller();
+        deverrouiller(); if (mail) mail.sync();
       }
     };
     const choose = (c, text) => modern ? stage(carte, c, () => envoyer(c, text)) : envoyer(c, text);
@@ -200,8 +282,9 @@ const PdcaUI = (() => {
       } else {
         const b = el("button", c.label, "btn atoi-choix" + (c.reco ? " reco" : "")); b.type = "button"; b.dataset.choice = c.id;
         if (c.reco) { const t = el("span", modern && describe(cur).gesture && c.id === "oui" ? "Conseil · après le geste" : "Recommandé", "atoi-reco"); b.prepend(t); }
-        b.addEventListener("click", () => choose(c));
-        if (modern) {
+        if (mail) b.textContent = ({oui:'Oui, envoyer', modif:'Modifier', non:'Non, écarter'})[c.id] || c.label;
+        b.addEventListener("click", () => mail && c.id === 'modif' ? mail.open() : choose(c));
+        if (modern && !mail) {
           const split = c.label.match(/^(.{2,64}?)(?: : | — )(.+)$/);
           if (split) {
             b.lastChild.remove(); b.append(el('strong',split[1]),el('small',split[2]));
@@ -212,6 +295,7 @@ const PdcaUI = (() => {
       }
     }
     carte.append(choix, msg);
+    if (mail) mail.sync();
     return carte;
   }
 
@@ -473,6 +557,10 @@ const PdcaUI = (() => {
     target?.focus({preventScroll:true}); target?.scrollIntoView({block:'start'});
   }
   function focusCard(c, info) {
+    if (c.mail) {
+      c = {...c, aide:context(c)};
+      info = {...info, headline:c.question.split(". J'envoie")[0], why:''};
+    }
     const card = carteQuestion(c, true), key = keyOf(c);
     card.classList.add('at-card',info.gesture ? 'iris' : 'cyan'); card.tabIndex = 0;
     const head = el('div', null, 'at-head'), body = el('div',null,'at-copy');
@@ -592,6 +680,6 @@ const PdcaUI = (() => {
     await Promise.all([lireQuestions(), lireQcm(), lireArgent()]);
     render();
   }
-  return { load, render, parseQuestions, _set(d, f, q, c, a) { data = d; questions = q === undefined ? questions : q; if (c !== undefined) qcm = c; if (a !== undefined) argent = a; } };
+  return { dirtyMail, load, render, parseQuestions, _set(d, f, q, c, a) { data = d; questions = q === undefined ? questions : q; if (c !== undefined) qcm = c; if (a !== undefined) argent = a; } };
 })();
 if (typeof module !== "undefined") module.exports = PdcaUI;

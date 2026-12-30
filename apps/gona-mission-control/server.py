@@ -24,6 +24,7 @@ import atoi
 import bridge
 import gate
 import qcm
+import veille_mail
 import declencheur
 import config
 import backend_api
@@ -1726,6 +1727,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, C.demo_retirer(entity, actor))
         return self.send(404, {'error': 'Opération inconnue'})
 
+    def veille_dossier(self, ident, update=None):
+        if not self.humain():
+            return self.send(403, {'error': 'Session humaine requise.'})
+        try:
+            with qcm._verrou():
+                result = veille_mail.dossier(qcm.PROFILE, qcm.QCM_DIR, ident, qcm._answers(), update)
+            return self.send(200, result)
+        except veille_mail.Refus as e:
+            return self.send(e.status, {'error': str(e)})
+
     def do_GET(self):
         u = urlsplit(self.path)
         q = parse_qs(u.query)
@@ -1904,6 +1915,8 @@ class Handler(BaseHTTPRequestHandler):
                     report_decisions.similar(i.get('question') or '', q) >= 0.8 for q in done_q))]})
             if u.path == '/api/decisions':
                 return self.send(200, {'text':ask('list')})
+            if u.path == '/api/veille/dossier':
+                return self.veille_dossier(q.get('id', [''])[0])
             if u.path == '/api/qcm':
                 return self.send(200, qcm.snapshot())
             if u.path == '/api/atoi':
@@ -2222,12 +2235,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.humain():
                     return self.send(403, {'error': 'Validation réservée à Thibaud (session humaine)'})
                 return self.send(200, gate.decide(b['kind'], b['id'], b['answer']))
+            if self.path == '/api/veille/dossier':
+                return self.veille_dossier(b.get('id'), b)
             if self.path == '/api/qcm/answer':
-                if not set(b) <= {'set','item','choice','other'} or not {'set','item','choice'} <= set(b) or not all(isinstance(v,str) for v in b.values()):
+                if not set(b) <= {'set','item','choice','other','version'} or not {'set','item','choice'} <= set(b) or not all(isinstance(v,str) for v in b.values()):
                     qcm.journaliser_refus(b.get('set', '') if isinstance(b.get('set'), str) else '', 'reponse_invalide', self.appareil())
                     raise ValueError('Réponse invalide')
                 return self.send(200, qcm.answer(b['set'], b['item'], b['choice'], b.get('other'), humain=self.humain(),
-                                                 appareil=self.appareil()))
+                                                 appareil=self.appareil(), version=b.get('version')))
             if self.path == '/api/report/answer':
                 if not self.ryzen_owner():
                     return self.send(403, {'error': 'Réservé au propriétaire'})
