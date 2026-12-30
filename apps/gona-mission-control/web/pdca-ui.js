@@ -97,8 +97,8 @@ const PdcaUI = (() => {
   }
 
   function apercuQuestion(cur) {
-    if (!(cur.apercu && (cur.apercu.video || cur.apercu.texte || (cur.apercu.legendes && cur.apercu.legendes.length) || cur.apercu.legende))) return null;
-    // Aperçu : lecteur mobile (MP4 exact), légendes par canal, ou texte autonome (LinkedIn, sans vidéo)
+    if (!(cur.apercu && (cur.apercu.video || cur.apercu.image || cur.apercu.texte || (cur.apercu.legendes && cur.apercu.legendes.length) || cur.apercu.legende))) return null;
+    // Aperçu : lecteur mobile (MP4 exact), illustration jointe, légendes par canal, ou texte autonome (LinkedIn, sans vidéo)
     const ap = el("div", null, "atoi-apercu");
     ap.append(el("span", "Canal : " + (cur.apercu.canal || "?") + " · version " + (cur.apercu.version || "?"), "atoi-apercu-ver"));
     if (cur.apercu.video) {
@@ -107,6 +107,14 @@ const PdcaUI = (() => {
       if (cur.apercu.affiche) v.poster = "/api/media?path=" + encodeURIComponent(cur.apercu.affiche);
       v.setAttribute("aria-label", "Aperçu : " + (cur.apercu.titre || "montage"));
       ap.append(v);
+    }
+    if (cur.apercu.image) {
+      ap.append(el("span", (cur.apercu.image_legende || "Illustration jointe") + " (telle qu'elle sera publiée)", "atoi-apercu-ver"));
+      const img = document.createElement("img");
+      img.src = "/api/media?path=" + encodeURIComponent(cur.apercu.image);
+      img.alt = cur.apercu.image_legende || "Illustration jointe";
+      img.loading = "lazy";
+      ap.append(img);
     }
     const hs = cur.apercu.horaires || {}, hk = Object.keys(hs);
     if (hk.length) ap.append(el("span", "Horaires proposés : " + hk.map(k => k + " " + hs[k]).join(" · ") + " (Europe/Paris)", "atoi-apercu-ver"));

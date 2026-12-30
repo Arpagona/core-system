@@ -66,6 +66,12 @@ class QcmTests(unittest.TestCase):
                              'horaires': {'youtube': '12:15', 'tiktok': '18:30'}})
             self.assertEqual((t['video'], len(t['texte']), t['legendes'][0]['canal'], len(t['legendes'][0]['texte']), t['horaires']['youtube']), ('', 6000, 'YouTube Shorts', 4000, '12:15'))
             self.assertEqual(t['affiche'], '')
+            # illustration jointe (30/12/2026) : PNG sous cache/shorts-preview seulement, légende courte
+            png = base / 'X-1' / 'illustration.png'; png.write_bytes(b'x')
+            im = qcm._apercu({'texte': 'T', 'image': str(png), 'image_legende': 'I' * 400, 'canal': 'LinkedIn page ARPAGONA (texte + illustration)', 'version': 'v', 'legende': 'L'})
+            self.assertTrue(im['image'].endswith('illustration.png')); self.assertEqual(len(im['image_legende']), 160)
+            self.assertEqual(qcm._apercu({'texte': 'T', 'image': str(dehors)})['image'], '')
+            self.assertEqual(qcm._apercu({'image': str(png)})['image'], str(png.resolve()))
 
     def test_reponse_enregistree_commentee_et_item_disparait(self):
         with patch.object(qcm, '_cli') as cli:

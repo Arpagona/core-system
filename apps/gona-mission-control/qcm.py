@@ -116,7 +116,8 @@ APERCU_ROOT = (PROFILE / 'cache' / 'shorts-preview')
 
 
 def _apercu(a):
-    """Aperçu d'une fiche « À toi » : montage (vidéo + affiche + légendes par canal) ou texte autonome (LinkedIn, sans vidéo).
+    """Aperçu d'une fiche « À toi » : montage (vidéo + affiche + légendes par canal), texte autonome (LinkedIn, sans vidéo)
+    avec son illustration jointe éventuelle (image 4:5 sous cache/shorts-preview).
     Chemins limités à cache/shorts-preview, jamais un chemin libre ; champs texte bornés."""
     if not isinstance(a, dict):
         return None
@@ -127,17 +128,19 @@ def _apercu(a):
         except (OSError, ValueError):
             return ''
     video = chemin(a.get('video'), ('.mp4',))
+    image = chemin(a.get('image'), ('.png', '.jpg', '.jpeg'))          # illustration jointe (texte LinkedIn, 30/12/2026)
     texte = str(a.get('texte', '') or '')[:6000]
     legendes = []
     for x in (a.get('legendes') if isinstance(a.get('legendes'), list) else [])[:6]:
         if isinstance(x, dict) and str(x.get('texte', '')).strip():
             legendes.append({'canal': str(x.get('canal', ''))[:60], 'texte': str(x.get('texte', ''))[:4000]})
-    if not video and not texte and not legendes and not str(a.get('legende', '')).strip():
+    if not video and not image and not texte and not legendes and not str(a.get('legende', '')).strip():
         return None
     horaires = {}
     if isinstance(a.get('horaires'), dict):
         horaires = {str(k)[:30]: str(v)[:20] for k, v in list(a['horaires'].items())[:6]}
     return {'video': video, 'affiche': chemin(a.get('affiche'), ('.jpg', '.jpeg', '.png')) if video else '',
+            'image': image, 'image_legende': str(a.get('image_legende', ''))[:160] if image else '',
             'canal': str(a.get('canal', ''))[:60], 'version': str(a.get('version', ''))[:24],
             'legende': str(a.get('legende', ''))[:1200], 'titre': str(a.get('titre', ''))[:200],
             'texte': texte, 'legendes': legendes, 'horaires': horaires}

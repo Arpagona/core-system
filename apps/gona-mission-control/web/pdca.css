@@ -152,6 +152,7 @@
 
 #pdca-root .atoi-apercu{display:flex;flex-direction:column;gap:.4rem;margin:.4rem 0}
 #pdca-root .atoi-apercu video{width:100%;max-width:320px;aspect-ratio:9/16;max-height:60vh;background:#000;border-radius:10px;align-self:center}
+#pdca-root .atoi-apercu img{display:block;width:100%;max-width:420px;height:auto;border-radius:10px;align-self:center}
 #pdca-root .atoi-apercu-ver{font-size:.8rem;color:var(--muted,#9aa3b2)}
 #pdca-root .atoi-apercu-legende{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.85rem;margin:0;max-height:10rem;overflow:auto}
 /* À toi · surfaces et couleurs Sillage */
