@@ -40,6 +40,7 @@ from pathlib import Path
 import config
 import declencheur
 import kanban_attente
+import veille_mail
 
 PROFILE = Path(os.environ.get('GONA_PROFILE', str(config.PROFILE)))
 QCM_DIR = Path(os.environ.get('GONA_QCM_DIR', str(PROFILE / 'refonte/qcm')))
@@ -163,11 +164,18 @@ def _vue_declenche(set_id):
 def snapshot():
     """Questions en attente (ordre du lot, puis `ordre`) et compteurs par lot."""
     done = _answers()
+    anciens = set()
+    mails = veille_mail.index(PROFILE, anciens)
     items, lots, historique = [], [], []
     for s in _sets():
+        # L’ancienne demande de reformulation est remplacée par l’éditeur, sans répondre ni effacer le lot.
+        if s.get('card') in anciens and s.get('origine') == 'carte' and len(s['items']) == 1 and (
+                s['items'][0].get('question', '').startswith('Que faut-il modifier dans le mail')):
+            continue
         its = sorted((i for i in s['items'] if isinstance(i, dict) and ID_RE.fullmatch(str(i.get('id', '')))),
                      key=lambda i: (i.get('ordre', 0), i['id']))
-        reste = [i for i in its if (s['id'], i['id']) not in done]
+        reste = [i for i in its if (s['id'], i['id']) not in done or (
+            (s['id'], i['id']) in mails and done[s['id'], i['id']]['choice'] == 'modif')]
         lots.append({'id': s['id'], 'titre': s.get('titre', s['id']), 'card': s.get('card'),
                      'total': len(its), 'repondues': len(its) - len(reste), 'maj': _etat_hook(s['id']),
                      'reprise': _vue_reprise(s['id']), 'declenche': _vue_declenche(s['id'])})
@@ -184,6 +192,7 @@ def snapshot():
                           'echeance': i.get('echeance') or s.get('echeance', ''),
                           'duree': i.get('duree', '20 s'), 'num': i.get('num', ''),
                           'apercu': _apercu(i.get('apercu')),
+                          **({'mail': mails[s['id'], i['id']]} if (s['id'], i['id']) in mails else {}),
                           'choices': [_public_choice(c) for c in i['choices']],
                           'position': its.index(i) + 1, 'total': len(its)})
     try:
@@ -498,18 +507,18 @@ def reprendre(set_id):
         return {'ok': True, 'set': set_id, 'reprise': _finaliser(s, _lancer_hook(s))}
 
 
-def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True, humain=True, appareil=''):
+def answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True, humain=True, appareil='', version=None):
     """Répond à une question. Un refus lève QcmError (message simple + code) et laisse une trace dans refus.jsonl
     (heure, lot, code, appareil), jamais le contenu de la réponse."""
     try:
-        return _answer(set_id, item_id, choice_id, other=other, comment=comment, run_hook=run_hook, resume=resume, humain=humain)
+        return _answer(set_id, item_id, choice_id, other=other, comment=comment, run_hook=run_hook, resume=resume, humain=humain, version=version)
     except QcmError as e:
         journaliser_refus(set_id if ID_RE.fullmatch(str(set_id or '')) else '', getattr(e, 'code', 'refus'), appareil,
                           item_id if ID_RE.fullmatch(str(item_id or '')) else '')
         raise
 
 
-def _answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True, humain=True):
+def _answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True, resume=True, humain=True, version=None):
     if not (ID_RE.fullmatch(str(set_id)) and ID_RE.fullmatch(str(item_id)) and ID_RE.fullmatch(str(choice_id))):
         raise QcmError('Réponse invalide', 'reponse_invalide')
     reprise = None
@@ -537,7 +546,21 @@ def _answer(set_id, item_id, choice_id, other=None, comment=True, run_hook=True,
             carte_attend = _diag(s.get('board') or 'default', card)['mode'] is not None
         if not humain and declencheur.spec_qcm(s, it, choice_id, carte_attend).get('mode') == 'mission':
             raise QcmError('Cette validation lance une tâche : elle est réservée à Thibaud (session humaine).', 'reserve_thibaud')
-        prev = _answers().get((set_id, item_id))
+        answers = _answers()
+        prev = answers.get((set_id, item_id))
+        if set_id.startswith('veille-') and item_id.startswith('o-'):
+            mail = veille_mail.index(PROFILE).get((set_id, item_id))
+            if not humain:
+                raise QcmError('Décision réservée à Thibaud.', 'reserve_thibaud')
+            if prev and prev.get('choice') in ('oui', 'non'):
+                raise QcmError('Décision déjà enregistrée.')
+            if choice_id == 'oui' and (mail or version or 'Oui, envoyer' in ch['label']):
+                try:
+                    etat = veille_mail.dossier(PROFILE, QCM_DIR, mail, answers)
+                except veille_mail.Refus as e:
+                    raise QcmError(str(e)) from e
+                if version != etat['version'] or (etat['set'], etat['item']) != (set_id, item_id):
+                    raise QcmError('Ouvre le mail et relis sa dernière version avant de valider.')
         rec = {'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'set': set_id, 'item': item_id, 'choice': choice_id,
                'other': txt, 'source': 'mission-control'}
         with (QCM_DIR / 'answers.jsonl').open('a', encoding='utf-8') as f:
