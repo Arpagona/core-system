@@ -126,6 +126,14 @@ if config.BACKEND == 'api':
                                     profile=config.PROFILE_NAME)
         API.script = str(ROOT / 'mc_task.py')
     API.card_reader = lambda board, task: with_decisions(feed.card_report(dict(_boards()).get(board), task, media=report_media_file), task)   # compte rendu lu en direct
+    def _carte_demande_perdue(titre, corps, cle):
+        """Carte de suivi d'une demande perdue dans le fil (board gona) : le message d'origine, jamais perdu."""
+        import declencheur
+        return declencheur.creer_carte('gona', titre, corps, cle, priorite=5)
+    if not os.environ.get('GONA_MC_DATA_DIR') and os.environ.get('GONA_MC_LOST_CARD', '1') != '0':
+        API.lost_card = _carte_demande_perdue   # bancs (GONA_MC_DATA_DIR jetable) : jamais de carte réelle
+    if os.environ.get('GONA_MC_WATCHDOG', '1') != '0':   # filet « tour mort » : message sans réponse après 5 min
+        API.start_watchdog(interval=float(os.environ.get('GONA_MC_WATCHDOG_S', '30')))
     _feed = feed.Feed(API, _boards, PROFILE / 'state.db', PROFILE / 'cron/executions.db', PROFILE / 'cron/jobs.json')
     API.kanban_failure_reader = _feed.failure_notice_text
     if os.environ.get('GONA_MC_REPORT_NET', '1') != '0':   # rapport complet dans chaque carte terminée (coupure : GONA_MC_REPORT_NET=0)

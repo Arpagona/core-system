@@ -52,6 +52,129 @@ def is_interrupt_notice(text):
     return '/stop' in t and any(w in t for w in INTERRUPT_NOTICE_WORDS)
 
 
+LOST_TURN_S = 300.0   # message sans réponse et sans tour vivant : tour mort (filet, 5 min)
+
+
+def lost_turn_delay_s():
+    """Délai du filet « tour mort », lu à l'appel (testable par MC_LOST_TURN_S)."""
+    try:
+        return max(1.0, float(os.environ.get('MC_LOST_TURN_S', LOST_TURN_S)))
+    except (TypeError, ValueError):
+        return LOST_TURN_S
+
+
+def is_lost_demand_notice(text):
+    """Texte rendu par Hermes quand le tour s'est arrêté avant traitement : jamais une réponse de GONA.
+
+    Cas réel 30/12/2026 (chat.db message 3931) : « Operation interrupted: waiting for model response (4.1s elapsed). »
+    après 134,8 s et 28 appels API ; réponse du moteur : « Your request was not processed. Send it again… ».
+    Un barge-in ou un /stop explicite (« Your message was interrupted … /stop ») n'est PAS un tour en échec."""
+    t = ' '.join(str(text or '').replace('⚠️', ' ').replace('⚠', ' ').split()).lower()
+    if not t:
+        return False
+    if 'request was not processed' in t:
+        return True
+    if t.startswith('operation interrupted') or 'operation interrupted:' in t:
+        return True
+    return 'waiting for model response' in t
+
+
+LOST_DEMAND_TEXT = ('Ta demande n’a pas été traitée : le tour s’est arrêté avant que je puisse répondre. '
+                    'Rien n’est perdu : une carte de suivi la reprend.')
+LOST_DEMAND_NO_CARD = ('Ta demande n’a pas été traitée : le tour s’est arrêté avant que je puisse répondre. '
+                       'Renvoie-la quand tu veux, ou demande-moi de la reprendre.')
+
+
+def _extrait(text, limit=120):
+    t = ' '.join(str(text or '').split())
+    return t if len(t) <= limit else t[:limit - 1].rstrip() + '…'
+
+
+def lost_demand_notice(sub_text, card_id=None):
+    """Alerte visible dans le fil : la demande n'a pas été traitée, avec le texte d'origine cité."""
+    return ('**⚠️ Demande non traitée** · « %s » : le tour s’est arrêté avant de répondre. %s'
+            % (_extrait(sub_text), 'Une carte de suivi la reprend.' if card_id else 'Message à renvoyer.'))
+
+
+def lost_demand_card_text(sub_text, conv, submission, when, why=''):
+    """Titre et corps de la carte de suivi (board gona) : le message d'origine, rien d'inventé."""
+    t = ' '.join(str(sub_text or '').split())
+    titre = 'Demande du chat non traitée — ' + (_extrait(t, 60) or 'message vide')
+    origine = str(sub_text or '').strip().replace('\n', '\n> ')
+    corps = ('Thibaud a envoyé cette demande dans le chat Mission Control le %s et elle n’a pas été traitée : '
+             'le tour s’est arrêté avant de répondre. Rien ne doit disparaître.\n\n'
+             '**Message d’origine**\n\n> %s\n\n'
+             '**Repères**\n- conversation : %s\n- message : %s\n- arrêt : %s\n\n'
+             '**À faire**\n- Vérifie d’abord qu’une autre carte ne couvre pas déjà cette demande (même lien ou même texte).\n'
+             '- Sinon traite la demande comme un message de chat normal et rends un compte rendu court.\n'
+             '- Toute décision pour Thibaud va dans l’onglet « À toi ».\n'
+             % (when, origine, conv, submission, why or 'tour en échec'))
+    return titre, corps
+
+
+def lost_demand_ref(card_id):
+    """Rattachement de l'alerte : `state` jamais 'done'/'failed' (ce n'est pas un compte rendu, il reste dans le fil)."""
+    return ({'type': 'kanban', 'board': 'gona', 'task': card_id, 'state': 'lost'} if card_id
+            else {'type': 'lost', 'state': 'lost'})
+
+
+def write_lost_demand_trace(c, sub, text, conv, created, why, now, card=None, alert_conv=None):
+    """Alerte (notice `demande_perdue`) + carte de suivi pour UN message perdu ; jamais deux fois.
+
+    `c` : connexion sqlite sur chat.db (messages, submissions). Renvoie (carte, texte de l'alerte, ajoutée).
+    Idempotent par message : source `perdue:<submission>` (index unique) + clé d'idempotence Kanban."""
+    deja = c.execute('select ref from messages where source=?', ('perdue:' + sub,)).fetchone()
+    if deja is not None:
+        try:
+            card_id = (json.loads(deja['ref'] or '{}') or {}).get('task')
+        except ValueError:
+            card_id = None
+        return card_id, None, False
+    card_id = None
+    if card is not None:
+        when = time.strftime('%d/%m/%Y à %H:%M', time.localtime(created or now))
+        titre, corps = lost_demand_card_text(text, conv, sub, when, why)
+        try:
+            card_id = card(titre, corps, 'mc-demande-perdue-' + sub)
+        except Exception:
+            card_id = None
+    notice_txt = lost_demand_notice(text, card_id)
+    cur = c.execute('insert or ignore into messages(conv,role,text,ts,source,kind,ref,seen,submission) '
+                    'values(?,?,?,?,?,?,?,0,?)',
+                    (alert_conv or conv, 'notice', notice_txt, now, 'perdue:' + sub, 'demande_perdue',
+                     json.dumps(lost_demand_ref(card_id), ensure_ascii=False), sub))
+    return card_id, notice_txt, bool(cur.rowcount)
+
+
+def repair_lost_demand(db_path, submission, alert_conv=None, card=None, now=None):
+    """Rattrapage d'un message déjà conclu par un avis d'échec avant le filet (cas réel 30/12 3930/3931).
+
+    Remplace la notice anglaise du fil par la phrase française, poste l'alerte dans `alert_conv` (défaut : la
+    conversation du message) et crée la carte de suivi. Idempotent. Renvoie {'ok', 'carte', 'alerte', 'ajoute'}."""
+    now = time.time() if now is None else float(now)
+    c = sqlite3.connect(str(db_path), timeout=10)
+    c.row_factory = sqlite3.Row
+    try:
+        row = c.execute('select submission, conv, text, created from submissions where submission=?', (submission,)).fetchone()
+        if row is None:
+            raise ValueError('Message introuvable')
+        card_id, notice_txt, added = write_lost_demand_trace(c, submission, row['text'], row['conv'], row['created'],
+                                                             'tour arrêté avant réponse', now, card, alert_conv)
+        if added:
+            texte = LOST_DEMAND_TEXT if card_id else LOST_DEMAND_NO_CARD
+            ids = [r['id'] for r in c.execute("select id from messages where submission=? and role='assistant' order by id",
+                                              (submission,))]
+            for i in ids:
+                c.execute('update messages set text=? where id=?', (texte, i))
+            if not ids:
+                c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)',
+                          (row['conv'], 'assistant', texte, now, submission))
+            c.commit()
+        return {'ok': True, 'carte': card_id, 'alerte': notice_txt, 'ajoute': added}
+    finally:
+        c.close()
+
+
 def prompt_from_event(ev):
     """Événement `approval.request` d'un tour Hermes → prompt affichable (même contrat que gateway_live._prompt).
 
@@ -303,6 +426,7 @@ class ApiBackend:
         self.relances = None  # relances.Relances (relances de devis, signal spontané), posé par le serveur
         self.card_reader = None   # callable (board, tâche) -> compte rendu lu en direct (feed.card_report), posé par le serveur
         self.kanban_failure_reader: Callable[[str | None, dict, str], str | None] | None = None
+        self.lost_card = None     # callable (titre, corps, clé) -> carte de suivi d'une demande perdue (board gona), posé par le serveur
         self.tasks = None    # tasks.TaskBoard (tâches de fond lancées depuis le chat), posé par le serveur
         self.goal = None     # goal_client.GoalClient (/goal natif Hermes), posé par le serveur
         self._goal_epoch = {}   # conv -> compteur : /stop ou /goal annulent une relance d'objectif en attente
@@ -838,7 +962,7 @@ class ApiBackend:
                     except Exception:
                         pass
             except Exception:
-                self._finish(sid, submission, 'Le tour a échoué ; renvoie le message.', 'failed')
+                self._lost_demand(sid, submission, (), 'erreur pendant le tour')
 
     def _finish(self, sid, submission, text, state, steered=(), answers=None):
         now = time.time()
@@ -914,7 +1038,8 @@ class ApiBackend:
                                            model=(cfg.get('model') or (live_voice.MODEL if vocal else None) or None), provider=cfg.get('provider'),
                                            reasoning=(cfg.get('reasoning') or live_voice.REASONING) if vocal else cfg.get('reasoning'))
         except HermesError as exc:
-            return self._finish(sid, submission, 'Le moteur est indisponible (%s). Renvoie le message plus tard.' % exc, 'failed')
+            return self._lost_demand(sid, submission, (), 'moteur indisponible',
+                                     prefix='Le moteur est indisponible (%s). ' % exc)
         with self._db() as c:
             c.execute('update submissions set run_id=? where submission=?', (run_id, submission))
             for nid in notice_ids:
@@ -971,18 +1096,20 @@ class ApiBackend:
         except HermesError:
             pass
         # L'état final vient toujours du moteur, pas du flux relayé.
-        st, misses, end = {}, 0, time.time() + self.MAX_TURN_S
+        st, end, last_ok = {}, time.time() + self.MAX_TURN_S, time.time()
         while time.time() < end:
             try:
-                st = self.client.status(run_id); misses = 0
+                st = self.client.status(run_id); last_ok = time.time()
             except HermesError:
-                misses += 1
-                if misses > 900:   # moteur muet ~30 min
+                if time.time() - last_ok > lost_turn_delay_s():   # moteur muet depuis le délai du filet : tour mort
+                    st = {}
                     break
                 time.sleep(2); continue
             if st.get('status') in ('completed', 'failed', 'cancelled'):
                 break
             time.sleep(self.POLL_S)
+        if self._turn_closed(submission):
+            return   # le filet « tour mort » a déjà conclu ce message (jamais deux réponses ni deux cartes)
         status, output = st.get('status', 'unknown'), str(st.get('output') or '').strip()
         steered = list((self._live.get(sid) or {}).get('steered') or [])
         if st.get('pending_steer') and steered:
@@ -992,19 +1119,98 @@ class ApiBackend:
             steered = []
         if status == 'completed':
             final = output or ''.join(acc).strip() or ''.join(allacc).strip()
-            self._finish(sid, submission, final, 'done', steered,
-                         answers=self._split_answers(submission, steered, [s for s in done if s != final], final))
+            if not final or is_lost_demand_notice(final):
+                self._lost_demand(sid, submission, steered, 'réponse vide ou avis d’échec du moteur')
+            else:
+                self._finish(sid, submission, final, 'done', steered,
+                             answers=self._split_answers(submission, steered, [s for s in done if s != final], final))
         elif status == 'cancelled':
             txt = output or ''.join(acc).strip() or ''.join(allacc).strip()
-            if not txt or is_interrupt_notice(txt):
-                txt = 'Tour interrompu.'   # jamais le message anglais « interrupted before processing started »
-            self._finish(sid, submission, txt, 'cancelled', steered)
+            if is_lost_demand_notice(txt):
+                self._lost_demand(sid, submission, steered, 'tour arrêté avant réponse')
+            else:
+                if not txt or is_interrupt_notice(txt):
+                    txt = 'Tour interrompu.'   # jamais le message anglais « interrupted before processing started »
+                self._finish(sid, submission, txt, 'cancelled', steered)
         elif output:
             # Tour arrêté par une limite (budget d'itérations, etc.) mais avec un bilan : on le montre.
-            self._finish(sid, submission, output, 'done', steered)
+            if is_lost_demand_notice(output):
+                self._lost_demand(sid, submission, steered, 'avis d’échec du moteur')
+            else:
+                self._finish(sid, submission, output, 'done', steered)
         else:
             why = {'unknown': 'le moteur ne répond plus'}.get(status, str(st.get('turn_exit_reason') or st.get('error') or 'échec du moteur'))[:160]
-            self._finish(sid, submission, 'La réponse n’a pas abouti (%s). Renvoie le message si besoin.' % why, 'failed', steered)
+            self._lost_demand(sid, submission, steered, why)
+
+    def _turn_closed(self, submission):
+        with self._db() as c:
+            r = c.execute('select state from submissions where submission=?', (submission,)).fetchone()
+        return bool(r) and r['state'] not in ('queued', 'running', 'steered')
+
+    # -- demandes perdues : un tour en échec n'efface jamais un message de Thibaud ----------------------
+    def _lost_demand(self, sid, submission, steered=(), why='', prefix=''):
+        """Tour fini sans réponse : le fil dit clairement, en français, que la demande n'a pas été traitée ;
+        une alerte est postée et une carte de suivi est créée dans le board gona avec le message d'origine.
+
+        Une seule trace par message (source `perdue:<submission>` + clé d'idempotence Kanban) : un rejeu, le
+        filet des tours morts ou un second appel ne créent jamais deux cartes. Le tour n'est jamais relancé."""
+        now = time.time()
+        if self._turn_closed(submission):
+            return   # ce message a déjà sa conclusion (réponse, ou alerte + carte) : jamais de doublon
+        subs = [submission] + [s for s in (steered or ()) if s and s != submission]
+        replies = {s: self._lost_one(sid, s, why, now, prefix) for s in subs}
+        self._finish(sid, submission, replies[submission], 'failed', steered,
+                     answers=[(s, replies[s]) for s in subs])
+
+    def _lost_one(self, sid, sub, why, now, prefix=''):
+        """Alerte + carte pour UN message perdu ; renvoie la phrase française à afficher dans le fil."""
+        with self._db() as c:
+            row = c.execute('select text, conv, created from submissions where submission=?', (sub,)).fetchone()
+        conv = row['conv'] if row else sid
+        text = row['text'] if row else ''
+        created = row['created'] if row else now
+        with self._lock, self._db() as c:
+            card_id, notice_txt, added = write_lost_demand_trace(c, sub, text, conv, created, why, now, self.lost_card)
+        if added:
+            self._publish(conv, {'type': 'feed', 'text': notice_txt, 'ref': lost_demand_ref(card_id)})
+        return prefix + (LOST_DEMAND_TEXT if card_id else LOST_DEMAND_NO_CARD)
+
+    def check_dead_turns(self, now=None):
+        """Filet « tour mort » : un message de Thibaud sans réponse et sans tour vivant est signalé comme perdu.
+
+        Un tour encore suivi dans ce processus (ou un message en file derrière un tour vivant) n'est jamais touché :
+        aucun faux positif sur les tours longs. Dédupliqué par message (source `perdue:<submission>`)."""
+        now = time.time() if now is None else float(now)
+        delay = lost_turn_delay_s()
+        with self._db() as c:
+            rows = c.execute(
+                "select s.submission, s.conv, s.state from submissions s "
+                "where s.state in ('queued','running','steered') and s.created < ? "
+                "and not exists (select 1 from messages m where m.submission=s.submission and m.role='assistant') "
+                "and not exists (select 1 from messages p where p.source='perdue:' || s.submission) "
+                "order by s.created", (now - delay,)).fetchall()
+        done = []
+        for r in rows:
+            live = self._live.get(r['conv']) or {}
+            if live.get('running'):
+                if live.get('sub') == r['submission']:
+                    continue   # tour suivi dans ce processus : c'est son veilleur qui conclut
+                if r['state'] == 'queued':
+                    continue   # en file derrière un tour vivant : traité juste après
+            self._lost_demand(r['conv'], r['submission'], (), 'aucune réponse après %d min' % max(1, int(delay // 60)))
+            done.append(r['submission'])
+        return done
+
+    def start_watchdog(self, interval=30):
+        """Lance le filet des tours morts (premier passage après un délai : un tour repris au démarrage a le temps)."""
+        def loop():
+            while True:
+                time.sleep(interval)
+                try:
+                    self.check_dead_turns()
+                except Exception:
+                    pass
+        threading.Thread(target=loop, daemon=True, name='mc-watchdog').start()
 
     POLL_S = 2
 
