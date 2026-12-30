@@ -11,7 +11,7 @@
   var KEYG = "arpagona.proto.groupes";
   var root = document.documentElement;
   var GROUPES = [
-    { id: "travail", nom: "Travail", vues: ["tasks", "kanban", "reports", "engagements", "pilotage", "navigateur"] },
+    { id: "travail", nom: "Travail", vues: ["atelier", "tasks", "kanban", "reports", "engagements", "pilotage", "navigateur"] },
     { id: "argent", nom: "Argent", vues: ["compta", "relances"] },
     { id: "carriere", nom: "Carrière", vues: ["candidatures", "freelance", "marche"] },
     { id: "systeme", nom: "Agent et réglages", vues: ["formation", "memoire", "settings"] }
