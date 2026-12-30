@@ -549,6 +549,8 @@ class VraiChrome(unittest.TestCase):
                 self.assertEqual(self.nav.etat()['connexion'], 'fermeture')
                 self.attendre(lambda: self.nav.etat()['url'] == 'http://essai.test/simple', 70)
             self.assertEqual(p.returncode, 0)                          # fermeture propre
+            # Chrome rouvre ses onglets : celui de la page d'accueil peut afficher about:blank avant de retrouver son adresse.
+            self.attendre(lambda: [o['url'] for o in self.nav.onglets.values()] == ['http://essai.test/', 'http://essai.test/simple'], 15)
             self.assertEqual([o['url'] for o in self.nav.onglets.values()], ['http://essai.test/', 'http://essai.test/simple'])
             self.assertEqual(self.nav.etat()['connexion'], '')
             self.nav.arreter(); self.nav.demarrer()                    # et la session tient au redémarrage
