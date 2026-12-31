@@ -33,7 +33,7 @@
     return j;
   }
 
-  var SOURCE = { partage: "Partage", appel: "Appel manqué", lieu: "Lieu", prive: "Espace privé" };
+  var SOURCE = { partage: "Partage", notification: "Notification", appel: "Appel manqué", lieu: "Lieu", prive: "Espace privé" };
   var GENRE = { rdv: "Rendez-vous", rappel: "Rappel", appel_manque: "Appel manqué", lieu: "Lieu", autre: "Autre" };
 
   function vider(id) { var z = $(id); while (z.firstChild) z.removeChild(z.firstChild); return z; }
@@ -111,7 +111,7 @@
       t.className = "resume";
       c.appendChild(t);
       var p = el("div", null, "meta");
-      [["partage", "Partage SMS/WhatsApp", a.partage], ["appels", "Appels manqués", a.appels], ["lieux", "Lieux choisis", a.lieux], ["pause", "Pause", a.pause]]
+      [["partage", "Partage SMS/WhatsApp", a.partage], ["notification", "Notifications SMS/WhatsApp", a.notification], ["appels", "Appels manqués", a.appels], ["lieux", "Lieux choisis", a.lieux], ["pause", "Pause", a.pause]]
         .forEach(function (x) {
           var s = el("span", x[1] + (x[2] ? " : oui" : " : non"), "puce " + (x[2] ? "on" : "off"));
           p.appendChild(s);

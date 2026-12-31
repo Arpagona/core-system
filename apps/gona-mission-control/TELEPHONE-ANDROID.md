@@ -9,6 +9,7 @@ réponse** SMS/WhatsApp rédigés par GONA. Rien n'est envoyé automatiquement. 
 | Source | Ce qui est transmis | Ce qui n'est jamais transmis |
 |---|---|---|
 | Partage d'un SMS / message WhatsApp (feuille de partage Android, message choisi par Thibaud) | genre (`rdv`/`rappel`/`autre`), date courte `AAAA-MM-JJTHH:MM`, résumé ≤ 140 caractères (date + 3 mots-clés), clé d'idempotence | le texte du message, les numéros, les codes (6 chiffres et plus), les liens, les adresses, les balises |
+| Notification **nouvelle** de Google Messages ou WhatsApp (consentement distinct `notification`, choix séparés par appli, désactivés par défaut) | les mêmes champs courts que le partage (genre, date, résumé ≤ 140 car., clé) ; `source=notification` | le texte brut, l'expéditeur, le numéro, les codes de sécurité, les liens, les aperçus de notifications d'autres applis (jamais lus) |
 | Appel manqué (`CallLog.Calls`, `MISSED_TYPE`) | date de l'appel, prénom/nom mémorisé (`CACHED_NAME`) si présent → « Rappeler <prénom> » | le numéro de téléphone, la durée, l'historique antérieur à l'activation |
 | Lieu choisi (zone nommée par Thibaud, rayon 150 m) | nom de la zone à l'entrée (une seule fois par passage) | latitude/longitude, trajet, historique de positions |
 | Réponse assistée (demande explicite) | le message choisi, vers **GONA sur son serveur**, le temps de la rédaction | Mission Control ne garde ni le message ni les brouillons (ni base, ni journal) ; le message transite par le moteur GONA du profil (Hermes), dont les journaux techniques le gardent, comme tout message envoyé à GONA |
@@ -24,7 +25,7 @@ semaine, `JJ/MM`, `JJ mois`, `14h30`, `14:30`, « ce soir »), genre, puis 3 mot
 | Lire les SMS reçus dans un fil | Possible seulement pour l'appli SMS **par défaut** (ou avec `READ_SMS`) ; refusé ici : aucun historique n'est lu | Décision de conception ; le partage explicite suffit |
 | Lire les messages WhatsApp | **Aucune API officielle** de lecture des conversations personnelles ; la plateforme WhatsApp Business (Cloud API) sert aux comptes professionnels, pas à lire la messagerie personnelle | https://developers.facebook.com/docs/whatsapp/cloud-api |
 | Recevoir un message partagé | `Intent.ACTION_SEND` + `createChooser` (feuille de partage) : l'appli reçoit le texte **choisi** par l'utilisateur ; elle n'apparaît pas dans une liste de cibles maison | https://developer.android.com/develop/ui/compose/sharing/send |
-| Écouter les notifications (WhatsApp, SMS) | Techniquement possible avec `NotificationListenerService`, mais c'est une autorisation « accès aux notifications » à activer à la main et une lecture permanente : **non utilisée** | https://developer.android.com/reference/android/service/notification/NotificationListenerService |
+| Écouter les notifications (WhatsApp, SMS) | `NotificationListenerService` exige l'autorisation système « accès aux notifications », activée à la main dans les réglages Android : c'est un accès **potentiellement large** (elle voit passer toutes les notifications). Utilisée seulement depuis la v0.24 : GONA ne lit que les **nouvelles** notifications de `com.google.android.apps.messaging` (Google Messages) et `com.whatsapp`, **après** le consentement system + les deux choix séparés (désactivés par défaut) ; les autres applis sont ignorées avant toute lecture du texte | https://developer.android.com/reference/android/service/notification/NotificationListenerService |
 | Appels manqués | `CallLog.Calls.CONTENT_URI` exige `READ_CALL_LOG` (permission à risque) : demandée **au moment** où Thibaud coche « Appels manqués », jamais au démarrage ; premier passage = repère posé, aucun appel ancien n'est remonté | https://developer.android.com/reference/android/provider/CallLog |
 | Position | `ACCESS_COARSE_LOCATION` seulement (position approximative, premier plan) : utilisée pour comparer à des zones nommées ; la position ne quitte pas le téléphone | https://developer.android.com/develop/sensors-and-location/location/permissions |
 | Envoyer un SMS | Possible seulement comme appli SMS par défaut, ou via `ACTION_SENDTO smsto:` avec un destinataire. Non utilisé : les brouillons sont **copiés** ou partagés par Thibaud | Décision de conception |
@@ -32,7 +33,8 @@ semaine, `JJ/MM`, `JJ mois`, `14h30`, `14:30`, « ce soir »), genre, puis 3 mot
 ## 3. Consentement, aperçu, pause, suppression, rétention
 
 - **Sources désactivées par défaut** (`GET /api/telephone` : aucun appareil, rien collecté).
-- **Consentement distinct** par source : partage SMS, partage WhatsApp, appels manqués, lieux choisis,
+- **Consentement distinct** par source : partage SMS, partage WhatsApp, notifications Google Messages, notifications WhatsApp
+  (une seule bascule serveur `notification`, mais deux choix séparés sur le téléphone), appels manqués, lieux choisis,
   réponses assistées. Chaque bascule appelle `POST /api/telephone/consentement` ; le serveur refuse un
   événement dont la source n'est pas consentie (403) et tout événement si `pause` est vraie (409).
 - **Aperçu** : l'écran de partage montre ce qui partira (genre, date, résumé) et ce qui reste sur le téléphone.
@@ -78,8 +80,17 @@ Réponse assistée : `GONA_MC_TELEPHONE_REPONSE=0` la coupe.
   proposition, bouton « Proposer une réponse avec GONA », brouillons avec « Copier » et « Envoyer par… ».
 - `TelephoneActivity.java` — écran natif : consentements, pause, rétention, zones (position courante),
   aperçu, « Vérifier maintenant », « Tout supprimer », « Révoquer cet appareil », lien vers l'espace privé.
-- `PontTelephone.java` — pont WebView `AndroidTelephone` : `reglages()`, `etat()` (local seulement),
-  `declarer()`, `ouvrirEspacePrive()`.
+- `PontTelephone.java` — pont WebView `AndroidTelephone` : `reglages()`, `autorisations()` (écran des autorisations Android), `etat()` (local seulement),
+  `declarer()`, `ouvrirEspacePrive()`. L'écran `/telephone` affiche le consentement `notification` de chaque appareil.
+- `NotifGona.java` — `NotificationListenerService` : ne reçoit que les **nouvelles** notifications, filtre la source
+  (`NotifFiltre.java`, pur JVM) **avant de lire le texte**, ignore résumés de groupe, codes de sécurité et liens,
+  réutilise `TelExtrait` et `Tel.envoyer(..., "notification", ...)`. Aucune autre source n'est lue.
+- `AutorisationsActivity.java` (v0.24) — écran français « Autorisations du téléphone » proposé au premier lancement
+  après mise à jour et accessible depuis les réglages : usage, portée et limites, statut **réel** (relu dans les
+  réglages Android), bouton vers le réglage système exact, retour et réactualisation, refus sans blocage,
+  révocation. Regroupe les accès déjà justifiés (appels manqués, rappels, lieux) et ne les demande qu'à la demande
+  par fonction. Déduplication locale par empreinte SHA-256 des résumés (48 h, 200 max, conservée dans les préférences) :
+  aucun texte brut n'est écrit. Les notifications ne conservent rien du texte : seule l'empreinte est gardée.
 - `TelephoneJob.java` — veille 30 min, **seulement** si une source est active.
 - Manifeste : `READ_CALL_LOG`, `ACCESS_COARSE_LOCATION` déclarées (accordées uniquement par le geste de
   consentement), `PartageActivity` exportée avec filtre `SEND`, `TelephoneActivity` non exportée.
@@ -93,3 +104,7 @@ Réponse assistée : `GONA_MC_TELEPHONE_REPONSE=0` la coupe.
 - Les zones demandent une position connue du téléphone (le réglage système « position » doit être actif).
 - La veille périodique est limitée par Android (Doze) : la vérification immédiate reste le geste sûr.
 - Banc : émulateur Android 15 + serveur synthétique ; aucun téléphone réel, aucune donnée réelle.
+- Android 15 : le système peut masquer une notification (« Sensitive notification content hidden », Android System Intelligence) ; GONA reçoit alors un texte de remplacement, qu'il ignore : aucune proposition n'est créée pour ces notifications. C'est cohérent avec l'exclusion des codes de sécurité.
+- Notifications : l'autorisation « accès aux notifications » reste **manuelle** dans les réglages Android ; GONA ne
+  l'accorde jamais à la place de Thibaud. Sur le Pixel, aucune permission n'est activée tant que Thibaud ne fait
+  pas lui-même le geste dans l'écran « Autorisations du téléphone ».
