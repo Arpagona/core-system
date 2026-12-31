@@ -21,12 +21,15 @@ const SLAB = 10;            // épaisseur visible du socle continu, en pixels mo
 const MARGE_SOCLE = 0.32;   // débord du socle autour des pièces et des couloirs (unités de grille)
 // Les ouvertures des murs correspondent exactement aux quatre passages (aucune baie ouverte sur
 // le vide) : `porte` liste les fractions du mur ouvertes, une ou plusieurs par mur.
+// Les dépôts de Réception et À toi sont à gauche du trajet d’Astra.
+// À droite dans les autres salles, après les portes. En Production le coin
+// est (242,290) laisse la palette à gauche et le couloir vers Terminé en bas.
 const ROOMS = {
-  reception: { x0: 0, y0: 8, x1: 4, y1: 11, label: 'Réception', couleur: 0x9abeff, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: {} },
-  production: { x0: 6, y0: 5, x1: 13, y1: 11, label: 'Production', couleur: 0x59e7f3, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: { ab: [[0.043, 0.186], [0.657, 0.8]], ad: [0.7, 0.867] } },
-  atoi: { x0: 5, y0: 0, x1: 8, y1: 3, label: 'À toi', couleur: 0xffb564, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: {} },
-  reporte: { x0: 10, y0: 0, x1: 13, y1: 3, label: 'Reporté', couleur: 0xc5a6ff, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: {} },
-  termine: { x0: 15, y0: 3, x1: 19, y1: 7, label: 'Terminé', couleur: 0x72e9b4, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: { ad: [0.4, 0.65] } },
+  reception: { etagere:[.7,10.4], x0: 0, y0: 8, x1: 4, y1: 11, label: 'Réception', couleur: 0x9abeff, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: {} },
+  production: { etagere:[12.84,5.28], x0: 6, y0: 5, x1: 13, y1: 11, label: 'Production', couleur: 0x59e7f3, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: { ab: [[0.043, 0.186], [0.657, 0.8]], ad: [0.7, 0.867] } },
+  atoi: { etagere:[5.75,2.25], x0: 5, y0: 0, x1: 8, y1: 3, label: 'À toi', couleur: 0xffb564, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: {} },
+  reporte: { etagere:[12.65,1.3], x0: 10, y0: 0, x1: 13, y1: 3, label: 'Reporté', couleur: 0xc5a6ff, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: {} },
+  termine: { etagere:[18.25,3.75], x0: 15, y0: 3, x1: 19, y1: 7, label: 'Terminé', couleur: 0x72e9b4, sol: PAL.ardoise, sol2: PAL.ardoiseSombre, murG: 0x4e6280, murD: 0x3c4f68, porte: { ad: [0.4, 0.65] } },
 };
 const COULOIRS = [
   { x0: 4, y0: 9.2, x1: 6, y1: 10.2 },
@@ -149,12 +152,15 @@ function avancerRelais(){
     a.cible = a.pos;
     a.tache = r.t.agent_id===a.id ? r.t.key : null;
   }
-  if (changement && M.selection) dessinerPanneau();
+  if (changement && M.snap.taches.includes(r.t)) {
+    synchroniser();
+    if (M.selection) dessinerPanneau();
+  }
 }
 
 // -- textures Canvas 2D partagées (contrat commun : ArtAtelier.sprite) -----------------------------
 // Un seul cache par couple fini type/variante, jamais par tâche. Chaque appel rend une nouvelle
-// instance (pivot bas-centre, marge transparente symétrique pour l'ombre). Canvas à 2×, dimensions
+// instance (pivot bas-centre, marge transparente symétrique pour l'ombre). Canvas à 2× (GONA à 3×), dimensions
 // logiques rétablies. Les enfants retirés se détruisent sans libérer la texture partagée ; le cache
 // ne se vide qu'à la destruction de l'application.
 const ArtAtelier = (() => {
@@ -205,39 +211,48 @@ const ArtAtelier = (() => {
   function ordinateur(variante) {
     const [modele, lueur] = variante.split(':');
     const couleur = accents[modele] || '#7891aa';
-    return dessin(60,55,({c,rect,forme,ovale,degrade,trame}) => {
-      // Châssis à roulettes, aile en retrait et ouïes du tube.
-      for (const [x,y] of [[-21,-9],[20,-6],[-9,-5]]) {
-        rect(x-5,y-4,7,9,'#354159',encre,3);
-        ovale(x,y,4,5,'#182338',encre);
-        ovale(x,y,2,3,couleur);
-        rect(x-1,y-2,1.5,1.5,creme);
+    return dessin(48,44,({c,rect,forme,ovale,degrade,trame}) => {
+      for (const x of [-16,15]) {
+        ovale(x,-4,3.5,3.5,'#182338',encre);
+        ovale(x,-4,1.8,2,couleur);
       }
-      forme('#885635',encre,-26,-20,17,-22,27,-16,26,-8,-11,-6,-26,-12);
-      rect(-14,-21,40,13,'#c28a63',encre,3);
-      rect(-13,-17,38,7,'#ffe0ab',null,2);
-      rect(-10,-15,21,2.5,encre);
-      forme(degrade(-51,38,'#ffe1a6','#c38963','#95624e'),encre,
-        -26,-42,-23,-48,-11,-54,19,-53,25,-49,22,-19,-12,-15,-24,-20,-26,-23);
-      trame(-23,-28,11,7);
-      forme(creme,null,-24,-43,-21,-48,-10,-53,18,-52,10,-48,-12,-44);
-      for (let x=-23;x<=-17;x+=3) rect(x,-38,1.5,10,'#4c3541');
-      c.save(); c.transform(1,-.055,0,1,0,0);
-      rect(-15,-50,42,34,degrade(-50,34,creme,'#f9d29e','#c38e6c'),encre,6);
-      rect(-13,-48,38,30,null,'#fff6d8',5);
-      rect(-12,-47,36,28,'#3b3040',encre,5);
-      rect(-11,-46,34,26,degrade(-46,26,'#02151d','#10333c','#061a29'),null,5);
-      forme('#98fffb1c',null,-10,-42,-7,-45,10,-45,-9,-29);
-      rect(-7,-44,12,1,'#bfffff38');
-      if (lueur) rect(-11,-46,34,26,'#61ffcf'+lueur,null,5);
-      rect(-13,-19,36,2,couleur,null,1);
-      rect(16,-15,6,4,'#314450',encre,1);
-      // Clavier saillant, espace et touche de retour.
-      rect(-12,-10,40,5,couleur,encre,1);
-      forme('#ffe3b5',encre,-14,-13,21,-13,28,-8,-11,-8);
-      for (let i=0;i<9;i++) rect(-11+i*3.6,-12,2.8,1.3,'#524557');
-      for (const [x,w] of [[-9,3],[-5,3],[-1,14],[14,3],[18,4]]) rect(x,-10,w,1.2,'#856254');
-      c.restore();
+      forme('#885635',encre,-21,-14,20,-13,20,-6,-12,-5,-21,-9);
+      forme(degrade(-43,32,creme,'#c38963','#95624e'),encre,
+        -22,-34,-19,-39,-10,-43,16,-43,21,-40,18,-13,-14,-11,-22,-16);
+      for (let x=-20;x<=-16;x+=2) rect(x,-31,1,9,'#4c3541');
+      c.transform(1,-.04,0,1,0,0);
+      rect(-14,-41,36,29,degrade(-41,29,creme,'#f9d29e','#c38e6c'),encre,5);
+      rect(-12,-39,32,24,degrade(-39,24,'#02151d','#10333c','#061a29'),encre,5);
+      trame(-10,-36,28,18);
+      forme('#98fffb1c',null,-11,-34,-8,-38,9,-38,-10,-23);
+      rect(-7,-37,11,1,'#bfffff38');
+      if (lueur) rect(-12,-39,32,24,'#61ffcf'+lueur,null,5);
+      rect(-11,-14,22,1.4,couleur,null,.7);
+      rect(13,-14.5,5,2.4,'#314450',null,1);
+      rect(-12,-9,34,3,couleur,encre,1);
+      forme('#ffe3b5',encre,-14,-11,17,-11,22,-7,-12,-7);
+      for (let i=0;i<9;i++) rect(-11+i*3.2,-10.5,2.4,1,'#524557');
+      for (const [x,w] of [[-9,3],[-5,3],[-1,12],[12,3],[16,2]]) rect(x,-9,w,1,'#856254');
+    });
+  }
+  function etagere(variante) {
+    return dessin(52,56,({c,forme,rect,degrade}) => {
+      forme('#553534',encre,-25,-43,-15,-38,-15,-1,-25,-6);
+      forme('#d9a067',encre,-25,-43,14,-55,25,-50,-15,-38);
+      c.transform(1,-.3,0,1,0,-6);
+      rect(-15,-37,40,37,'#24334b',encre);
+      for (const y of [-37,-20,-3]) {
+        rect(-15,y,40,3,bois,encre);
+        rect(-14,y,38,1,'#ffc075');
+      }
+      if (variante==='pleine') {
+        for (const [x,y,h] of [[-10,-20,12],[-3,-20,10],[9,-20,13],[-8,-3,11]]) {
+          rect(x,y-h,6,h,degrade(y-h,h,'#ffedc5','#ffc075','#bf7946'),encre,1);
+          rect(x+1,y-h+2,4,3,'#ffffff');
+          rect(x+2,y-3,2,1.5,encre);
+        }
+      }
+      for (const x of [-15,22]) rect(x,-36,3,36,'#965136',encre);
     });
   }
   function dossier() {
@@ -461,45 +476,29 @@ const ArtAtelier = (() => {
     });
   }
 
+  let imageGona;
+  async function precharger() {
+    const image = new Image();
+    image.src = '/gona-source.svg';
+    try {
+      await image.decode();
+      imageGona = image;
+    } catch {
+      imageGona = null;
+    }
+  }
   function personnageGona() {
-    return dessin(30,44,({rect,forme,ovale,degrade})=>{
-      const peau='#ffbd85', cheveux='#48223b', or='#ffce61';
-      ovale(0,0,12,3,'#08132b88');
-      // Bottines décalées, manteau cintré et écharpe dorée, de trois quarts.
-      for (const [x,y] of [[-5,-2],[3,0]]) {
-        rect(x,y-12,4,11,'#443451',encre,2);
-        rect(x,y-4,6,4,'#291c34',encre,2);
-        rect(x+1,y-4,3,1,or);
-      }
-      ovale(-7,-27,6,11,cheveux,encre);
-      forme(degrade(-25,17,'#ff9772','#cb4154'),encre,-7,-22,4,-24,5,-16,10,-10,5,-7,-10,-10,-6,-17);
-      forme('#ffac70',null,2,-21,4,-21,6,-9,4,-9);
-      rect(-6,-16,11,2,'#633353');
-      rect(1,-16,3,2,or);
-      for (const [x,y] of [[-8,-13],[8,-15]]) {
-        ovale(x,y,2,2.6,peau,encre);
-        rect(x-2,y-8,4,7,'#ef6462',encre,2);
-        rect(x-2,y-3,4,2,or);
-      }
-      forme(or,encre,-7,-24,6,-25,4,-20,1,-18,-6,-21);
-      // Chignon haut, frange asymétrique et boucle d'oreille.
-      ovale(-7,-38,5.5,5,cheveux,encre);
-      ovale(-8,-40,3,1.3,'#994458');
-      rect(-10,-36,7,3,or,encre,1);
-      ovale(-1,-30,10,10,cheveux,encre);
-      ovale(2,-29,7.6,7.3,peau,encre);
-      forme(cheveux,null,-9,-30,-7,-36,1,-39,7,-36,9,-31,4,-34,-1,-30,-5,-29,-6,-24);
-      forme('#ac5360',null,-8,-32,-4,-37,2,-37,-3,-35);
-      ovale(-5,-27,1.8,2,peau);
-      ovale(-5,-24,1.4,1.6,or,encre);
-      for (const x of [1,7]) ovale(x,-28,1,1.6,encre);
-      rect(-2,-26,2,1,'#e47963');
-      rect(3,-25,2,1,'#a33949');
+    return dessin(32,50,({c,rect,ovale}) => {
+      if (imageGona) return c.drawImage(imageGona,-16,-50,32,50);
+      ovale(0,-38,11,11,'#0b0c11','#ffffff');
+      ovale(2,-37,7,7,'#ffffff');
+      rect(-8,-27,16,17,'#171922','#ffffff',4);
+      for (const x of [-7,1]) rect(x,-11,6,10,'#0b0c11','#ffffff',2);
     });
   }
 
   const PEINTRES = {
-    gona: personnageGona,
+    gona: personnageGona, etagere,
     palette, rack, salon, bureau: poste, imprimante, poste, dossier, colis, ordi: ordinateur,
     suspension, tableau,
     // Végétation de périphérie (lot 1) et plante en pot (réutilisable par le mobilier du lot 2).
@@ -540,6 +539,8 @@ const ArtAtelier = (() => {
       const [nom,ton] = String(variante).split(':');
       variante = Object.hasOwn(accents,nom) ? nom : 'standard';
       if (['08','10','18','20'].includes(ton)) variante += ':'+ton;
+    } else if (type==='etagere') {
+      variante = variante==='pleine' ? 'pleine' : 'vide';
     } else if (type==='plante') {
       if (!['arbre','buisson'].includes(variante)) variante='standard';
     } else if (!['poste','bureau'].includes(type) || !['A','B','C','D'].includes(variante)) variante='standard';
@@ -548,14 +549,15 @@ const ArtAtelier = (() => {
     const peintre = PEINTRES[type];
     if (!peintre) throw new Error('ArtAtelier : aucune texture déclarée pour le type « ' + type + ' »');
     const dessin = peintre(variante);
+    const resolution = type==='gona' ? 3 : RESOLUTION;
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.ceil((dessin.largeur + 2 * MARGE) * RESOLUTION));
-    canvas.height = Math.max(1, Math.ceil((dessin.hauteur + 2 * MARGE) * RESOLUTION));
+    canvas.width = Math.max(1, Math.ceil((dessin.largeur + 2 * MARGE) * resolution));
+    canvas.height = Math.max(1, Math.ceil((dessin.hauteur + 2 * MARGE) * resolution));
     const ctx = canvas.getContext('2d');
-    ctx.scale(RESOLUTION, RESOLUTION);
+    ctx.scale(resolution, resolution);
     ctx.translate(MARGE, MARGE);
     dessin.peindre(ctx, dessin.largeur, dessin.hauteur);
-    const source = new PIXI.CanvasSource({ resource: canvas, resolution: RESOLUTION });
+    const source = new PIXI.CanvasSource({ resource: canvas, resolution });
     const tex = new PIXI.Texture({ source });
     textures.set(cle, tex);
     return tex;
@@ -570,7 +572,7 @@ const ArtAtelier = (() => {
     textures.clear();
   }
   function tailleCache() { return textures.size; }
-  return { sprite, texture, accents, viderCache, tailleCache, MARGE, RESOLUTION };
+  return { precharger, get gonaSource() { return imageGona ? 'svg' : 'secours'; }, sprite, texture, accents, viderCache, tailleCache, MARGE, RESOLUTION };
 })();
 
 // -- décor fixe : ville, cour, socle continu, dalles, couloirs, flèches ---------------------------
@@ -1017,9 +1019,9 @@ function production(g) {
   poser('rack',-92,239,.86);
   poser('plante',-31,196);
   poser('plante',70,224,.87);
-  poser('plante',224,289,.85);
-  poser('palette',201,296);
-  poser('colis',201,289,.85);
+  poser('plante',201,289,.85);
+  poser('palette',193,296);
+  poser('colis',193,289,.85);
   for (const p of postes) {
     const {x,y,lettre} = p;
     const sx = lettre==='A'||lettre==='B' ? -1 : 1;
@@ -1047,7 +1049,7 @@ function production(g) {
   poser('salon',-105,366);
   poser('plante',-115,276,.8);
   poser('plante',-28,263,.76);
-  poser('plante',207,314,.74);
+  poser('plante',202,314,.74);
 }
 
 function dessinerInterieur(zone, g) {
@@ -1070,9 +1072,18 @@ function dessinerInterieur(zone, g) {
 }
 
 let gona;
+function demanderConversation() {
+  if (window.parent !== window) {
+    window.parent.postMessage({ source:'gona-atelier', type:'conversation:ouvrir' }, location.origin);
+  } else toast("La conversation s'ouvre depuis Mission Control.",true);
+}
+
 function installerGona() {
   const c = new PIXI.Container();
-  c.eventMode = 'none';
+  c.eventMode = 'static';
+  c.cursor = 'pointer';
+  c.hitArea = new PIXI.Rectangle(-32,-52,64,74);
+  c.on('pointertap', () => { if (dragDist < 8) demanderConversation(); });
   c.zIndex = 9;
   const sol = enRelais ? iso(8.4,6.95) : iso(11.25,10.65);
   c.position.set(sol.x,sol.y);
@@ -1082,7 +1093,8 @@ function installerGona() {
     fontFamily:'sans-serif',fontSize:10,fontWeight:'bold',fill:'#ffe0a0'}});
   etiquette.anchor.set(.5);
   etiquette.y = 12;
-  c.addChild(personnage,new PIXI.Graphics().roundRect(-20,5,40,14,6)
+  const ombre = new PIXI.Graphics().ellipse(0,0,12,3.5).fill({color:0x071329,alpha:.45});
+  c.addChild(ombre,personnage,new PIXI.Graphics().roundRect(-20,5,40,14,6)
     .fill(0x381e31).stroke({color:0xffbb60,width:1.3}),etiquette);
   world.addChild(c);
   gona = {c,personnage,etiquette};
@@ -1103,6 +1115,7 @@ function construireMonde() {
   dyn.zIndex = 10;
   world.addChild(dyn);
   installerGona();
+  for (const zone of ZONES) installerEtagere(zone);
   construireEnseignes();                 // dernier étage : les cinq enseignes restent lisibles
   scReady = true;
 }
@@ -1137,7 +1150,6 @@ function vueGlobale(anime) {
   M.salle = null;
   majLieu();
   const c = cadre(bboxSalles(ZONES), 0.94);
-  if (dims().w < 620) { c.z = Math.max(c.z, 0.5); const p = iso(9.5, 8, 0); c.x = p.x; c.y = p.y; }
   if (anime === false) { Object.assign(cam, c); appliquerCam(); } else animerCam(c, 0.7);
   dessinerPanneau();
 }
@@ -1146,16 +1158,22 @@ function entrerSalle(zone) {
   M.selection = null;                       // entrer dans une pièce montre sa liste, pas la fiche précédente
   for (const [, o] of M.taches) o.halo.visible = false;
   majLieu();
-  const c = cadre(bboxSalles([zone]), 0.82);
+  const c = cadrePiece(zone);
   animerCam(c, 0.75);
   $('#panneau').classList.add('ouvert');
-  dessinerPanneau();   // la pièce montre son panneau (liste des dossiers, formulaire de réception)
+  dessinerPanneau();
+}
+function cadrePiece(zone) {
+  const c = cadre(bboxSalles([zone]), 0.82);
+  // Sur téléphone le panneau peut couvrir les 58 % inférieurs de la scène.
+  if (dims().w<620) c.y = etageres.get(zone).c.y + dims().h*.12/c.z;
+  return c;
 }
 function majLieu() {
   const r = M.salle ? ROOMS[M.salle] : null;
   const lieu = $('#lieu');
   if (r) {
-    const n = M.tachesListe.filter(t => t.zone === M.salle && !t.disparue).length;
+    const n = dossiersSalle(M.salle).length;
     lieu.textContent = r.label + ' · ' + n + ' dossier' + (n > 1 ? 's' : '') + (M.salle === 'reception' ? ' · créer un ordre de fabrication dans le panneau' : '');
   } else lieu.textContent = '';
   $('#retour').hidden = !M.salle;
@@ -1180,50 +1198,93 @@ function anneau(rx,ry) {
   halo.visible = false;
   return halo;
 }
-function creerObjetTache(t) {
+const etageres = new Map();
+const dossiersSalle = zone => M.tachesListe.filter(t => t.zone===zone && !t.disparue);
+// Les workers gardent accès à leur tâche même quand elle n’a plus de sprite.
+const tachesParCle = new Map();
+
+function supportDossier(type, variante) {
   const c = new PIXI.Container();
-  const g = ArtAtelier.sprite('dossier');
+  const g = ArtAtelier.sprite(type,variante);
   g.y = ArtAtelier.MARGE;
-  const etiquette = new PIXI.Text({ text:t.id, resolution:2, style:{
-    fontFamily:'monospace', fontSize:10, fill:'#fff6dc', stroke:{color:0x06101c,width:3} } });
+  const etiquette = new PIXI.Text({text:'',resolution:2,style:{
+    fontFamily:'sans-serif',fontWeight:'bold',fontSize:8,align:'center',fill:'#192039'}});
   etiquette.anchor.set(.5,1);
-  etiquette.y = -27;
-  const halo = anneau(18,7);
+  etiquette.y = type==='etagere' ? -61 : -53;
+  const halo = type==='etagere' ? anneau(29,10) : anneau(18,7);
   const fondTitre = new PIXI.Graphics();
   c.addChild(halo,g,fondTitre,etiquette);
   c.eventMode = 'static';
   c.cursor = 'pointer';
-  c.hitArea = new PIXI.Rectangle(-16,-28,32,32);
-  c.on('pointertap', () => { if (dragDist < 8) selectionner('tache', t.key); });
-  return { c,g,etiquette,fondTitre,halo,gx:t.pos[0],gy:t.pos[1],type:'tache',key:t.key };
+  return {c,g,halo,fondTitre,etiquette};
+}
+
+function installerEtagere(zone) {
+  const o = supportDossier('etagere','vide');
+  const {c} = o, sol = iso(...ROOMS[zone].etagere);
+  c.visible = !enRelais || zone==='production';
+  if (zone==='production') o.g.scale.x = -1;
+  // Passer au-dessus des enseignes des deux pièces du fond.
+  if (zone==='atoi' || zone==='reporte') o.etiquette.y = -110;
+  c.position.set(sol.x,sol.y);
+  c.zIndex = 1000+sol.y;
+  c.hitArea = new PIXI.Rectangle(-32,-61,64,68);
+  c.on('pointertap', () => { if (dragDist < 8) entrerSalle(zone); });
+  o.compteur = new PIXI.Text({text:'0',resolution:2,style:{
+    fontFamily:'monospace',fontSize:10,fill:'#c8d9ed'}});
+  o.compteur.anchor.set(.5);
+  o.compteur.position.set(zone==='production' ? -9 : 9,-17);
+  o.pastille = new PIXI.Graphics();
+  c.addChild(o.pastille,o.compteur);
+  etageres.set(zone,o);
+  dyn.addChild(c);
+}
+
+function titreDossier(o,t) {
+  const p = t.progression;
+  const valide = p && Number.isInteger(p.faites) && Number.isInteger(p.total) &&
+    p.total>0 && p.faites>=0 && p.faites<=p.total;
+  const titre = String(t.titre || t.id);
+  o.etiquette.text = (t.porteur ? '' : t.id+' · ')+(titre.length>24 ? titre.slice(0,22)+'…' : titre) +
+    (valide ? '\n'+p.faites+' / '+p.total+' étapes faites' : '');
+  const w=o.etiquette.width+10,h=o.etiquette.height+6;
+  o.fondTitre.clear().roundRect(-w/2,o.etiquette.y+3-h,w,h,4)
+    .fill(0xffefd0).stroke({color:0x13172e,width:1.5});
+}
+
+function creerObjetTache(t) {
+  const o = supportDossier('dossier');
+  o.c.hitArea = new PIXI.Rectangle(-16,-28,32,32);
+  o.c.on('pointertap', () => { if (dragDist < 8) selectionner('tache', t.key); });
+  return {...o,key:t.key,gx:t.pos[0],gy:t.pos[1]};
 }
 
 function creerObjetAgent(a) {
   const c = new PIXI.Container();
-  const ombre = new PIXI.Graphics().ellipse(0,0,29,9).fill({color:0x071329,alpha:.52});
-  const halo = anneau(32,11);
+  const ombre = new PIXI.Graphics().ellipse(0,0,23,7).fill({color:0x071329,alpha:.52});
+  const halo = anneau(26,9);
   const machine = new PIXI.Container();
   const modele = Object.hasOwn(ArtAtelier.accents,a.modele) ? a.modele : 'standard';
   const ordi = ArtAtelier.sprite('ordi',modele);
   ordi.y = ArtAtelier.MARGE;
   const ecran = new PIXI.Text({ text:'', resolution:3, style:{
-    fontFamily:'monospace', fontSize:6.4, lineHeight:7, fontWeight:'bold',
+    fontFamily:'monospace', fontSize:5.8, lineHeight:6.5, fontWeight:'bold',
     fill:a.modele==='Astra'?'#ffcd5d':'#80ff90' } });
-  ecran.position.set(-8,-44);
-  ecran.skew.y = -.055;
-  const led = new PIXI.Graphics().roundRect(17,-15,4,2.4,1).fill(0x56ff80);
+  ecran.position.set(-9,-37);
+  ecran.skew.y = -.04;
+  const led = new PIXI.Graphics().roundRect(14,-14.6,3,1.6,1).fill(0x56ff80);
   led.visible = false;
   machine.addChild(ordi,ecran,led);
   const etiquette = new PIXI.Text({text:a.nom,resolution:2,style:{
     fontFamily:'sans-serif',fontWeight:'bold',fontSize:10,fill:'#fff'}});
   etiquette.anchor.set(.5);
-  etiquette.position.set(4,12);
+  etiquette.position.set(3,10);
   const plaque = new PIXI.Graphics();
-  const bulle = new PIXI.Graphics().circle(23,-51,4).fill(0xffc46b);
+  const bulle = new PIXI.Graphics().circle(19,-41,3.5).fill(0xffc46b);
   c.addChild(ombre,halo,machine,plaque,etiquette,bulle);
   c.eventMode = 'static';
   c.cursor = 'pointer';
-  c.hitArea = new PIXI.Rectangle(-28,-53,56,73);
+  c.hitArea = new PIXI.Rectangle(-32,-50,64,73);
   c.on('pointertap', () => { if (dragDist < 8) selectionner('agent', a.id); });
   return { c,ombre,halo,machine,ordi,accent:modele,ecran,led,etiquette,plaque,bulle,
     gx:a.pos[0],gy:a.pos[1],phase:0,type:'agent',key:a.id,modele:a.modele };
@@ -1231,10 +1292,10 @@ function creerObjetAgent(a) {
 
 function nommer(o,a) {
   o.etiquette.text = a.nom;
-  const w = Math.max(43,o.etiquette.width+18);
+  const w = Math.max(40,o.etiquette.width+16);
   const couleur = ArtAtelier.accents[o.accent] || '#83a2c6';
-  o.plaque.clear().roundRect(-w/2,4,w,16,8).fill(0x071931).stroke({color:couleur,width:1.5})
-    .circle(7-w/2,12,2.5).fill(couleur);
+  o.plaque.clear().roundRect(-w/2,3,w,14,7).fill(0x071931).stroke({color:couleur,width:1.5})
+    .circle(6-w/2,10,2).fill(couleur);
 }
 
 function synchroniser() {
@@ -1262,44 +1323,38 @@ function synchroniser() {
   }
   for (const [id, o] of [...M.agents]) if (!vusA.has(id)) { dyn.removeChild(o.c); o.c.destroy({ children: true }); M.agents.delete(id); if (M.suivi === id) M.suivi = null; }
 
-  for (const t of snap.taches || []) {
+  tachesParCle.clear();
+  for (const t of M.tachesListe) {
     if (t.disparue) continue;
+    tachesParCle.set(t.key,t);
+    if (!t.porteur) continue;
     vusT.add(t.key);
     let o = M.taches.get(t.key);
-    if (!o) { o = creerObjetTache(t); M.taches.set(t.key, o); dyn.addChild(o.c); }
+    if (!o) { o = creerObjetTache(t); M.taches.set(t.key,o); dyn.addChild(o.c); }
     o.donnee = t;
-    const selection = M.selection?.type==='tache' && M.selection.id===t.key;
-    o.titreSelection = selection;
-    const p = t.progression;
-    const valide = p && Number.isInteger(p.faites) && Number.isInteger(p.total) &&
-      p.total>0 && p.faites>=0 && p.faites<=p.total;
-    const titre = String(t.titre || t.id);
-    o.etiquette.text = selection ? (titre.length>24 ? titre.slice(0,22)+'…' : titre) +
-      (valide ? '\n'+p.faites+' / '+p.total+' étapes faites' : '') : t.id;
-    o.etiquette.style = selection ?
-      {fontFamily:'sans-serif',fontWeight:'bold',fontSize:8,align:'center',fill:'#192039'} :
-      {fontFamily:'monospace',fontSize:10,fill:'#fff6dc',stroke:{color:0x06101c,width:3}};
-    o.etiquette.y = selection ? -53 : -27;
-    o.fondTitre.clear();
-    if (selection) {
-      const w=o.etiquette.width+10,h=o.etiquette.height+6;
-      o.fondTitre.roundRect(-w/2,-50-h,w,h,4).fill(0xffefd0).stroke({color:0x13172e,width:1.5});
-    }
   }
-  for (const [key, o] of [...M.taches]) {
-    const t = M.tachesListe.find(x => x.key === key);
-    if (!vusT.has(key) || (t && t.disparue)) {
-      // expédition vers les archives : sortie de scène, aucun stock visuel
-      dyn.removeChild(o.c); o.c.destroy({ children: true }); M.taches.delete(key);
-      if (M.selection && M.selection.type === 'tache' && M.selection.id === key) { /* fiche conservée */ }
-    }
+  for (const [key,o] of M.taches) {
+    if (vusT.has(key)) continue;
+    o.c.destroy({children:true});
+    M.taches.delete(key);
   }
-  for (const z of ZONES) {
-    if (!compteurs[z]) continue;
-    const n = M.tachesListe.filter(t => t.zone === z && !t.disparue).length;
-    compteurs[z].text = '· ' + n;
+  for (const [zone,o] of etageres) {
+    const n = dossiersSalle(zone).length;
+    if (o.nombre===n) continue;
+    o.nombre = n;
+    compteurs[zone].text = '· '+n;
+    o.g.texture = ArtAtelier.texture('etagere',n ? 'pleine' : 'vide');
+    o.compteur.text = String(n);
+    const w = Math.max(17,o.compteur.width+6);
+    o.pastille.clear().roundRect(o.compteur.x-w/2,-24,w,14,5).fill(0x102740).stroke({color:0x8195ac,width:1});
   }
+  actualiserTitre();
   majLieu();
+}
+
+function actualiserTitre() {
+  const t = M.selection?.type==='tache' && tachesParCle.get(M.selection.id);
+  if (t) titreDossier(M.taches.get(t.key) || etageres.get(t.zone),t);
 }
 
 // -- boucle ----------------------------------------------------------------------------------------
@@ -1361,7 +1416,7 @@ function boucle(deltaMS) {
     if (M.monde==='reel' && o.poste) {
       // Les ancres réelles sont plus proches que la largeur des tubes.
       // Décaler seulement le dessin dans le dégagement de chaque poste.
-      const [dx,dy] = { A:[-29,31], B:[12,-22], C:[8,-18], D:[-6,17] }[o.poste.lettre];
+      const [dx,dy] = { A:[-34,30], B:[10,-27], C:[10,-21], D:[1,15] }[o.poste.lettre];
       p.x += dx; p.y += dy;
     }
     o.c.position.set(p.x,p.y);
@@ -1380,29 +1435,34 @@ function boucle(deltaMS) {
     const ecart = astra.c.x-ds.c.x;
     const livraison = ds.but[0]===postes[3].demo[0] || ds.gx>postes[0].demo[0];
     const distance = livraison ? ecart : Math.abs(ecart);
-    const marge = Math.max(0,63-distance);
+    const marge = Math.max(0,54-distance);
     if (livraison) {
       ds.c.x -= marge*.6;
       astra.c.x += marge*.4;
     } else if (marge>0) {
       // Lors du croisement vers la Réception, passer dans l'allée arrière.
-      astra.c.y -= Math.max(0,astra.c.y-ds.c.y+70)*Math.sin(Math.min(1,marge/48)*Math.PI/2);
+      astra.c.y -= Math.max(0,astra.c.y-ds.c.y+62)*Math.sin(Math.min(1,marge/42)*Math.PI/2);
     }
   }
   if (!M.relais) trajet.clear();
+  const choix = M.selection?.type==='tache' && tachesParCle.get(M.selection.id);
+  for (const [zone,o] of etageres) {
+    o.halo.visible = o.fondTitre.visible = o.etiquette.visible = choix?.zone===zone && !choix.porteur;
+    if (o.etiquette.visible) {
+      const limite = app.screen.width/(2*cam.z)-o.fondTitre.width/2-4;
+      const x = o.c.x-cam.x;
+      o.fondTitre.x = o.etiquette.x = Math.min(limite,Math.max(-limite,x))-x;
+    }
+  }
   for (const [key,o] of M.taches) {
-    const t = o.donnee;
-    const porteur = t.porteur ? M.agents.get(t.porteur) : null;
-    o.halo.visible = M.selection?.type==='tache' && M.selection.id===key;
-    o.fondTitre.visible = o.halo.visible;
-    o.etiquette.visible = o.halo.visible || (!o.titreSelection && !porteur && t.zone!=='production' &&
-      (M.salle===t.zone || M.taches.size<=6));
+    const t = o.donnee, porteur = M.agents.get(t.porteur);
+    o.halo.visible = o.fondTitre.visible = o.etiquette.visible = choix?.key===key;
     o.gx = porteur ? porteur.gx : t.pos[0];
     o.gy = porteur ? porteur.gy : t.pos[1];
     const p = iso(o.gx,o.gy);
     if (porteur) {
       const cote = (porteur===ds ? -1 : 1) * (M.relais ? -1 : 1);
-      o.c.position.set(porteur.c.x+37*cote,porteur.c.y-5+porteur.machine.y);
+      o.c.position.set(porteur.c.x+33*cote,porteur.c.y-4+porteur.machine.y);
       if (!M.relais && porteur.bouge && porteur.donnee.cible && M.monde==='demo') {
         const a = porteur.donnee;
         const arrivee = iso(...a.cible);
@@ -1413,16 +1473,11 @@ function boucle(deltaMS) {
           pointilles(passage,arrivee);
         } else pointilles(depart,arrivee);
       }
-    } else {
-      // La chemise déposée reste à portée de clic, à côté du tube.
-      const voisin = t.zone==='production' && M.agents.get(t.agent_id);
-      if (!M.relais && voisin && M.monde==='demo' && Math.abs(voisin.c.x-p.x)<39 && Math.abs(voisin.c.y-p.y)<30) o.c.position.set(voisin.c.x+39,p.y);
-      else o.c.position.set(p.x,p.y);
-    }
-    o.c.zIndex = 1001+p.y+(porteur || o.halo.visible || t.zone==='production'?100:0);
+    } else o.c.position.set(p.x,p.y);
+    o.c.zIndex = 1101+o.c.y;
   }
   for (const p of postes) for (const o of dyn.children) {
-    if (Math.abs(o.x-p.x)<50 && o.y>p.y-16 && o.y<p.y+70) p.plaque.visible=false;
+    if (Math.abs(o.x-p.x)<46 && o.y>p.y-13 && o.y<p.y+61) p.plaque.visible=false;
   }
 }
 
@@ -1447,7 +1502,7 @@ function deplacer(o, tx, ty, dt, vitesse, direct) {
 
 function actif(a) {
   if (a.profil==='cli') return a.etat==='travail';
-  const t = M.taches.get(a.tache)?.donnee;
+  const t = tachesParCle.get(a.tache);
   if (a.etat!=='travail' || t?.zone==='atoi') return false;
   if (M.monde==='demo') return true;
   if (t?.zone!=='production') return false;
@@ -1462,11 +1517,11 @@ const lignes = ['> ls','> env','> cd ..','> pwd','> cat','> grep'];
 function animerAgent(o,frais,reduit) {
   o.led.visible = frais && actif(o.donnee);
   if (!frais) return;
-  if (o.donnee.profil!=='cli' && M.taches.get(o.donnee.tache)?.donnee.zone==='atoi') {
+  if (o.donnee.profil!=='cli' && tachesParCle.get(o.donnee.tache)?.zone==='atoi') {
     o.machine.y = 0;
     return;
   }
-  o.machine.y = o.bouge ? -Math.abs(Math.sin(o.phase))*1.6 : 0;
+  o.machine.y = o.bouge ? -Math.abs(Math.sin(o.phase))*1.3 : 0;
   if (o.etat==='attente' && M.monde==='demo') return;
   // Seul le relais module la lueur du verre. Le terminal reste indépendant du châssis.
   if (M.relais) {
@@ -1488,7 +1543,8 @@ function ouvrirProductionMobile() {
 }
 
 function recentrer() {
-  if (M.salle) animerCam(cadre(bboxSalles([M.salle]), 0.82), 0.4);
+  if (M.salle) animerCam($('#panneau').classList.contains('ouvert') ?
+    cadrePiece(M.salle) : cadre(bboxSalles([M.salle]), 0.82), 0.4);
   else animerCam(cadre(bboxSalles(ZONES), 0.94), 0.4);
 }
 
@@ -1504,14 +1560,12 @@ function selectionner(type, id) {
 
 function panneauVide() {
   const c = $('#p-corps'); c.replaceChildren();
-  c.append(el('p', 'vide', 'Clique un dossier ou un agent dans la scène, ou entre dans une pièce.'));
+  c.append(el('p', 'vide', 'Clique une étagère, un dossier en transit ou un agent, ou entre dans une pièce.'));
   $('#p-titre').textContent = 'Sélection';
 }
 
 function dessinerPanneau() {
-  const c = $('#p-corps');
   if (!M.snap) return;
-  if (M.salle === 'reception' && !M.selection) return panneauReception();
   if (!M.selection) {
     if (M.salle) return panneauSalle(M.salle);
     return panneauVide();
@@ -1523,19 +1577,32 @@ function dessinerPanneau() {
 
 function panneauSalle(zone) {
   $('#p-titre').textContent = ROOMS[zone].label;
-  const c = $('#p-corps'); c.replaceChildren();
-  const taches = M.tachesListe.filter(t => t.zone === zone && !t.disparue);
-  const nb = taches.length;
-  c.append(el('p', 'note', ROOMS[zone].label + ' — ' + nb + ' dossier' + (nb > 1 ? 's' : '') + ' dans cette pièce.'));
+  const c = $('#p-corps');
+  c.replaceChildren();
   if (zone === 'reception') {
+    c.append(el('p', 'note', M.monde === 'demo'
+      ? 'Bureau de réception (démonstration) : un ordre créé ici arrive dans la scène, sans agent réel.'
+      : 'Bureau de réception : créer un ordre de fabrication écrit une vraie carte Kanban. Le répartiteur lancera ensuite un agent réel.'));
     c.append(formulaireOrdre());
   }
   if (zone === 'atoi' && M.monde === 'reel') {
     c.append(el('p', 'note', 'La décision humaine se prend dans l’onglet « À toi » de Mission Control.'));
   }
-  if (nb) {
+  const liste = el('div','dossiers');
+  liste.dataset.zone = zone;
+  c.append(liste);
+  remplirListe(liste,zone);
+}
+
+function remplirListe(c,zone) {
+  const taches = dossiersSalle(zone);
+  const nb = taches.length;
+  c.replaceChildren(el('p','note',ROOMS[zone].label+' — '+nb+' dossier'+(nb>1?'s':'')+' dans cette pièce.'));
+  if (!nb) {
+    c.append(el('p','vide','Aucun dossier dans cette pièce pour le moment.'));
+  } else {
     c.append(el('h3', '', 'Dossiers ici'));
-    for (const t of taches.slice(0, 40)) {
+    for (const t of taches) {
       const b = el('button', 'ligne', t.id + ' · ' + t.titre);
       b.style.cssText = 'text-align:left;background:#0f2337;color:#eaf4ff;border:1px solid #2f5477;border-radius:8px;padding:7px 9px;margin:4px 0;width:100%;cursor:pointer;font-size:13px';
       b.onclick = () => selectionner('tache', t.key);
@@ -1718,15 +1785,6 @@ function panneauAgent(id) {
   if (!liste.length) c.append(el('p', 'vide', 'aucune consigne déposée'));
   for (const x of liste.slice(-6).reverse()) c.append(carteConsigne(x));
   if (M.commande && (M.commande.agent === id || M.commande.commande === 'consigne')) c.append(el('p', 'note ' + (M.commande.ok ? 'ok' : 'ko'), M.commande.texte));
-}
-
-function panneauReception() {
-  $('#p-titre').textContent = 'Réception';
-  const c = $('#p-corps'); c.replaceChildren();
-  c.append(el('p', 'note', M.monde === 'demo'
-    ? 'Bureau de réception (démonstration) : un ordre créé ici arrive dans la scène, sans agent réel.'
-    : 'Bureau de réception : créer un ordre de fabrication écrit une vraie carte Kanban. Le répartiteur lancera ensuite un agent réel.'));
-  c.append(formulaireOrdre());
 }
 
 function formulaireOrdre() {
@@ -1957,10 +2015,16 @@ function appliquerSnapshot(d, periodique=false) {
     $('#panneau').classList.remove('ouvert');
     panneauVide();
   }
+  // Actualiser la liste sans retirer le formulaire de Réception en cours de saisie.
+  if (!M.selection && M.salle==='reception' && $('.dossiers[data-zone="reception"]')) {
+    remplirListe($('.dossiers'),M.salle);
+    return;
+  }
   if (periodique && $('#p-corps form')) return;
   if (!M.selection && !M.salle && M.monde === 'reel' && d.info && d.info.vedette) {
     M.selection = { type: 'tache', id: d.info.vedette };
     $('#panneau').classList.add('ouvert');
+    actualiserTitre();
   }
   dessinerPanneau();
 }
@@ -2093,6 +2157,7 @@ async function demarrer() {
   const canvas = $('#canvas');
   await app.init({ canvas, background: '#071120', antialias: false, resolution: 2, autoDensity: true, resizeTo: $('#scene') });
   app.stage.on('destroyed', () => ArtAtelier.viderCache());   // les textures partagées vivent jusqu'à la fin de l'application
+  await ArtAtelier.precharger();
   construireMonde();
   document.addEventListener('visibilitychange', reglerLecture);
   window.addEventListener('pagehide', arreterLecture);
@@ -2172,11 +2237,16 @@ window.__atelier = {
   },
   coordsObjet(type, id) {
     if (type === 'zone') { const r = ROOMS[id]; const p = iso(r.x0 + 0.5, r.y1 - 0.5); return versEcran(p.x, p.y - 4); }
-    let o = type === 'agent' ? M.agents.get(id) : M.taches.get(id);
+    if (type==='gona') return versEcran(gona.c.x,gona.c.y-25);
+    const t = type==='tache' && (tachesParCle.get(id) || M.tachesListe.find(t=>!t.disparue && t.id===id));
+    if (type==='etagere' || (t && !t.porteur)) {
+      const o = etageres.get(t ? t.zone : id);
+      return o ? versEcran(o.c.x,o.c.y-28) : null;
+    }
+    let o = type === 'agent' ? M.agents.get(id) : M.taches.get(t?.key);
     if (!o && type === 'agent') o = [...M.agents.values()].find(x => x.donnee && (x.donnee.id === id || x.donnee.nom === id));
-    if (!o && type === 'tache') o = [...M.taches.values()].find(x => x.donnee && x.donnee.id === id);
     if (!o) return null;
-    return versEcran(o.c.x, o.c.y - (type === 'agent' ? 22 : 10));
+    return versEcran(o.c.x, o.c.y - (type === 'agent' ? 20 : 12));
   },
   get cam() { return JSON.parse(JSON.stringify(cam)); },
   // -- coupe nocturne (refonte LBW, lot 1) : points de contrôle du contrôle ciblé ------------------
@@ -2201,12 +2271,8 @@ window.__atelier = {
       };
     });
   },
-  cadreGlobal() {
-    const c = cadre(bboxSalles(ZONES), 0.94);
-    if (dims().w < 620) { c.z = Math.max(c.z, 0.5); const p = iso(9.5, 8, 0); c.x = p.x; c.y = p.y; }
-    return c;
-  },
-  cadreSalle(zone) { return cadre(bboxSalles([zone]), 0.82); },
+  cadreGlobal() { return cadre(bboxSalles(ZONES), 0.94); },
+  cadreSalle: cadrePiece,
   passages() {
     return COULOIRS.map((c, i) => {
       const cotes = [];
@@ -2237,7 +2303,41 @@ window.__atelier = {
     });
   },
   objets() {
-    return { monde: M.monde, board: M.board, agents: M.agents.size, taches: M.taches.size, dynamiques: dyn ? dyn.children.length : 0 };
+    return { monde:M.monde, board:M.board, agents:M.agents.size, taches:M.taches.size,
+      dynamiques:dyn ? dyn.children.length : 0, etageres:etageres.size,
+      etageresParZone:Object.fromEntries([...etageres].map(([z,o])=>[z,Number(o.compteur.text)])) };
+  },
+  etageres() {
+    return [...etageres].map(([zone,o])=>{
+      // Hors panneau, rendre la même liste dans un fragment détaché.
+      let liste = $('.dossiers[data-zone="'+zone+'"]');
+      if (!liste) {
+        liste = document.createDocumentFragment();
+        remplirListe(liste,zone);
+      }
+      return { zone, compteurAffiche:Number(o.compteur.text), compteurLigne:Number(compteurs[zone].text.slice(2)),
+        nbListe:liste.querySelectorAll('button.ligne').length, nbSource:dossiersSalle(zone).length };
+    });
+  },
+  geometrie() {
+    const mesurer = ({c},sprite) => {
+      const {width:w,height:h} = c.hitArea;
+      return {x:c.x,y:c.y,w:sprite.texture.width-2*ArtAtelier.MARGE,h:sprite.texture.height-2*ArtAtelier.MARGE,
+        cible:[w,h],css:[w*cam.z,h*cam.z]};
+    };
+    return {
+      gona:mesurer(gona,gona.personnage),
+      agents:[...M.agents.values()].map(o=>({...mesurer(o,o.ordi),nom:o.etiquette.text,
+        complet:o.etiquette.text===o.donnee.nom && o.plaque.width>=o.etiquette.width+16})),
+      etageres:[...etageres].map(([zone,o])=>({...mesurer(o,o.g),zone,ancre:ROOMS[zone].etagere})),
+      postes:postes.map(({x,y,sprite})=>({x,y,w:sprite.width-2*ArtAtelier.MARGE,h:sprite.height-2*ArtAtelier.MARGE})),
+      portes:ZONES.flatMap(z=>Object.entries(ROOMS[z].porte).flatMap(([c,trou])=>
+        ouvertures(trou).trous.map(([a,b])=>{
+          const p=pointMur(z,c,a), q=pointMur(z,c,b);
+          return {x:(p.x+q.x)/2,y:Math.max(p.y,q.y),w:Math.abs(p.x-q.x)+6,h:Math.abs(p.y-q.y)+(z==='production'?62:WALL)};
+        }))),
+      dossiers:[...M.taches.values()].map(o=>mesurer(o,o.g)),
+    };
   },
   zones: ZONES, rooms: ROOMS, couloirs: COULOIRS,
 };

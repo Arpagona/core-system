@@ -332,7 +332,8 @@ print(json.dumps(frames))
     };
     entrerSalle('production');
     avancer(18,'en_production');
-    window.chemise = M.taches.get('demo/of-1');
+    // passe A 31/12 : suivre la clé à travers les dépôts et reprises.
+    window.cleDossier = 'demo/of-1';
   })()`);
   const decor = await p.eval(`(()=>{
     const types=['palette','rack','salon','bureau','imprimante','plante','poste','dossier','colis','ordi'];
@@ -368,9 +369,11 @@ print(json.dumps(frames))
   async function choisir(type,id,titre) {
     const pt=await p.eval(`__atelier.coordsObjet('${type}','${id}')`);
     await cliquer(p,pt.x,pt.y);
+    // passe A 31/12 : le clic sur le meuble ouvre la liste, puis la ligne ouvre la fiche.
+    if (type==='tache') await p.click('#p-corps .dossiers button.ligne');
     controle("sélection "+type+" par clic, anneau et panneau",await p.eval(`(()=>{
       avancer(1);
-      const o=M.${type==='agent'?'agents':'taches'}.get('${id}');
+      const o='${type}'==='agent' ? M.agents.get('${id}') : etageres.get('production');
       return M.selection?.id==='${id}' && M.selection.type==='${type}' &&
         o.halo.visible && document.querySelector('#p-titre').textContent==='${titre}';
     })()`));
@@ -384,14 +387,17 @@ print(json.dumps(frames))
   for (const [phase,porteur,nom] of [["livraison","ds","06-transfert"],["controle",null,"07-remise"],["transit","astra","08-reprise"]]) {
     const etape=await p.eval(`(()=>{
       avancer(4,'${phase}');
-      const t=chemise.donnee, a=M.agents.get(t.porteur);
+      // passe A 31/12 : un seul support sélectionné, sans sprite résiduel au dépôt.
+      const t=M.tachesListe.find(t=>t.key===cleDossier), a=M.agents.get(t.porteur);
+      const chemise=M.taches.get(t.key), meuble=etageres.get(t.zone);
       return {
-        unique:M.taches.size===1 && M.taches.get(t.key)===chemise && dyn.children.length===3 &&
-          M.agents.size===2 && chemise.c.parent===dyn,
+        unique:M.taches.size===Number(!!a) && dyn.children.length===7+Number(!!a) &&
+          M.agents.size===2 && (a ? chemise?.c.parent===dyn && chemise.halo.visible :
+          !chemise && meuble.c.parent===dyn && meuble.halo.visible && meuble.compteur.text==='1'),
         porteur:t.porteur,
         position:a ? a.bouge && a.gx===chemise.gx && a.gy===chemise.gy &&
-          Math.abs(a.c.x-chemise.c.x)<55 && trajet.getLocalBounds().width>0 :
-          chemise.gx===t.pos[0] && chemise.gy===t.pos[1] && trajet.getLocalBounds().width===0
+          Math.abs(Math.abs(a.c.x-chemise.c.x)-33)<.01 && trajet.getLocalBounds().width>0 :
+          meuble.etiquette.visible && meuble.etiquette.text.includes(t.id) && trajet.getLocalBounds().width===0
       };
     })()`);
     controle(phase+" : dossier unique et porteur conforme",etape.unique && etape.porteur===porteur && etape.position,JSON.stringify(etape));
@@ -408,9 +414,10 @@ print(json.dumps(frames))
     return {
       visible:M.monde==='demo' && !M.relais && M.agentsListe.every(a=>a.etat==='attente') &&
         g.c.visible && world.visible && b.x>0 && b.y>0 && b.right<app.screen.width && b.bottom<app.screen.height,
-      texture:sprite.texture===g.personnage.texture && sprite.texture.source.resolution===2,
+      // passe A 31/12 : GONA à 3× et interactive, toujours hors des agents.
+      texture:sprite.texture===g.personnage.texture && sprite.texture.source.resolution===3,
       plaque:g.etiquette.visible && g.etiquette.text==='GONA',
-      decor:g.c.parent===world && g.c.eventMode==='none' &&
+      decor:g.c.parent===world && g.c.eventMode==='static' &&
         ![...M.agents.keys(),...M.agentsListe.map(a=>a.nom),...M.snap.agents.map(a=>a.id)].some(v=>/gona/i.test(v)),
       respiration:avant!==g.personnage.scale.y
     };

@@ -34,7 +34,13 @@ try {
   assert.ok(await p.waitFor("__atelier.etat.relais.phase==='codage'"),'début du cycle non affiché');
   const start=Date.now(); let shot=false;
   while(Date.now()-start<14000){
-    const state=await p.eval(`(()=>{const m=__atelier.etat,t=[...m.taches.values()][0];return [m.relais.phase,t.key,t.donnee.porteur,m.taches.size,m.agents.size,...['ds','astra'].map(id=>Math.round(m.agents.get(id).c.x)),Math.round(t.c.x),m.relais.route.visible]})()`);
+    // passe A 31/12 : suivre le dossier sur son étagère ou son porteur.
+    const state=await p.eval(`(()=>{
+      const m=__atelier.etat,d=m.relais.t,t=m.taches.get(d.key) || etageres.get(d.zone);
+      const unique=m.taches.size===Number(!!d.porteur) && t.c.parent===dyn;
+      return [m.relais.phase,d.key,d.porteur,unique ? m.tachesListe.length : 0,m.agents.size,
+        ...['ds','astra'].map(id=>Math.round(m.agents.get(id).c.x)),Math.round(t.c.x),m.relais.route.visible];
+    })()`);
     journal.push([Date.now()-start,...state]);
     if(!shot && state[0]==='transport' && state[5]>39){await p.shot(dir+'/production.png');shot=true;}
     await sleep(120);
@@ -49,7 +55,8 @@ try {
   const textures=`(()=>{const a=__atelier.etat.agents.get('ds');
     return [a.ordi.texture.uid,a.ordi.width,a.ordi.texture.source.resolution,a.ecran.text]})()`;
   const [uid,width,resolution]=await p.eval(textures);
-  assert.equal(width,72);
+  // passe A 31/12 : 48 px de châssis et deux marges de 6 px.
+  assert.equal(width,60);
   assert.equal(resolution,2);
   assert.ok(await p.waitFor(textures+'[0]!=='+uid,3000),'texture du CRT immobile');
   await p.eval('__atelier.etat.relais.debut=performance.now()-4000');
