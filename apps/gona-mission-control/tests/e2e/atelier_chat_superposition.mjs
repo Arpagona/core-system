@@ -2,14 +2,15 @@
 // D=$(mktemp -d "$PWD/banc.XXXXXX")
 // python3 -c 'from tests.test_atelier_projection import base; from pathlib import Path; import sys; base(Path(sys.argv[1]), [])' "$D"
 // TMPDIR="$D" HOME="$D" HERMES_KANBAN_DB="$D/boards/gona/kanban.db" ATELIER_GONA_DB="$D/boards/gona/kanban.db" python3 tests/e2e/sandbox.py 8745
-// BASE=http://127.0.0.1:8745 TOKEN=sandbox-token node tests/e2e/atelier_chat_superposition.mjs <captures> <préfixe>
+// BASE=http://127.0.0.1:<port libre> TOKEN=sandbox-token node tests/e2e/atelier_chat_superposition.mjs <captures> <préfixe>
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { launch, newPage, sleep } from "./cdp.mjs";
 
 const { BASE, TOKEN } = process.env;
-assert.equal(BASE, "http://127.0.0.1:8745", "Utiliser le banc local dédié");
+assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/.test(BASE || ""), "Utiliser le banc local dédié");
+assert.ok(!["8710", "8790"].includes(String(BASE).split(":").pop()), "Jamais la production");
 assert.ok(TOKEN === "sandbox-token", "Jeton du banc obligatoire");
 const [dossier = ".", prefixe = "passe-b"] = process.argv.slice(2);
 mkdirSync(dossier, { recursive: true });
