@@ -11,7 +11,7 @@ export async function launch(port = 9333) {
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "mc-e2e-"));
   const proc = spawn("google-chrome", ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`,
     "--no-first-run", ...(process.env.CDP_INSECURE ? ["--ignore-certificate-errors"] : []), "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required",
-    "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--mute-audio", "about:blank"],
+    "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--mute-audio", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "about:blank"],
     { stdio: "ignore" });
   for (let i = 0; i < 50; i++) {
     try { await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); break; } catch { await sleep(200); }

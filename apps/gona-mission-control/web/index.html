@@ -98,6 +98,14 @@
  </section>
  <section id="view-atelier" class="page panel" hidden>
   <iframe id="atelier-frame" title="L'Atelier — scène de gestion interactive du Kanban Hermès" src="about:blank" loading="lazy"></iframe>
+  <div id="atelier-chat" class="atelier-chat" hidden role="dialog" aria-modal="false" aria-labelledby="atelier-chat-titre">
+    <div class="atelier-chat-tete">
+      <strong id="atelier-chat-titre">Conversation</strong>
+      <span class="atelier-chat-sous">le fil actif de Mission Control</span>
+      <button id="atelier-chat-x" class="atelier-chat-x" type="button" aria-label="Fermer la conversation (Échap)" title="Fermer (Échap)">×</button>
+    </div>
+    <div id="atelier-chat-slot" class="atelier-chat-slot"></div>
+  </div>
  </section>
  <section id="view-tasks" class="page panel" hidden><p class="eyebrow">Travail lancé depuis le chat</p><h2>Tâches</h2>
   <p class="hint">Suivre le plan et répondre aux confirmations. Les résultats complets restent dans Comptes rendus.</p>
