@@ -1587,7 +1587,10 @@ class ApiBackend:
                 self._set('model', ''); self._set('provider', '')
                 return {'ok': True, 'kind': 'info', 'text': 'Modèle : par défaut du profil (dès le prochain message).'}
             if self.resolver:
-                arg, provider = self.resolver(arg, provider)
+                try:
+                    arg, provider = self.resolver(arg, provider)
+                except ValueError as exc:
+                    return {'ok': False, 'error': str(exc)[:300]}
             if not re.fullmatch(r'[A-Za-z0-9_.:/@-]{2,120}', arg or ''):
                 return {'ok': False, 'error': 'Nom de modèle invalide.'}
             self._set('model', arg); self._set('provider', provider)

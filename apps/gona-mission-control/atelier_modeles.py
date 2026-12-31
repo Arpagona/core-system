@@ -25,6 +25,7 @@ LIBELLES = {
     'gpt-6-astra': 'Astra',
     'claude-opus-5-6': 'Opus',
     'qwen3.8-27b-exl3': 'Qwen',
+    'nemochonk-nano': 'Mistral',
     'gpt-6.1-terra': 'Terra',
 }
 
