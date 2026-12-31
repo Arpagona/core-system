@@ -12,6 +12,7 @@ Lectures : Kanban et state.db en lecture seule.
 """
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -36,8 +37,14 @@ DEFAULT_THRESHOLD = 5.0       # dollars par tâche avant un point d'étape
 OPEN_CAP = 8                  # tâches ouvertes lancées depuis le chat, au plus
 ID_RE = re.compile(r't_[0-9a-f]{8,32}')
 OPEN_STATES = ('running', 'waiting', 'blocked', 'queued', 'unconfirmed')
-HEARTBEAT_MAX_AGE = 180  # trois battements nominaux du dispatcher
+SIGNAL_MAX_AGE = 600     # 10 min sans aucun signe de vie (battement, événement, preuve) : « sans nouvelles », jamais « panne »
+                         # (l'auto-battement du worker ne tombe qu'entre deux appels d'outil : un banc ou un build long est normal)
+GROUP_S = float(os.environ.get('GONA_MC_GROUP_S') or 45)       # rafale de jalons : un seul message après ce calme
+GROUP_MAX_S = float(os.environ.get('GONA_MC_GROUP_MAX_S') or 180)  # au-delà, on envoie quand même : le fil ne reste pas muet
+TITLE_MAX = 60           # titre court d'un jalon (téléphone)
 PLAN_MARK = 'MC_PLAN_V1 '
+PROOF_MARK = 'MC_PROOF_V1 '
+MILESTONE_EVENTS = ('blocked', 'unblocked', 'scheduled', 'claimed', 'completed', 'completion_blocked_plan')
 DONE_WINDOW = 86400      # cartes terminées visibles : celles des dernières 24 h (demande Thibaud 26/12/2026)
 DONE_LIMIT = 12          # plafond des cartes terminées montrées (ordre : plus récente d'abord)
 
@@ -45,15 +52,18 @@ SCHEMA = """
 create table if not exists bg_tasks(task text primary key, board text not null, conv text, origin text,
   title text, done_when text, created real, stopped integer not null default 0, cost_step integer not null default 0);
 create index if not exists bg_origin on bg_tasks(origin);
+create table if not exists bg_milestones(task text primary key, plan_sig text, steps_done text, next_seen text,
+  proof_id integer not null default 0, event_id integer not null default 0, paused integer not null default 0,
+  first_result integer not null default 0, pending text, pending_since real, updated real);
 """
 
 LABELS = {'scheduled': 'reportée', 'running': 'en cours', 'waiting': 'attend ton geste', 'blocked': 'bloquée côté GONA', 'done': 'terminée',
-          'failed': 'échec', 'stopped': 'arrêtée', 'queued': 'attend son tour', 'unconfirmed': 'signal perdu',
+          'failed': 'échec', 'stopped': 'arrêtée', 'queued': 'attend son tour', 'unconfirmed': 'sans nouvelles',
           'partial': 'clôture incomplète'}
 # Qui doit agir, dit par l'état lui-même (la question, elle, vit uniquement dans « À toi »).
 WHO = {'running': 'GONA', 'queued': 'GONA', 'blocked': 'GONA', 'unconfirmed': 'GONA', 'waiting': 'toi'}
 STATE_ORDER = ('waiting', 'running', 'blocked', 'queued', 'unconfirmed', 'partial', 'failed', 'stopped', 'done')
-TITLE_PREFIX_RE = re.compile(r'^\s*(?:GONA|À\s*toi|Proposition accept[ée]e|D[ée]cision du compte rendu|Mission Control)\s*[—–-]\s*', re.I)
+TITLE_PREFIX_RE = re.compile(r'^\s*(?:GONA|ARPAGONA(?:\s+R&D)?|À\s*toi|Proposition accept[ée]e|D[ée]cision du compte rendu|Mission Control)\s*[—–-]\s*', re.I)
 VERSION_TAIL_RE = re.compile(r'\s*\((?:version\s+)?[0-9a-f]{8,}\)\s*$', re.I)
 PAREN_JARGON_RE = re.compile(r'\s*\([^()]*(?:[0-9a-f]{7,40}|/|PR\s*#?\d+|t_[0-9a-f]{6,}|\bPCI?D\b|\bCDP\b)[^()]*\)', re.I)
 JARGON_RE = (
@@ -130,6 +140,79 @@ def plain_result(result, limit=240):
         return body
     cut = body[:limit - 1].rsplit(' ', 1)[0].rstrip(' ,;:·—-')
     return (cut or body[:limit - 1]) + '…'
+
+
+def hms(ts):
+    """Heure locale courte (« 19:16 ») d'un horodatage ; chaîne vide si absent."""
+    return time.strftime('%H:%M', time.localtime(ts)) if isinstance(ts, (int, float)) and ts else ''
+
+
+def delay_text(seconds):
+    """Durée courte et lisible : « 4 min », « 1 h 20 »."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return 'moins d’une minute'
+    if seconds < 3600:
+        return '%d min' % (seconds // 60)
+    return '%d h %02d' % (seconds // 3600, (seconds % 3600) // 60)
+
+
+def short_title(title, limit=TITLE_MAX):
+    """Titre court pour le téléphone : sans préfixe machine, sans la queue après « : » ou « — » quand elle est longue."""
+    text = readable_title(title, limit)
+    for sep in (' : ', ' — '):
+        head = text.split(sep, 1)[0].strip()
+        if 12 <= len(head) < len(text):
+            return head
+    return text
+
+
+def parse_proof(body):
+    """Constat vérifié d'un commentaire MC_PROOF_V1 : {'step': int|None, 'text': str} ou None (jamais deviné)."""
+    raw = str(body or '').strip()
+    if not raw.startswith(PROOF_MARK):
+        return None
+    try:
+        data = json.loads(raw[len(PROOF_MARK):].split('\n', 1)[0])
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    step = data.get('step') if type(data.get('step')) is int else None
+    text = ''
+    for ref in data.get('refs') or []:
+        if isinstance(ref, str) and ref.startswith('text:') and len(ref.strip()) > 5:
+            text = ref[5:]
+            break
+    return {'step': step, 'text': ' '.join(str(text).split())}
+
+
+def step_key(label):
+    return hashlib.sha1(str(label or '').strip().casefold().encode('utf-8')).hexdigest()[:12]
+
+
+def _words(text):
+    return {w for w in re.findall(r'[a-zàâäéèêëîïôöùûüç0-9]+', str(text or '').lower()) if len(w) > 3}
+
+
+def same_step(a, b):
+    """Deux libellés disent-ils la même étape (assez de mots communs) ? Sert à ne pas répéter « suite »."""
+    wa, wb = _words(a), _words(b)
+    return bool(wa and wb and len(wa & wb) * 2 >= min(len(wa), len(wb)))
+
+
+def refusal_phrase(closed):
+    """Phrase simple d'une clôture refusée : ce qui reste à faire, jamais un code ni un chemin."""
+    remaining = [str(x) for x in (closed or {}).get('remaining') or [] if x]
+    if remaining:
+        n = len(remaining)
+        return 'clôture refusée : %d %s, GONA %s' % (n, 'étapes restent' if n > 1 else 'étape reste',
+                                                    'les termine' if n > 1 else 'la termine')
+    code = str((closed or {}).get('code') or '')
+    for pattern, sentence in CAUSES:
+        if pattern.search(code):
+            return sentence
+    return 'clôture refusée : GONA la refait'
 
 
 EVENT_TEXT = {'created': 'Carte créée', 'promoted': 'Prête à démarrer', 'claimed': 'Prise en charge par l’agent',
@@ -239,9 +322,15 @@ def explain(card, state, reason='', att=None, stopped=False):
     progress = card.get('progress') or {}
     steps = progress.get('steps') or []
     if state == 'running':
+        closed = card.get('closure') or {}
+        if closed.get('verdict') == 'refused':
+            return refusal_phrase(closed)
         if steps:
             done = sum(1 for s in steps if s.get('done'))
             nxt = plain_sentence(progress.get('next') or next((s.get('label') for s in steps if not s.get('done')), ''), 70)
+            if done >= len(steps):
+                nxt = re.sub(r'^(?:cl[ôo]ture|finalisation)\s*:\s*', '', nxt, flags=re.I)
+                return 'clôture en cours' + (' : ' + nxt if nxt and not nxt.lower().startswith('termin') else '')
             text = 'étape %d sur %d' % (min(done + 1, len(steps)), len(steps))
             if nxt and not nxt.lower().startswith('étape'):
                 text += ' : ' + nxt
@@ -264,7 +353,10 @@ def explain(card, state, reason='', att=None, stopped=False):
             return 'arrêt de sécurité, GONA n’y touche pas'
         return pause_reason(card, reason)
     if state == 'unconfirmed':
-        return 'plus de nouvelles depuis trois minutes'
+        at = ((card.get('life') or {}).get('at'))
+        if isinstance(at, (int, float)) and at > 0:
+            return 'sans nouvelles depuis %s · dernier signe à %s' % (delay_text(time.time() - at), hms(at))
+        return 'sans nouvelles : aucun signe de vie enregistré'
     if state == 'partial':
         closed = card.get('closure') or {}
         left = closed.get('remaining') or []
@@ -280,11 +372,14 @@ def explain(card, state, reason='', att=None, stopped=False):
 
 
 def pill_state(row, last_kind, stopped, decision_open=False):
-    """État affiché d'après la carte Kanban (jamais stocké), en cinq états simples et distincts :
-    en cours · attend son tour · attend ton geste · bloquée côté GONA · terminée (+ échec, arrêtée, signal perdu).
+    """État affiché d'après la carte Kanban (jamais stocké), en états simples et distincts :
+    en cours · attend son tour · attend ton geste · bloquée côté GONA · terminée (+ échec, arrêtée, sans nouvelles).
     Une seule source de vérité pour « attend ton geste » : une décision RÉELLEMENT ouverte et répondable dans
     l'onglet « À toi » (`atoi.etat_carte`, passé par `decision_open`). Sans elle, la carte est « bloquée côté GONA »
-    avec sa raison. Une carte en `triage` avec une décision ouverte attend le geste de Thibaud, pas GONA."""
+    avec sa raison. Une carte en `triage` avec une décision ouverte attend le geste de Thibaud, pas GONA.
+    « en cours » repose sur un signe de vie RÉEL et récent (battement, événement, preuve, plan) : le pid du worker
+    n'est pas requis (les runs lancés par le répartiteur ne le renseignent pas) et un long appel d'outil ne fait pas
+    un « signal perdu ». Au-delà de SIGNAL_MAX_AGE sans aucun signe : « sans nouvelles »."""
     status = (row or {}).get('status')
     if row is None:
         return 'failed'
@@ -307,9 +402,9 @@ def pill_state(row, last_kind, stopped, decision_open=False):
     if status in ('triage', 'review'):
         return 'waiting' if decision_open else 'blocked'
     if status == 'running':
-        signal = row.get('last_heartbeat_at')
-        if (row.get('current_run_id') and row.get('worker_pid') and isinstance(signal, (int, float))
-                and -5 <= time.time() - signal <= HEARTBEAT_MAX_AGE):
+        life = row.get('life') or {}
+        at = life.get('at') if life.get('at') else row.get('last_heartbeat_at')
+        if isinstance(at, (int, float)) and -5 <= time.time() - at <= SIGNAL_MAX_AGE:
             return 'running'
     return 'unconfirmed'
 
@@ -384,6 +479,7 @@ class TaskBoard:
                 card['progress'] = self._progress(c, task)
                 card['closure'] = closure_of(c, card)
                 card['parents'] = self._parents(c, task)
+                self._traces(c, task, card)
                 if not str(card.get('result') or '').strip():
                     card['result'] = self._fallback_result(c, task)
                 return card, (last['kind'] if last else None), reason
@@ -414,6 +510,79 @@ class TaskBoard:
                 continue
             return dict(plan, updated_at=row['created_at'])
         return None
+
+    @staticmethod
+    def _traces(c, task, card):
+        """Signe de vie et dernier résultat VÉRIFIÉ, relus dans le Kanban (aucune invention) :
+        - signe de vie : battement (carte ou événement), commentaire d'agent, preuve MC_PROOF_V1, événement du worker, plan ;
+        - dernier résultat : dernière preuve MC_PROOF_V1 (constat), sinon dernière étape cochée du plan.
+        Un commentaire de Thibaud, une carte bloquée ou une décision ne sont JAMAIS comptés comme signe de vie du worker."""
+        life_at, life_src = 0.0, ''
+        card['life'] = {'at': None, 'source': ''}
+        card['last_result'] = None
+
+        def mark(ts, src):
+            nonlocal life_at, life_src
+            if isinstance(ts, (int, float)) and ts > life_at:
+                life_at, life_src = float(ts), src
+
+        mark(card.get('last_heartbeat_at'), 'battement')
+        result = None
+        try:
+            row = c.execute("select max(created_at) from task_events where task_id=? and kind='heartbeat'", (task,)).fetchone()
+            if row and row[0]:
+                mark(row[0], 'battement')
+        except sqlite3.Error:
+            pass
+        try:
+            for r in c.execute('select id, author, body, created_at from task_comments where task_id=? '
+                               'order by id desc limit 60', (task,)):
+                proof = parse_proof(r['body'])
+                if proof is None:
+                    if str(r['author'] or '') not in ('thibaud', 'mission-control'):
+                        mark(r['created_at'], 'commentaire')
+                    continue
+                mark(r['created_at'], 'preuve')
+                if result is None and proof['text']:
+                    result = {'at': float(r['created_at']), 'text': plain_sentence(proof['text'], 140), 'source': 'preuve'}
+        except sqlite3.Error:
+            pass
+        try:
+            for e in c.execute('select kind, payload, created_at from task_events where task_id=? order by id desc limit 60', (task,)):
+                kind = e['kind']
+                if kind == 'commented':
+                    try:
+                        author = str(json.loads(e['payload'] or '{}').get('author') or '')
+                    except (ValueError, TypeError, AttributeError):
+                        author = ''
+                    if author and author != 'thibaud':
+                        mark(e['created_at'], 'commentaire')
+                elif kind in ('heartbeat', 'worker_result', 'attached', 'claimed', 'spawned', 'worker_bound',
+                              'owner_admitted', 'completion_blocked_plan'):
+                    mark(e['created_at'], 'événement')
+        except sqlite3.Error:
+            pass
+        prog = card.get('progress') or {}
+        if prog.get('updated_at') and prog['updated_at'] >= life_at:
+            life_at, life_src = float(prog['updated_at']), 'plan'   # même instant qu'un battement : c'est le plan qui parle
+        steps = prog.get('steps') or []
+        if result is None and steps and prog.get('updated_at'):
+            done = [s for s in steps if s.get('done')]
+            if done:
+                label = plain_sentence(done[-1].get('label'), 140)
+                if label:
+                    result = {'at': float(prog['updated_at']), 'text': label, 'source': 'étape'}
+        closed = card.get('closure') or {}
+        if closed.get('verdict') == 'refused':
+            try:
+                row = c.execute("select max(created_at) from task_events where task_id=? "
+                                "and kind='completion_blocked_plan'", (task,)).fetchone()
+                if row and row[0]:
+                    closed['at'] = float(row[0])
+            except sqlite3.Error:
+                pass
+        card['life'] = {'at': life_at or None, 'source': life_src}
+        card['last_result'] = result
 
     @staticmethod
     def _decision(card, state, reason):
@@ -523,6 +692,15 @@ class TaskBoard:
     def _links(self, c):
         return c.execute('select * from bg_tasks order by created desc').fetchall()
 
+    def chat_linked(self):
+        """Cartes liées à un fil du chat : {carte: conversation}. Leurs jalons (blocage compris) sont postés
+        par `tasks._milestones` dans leur fil d'origine : le Feed ne double pas le message."""
+        try:
+            with self.be._db() as c:
+                return {r['task']: r['conv'] for r in c.execute('select task, conv from bg_tasks')}
+        except Exception:
+            return {}
+
     def view(self, link, detail=False):
         card, last, reason = self._card(link['board'], link['task'])
         return self._item(card, link, last, reason, detail=detail)
@@ -550,6 +728,27 @@ class TaskBoard:
         if state == 'blocked' and last == 'respawn_guarded':
             detail_text = 'En file, démarrage suspendu. Une consigne ne lève pas cette protection.'
         finished = state in ('done', 'failed', 'partial', 'stopped')
+        prog = (card or {}).get('progress') or {}
+        steps = prog.get('steps') or []
+        remaining = [plain_sentence(s.get('label'), 80) for s in steps if not s.get('done')]
+        remaining = [x for x in remaining if x]
+        life = dict((card or {}).get('life') or {'at': None, 'source': ''})
+        life['age'] = int(max(0, time.time() - life['at'])) if isinstance(life.get('at'), (int, float)) and life['at'] else None
+        life['fresh'] = bool(life['age'] is not None and life['age'] <= SIGNAL_MAX_AGE)
+        planned = plain_sentence(prog.get('next'), 80)
+        current, after = '', ''
+        if state in OPEN_STATES:
+            closed_now = (card or {}).get('closure') or {}
+            if state == 'running' and closed_now.get('verdict') == 'refused':
+                phrase = refusal_phrase(closed_now)
+                current = phrase[:1].upper() + phrase[1:] + '.'
+            else:
+                current = planned or (remaining[0] if remaining else '')
+                if remaining:
+                    if not planned or same_step(planned, remaining[0]):
+                        after = remaining[1] if len(remaining) > 1 else ''
+                    else:
+                        after = remaining[0]
         status = (card or {}).get('status')
         manageable = bool(board == BOARD and card and card.get('tenant') == TENANT and card.get('assignee') == ASSIGNEE
                           and (status in ('blocked', 'scheduled') or (status == 'ready' and last == 'respawn_guarded')))
@@ -558,6 +757,7 @@ class TaskBoard:
                 'created': link.get('created') or (card or {}).get('created_at'),
                 'closed_at': (card or {}).get('completed_at'),
                 'last_heartbeat_at': (card or {}).get('last_heartbeat_at'),
+                'life': life, 'last_result': (card or {}).get('last_result'), 'current': current, 'next_step': after,
                 'can_stop': bool(link.get('conv') or link.get('origin')) and state in OPEN_STATES and not decision_open and att.get('etat') != 'securite',
                 'manageable': manageable,
                 'can_retry': manageable and not card.get('locked') and state != 'stopped' and att.get('etat') != 'securite',
@@ -943,9 +1143,193 @@ class TaskBoard:
             lines.append(line)
         return '[Tâches de fond ouvertes]\n' + '\n'.join(lines) + '\n\n'
 
+    # -- jalons utiles dans le fil d'origine ---------------------------------
+    def _milestone_state(self, task):
+        with self.be._db() as c:
+            row = c.execute('select * from bg_milestones where task=?', (task,)).fetchone()
+        return dict(row) if row else None
+
+    def _milestone_save(self, task, **fields):
+        with self.be._lock, self.be._db() as c:
+            if not c.execute('select 1 from bg_milestones where task=?', (task,)).fetchone():
+                c.execute('insert into bg_milestones(task) values(?)', (task,))
+            cols = ', '.join('%s=?' % k for k in fields)
+            c.execute('update bg_milestones set %s where task=?' % cols, (*fields.values(), task))
+
+    def _new_milestones(self, link, st, now):
+        """Jalons VÉRIFIÉS nouveaux depuis la dernière observation, relus dans le Kanban uniquement :
+        preuve MC_PROOF_V1, étape cochée du plan, changement de piste, clôture refusée, pause, reprise, arrêt.
+        Première observation (st None) : pose la référence sans rien annoncer (aucun rejeu de l'historique).
+        Renvoie (items, champs d'état, flush) ; un jalon n'est jamais inventé ni déduit d'un silence."""
+        task, board = link['task'], link.get('board') or BOARD
+        path = self.kanban_path(board)
+        card, _, _ = self._card(board, task)
+        if card is None or not path:
+            return [], None, False
+        first = st is None
+        with _ro(path) as c:
+            c.row_factory = sqlite3.Row
+            top = c.execute('select coalesce(max(id),0) from task_events where task_id=?', (task,)).fetchone()[0]
+            rows = c.execute('select id, kind, payload, created_at from task_events where task_id=? and id>? '
+                             'and kind in (%s) order by id' % ','.join('?' * len(MILESTONE_EVENTS)),
+                             (task, top if first else st['event_id'], *MILESTONE_EVENTS)).fetchall()
+            proofs = c.execute('select id, body, created_at from task_comments where task_id=? and body like ? order by id',
+                               (task, PROOF_MARK + '%')).fetchall()
+        proof_before = (max([p['id'] for p in proofs]) if proofs else 0) if first else int(st['proof_id'] or 0)
+        prog = card.get('progress') or {}
+        steps = prog.get('steps') or []
+        seen_steps = set(json.loads(st['steps_done'] or '[]')) if st else {step_key(s.get('label')) for s in steps if s.get('done')}
+        first_result = bool(st['first_result']) if st else (any(s.get('done') for s in steps) or bool(proof_before))
+        items, proof_steps = [], set()
+        for p in proofs:
+            if p['id'] <= proof_before:
+                continue
+            proof = parse_proof(p['body'])
+            constat = plain_sentence(proof['text'], 110) if proof and proof['text'] else ''
+            if not constat:
+                continue
+            if proof.get('step'):
+                proof_steps.add(proof['step'])
+            if first_result:
+                items.append({'key': 'preuve:%d' % p['id'], 'icon': '📊', 'state': 'running', 'phrase': constat,
+                              'at': p['created_at']})
+            else:
+                items.append({'key': 'preuve:%d' % p['id'], 'icon': '🟢', 'state': 'running', 'next': True,
+                              'phrase': 'Premier résultat : ' + constat, 'at': p['created_at']})
+                first_result = True
+        new_steps = []
+        for i, s in enumerate(steps):
+            if not s.get('done'):
+                continue
+            key = step_key(s.get('label'))
+            if key in seen_steps:
+                continue
+            seen_steps.add(key)
+            if (i + 1) in proof_steps:   # la preuve de cette étape porte déjà le constat
+                continue
+            new_steps.append((i, s))
+        for i, s in new_steps:
+            label = plain_sentence(s.get('label'), 90)
+            if not label:
+                continue
+            if first_result:
+                phrase, icon = 'Étape %d sur %d validée : %s' % (i + 1, len(steps), label), '📊'
+            else:
+                phrase, icon, first_result = 'Premier résultat : ' + label, '🟢', True
+            items.append({'key': 'etape:' + step_key(s.get('label')), 'icon': icon,
+                          'state': 'running', 'next': True, 'phrase': phrase, 'at': prog.get('updated_at') or now})
+        plan_sig = hashlib.sha1(json.dumps([[(s.get('label') or ''), bool(s.get('done'))] for s in steps]
+                                            + [prog.get('next') or ''], ensure_ascii=False).encode()).hexdigest()[:16] if steps else ''
+        planned = plain_sentence(prog.get('next'), 90)
+        if (st is not None and not items and plan_sig and plan_sig != (st['plan_sig'] or '')
+                and planned and planned != (st['next_seen'] or '') and not planned.lower().startswith('termin')):
+            items.append({'key': 'piste:' + step_key(planned), 'icon': '🔧', 'state': 'running',
+                          'phrase': 'Nouvelle piste : ' + planned, 'at': prog.get('updated_at') or now})
+        paused, flush, event_id = (bool(st['paused']) if st else False), False, (int(st['event_id']) if st else int(top))
+        for ev in rows:
+            kind, ts = ev['kind'], ev['created_at']
+            event_id = max(event_id, int(ev['id']))
+            try:
+                payload = json.loads(ev['payload'] or '{}')
+            except ValueError:
+                payload = {}
+            payload = payload if isinstance(payload, dict) else {}
+            if kind == 'completion_blocked_plan':
+                phrase = refusal_phrase({'remaining': payload.get('remaining') or [], 'code': payload.get('code')})
+                phrase = phrase[:1].upper() + phrase[1:] + '.'
+                items.append({'key': 'refus:%d' % ev['id'], 'icon': '⚠️', 'state': 'blocked', 'phrase': phrase, 'at': ts})
+            elif kind == 'blocked':
+                paused = True
+                bkind, reason = str(payload.get('kind') or ''), str(payload.get('reason') or '')
+                if STOPPED_BY_HUMAN_RE.search(reason):
+                    items.append({'key': 'bloc:%d' % ev['id'], 'icon': '⏹', 'state': 'stopped', 'phrase': 'Arrêtée.', 'at': ts})
+                elif bkind == 'needs_input' and atoi.decision_ouverte(task, board):
+                    items.append({'key': 'bloc:%d' % ev['id'], 'icon': '👉', 'state': 'waiting', 'at': ts,
+                                  'phrase': 'En attente de ta réponse dans l’onglet À toi.'})
+                else:
+                    items.append({'key': 'bloc:%d' % ev['id'], 'icon': '⛔', 'state': 'blocked', 'at': ts,
+                                  'phrase': 'En pause : ' + pause_reason({'block_kind': bkind}, reason)})
+            elif kind == 'scheduled':
+                paused = True
+                until = payload.get('scheduled_until')
+                phrase = ('En pause jusqu’à %s.' % hms(until)) if isinstance(until, (int, float)) and until else 'En pause, reprise plus tard.'
+                items.append({'key': 'pause:%d' % ev['id'], 'icon': '⏸️', 'state': 'waiting', 'phrase': phrase, 'at': ts})
+            elif kind in ('unblocked', 'claimed'):
+                if paused:
+                    items.append({'key': 'reprise:%d' % ev['id'], 'icon': '▶️', 'state': 'running', 'at': ts,
+                                  'phrase': 'Reprise' + (' : ' + planned if planned and not planned.lower().startswith('termin') else '.')})
+                paused = False
+            elif kind == 'completed':
+                flush = True
+        if any(it['state'] in ('blocked', 'waiting', 'stopped') for it in items):
+            flush = True   # une pause ou une attente n'attend pas le calme : elle part tout de suite
+        upd = {'plan_sig': plan_sig, 'steps_done': json.dumps(sorted(seen_steps)), 'next_seen': planned,
+               'proof_id': max([p['id'] for p in proofs] + [proof_before]), 'event_id': event_id,
+               'paused': 1 if paused else 0, 'first_result': 1 if first_result else 0, 'updated': now}
+        return items, upd, flush
+
+    def _milestone_notice(self, link, card, items):
+        """Un message court pour une rafale : une phrase par jalon, le titre une fois, jamais de question."""
+        task = link['task']
+        title = short_title(link.get('title') or (card or {}).get('title') or task, TITLE_MAX)
+        head = items[-1]   # l'icône de tête suit le fait le plus récent (une pause n'est jamais masquée par une étape)
+        if len(items) == 1:
+            text = '%s **%s** — %s' % (head['icon'], title, head['phrase'])
+        else:
+            text = '%s **%s**\n' % (head['icon'], title) + '\n'.join('• ' + it['phrase'] for it in items)
+        planned = plain_sentence(((card or {}).get('progress') or {}).get('next'), 90)
+        if (any(it.get('next') for it in items) and planned and not planned.lower().startswith('termin')
+                and not any(planned.lower() in it['phrase'].lower() for it in items)):
+            text += '\nSuite : ' + planned
+        last = items[-1]
+        return {'source': 'jalon:%s:%s' % (task, hashlib.sha1('|'.join(it['key'] for it in items).encode()).hexdigest()[:16]),
+                'conv': link.get('conv'), 'seen': 1, 'kind': 'jalon', 'text': text, 'state': last['state'],
+                'ref': {'type': 'kanban', 'task': task, 'board': link.get('board') or BOARD, 'title': title,
+                        'state': last['state'], 'jalon': str(last.get('key') or '').split(':')[0], 'at': last.get('at')}}
+
+    def _milestones(self, now):
+        """Poste les jalons dus, groupés par rafale (calme de GROUP_S, au plus GROUP_MAX_S), dans le fil d'origine."""
+        posted = 0
+        with self.be._db() as c:
+            links = [dict(l) for l in self._links(c)]
+        for link in links:
+            if link.get('stopped'):
+                continue
+            st = self._milestone_state(link['task'])
+            new, upd, flush = self._new_milestones(link, st, now)
+            if upd is None:
+                continue
+            bag = {}
+            if st and st.get('pending'):
+                try:
+                    bag = json.loads(st['pending']) or {}
+                except ValueError:
+                    bag = {}
+            items = bag.get('items') or []
+            since_ts, last_ts = float(bag.get('since') or 0), float(bag.get('last') or 0)
+            if new:
+                items = items + new
+                since_ts, last_ts = (since_ts or now), now
+            if not items:
+                upd['pending'] = None
+                self._milestone_save(link['task'], **upd)
+                continue
+            if not (flush or (now - last_ts) >= GROUP_S or (now - since_ts) >= GROUP_MAX_S):
+                upd['pending'] = json.dumps({'items': items, 'since': since_ts, 'last': last_ts}, ensure_ascii=False)
+                self._milestone_save(link['task'], **upd)
+                continue
+            card, _, _ = self._card(link['board'], link['task'])
+            notice = self._milestone_notice(link, card, items)
+            posted += self.be.commit_feed([notice], {})
+            upd['pending'] = None
+            self._milestone_save(link['task'], **upd)
+        return posted
+
     # -- point d'étape coût -------------------------------------------------
-    def tick(self):
-        """Une passe : points d'étape de coût des tâches en cours. Renvoie le nombre de messages postés."""
+    def tick(self, now=None):
+        """Une passe : points d'étape de coût des tâches en cours, puis jalons utiles dans le fil d'origine.
+        Renvoie le nombre de messages postés."""
+        now = time.time() if now is None else float(now)
         thr = self.threshold()
         posted = 0
         with self.be._db() as c:
@@ -972,4 +1356,4 @@ class TaskBoard:
             with self.be._lock, self.be._db() as c:
                 c.execute('update bg_tasks set cost_step=? where task=?', (step, link['task']))
             posted += self.be.commit_feed([notice], {})
-        return posted
+        return posted + self._milestones(now)

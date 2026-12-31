@@ -35,7 +35,7 @@ cr = sqlite3.connect(prof / 'cron/executions.db')
 cr.executescript("create table executions(id text primary key, job_id text, status text, error text, finished_at text);"); cr.commit()
 os.environ.update(GONA_MC_BACKEND='api', GONA_MC_DATA_DIR=str(tmp), GONA_MC_TOKEN_FILE=str(tmp / 'token'), GONA_MC_PROFILE=str(prof),
                   GONA_MC_LEGACY_TOKEN_FILE=str(tmp / 'token'), GONA_MC_BRIDGE_KEY_FILE='', HERMES_KANBAN_DB=str(KDB), GONA_MC_LEGACY_URL='', GONA_MC_HERMES_CLI=str(ROOT / 'tests/e2e/fake_hermes.py'), FAKE_KDB=str(GDB), FAKE_LOG=str(tmp / 'cli.log'),
-                  GONA_MC_PORT=str(sys.argv[1] if len(sys.argv) > 1 else 8719))
+                  GONA_MC_PORT=str(sys.argv[1] if len(sys.argv) > 1 else 8719), GONA_MC_GROUP_S='4', GONA_MC_GROUP_MAX_S='20')
 
 
 class Fake(http.server.BaseHTTPRequestHandler):
@@ -104,8 +104,8 @@ class Ctl(http.server.BaseHTTPRequestHandler):
         elif d['op'] == 'card':   # l'agent d'une carte du board gona change son état : running | blocked | done
             c = sqlite3.connect(GDB); t = d['task']
             if d['status'] == 'running':
-                c.execute("update tasks set status='running', worker_pid=123, current_run_id=17, last_heartbeat_at=? where id=?",
-                          (int(now) - (600 if d.get('lost') else 0), t))
+                c.execute("update tasks set status='running', worker_pid=?, current_run_id=17, last_heartbeat_at=? where id=?",
+                          (None if d.get('nopid') else 123, int(now) - (600 if d.get('lost') else 0), t))
                 c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (t, 'claimed', '{}', int(now)))
             elif d['status'] == 'triage':
                 c.execute("update tasks set status='triage' where id=?", (t,))
@@ -123,6 +123,24 @@ class Ctl(http.server.BaseHTTPRequestHandler):
             elif d['status'] == 'done':
                 c.execute("update tasks set status='done', result=? where id=?", (d.get('result', 'Terminé.'), t))
                 c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (t, 'completed', '{}', int(now)))
+            c.commit(); c.close()
+        elif d['op'] == 'plan':   # plan d'une carte du board gona (heartbeat MC_PLAN_V1), comme le worker
+            c = sqlite3.connect(GDB); t = d['task']
+            plan = {'steps': [{'label': l, 'done': bool(x)} for l, x in d.get('steps') or []], 'next': d.get('next') or ''}
+            c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (t, 'heartbeat',
+                      json.dumps({'note': 'MC_PLAN_V1 ' + json.dumps(plan, ensure_ascii=False)}, ensure_ascii=False), int(now)))
+            c.commit(); c.close()
+        elif d['op'] == 'proof':  # constat vérifié d'une carte (commentaire MC_PROOF_V1)
+            c = sqlite3.connect(GDB); t = d['task']
+            body = 'MC_PROOF_V1 ' + json.dumps({'step': d.get('step') or 1, 'refs': ['text:' + d.get('text', '')]}, ensure_ascii=False)
+            c.execute('insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)',
+                      (t, d.get('author') or 'gpt5', body, int(now)))
+            c.commit(); c.close()
+        elif d['op'] == 'refuse':  # clôture refusée par la garde de plan
+            c = sqlite3.connect(GDB); t = d['task']
+            c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (t, 'completion_blocked_plan',
+                      json.dumps({'code': d.get('code') or 'proof_missing', 'done': d.get('done', 0), 'total': d.get('total', 0),
+                                  'remaining': d.get('remaining') or []}), int(now)))
             c.commit(); c.close()
         elif d['op'] == 'cost':   # dépense de la session de la carte
             c = sqlite3.connect(GDB); sid = 'sess_' + d['task']
