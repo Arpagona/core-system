@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 from contextlib import closing
@@ -139,6 +140,51 @@ def _carte(dossier, parent):
     return None
 
 
+def _carte_par_argv(dossier, parent):
+    """ID de carte déduit du dossier `workspaces/t_…` d'un script ancêtre (lanceur hors kit).
+
+    Repli seulement quand aucun processus ne porte `HERMES_KANBAN_TASK` : le lanceur vit
+    alors dans le workspace de la carte (ex. `…/workspaces/t_9171814b/run_codex_….sh`).
+    """
+    courant, anc_parent = dossier, parent
+    for _ in range(6):
+        if anc_parent <= 0:
+            break
+        anc = courant.parent / str(anc_parent)
+        if not anc.is_dir():
+            break
+        try:
+            argv = _cmdline(anc)
+        except OSError:
+            break
+        for a in argv:
+            m = re.search(r'/workspaces/(t_[a-zA-Z0-9_-]+)(?:/|$)', a)
+            if m:
+                return m.group(1)
+        try:
+            anc_parent, _ = _stat(anc)
+        except (OSError, ValueError, IndexError):
+            break
+    return None
+
+
+def _flux_stdout(dossier):
+    """Sortie `--json` d'un run lancé hors kit : stdout vers un .jsonl possédé par l'utilisateur."""
+    try:
+        cible = os.readlink(str(dossier / 'fd' / '1'))
+    except OSError:
+        return None
+    if not cible.startswith('/') or not cible.endswith('.jsonl'):
+        return None
+    try:
+        st = os.stat(cible)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > 64 * 1024 * 1024:
+        return None
+    return os.path.realpath(cible)
+
+
 def _racine(dossier, parent):
     """Dossier du bac (racine du run) : lanceur `lancer_codex.sh` ou cwd contenant run.jsonl."""
     courant, anc_parent = dossier, parent
@@ -203,8 +249,9 @@ def decouvrir(proc_root='/proc'):
                 'groupe': groupe,
                 'commande': commande,
                 'modele': modele,
-                'carte': _carte(dossier, parent),
+                'carte': _carte(dossier, parent) or _carte_par_argv(dossier, parent),
                 'racine': _racine(dossier, parent),
+                'flux': _flux_stdout(dossier),
             })
         except (OSError, ValueError, IndexError):
             continue
@@ -460,6 +507,9 @@ def instantane(board='gona', cfg=None, curseur=0, proc_root=None, maintenant=Non
         candidat = os.path.join(actif['racine'], 'run.jsonl')
         if os.path.isfile(candidat):
             chemin = candidat
+    if chemin is None and actif and actif.get('flux'):
+        if os.path.isfile(actif['flux']):
+            chemin = actif['flux']
     if chemin is None and actif is None:
         try:
             chemin = dernier_fichier(maintenant, racines)

@@ -131,6 +131,33 @@ class Decouverte(unittest.TestCase):
         self.assertEqual(runs[0]['modele'], '')
         self.assertTrue(runs[0]['racine'])   # toujours relié au bac du lanceur
 
+    def test_hors_kit_flux_stdout_et_carte_par_workspace(self):
+        """Run lancé par un autre script (pas lancer_codex.sh) : stdout --json dans un .jsonl, carte par workspace."""
+        script = self.root / 'workspaces' / 't_9171814b' / 'run_codex_autre.sh'
+        script.parent.mkdir(parents=True)
+        self.proc.processus(1, ['bash', str(script)], cwd=self.bac)
+        journal = self.root / 'logs' / 'run.jsonl'
+        journal.parent.mkdir(parents=True)
+        journal.write_bytes(ligne({'type': 'turn.started'}) + ligne(
+            {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'Bonjour token=secret42'}}))
+        d = self.proc.processus(21, EXEC, parent=1, cwd=self.root)
+        (d / 'fd').mkdir()
+        os.symlink(str(journal), d / 'fd' / '1')
+        r = term.instantane('gona', curseur=0, proc_root=self.proc.base, suivi=term.Suivi(),
+                            maintenant=time.time(), racines=[self.root])
+        self.assertEqual(r['etat'], 'actif')
+        self.assertEqual(r['run']['carte'], 't_9171814b')
+        self.assertTrue(r['run']['flux'])
+        self.assertEqual([e['genre'] for e in r['evenements']], ['tour', 'message'])
+        self.assertNotIn('secret42', json.dumps(r, ensure_ascii=False))
+
+    def test_flux_stdout_refuse(self):
+        for cible in ('/dev/null', str(self.root / 'x.txt'), '/tmp/autre.jsonl'):
+            d = self.proc.processus(30 + abs(hash(cible)) % 50, EXEC, parent=1)
+            (d / 'fd').mkdir()
+            os.symlink(cible, d / 'fd' / '1')
+            self.assertIsNone(term._flux_stdout(d), cible)
+
     def test_sans_racine(self):
         self.proc.processus(50, EXEC)
         runs = term.decouvrir(self.proc.base)
