@@ -11,7 +11,7 @@ réponse** SMS/WhatsApp rédigés par GONA. Rien n'est envoyé automatiquement. 
 | Partage d'un SMS / message WhatsApp (feuille de partage Android, message choisi par Thibaud) | genre (`rdv`/`rappel`/`autre`), date courte `AAAA-MM-JJTHH:MM`, résumé ≤ 140 caractères (date + 3 mots-clés), clé d'idempotence | le texte du message, les numéros, les codes (6 chiffres et plus), les liens, les adresses, les balises |
 | Appel manqué (`CallLog.Calls`, `MISSED_TYPE`) | date de l'appel, prénom/nom mémorisé (`CACHED_NAME`) si présent → « Rappeler <prénom> » | le numéro de téléphone, la durée, l'historique antérieur à l'activation |
 | Lieu choisi (zone nommée par Thibaud, rayon 150 m) | nom de la zone à l'entrée (une seule fois par passage) | latitude/longitude, trajet, historique de positions |
-| Réponse assistée (demande explicite) | le message choisi, vers **GONA sur son serveur**, le temps de la rédaction | rien n'est conservé ni journalisé (ni message, ni brouillon) |
+| Réponse assistée (demande explicite) | le message choisi, vers **GONA sur son serveur**, le temps de la rédaction | Mission Control ne garde ni le message ni les brouillons (ni base, ni journal) ; le message transite par le moteur GONA du profil (Hermes), dont les journaux techniques le gardent, comme tout message envoyé à GONA |
 
 Extraction **locale** (`TelExtrait.java`, testée sur JVM : `bench/TelExtraitTest.java`, 15 contrôles) :
 liens, adresses, suites de 6 chiffres ou plus et balises retirés avant analyse ; date (« demain », jour de
@@ -62,7 +62,7 @@ semaine, `JJ/MM`, `JJ mois`, `14h30`, `14:30`, « ce soir »), genre, puis 3 mot
 | POST | `/api/telephone/rappel` | rappel direct (daté ou lié à une zone nommée) |
 | POST | `/api/telephone/rappels` | `fait` / `supprimer` |
 | POST | `/api/telephone/notifie` | le téléphone accuse l'affichage d'un rappel |
-| POST | `/api/telephone/reponse` | brouillons SMS/WhatsApp (consentement `reponse` requis, rien conservé) |
+| POST | `/api/telephone/reponse` | brouillons SMS/WhatsApp (consentement `reponse` requis ; non enregistrés par Mission Control ; le message transite par le moteur GONA) |
 | POST | `/api/telephone/revoquer` · `/purge` | révocation d'un appareil · suppression totale |
 | GET | `/telephone` | page privée « Téléphone — propositions et rappels » (sombre, autonome, CSP `frame-ancestors 'none'`) |
 
