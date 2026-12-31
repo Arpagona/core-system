@@ -94,6 +94,12 @@ try:
     ATELIER_MODULES = True
 except Exception:   # module absent ou incomplet : le reste de Mission Control reste intact
     ATELIER_MODULES = False
+# Salle technique B70 (télémétrie réelle, lecture seule) : module facultatif, isolé du banc.
+# Son absence ou une erreur de sonde ne coupe ni L'Atelier ni Mission Control.
+try:
+    import atelier_b70 as _atelier_b70
+except Exception:
+    _atelier_b70 = None
 _ATELIER = {'cle': None, 'banc': None}
 _ATELIER_VERROU = threading.Lock()
 # Page scène : isolée (iframe, même origine). 'unsafe-eval' est indispensable au moteur PixiJS 8.6.6
@@ -1245,7 +1251,21 @@ class Handler(BaseHTTPRequestHandler):
             boards = atelier_boards()
             return self.send(200, {'ok': True, 'disponible': bool(boards), 'boards': boards,
                                    'mondes': ['demo', 'reel'] if boards else ['demo'],
-                                   'mode_reel': bool(boards), 'porte': 6, 'demo': True})
+                                   'mode_reel': bool(boards), 'porte': 6, 'demo': True,
+                                   'b70': _atelier_b70 is not None})
+        if path == '/api/atelier/b70':
+            # Salle technique B70 : relevé réel (température, ventilateur, VRAM, activité), lecture seule.
+            # Jamais de valeur inventée : mesure absente = null + raison explicite.
+            if _atelier_b70 is None:
+                return self.send(200, {'ok': True, 'disponible': False, 'demo': False,
+                                       'raison': 'Sonde B70 absente de cette installation.',
+                                       'avertissements': [], 'services': []})
+            try:
+                return self.send(200, _atelier_b70.sonde().releve())
+            except Exception as e:     # sonde muette : l'annexe doit le dire, pas casser la page
+                return self.send(200, {'ok': False, 'disponible': False, 'demo': False,
+                                       'raison': 'Sonde B70 en erreur (%s)' % type(e).__name__,
+                                       'avertissements': [], 'services': []})
         banc = atelier_banc()
         if banc is None:
             return self.send(503, {'ok': False, 'erreur': 'L’Atelier est désactivé sur cette installation.'})
@@ -1746,12 +1766,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, {'error':'Jeton invalide'})
         if u.path in ('/atelier', '/atelier.html'):   # scène L'Atelier : page isolée (iframe de l'onglet, CSP frame-ancestors 'self')
             return self.send_atelier_page()
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css', '/navigateur-ui.js', '/navigateur.css', '/gona-source.svg', '/atelier.js', '/atelier.css', '/atelier-logo.png', '/vendor/pixi.min.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css', '/navigateur-ui.js', '/navigateur.css', '/gona-source.svg', '/atelier.js', '/atelier.css', '/atelier-b70.js', '/atelier-logo.png', '/vendor/pixi.min.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css', 'navigateur-ui.js', 'navigateur.css', 'atelier.html', 'gona-source.svg', 'atelier.js', 'atelier.css'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css', 'navigateur-ui.js', 'navigateur.css', 'atelier.html', 'gona-source.svg', 'atelier.js', 'atelier.css', 'atelier-b70.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
