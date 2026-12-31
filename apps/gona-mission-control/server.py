@@ -80,7 +80,40 @@ LIVE = ROOT / 'gateway_live.py'
 # DeepSeek V4.1 Flash exécute, Qwen3.8 local reste le secours.
 MODEL_ALIASES = {'astra': ('gpt-6.3-astra', 'openai-codex'),
                  'deepseek': ('deepseek-v4.1-flash', 'opencode-go'),
-                 'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3')}
+                 'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3'),
+                 'mistral': ('nemochonk-nano', 'custom:mistral-local')}
+# Le choix « mistral » n'existe que quand la B70 sert reellement Mistral 5 Nano EXL3
+# (pilote du 31/12/2026) : le catalogue du moteur local est la seule verite. Retour a
+# Qwen = l'alias disparait du menu et /model mistral est refuse.
+B70_CATALOGUE_URL = os.environ.get('GONA_MC_B70_CATALOGUE', 'http://127.0.0.1:8080/v1/models')
+MODELE_MISTRAL_LOCAL = 'nemochonk-nano'
+
+
+def _catalogue_b70(timeout=1.5):
+    """Identifiants de modeles servis par le moteur local B70 (lecture seule)."""
+    try:
+        with urllib.request.urlopen(B70_CATALOGUE_URL, timeout=timeout) as r:
+            return {str(m.get('id')) for m in (json.load(r).get('data') or []) if isinstance(m, dict)}
+    except Exception:
+        return set()
+
+
+def alias_disponibles():
+    """Alias /model proposables : un alias local n'existe que si le moteur sert ce modele."""
+    alias = dict(MODEL_ALIASES)
+    if MODELE_MISTRAL_LOCAL not in _catalogue_b70():
+        alias.pop('mistral', None)
+    return alias
+
+
+def resoudre_alias(name, prov=''):
+    """(modele, fournisseur) pour un alias tape dans /model ; ValueError si l'alias local est indisponible."""
+    if prov:
+        return (name, prov)
+    alias = (name or '').lower()
+    if alias == 'mistral' and MODELE_MISTRAL_LOCAL not in _catalogue_b70():
+        raise ValueError("Le modele Mistral n'est pas servi par la B70 en ce moment (Qwen en service).")
+    return MODEL_ALIASES.get(alias, (name, prov))
 
 # --- L'Atelier (30/12/2026) : scène de gestion interactive, servie par /atelier et /api/atelier/* ---------------
 # Même session que Mission Control, même Kanban (source de vérité unique, clés (board, task id)).
@@ -179,7 +212,7 @@ API = None
 if config.BACKEND == 'api':
     API = backend_api.ApiBackend(config.DATA_DIR / 'chat.db',
                                  backend_api.HermesClient(config.HERMES_URL, config.HERMES_KEY_FILE), config.PROFILE_NAME)
-    API.resolver = lambda name, prov: MODEL_ALIASES.get(name.lower(), (name, prov)) if not prov else (name, prov)
+    API.resolver = resoudre_alias
     if os.environ.get('GONA_MC_GOAL', '1') != '0' and hermes_goal_ready():   # /goal natif Hermes via la passerelle (coupure : GONA_MC_GOAL=0)
         import goal_client
         API.goal = goal_client.GoalClient(PROFILE, HERMES, HERMES_PY)
@@ -192,9 +225,11 @@ if config.BACKEND == 'api':
             cfg = API.settings()
             if cfg.get('model'):
                 out = dict(out, model=cfg['model'], model_label=cfg['model'], provider=cfg.get('provider') or out.get('provider'))
+            # raccourcis = seuls les alias reellement disponibles (Mistral seulement si la B70 le sert)
+            out = dict(out, shortcuts=[{'alias': k, 'model': v[0], 'provider': v[1]} for k, v in alias_disponibles().items()])
             return out
         except Exception:
-            return {'ok': True, 'kind': 'info', 'text': 'Catalogue indisponible. Utilise /model <alias> (%s) ou /model reset.' % ', '.join(MODEL_ALIASES)}
+            return {'ok': True, 'kind': 'info', 'text': 'Catalogue indisponible. Utilise /model <alias> (%s) ou /model reset.' % ', '.join(alias_disponibles())}
     API.lister = _model_list
 
     def _boards():

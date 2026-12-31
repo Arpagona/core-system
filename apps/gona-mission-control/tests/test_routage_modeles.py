@@ -29,8 +29,39 @@ class RoutageModelesTests(unittest.TestCase):
         self.assertEqual(server.MODEL_ALIASES, {
             'astra': ('gpt-6.3-astra', 'openai-codex'),
             'deepseek': ('deepseek-v4.1-flash', 'opencode-go'),
-            'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3')})
-        self.assertEqual(set(server.MODEL_ALIASES), {'astra', 'deepseek', 'qwen'})
+            'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3'),
+            'mistral': ('nemochonk-nano', 'custom:mistral-local')})
+        self.assertEqual(set(server.MODEL_ALIASES), {'astra', 'deepseek', 'qwen', 'mistral'})
+
+    def test_alias_mistral_seulement_quand_la_b70_le_sert(self):
+        with patch.object(server, '_catalogue_b70', return_value={'nemochonk-nano'}):
+            self.assertIn('mistral', server.alias_disponibles())
+            self.assertEqual(server.resoudre_alias('mistral'), ('nemochonk-nano', 'custom:mistral-local'))
+            self.assertEqual(server.resoudre_alias('astra'), ('gpt-6.3-astra', 'openai-codex'))
+            self.assertEqual(server.resoudre_alias('inconnu'), ('inconnu', ''))
+        for catalogue in (set(), {'qwen3.8-27b-exl3'}):
+            with patch.object(server, '_catalogue_b70', return_value=catalogue):
+                self.assertNotIn('mistral', server.alias_disponibles())
+                self.assertEqual(set(server.alias_disponibles()), {'astra', 'deepseek', 'qwen'})
+                with self.assertRaisesRegex(ValueError, 'pas servi'):
+                    server.resoudre_alias('mistral')
+                self.assertEqual(server.resoudre_alias('mistral', 'custom:b70-exl3'), ('mistral', 'custom:b70-exl3'))
+
+    def test_backend_refuse_mistral_indisponible(self):
+        import backend_api
+        with tempfile.TemporaryDirectory() as root:
+            be = backend_api.ApiBackend(Path(root) / 'chat.db', object(), 'gpt5')
+            be.resolver = server.resoudre_alias
+            with patch.object(server, '_catalogue_b70', return_value=set()):
+                r = be.command('conv-test', '/model mistral')
+                self.assertFalse(r['ok'])
+                self.assertIn('pas servi', r['error'])
+                self.assertEqual(be.settings().get('model') or '', '')
+            with patch.object(server, '_catalogue_b70', return_value={'nemochonk-nano'}):
+                r = be.command('conv-test', '/model mistral')
+                self.assertTrue(r['ok'])
+                self.assertEqual(be.settings().get('model'), 'nemochonk-nano')
+                self.assertEqual(be.settings().get('provider'), 'custom:mistral-local')
 
     def test_defaut_deepseek_et_explicite_opus_astra(self):
         self.assertEqual(wp.choose(), ('deepseek-v4.1-flash', 'opencode-go'))
