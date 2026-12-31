@@ -744,5 +744,44 @@ class TasksTests(unittest.TestCase):
         self.assertEqual(self.tb.chat_linked().get(a), self.be.active_id())
 
 
+    def test_reprise_manuelle_par_deblocage_annoncee_une_fois(self):
+        now = int(time.time()); sid = self.be.active_id()
+        a = self.start('Banc', 'imac-mc-unbl')
+        self.tb.tick(now=now - 10)                      # référence (aucun rejeu)
+        self.sql("update tasks set status='blocked', block_kind='transient' where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'blocked',
+                 json.dumps({'kind': 'transient', 'reason': 'Budget de tour épuisé.'}), now)
+        self.assertEqual(self.tb.tick(now=now + 1), 1)
+        self.sql("update tasks set status='ready', block_kind=NULL where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'unblocked', '{}', now + 10)
+        self.assertEqual(self.tb.tick(now=now + 11), 0)   # reprise groupée avec la suite
+        self.assertEqual(self.tb.tick(now=now + 70), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 2)
+        self.assertIn('▶️', ns[1]['text']); self.assertIn('Reprise', ns[1]['text'])
+        self.assertEqual(self.tb.tick(now=now + 80), 0); self.assertEqual(len(self.notices(sid)), 2)
+
+    def test_base_indisponible_au_posting_aucune_perte_aucun_doublon(self):
+        now = int(time.time()); sid = self.be.active_id()
+        a = self.start('Banc', 'imac-mc-err')
+        self.sql("update tasks set status='running', current_run_id=1, last_heartbeat_at=? where id=?", now, a)
+        self.plan(a, [('Étape A', False)], next='Étape A', ts=now - 10)
+        self.tb.tick(now=now - 5)
+        self.proof(a, 1, 'Étape A validée sur le banc.', ts=now)
+        self.tb.tick(now=now + 1)
+        real, calls = self.be.commit_feed, {'n': 0}
+
+        def flaky(notices, cursors):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise RuntimeError('base verrouillée')
+            return real(notices, cursors)
+
+        with patch.object(self.be, 'commit_feed', side_effect=flaky):
+            with self.assertRaises(RuntimeError):
+                self.tb.tick(now=now + 60)              # la passe échoue, le jalon reste en attente
+            self.assertEqual(self.tb.tick(now=now + 65), 1)   # la passe suivante le poste une fois
+        self.assertEqual(len(self.notices(sid)), 1)
+        self.assertEqual(self.tb.tick(now=now + 70), 0); self.assertEqual(len(self.notices(sid)), 1)
+
 if __name__ == '__main__':
     unittest.main()
