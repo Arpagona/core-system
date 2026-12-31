@@ -114,7 +114,7 @@
 
   function majVide() {
     if (!S.lignes) return;
-    if (S.lignes.children.length === 0) {
+    if (S.lignes.querySelectorAll('li:not(.ct-vide)').length === 0) {
       // Une seule ligne d'attente, conservée d'un sondage à l'autre (jamais recréée puis retirée).
       if (!S.vide) {
         S.vide = document.createElement('li');
