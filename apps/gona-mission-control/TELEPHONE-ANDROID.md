@@ -104,6 +104,7 @@ Réponse assistée : `GONA_MC_TELEPHONE_REPONSE=0` la coupe.
 - Les zones demandent une position connue du téléphone (le réglage système « position » doit être actif).
 - La veille périodique est limitée par Android (Doze) : la vérification immédiate reste le geste sûr.
 - Banc : émulateur Android 15 + serveur synthétique ; aucun téléphone réel, aucune donnée réelle.
+- Android 15 : le système peut masquer une notification (« Sensitive notification content hidden », Android System Intelligence) ; GONA reçoit alors un texte de remplacement, qu'il ignore : aucune proposition n'est créée pour ces notifications. C'est cohérent avec l'exclusion des codes de sécurité.
 - Notifications : l'autorisation « accès aux notifications » reste **manuelle** dans les réglages Android ; GONA ne
   l'accorde jamais à la place de Thibaud. Sur le Pixel, aucune permission n'est activée tant que Thibaud ne fait
   pas lui-même le geste dans l'écran « Autorisations du téléphone ».
