@@ -198,7 +198,14 @@ class VraiChrome(unittest.TestCase):
     def setUpClass(cls):
         cls.d = tempfile.mkdtemp(); cls.page, cls.res = banc.demarrer()
         cls.nav = S.Navigateur(cls.d + '/p', cls.res, 3600)
-        cls.nav.demarrer()
+        for essai in range(3):        # runner chargé : Chrome peut tarder à répondre, 2 reprises puis échec
+            try:
+                cls.nav.demarrer()
+                break
+            except S.NavErreur:
+                if essai == 2:
+                    raise
+                time.sleep(2)
 
     @classmethod
     def tearDownClass(cls):
