@@ -163,6 +163,14 @@ async function parcours(p, mobile) {
       return /lecture seule/i.test(t.querySelector('.ct-pied').textContent) &&
         t.querySelectorAll('input,textarea,select,form').length === 0; })()`));
   controle("Un seul terminal : pas de doublon", await evalCadre(`document.querySelectorAll('#codex-terminal').length === 1`));
+  // Ligne d'attente lisible et stable (ne disparaît pas au sondage suivant)
+  const ligneVide = `(() => { const t = document.querySelector('#codex-terminal');
+    const li = document.querySelector('.ct-lignes .ct-vide');
+    const ok = t.dataset.etat === 'attente' || t.dataset.etat === 'fin';
+    return !!li && (!ok || /en attente d’un run|aucun run actif|lecture des événements/.test(li.textContent)); })()`;
+  controle("Ligne d’attente lisible dans le corps", await evalCadre(ligneVide));
+  await sleep(6500);
+  controle("Ligne d’attente stable après un sondage", await evalCadre(ligneVide));
   await capture("repos-ouvert");
 
   // 3. Activité réelle : run vivant, événements horodatés, secrets et raisonnement exclus
