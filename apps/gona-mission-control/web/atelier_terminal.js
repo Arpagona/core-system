@@ -104,24 +104,26 @@
     S.mission.title = t || '';
   }
 
+  function texteVide() {
+    if (S.etat === 'attente') return 'en attente d’un run Codex CLI…';
+    if (S.etat === 'fin') return 'dernier run terminé — aucun run actif';
+    if (S.etat === 'deconnecte') return 'serveur injoignable — nouvelle tentative…';
+    if (S.etat === 'refuse') return 'terminal réservé à la session de Thibaud';
+    return 'lecture des événements…';
+  }
+
   function majVide() {
     if (!S.lignes) return;
-    const doit = S.lignes.children.length === 0;
-    if (doit && !S.vide) {
-      S.vide = document.createElement('li');
-      S.vide.className = 'ct-vide';
-      S.vide.textContent = S.etat === 'attente' ? 'en attente d’un run Codex CLI…'
-        : S.etat === 'deconnecte' ? 'serveur injoignable — nouvelle tentative…'
-        : S.etat === 'refuse' ? 'terminal réservé à la session de Thibaud'
-        : 'lecture des événements…';
-      S.lignes.append(S.vide);
-    } else if (!doit && S.vide) {
-      S.vide.remove(); S.vide = null;
+    if (S.lignes.children.length === 0) {
+      // Une seule ligne d'attente, conservée d'un sondage à l'autre (jamais recréée puis retirée).
+      if (!S.vide) {
+        S.vide = document.createElement('li');
+        S.vide.className = 'ct-vide';
+        S.lignes.append(S.vide);
+      }
+      S.vide.textContent = texteVide();
     } else if (S.vide) {
-      S.vide.textContent = S.etat === 'attente' ? 'en attente d’un run Codex CLI…'
-        : S.etat === 'deconnecte' ? 'serveur injoignable — nouvelle tentative…'
-        : S.etat === 'refuse' ? 'terminal réservé à la session de Thibaud'
-        : 'lecture des événements…';
+      S.vide.remove(); S.vide = null;
     }
   }
 
