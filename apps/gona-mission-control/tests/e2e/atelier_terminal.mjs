@@ -33,16 +33,19 @@ const RACINE = join(BAC, "racine");
 const FICHIER = join(RACINE, "run.jsonl");
 const BIN = join(TERM_DIR, "bin");
 for (const d of [PROC, RACINE, BIN]) mkdirSync(d, { recursive: true });
+// Repart propre : un run de banc abandonné (timeout) ne doit jamais fausser l'état de repos.
+for (const e of readdirSync(PROC)) rmSync(join(PROC, e), { recursive: true, force: true });
+rmSync(join(TERM_DIR, "codex.pid"), { force: true });
 
 // ---- faux binaire codex (dort 60 s : processus réel, aucun quota, aucun réseau) -------------------
 const codex = join(BIN, "codex");
 const src = join(TERM_DIR, "codex.c");
-if (!existsSync(codex)) {
+if (!existsSync(codex)) {   // binaire « codex » de banc : dort, ne lit rien, ne parle à personne
   writeFileSync(src, `#include <unistd.h>\n#include <stdlib.h>\nint main(int argc, char **argv){\n  unsigned s = argc > 4 ? (unsigned)atoi(argv[4]) : 60u;\n  sleep(s); return 0;\n}\n`);
   execFileSync("gcc", ["-O0", "-o", codex, src]);
 }
 const launcher = join(BIN, "lancer_codex.sh");
-writeFileSync(launcher, `#!/bin/bash\nset -u\nexport HERMES_KANBAN_TASK=t_termtest\ncd ${JSON.stringify(BAC)}\n${JSON.stringify(codex)} exec -m gpt-6.3-astra 60 &\necho $! > ${JSON.stringify(join(TERM_DIR, "codex.pid"))}\nwait\n`);
+writeFileSync(launcher, `#!/bin/bash\nset -u\nexport HERMES_KANBAN_TASK=t_termtest\ncd ${JSON.stringify(BAC)}\n${JSON.stringify(codex)} exec -m gpt-6.3-astra 240 &\necho $! > ${JSON.stringify(join(TERM_DIR, "codex.pid"))}\nwait\n`);
 chmodSync(launcher, 0o755);
 
 // ---- outils --------------------------------------------------------------------------------------
@@ -166,7 +169,7 @@ async function parcours(p, mobile) {
   const pid = demarrerFauxRun();
   try {
     await attendre("Run actif détecté", `(() => { const d = ${cadre};
-      return d.querySelector('#codex-terminal').dataset.etat === 'actif'; })()`);
+      return d.querySelector('#codex-terminal').dataset.etat === 'actif'; })()`, 40000);
     await attendre("Mission vérifiée affichée", `(() => { const d = ${cadre};
       return /Test terminal Codex/.test(d.querySelector('.ct-mission').textContent); })()`);
     await attendre("Message public affiché", `(() => { const d = ${cadre};
@@ -236,9 +239,11 @@ async function parcours(p, mobile) {
     return d.querySelector('#codex-terminal').dataset.ouvert === '1'; })()`);
 }
 
-const browser = await launch(9300 + Math.floor(Math.random() * 200));
-try {
-  for (const mobile of [false, true]) {
+// Un Chrome par format : un onglet laissé ouvert passerait en arrière-plan, et Chrome
+// étrangle alors les minuteries (sondage du terminal espacé à ~1/min).
+for (const mobile of [false, true]) {
+  const browser = await launch(9300 + Math.floor(Math.random() * 200));
+  try {
     const p = await newPage(browser.port, mobile ? { width: 390, height: 844, mobile: true } : { width: 1440, height: 900 });
     try {
       await parcours(p, mobile);
@@ -246,6 +251,6 @@ try {
       assert.deepEqual(erreurs, [], "Aucune erreur console");
       console.log("✓", mobile ? "mobile" : "bureau", "console propre");
     } finally { p.close(); }
-  }
-  console.log("BANC TERMINAL OK");
-} finally { browser.close(); }
+  } finally { browser.close(); }
+}
+console.log("BANC TERMINAL OK");
