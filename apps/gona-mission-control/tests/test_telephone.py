@@ -75,6 +75,35 @@ class ModuleTests(unittest.TestCase):
         consent(self.tel, partage=True, appels=True)
         self.assertFalse(self.tel.evenement(ev(source='appel', genre='appel_manque', resume='Appel manqué de Nadine', contact='Nadine', quand='', cle='e' * 24))['doublon'])
 
+    def test_notification_source_distincte(self):
+        # Nouvelle source « notification » (Google Messages / WhatsApp) : consentement distinct, désactivé par défaut.
+        consent(self.tel, partage=True)
+        with self.assertRaises(T.TelError) as cx:
+            self.tel.evenement(ev(source='notification', resume='RDV dentiste demain', cle='b' * 24))
+        self.assertEqual(cx.exception.status, 403)
+        self.assertFalse(self.tel.etat()['appareils'][0]['notification'])
+        consent(self.tel, notification=True)
+        r = self.tel.evenement(ev(source='notification', resume='RDV dentiste demain', cle='b' * 24))
+        self.assertFalse(r['doublon'])
+        p = self.tel.etat()['propositions'][0]
+        self.assertEqual(p['source'], 'notification')
+        self.assertTrue(self.tel.etat()['appareils'][0]['notification'])
+        # Le consentement de partage seul n'autorise pas une notification.
+        consent(self.tel, partage=True, notification=False)
+        with self.assertRaises(T.TelError) as cx:
+            self.tel.evenement(ev(source='notification', cle='c' * 24))
+        self.assertEqual(cx.exception.status, 403)
+        # Genre incompatible et contenu interdit (code, lien) refusés comme pour les autres sources.
+        consent(self.tel, notification=True)
+        with self.assertRaises(T.TelError):
+            self.tel.evenement(ev(source='notification', genre='lieu', cle='d' * 24))
+        for resume, cle in (('Code de sécurité 483920', 'e' * 24), ('Voir https://exemple.fr/x', 'f' * 24)):
+            with self.assertRaises(T.TelError):
+                self.tel.evenement(ev(source='notification', resume=resume, cle=cle))
+        # Révocation : la source notification est coupée comme les autres.
+        self.tel.revoquer({'appareil': APP})
+        self.assertFalse(self.tel.etat()['appareils'][0]['notification'])
+
     def test_pause_refuse_tout(self):
         consent(self.tel, partage=True, pause=True)
         with self.assertRaises(T.TelError) as cx:
@@ -85,6 +114,7 @@ class ModuleTests(unittest.TestCase):
     def test_consentement_valide_strict(self):
         for mauvais in ({'appareil': APP, 'partage': True}, {'appareil': APP, 'partage': 'oui', 'appels': False, 'lieux': False, 'pause': False, 'retention_jours': 7},
                         {'appareil': APP, 'partage': True, 'appels': False, 'lieux': False, 'pause': False, 'retention_jours': 99},
+                        {'appareil': APP, 'partage': False, 'appels': False, 'lieux': False, 'pause': False, 'notification': 'oui', 'retention_jours': 7},
                         {'appareil': APP, 'partage': True, 'appels': False, 'lieux': False, 'pause': False, 'retention_jours': 7, 'latitude': 45.0}):
             with self.assertRaises(T.TelError):
                 self.tel.consentement(mauvais)
@@ -366,6 +396,20 @@ class ServerTests(unittest.TestCase):
         agent = {'X-MC-Token': 'fixture-token', 'X-Gona': '1', 'Content-Type': 'application/json'}
         self.assertEqual(self.call('POST', '/api/telephone/reponse', {'appareil': APP, 'message': 'x', 'canal': 'sms'}, headers=agent)[0], 403)
         self.assertIn(self.call('POST', '/api/telephone/reponse', {'appareil': APP, 'message': 'x', 'canal': 'sms'}, headers={})[0], (400, 401))   # marqueur anti-CSRF exigé avant tout
+
+    def test_notification_http(self):
+        # Consentement notification distinct : refusé sans lui, accepté avec, coupé par la purge.
+        base = {'appareil': APP, 'partage': True, 'appels': False, 'lieux': False, 'pause': False, 'retention_jours': 7}
+        evn = ev(source='notification', resume='RDV dentiste demain', cle='9' * 24)
+        self.assertEqual(self.call('POST', '/api/telephone/consentement', base)[0], 200)
+        self.assertEqual(self.call('POST', '/api/telephone/evenements', evn)[0], 403)
+        self.assertEqual(self.call('POST', '/api/telephone/consentement', dict(base, notification=True))[0], 200)
+        self.assertTrue(self.call('GET', '/api/telephone')[1]['appareils'][0]['notification'])
+        self.assertEqual(self.call('POST', '/api/telephone/evenements', evn)[0], 200)
+        self.assertTrue(self.call('POST', '/api/telephone/evenements', evn)[1]['doublon'])
+        self.assertEqual(self.call('GET', '/api/telephone')[1]['propositions'][0]['source'], 'notification')
+        self.assertEqual(self.call('POST', '/api/telephone/purge', {})[0], 200)
+        self.assertFalse(self.call('GET', '/api/telephone')[1]['appareils'][0]['notification'])
 
     def test_parcours_http_complet(self):
         # 1. le téléphone déclare ses consentements (sources distinctes)

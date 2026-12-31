@@ -17,11 +17,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-SOURCES = ('partage', 'appel', 'lieu')
+SOURCES = ('partage', 'appel', 'lieu', 'notification')
 GENRES = ('rdv', 'rappel', 'appel_manque', 'lieu', 'autre')
-GENRES_PAR_SOURCE = {'partage': ('rdv', 'rappel', 'autre'), 'appel': ('appel_manque',), 'lieu': ('lieu',)}
+GENRES_PAR_SOURCE = {'partage': ('rdv', 'rappel', 'autre'), 'appel': ('appel_manque',), 'lieu': ('lieu',),
+                     'notification': ('rdv', 'rappel', 'autre')}
 CHAMPS = ('appareil', 'source', 'genre', 'resume', 'quand', 'zone', 'contact', 'cle')
-CONSENTEMENTS = ('partage', 'appels', 'lieux', 'pause', 'reponse', 'retention_jours')
+CONSENTEMENTS = ('partage', 'appels', 'lieux', 'pause', 'reponse', 'notification', 'retention_jours')
+CLES_CONSENTEMENT = {'partage': 'partage', 'appel': 'appels', 'lieu': 'lieux', 'notification': 'notification'}
 RETENTION_DEFAUT = 7
 RETENTION_MIN, RETENTION_MAX = 1, 30
 MAX_PROPOSITIONS = 300
@@ -187,6 +189,10 @@ class Telephone:
         if not isinstance(rep, bool):
             raise TelError(400, 'Consentement booléen attendu : reponse')
         c['reponse'] = rep
+        notif = corps.get('notification', False)   # consentement distinct : nouvelles notifications SMS/WhatsApp (désactivé par défaut)
+        if not isinstance(notif, bool):
+            raise TelError(400, 'Consentement booléen attendu : notification')
+        c['notification'] = notif
         r = corps.get('retention_jours')
         if not isinstance(r, int) or not RETENTION_MIN <= r <= RETENTION_MAX:
             raise TelError(400, 'Rétention attendue entre 1 et 30 jours')
@@ -194,8 +200,8 @@ class Telephone:
         c['maj'] = int(self.clock())
         a['consentement'] = c
         a['vu'] = int(self.clock())
-        self._journal(d, 'consentement partage=%s appels=%s lieux=%s pause=%s ret=%s' % (
-            c['partage'], c['appels'], c['lieux'], c['pause'], c['retention_jours']))
+        self._journal(d, 'consentement partage=%s appels=%s lieux=%s pause=%s notif=%s ret=%s' % (
+            c['partage'], c['appels'], c['lieux'], c['pause'], c['notification'], c['retention_jours']))
         self._purge(d)
         self._sauver(d)
         return {'ok': True, 'appareil': self._appareil_vu(appareil, a)}
@@ -204,7 +210,7 @@ class Telephone:
         c = a.get('consentement') or {}
         return {'id': appareil[:8], 'vu': _masquer(a.get('vu'), 0), 'revoque': bool(a.get('revoque')),
                 'partage': bool(c.get('partage')), 'appels': bool(c.get('appels')), 'lieux': bool(c.get('lieux')),
-                'pause': bool(c.get('pause')), 'reponse': bool(c.get('reponse')),
+                'pause': bool(c.get('pause')), 'reponse': bool(c.get('reponse')), 'notification': bool(c.get('notification')),
                 'retention_jours': c.get('retention_jours', self.retention),
                 'maj': _masquer(c.get('maj'), 0)}
 
@@ -217,7 +223,7 @@ class Telephone:
             raise TelError(404, 'Appareil inconnu')
         a['revoque'] = True
         a['vu'] = int(self.clock())
-        a.setdefault('consentement', {}).update({'partage': False, 'appels': False, 'lieux': False, 'pause': True, 'reponse': False, 'maj': int(self.clock())})
+        a.setdefault('consentement', {}).update({'partage': False, 'appels': False, 'lieux': False, 'pause': True, 'reponse': False, 'notification': False, 'maj': int(self.clock())})
         self._journal(d, 'révocation appareil %s' % appareil[:8])
         self._purge(d)
         self._sauver(d)
@@ -256,7 +262,7 @@ class Telephone:
         if a.get('revoque'):
             raise TelError(403, 'Appareil révoqué')
         c = a.get('consentement') or {}
-        cle_consentement = {'partage': 'partage', 'appel': 'appels', 'lieu': 'lieux'}[source]
+        cle_consentement = CLES_CONSENTEMENT[source]
         if c.get('pause'):
             raise TelError(409, 'Pause demandée sur le téléphone : rien n’est accepté')
         if not c.get(cle_consentement):
@@ -375,7 +381,7 @@ class Telephone:
         else:
             d['propositions'], d['rappels'], d['lieux'] = [], [], []
             for a in d['appareils'].values():
-                a['consentement'] = {'partage': False, 'appels': False, 'lieux': False, 'pause': True, 'reponse': False, 'retention_jours': self.retention, 'maj': int(self.clock())}
+                a['consentement'] = {'partage': False, 'appels': False, 'lieux': False, 'pause': True, 'reponse': False, 'notification': False, 'retention_jours': self.retention, 'maj': int(self.clock())}
         self._journal(d, 'suppression complète' + (' appareil ' + appareil[:8] if appareil else ''))
         self._sauver(d)
         return {'ok': True}
