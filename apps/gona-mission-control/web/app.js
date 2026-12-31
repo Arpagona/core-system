@@ -605,6 +605,7 @@ async function start() {
     const tab = document.querySelector(`.tab[data-view="${view}"]`);
     if (tab) tab.hidden = !me[view]; // Une vue interne n’a pas forcément de bouton.
   }
+  { const lien = document.getElementById("settings-telephone-lien"); if (lien) lien.hidden = !me.telephone; } // espace privé Téléphone : lien vers /telephone
   if (me.atlas) {
     // Même hôte, port voisin : 8710 → 8700. La session de 90 jours émise par Atlas reste valable des deux côtés.
     const sw = $("switch-atlas");
