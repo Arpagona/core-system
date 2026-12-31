@@ -5,6 +5,7 @@
 // Ce script NE TOUCHE À AUCUNE DONNÉE : uniquement GET + gestes de souris sur la scène.
 // Code de sortie : 0 si tous les contrôles passent, 1 sinon (liste imprimée).
 import { mkdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { inflateSync } from "node:zlib";
 import { join } from "node:path";
 import { launch, newPage, sleep } from "./cdp.mjs";
@@ -289,10 +290,144 @@ try {
     controle("cache : type inconnu refusé explicitement", art.typeInconnuRefuse === true);
   }
 
+  const machines = await p.eval(`(()=>{
+    const ds=M.agents.get('ds'), astra=M.agents.get('astra');
+    return M.agents.size===2 && !!ds?.ordi && !!astra?.ordi &&
+      ds.ordi.texture===ArtAtelier.sprite('ordi','DeepSeek').texture &&
+      astra.ordi.texture===ArtAtelier.sprite('ordi','Astra').texture &&
+      ds.ordi.texture!==astra.ordi.texture;
+  })()`);
+  controle("deux CRT distincts, DeepSeek et Astra", machines);
+
   // 6) Aucune donnée modifiée, aucune erreur --------------------------------------------------------
   const fin = await p.eval(`(()=>{const a=window.__atelier; return {
     taches: a.etat.tachesListe.map(t => t.id).sort(), agents: [...a.etat.agents.keys()].sort(),
     monde: a.etat.monde, board: a.etat.board, csp: window.__csp || [] };})()`);
+  // Rejouer le vrai planificateur en mémoire. Aucun POST et aucune attente
+  // dépendante de la phase courante du serveur ou de la cadence de Chrome.
+  await p.cmd("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"no-preference"}]});
+  const snapshots = JSON.parse(execFileSync("python3", ["-B", "-c", `
+import json
+from atelier_monde import MondeDemo
+m = MondeDemo()
+now = m.t0
+m.horloge = lambda: now
+frames = {}
+while m._echeances:
+    now = min(t for t, _ in m._echeances)
+    snap = m.snapshot()
+    frames[snap["taches"][0]["etat"]] = snap
+print(json.dumps(frames))
+`], { cwd:new URL("../../",import.meta.url), encoding:"utf8" }));
+  await p.eval(`(()=>{
+    app.stop();
+    fermerFlux(); M.dernierEvent=0;
+    clearTimeout(refreshMinuteur);
+    window.rejeu = ${JSON.stringify(snapshots)};
+    window.avancer = (n,phase) => {
+      if (phase) appliquerSnapshot(rejeu[phase]);
+      M.dernierSignal=Date.now();
+      for (let i=0;i<n;i++) boucle(100);
+      app.render();
+    };
+    entrerSalle('production');
+    avancer(18,'en_production');
+    window.chemise = M.taches.get('demo/of-1');
+  })()`);
+  const decor = await p.eval(`(()=>{
+    const types=['palette','rack','salon','bureau','imprimante','plante','poste','dossier','colis','ordi'];
+    return {
+      meubles:postes.length===4 && new Set(postes.map(p=>p.sprite.texture)).size===4 &&
+        postes.every(p=>p.sprite.parent===salles.production.interieur),
+      cache:types.every(t=>{
+        const a=ArtAtelier.sprite(t),b=ArtAtelier.sprite(t);
+        const ok=a!==b && a.texture===b.texture && a.texture.source.resolution===2;
+        a.destroy(); b.destroy(); return ok;
+      }),
+      sansCorps:['tete','torse'].every(t=>{try { ArtAtelier.sprite(t); return false; } catch { return true; }})
+    };
+  })()`);
+  controle("quatre postes permanents distincts",decor.meubles);
+  controle("dix types de sprites partagés à 2×",decor.cache);
+  controle("aucun type tete ou torse",decor.sansCorps);
+  const crt = await p.eval(`(()=>{
+    const ds=M.agents.get('ds'), astra=M.agents.get('astra');
+    const actif=ds.ecran.text, veille=astra.ecran.text;
+    avancer(13);
+    const defile=actif!==ds.ecran.text && ds.ecran.text.split('\\n').length===3 && ds.led.visible;
+    const fixe=veille==='' && astra.ecran.text===veille && !astra.led.visible;
+    const avant=ds.ecran.text;
+    M.fluxOk=false; avancer(15);
+    const coupe=ds.ecran.text===avant && !ds.led.visible;
+    M.fluxOk=true; avancer(1);
+    return {defile,fixe,coupe};
+  })()`);
+  controle("CRT actif défilant et LED verte",crt.defile);
+  controle("CRT en veille fixe",crt.fixe);
+  controle("CRT figé à la coupure, LED éteinte",crt.coupe);
+  async function choisir(type,id,titre) {
+    const pt=await p.eval(`__atelier.coordsObjet('${type}','${id}')`);
+    await cliquer(p,pt.x,pt.y);
+    controle("sélection "+type+" par clic, anneau et panneau",await p.eval(`(()=>{
+      avancer(1);
+      const o=M.${type==='agent'?'agents':'taches'}.get('${id}');
+      return M.selection?.id==='${id}' && M.selection.type==='${type}' &&
+        o.halo.visible && document.querySelector('#p-titre').textContent==='${titre}';
+    })()`));
+  }
+  await choisir("agent","ds","Agent DeepSeek");
+  await p.shot(join(CAPTURES, `${PREFIXE}-05-prise.png`));
+  await choisir("tache","demo/of-1","Dossier of-1");
+  const z = await p.eval("cam.z");
+  await molette(p,520,490,-150);
+  controle("zoom molette avec dossier sélectionné",await p.waitFor(`cam.z>${z} && M.selection?.id==='demo/of-1'`,3000));
+  for (const [phase,porteur,nom] of [["livraison","ds","06-transfert"],["controle",null,"07-remise"],["transit","astra","08-reprise"]]) {
+    const etape=await p.eval(`(()=>{
+      avancer(4,'${phase}');
+      const t=chemise.donnee, a=M.agents.get(t.porteur);
+      return {
+        unique:M.taches.size===1 && M.taches.get(t.key)===chemise && dyn.children.length===3 &&
+          M.agents.size===2 && chemise.c.parent===dyn,
+        porteur:t.porteur,
+        position:a ? a.bouge && a.gx===chemise.gx && a.gy===chemise.gy &&
+          Math.abs(a.c.x-chemise.c.x)<55 && trajet.getLocalBounds().width>0 :
+          chemise.gx===t.pos[0] && chemise.gy===t.pos[1] && trajet.getLocalBounds().width===0
+      };
+    })()`);
+    controle(phase+" : dossier unique et porteur conforme",etape.unique && etape.porteur===porteur && etape.position,JSON.stringify(etape));
+    await p.shot(join(CAPTURES, `${PREFIXE}-${nom}.png`));
+    await p.eval("avancer(45)");
+  }
+  await p.cmd("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+  controle("mouvement réduit, ligne fixe et arrivée immédiate",await p.eval(`(()=>{
+    avancer(1,'en_production');
+    const ds=M.agents.get('ds'), texte=ds.ecran.text;
+    avancer(13);
+    const fixe=texte && !texte.includes('\\n') && texte===ds.ecran.text;
+    avancer(1,'livraison');
+    return fixe && !ds.bouge && ds.gx===ds.donnee.cible[0] && ds.gy===ds.donnee.cible[1];
+  })()`));
+  await p.cmd("Emulation.setEmulatedMedia",{features:[]});
+  const reel = await p.eval(`(()=>{
+    M.monde='reel';
+    const snap=structuredClone(rejeu.en_production), t=snap.taches[0];
+    t.brut={tentative:{activite_confirmee:true,dernier_signal:new Date(Date.now()-200000).toISOString()}};
+    appliquerSnapshot(snap); avancer(1);
+    const ds=M.agents.get('ds');
+    const ok=!ds.bouge && !ds.led.visible && !ds.ecran.text && !trajet.getLocalBounds().width;
+    t.brut.tentative.dernier_signal=new Date().toISOString();
+    avancer(1);
+    const confirme=ds.led.visible && ds.ecran.text.length>0;
+    t.brut.tentative.activite_confirmee=false;
+    avancer(1);
+    const sansPreuve=!ds.led.visible && ds.ecran.text==='';
+    M.monde='demo';
+    return {ok,confirme,sansPreuve};
+  })()`);
+  controle("réel sans porteur, aucun trajet, signal périmé en veille",reel.ok);
+  controle("réel actif sur signal frais confirmé",reel.confirme);
+  controle("réel en veille sans confirmation",reel.sansPreuve);
+
   controle("aucune écriture réseau (GET seulement)", requetesNonGet.length === 0, requetesNonGet.slice(0, 4).join(" | "));
   controle("mêmes dossiers qu'au départ", JSON.stringify(fin.taches) === JSON.stringify(depart.taches),
     `${JSON.stringify(depart.taches)} → ${JSON.stringify(fin.taches)}`);
