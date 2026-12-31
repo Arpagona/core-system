@@ -1117,6 +1117,16 @@ function construireMonde() {
   installerGona();
   for (const zone of ZONES) installerEtagere(zone);
   construireEnseignes();                 // dernier étage : les cinq enseignes restent lisibles
+  if (window.AtelierB70) {               // annexe technique B70 (module isolé, mode réel seulement)
+    try {
+      AtelierB70.integrer({
+        world, dyn, iso, poly, trait, quadMur, halo, PAL, WALL, TW, TH, ROOMS,
+        mouvementReduit, cam: () => cam, drag: () => dragDist, versEcran,
+        entrerSalle, dessinerPanneau, salleActive: () => M.salle === 'b70',
+        rafraichirLieu: () => { if (M.salle === 'b70') majLieu(); },
+      });
+    } catch (e) { console.error('Salle technique B70 indisponible :', e); }
+  }
   scReady = true;
 }
 
@@ -1149,7 +1159,10 @@ function animerCam(cible, duree) {
 function vueGlobale(anime) {
   M.salle = null;
   majLieu();
-  const c = cadre(bboxSalles(ZONES), 0.94);
+  // la salle technique B70 n'existe qu'en mode réel ; en démo elle reste hors caméra
+  const zones = ZONES.concat(window.AtelierB70 && AtelierB70.etat().visible && ROOMS.b70 ? ['b70'] : []);
+  const c = cadre(bboxSalles(zones), 0.94);
+  if (dims().w < 620) { c.z = Math.max(c.z, 0.5); const p = iso(9.5, 8, 0); c.x = p.x; c.y = p.y; }
   if (anime === false) { Object.assign(cam, c); appliquerCam(); } else animerCam(c, 0.7);
   dessinerPanneau();
 }
@@ -1161,17 +1174,24 @@ function entrerSalle(zone) {
   const c = cadrePiece(zone);
   animerCam(c, 0.75);
   $('#panneau').classList.add('ouvert');
-  dessinerPanneau();
+  if (zone === 'b70' && window.AtelierB70) AtelierB70.rafraichir();
+  dessinerPanneau();   // la pièce montre son panneau (liste des dossiers, formulaire de réception)
 }
 function cadrePiece(zone) {
   const c = cadre(bboxSalles([zone]), 0.82);
   // Sur téléphone le panneau peut couvrir les 58 % inférieurs de la scène.
-  if (dims().w<620) c.y = etageres.get(zone).c.y + dims().h*.12/c.z;
+  const et = etageres.get(zone);
+  if (dims().w<620 && et) c.y = et.c.y + dims().h*.12/c.z;
   return c;
 }
 function majLieu() {
   const r = M.salle ? ROOMS[M.salle] : null;
   const lieu = $('#lieu');
+  if (M.salle === 'b70' && window.AtelierB70) {
+    lieu.textContent = AtelierB70.resume();
+    $('#retour').hidden = false;
+    return;
+  }
   if (r) {
     const n = dossiersSalle(M.salle).length;
     lieu.textContent = r.label + ' · ' + n + ' dossier' + (n > 1 ? 's' : '') + (M.salle === 'reception' ? ' · créer un ordre de fabrication dans le panneau' : '');
@@ -1360,6 +1380,7 @@ function actualiserTitre() {
 // -- boucle ----------------------------------------------------------------------------------------
 function boucle(deltaMS) {
   const dt = Math.min(0.1, deltaMS / 1000); horloge += dt;
+  if (window.AtelierB70) AtelierB70.animer(dt, horloge);
   // Chien de garde du flux : sans ping ni événement depuis 30 s, le flux est déclaré coupé (données périmées).
   if (M.flux && M.dernierSignal && Date.now() - M.dernierSignal > 30000) { M.journalFlux.push([Date.now(), 'watchdog']); signalerCoupure(); }
   if (recadrageDemande) { recadrageDemande = false; recentrer(); appliquerCam(); }
@@ -1566,6 +1587,10 @@ function panneauVide() {
 
 function dessinerPanneau() {
   if (!M.snap) return;
+  if (M.salle === 'b70' && !M.selection && window.AtelierB70) {
+    $('#p-titre').textContent = 'Salle technique B70';
+    return AtelierB70.panneau($('#p-corps'));
+  }
   if (!M.selection) {
     if (M.salle) return panneauSalle(M.salle);
     return panneauVide();
@@ -2196,6 +2221,7 @@ async function demarrer() {
   board.value = M.board;
 
   if (PARAMS.get('monde') === 'reel' && boards.length) M.monde = 'reel';
+  if (window.AtelierB70) AtelierB70.mode(M.monde);
   vueGlobale(false);
   await rafraichir(true);
   if (enRelais) { ouvrirRelais(); majBoutons(); return; }
@@ -2208,6 +2234,7 @@ async function demarrer() {
 async function changerMonde(monde) {
   M.monde = monde;
   M.selection = null; M.salle = null; M.suivi = null; M.commande = null; M.dernierEvent = 0;
+  if (window.AtelierB70) AtelierB70.mode(monde);
   $('#panneau').classList.remove('ouvert');
   majBoutons();
   const board = $('#board');
@@ -2339,6 +2366,10 @@ window.__atelier = {
       dossiers:[...M.taches.values()].map(o=>mesurer(o,o.g)),
     };
   },
+  // salle technique B70 : état réel affiché (pour les contrôles source ↔ écran)
+  b70() { return window.AtelierB70 ? AtelierB70.etat() : null; },
+  coordsB70() { return window.AtelierB70 ? AtelierB70.boiteEcran() : null; },
+  entrerB70() { entrerSalle('b70'); },
   zones: ZONES, rooms: ROOMS, couloirs: COULOIRS,
 };
 
