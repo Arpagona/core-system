@@ -1,52 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="192" height="300" viewBox="0 0 64 100" fill="#0b0c11" stroke-linejoin="round" stroke-linecap="round">
-  <g id="contours" stroke="#ffffff" stroke-width="4">
-    <path d="M22 46Q5 49 5 34L8 20C10 -3 50 -5 54 21L59 42Q56 49 46 48L54 59 44 70 41 70 43 90Q54 96 45 97H34L32 73 25 89Q31 95 20 94L15 93 20 68 13 61 16 49Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="300" viewBox="0 0 128 200"
+     fill="#0b0c11" stroke-linecap="round" stroke-linejoin="round">
+  <g id="carre-asymetrique" fill="#6e727d" stroke="#0b0c11" stroke-width="2.5">
+    <path d="M47 48C50 35 42 3 64 3C85 3 78 33 81 45Q76 49 69 48L52 52Z"/>
+  </g>
+  <g id="pantalon" fill="#6e727d" stroke="#0b0c11" stroke-width="2.5">
+    <path d="M46 102H81Q86 115 83 136L80 178H67L64 127Q64 123 62 127L48 178H35L44 136Q40 116 46 102Z"/>
   </g>
   <g id="bottines">
-    <path d="M17 81L27 83 25 89Q33 96 15 93ZM33 85H43V90Q56 98 34 97Z"/>
-    <path fill="#ffffff" d="M17 81L27 83 26 86 17 84ZM33 84H43V87H33Z"/>
-  </g>
-  <g id="jambes">
-    <path fill="#171922" d="M21 61H41L43 84H33L32 71 27 83 17 81Z"/>
-    <path fill="#f2f3f6" d="M32 68L33 84 26 85Z"/>
+    <g id="bottine-gauche">
+      <path d="M35 171H51L47 185Q59 189 59 195Q55 198 32 196L32 190Z"/>
+      <path fill="#6e727d" d="M35 192L55 194Q49 196 35 194Z"/>
+    </g>
+    <g id="bottine-droite" transform="translate(30 0)">
+      <path d="M35 171H51L49 185Q61 189 61 195Q57 198 34 196L34 190Z"/>
+      <path fill="#6e727d" d="M37 192L57 194Q51 196 37 194Z"/>
+    </g>
   </g>
   <g id="veste">
-    <path d="M18 45L28 39 42 43 46 49 40 58 44 69 36 71 32 65 29 70 18 67 22 58Z"/>
-    <path fill="#ffffff" d="M21 60L41 61 41 63 21 62Z"/>
+    <path d="M44 57L57 52H71L84 57L85 72Q76 88 78 94L85 113L67 116L63 106L57 115L41 111L49 92Z"/>
+    <path fill="#6e727d" d="M49 63L64 93L79 62L69 54H55Z"/>
+    <circle fill="#ffffff" cx="64" cy="99" r="1.8"/>
   </g>
-  <g id="revers" fill="#ffffff">
-    <path d="M23 45L29 44 34 60 22 51 26 50ZM35 45L43 44 39 49 42 50 35 58Z"/>
-    <path fill="#171922" d="M27 40H38L34 54Z"/>
+  <g id="cou">
+    <path fill="#6e727d" d="M59 40H70V51L73 55L65 67L56 55L59 51Z"/>
+    <path fill="#ffffff" d="M70 49V51L72 55L65 67L56 56Z"/>
   </g>
-  <g id="bras">
-    <path fill="#171922" d="M20 45Q14 45 13 61L21 66 23 62 19 58 23 50ZM43 45L54 59 44 70 40 64 46 58 41 53Z"/>
-    <path fill="#ffffff" d="M17 63L20 59 24 61 21 66ZM40 63L45 60 48 64 43 68ZM45 54L50 58 45 61 47 58Z"/>
+  <g id="col-et-revers" fill="#ffffff">
+    <path d="M57 54L46 59L54 65L49 68L64 93ZM71 52L82 59L75 65L80 68L66 89Z"/>
   </g>
-  <g id="cheveux">
-    <path d="M22 46Q3 49 5 32L8 20C10 -3 50 -5 54 21L59 42Q56 49 44 47L48 42Q39 46 36 42Z"/>
-    <path fill="#171922" d="M9 29Q13 10 34 7L23 38 11 43 14 35Z"/>
-    <path fill="#ffffff" d="M13 18Q20 4 38 7Q23 8 13 18"/>
+  <g id="bras-detendu">
+    <path d="M45 57Q39 58 37 70L30 92L30 116H40L41 94L48 74Z"/>
+    <path fill="#6e727d" d="M41 94L46 75L47 82ZM31 114H39V117H31Z"/>
+    <path fill="#ffffff" d="M32 117H38L40 123Q39 125 37 122V127Q31 126 32 117Z"/>
+  </g>
+  <g id="main-sur-la-hanche">
+    <path d="M83 57Q88 58 92 66L104 85Q106 89 101 93L85 105L78 96L92 86L80 72Z"/>
+    <path fill="#6e727d" d="M80 95L86 103L83 105L77 97Z"/>
+    <path fill="#ffffff" d="M78 98L82 103Q79 107 76 105L72 102Q72 100 76 101Z"/>
   </g>
   <g id="visage">
-    <path fill="#ffffff" d="M21 25L40 12Q42 18 49 21L48 31 44 38Q38 46 28 39L22 34C14 35 14 24 21 25Z"/>
-    <path d="M41 28L44 32 40 32 42 31Z"/>
-    <g id="oeil">
-      <path d="M24 23Q29 26 31 24Q37 22 39 29Q33 25 27 28ZM43 26Q47 22 51 23L48 26Z"/>
-      <ellipse cx="34" cy="28" rx="3.5" ry="4.3"/>
-      <ellipse cx="46" cy="27" rx="2" ry="3.4"/>
-      <circle fill="#ffffff" cx="35" cy="27" r="1.3"/>
+    <path fill="#ffffff" d="M53 22L69 15L78 23L77 34Q76 43 70 47Q67 49 64 47Q58 44 55 37Q50 36 51 30L54 31Z"/>
+    <path id="sourcils" fill="none" stroke="#0b0c11" stroke-width="1.2" d="M57 25Q60 23 64 25M70 25Q73 23 76 24"/>
+    <g id="yeux">
+      <path d="M55 27Q57 28 60 27Q63 27 65 30L58 30ZM70 30Q71 27 74 27L76 26L75 29Z"/>
+      <ellipse cx="61" cy="30" rx="2.5" ry="3"/>
+      <ellipse cx="73" cy="29.5" rx="2" ry="2.6"/>
+      <circle fill="#ffffff" cx="62" cy="29" r=".8"/>
+      <circle fill="#ffffff" cx="73.5" cy="29" r=".7"/>
     </g>
-    <g id="sourcil" stroke="#0b0c11" stroke-width="1.6" fill="none">
-      <path d="M28 21Q33 18 38 21M44 20L47 19"/>
-    </g>
-    <g id="bouche"><path d="M35 35Q39 36 43 34Q39 39 35 35"/></g>
+    <path id="nez" fill="none" stroke="#0b0c11" stroke-width="1.5" d="M68 33L69 36H67"/>
+    <path id="bouche" d="M64 40Q67 41 71 39Q68 45 64 40"/>
   </g>
-  <g id="meche">
-    <path d="M43 10Q41 18 27 22C15 26 31 36 20 42Q13 46 10 37Q19 43 17 32C11 18 30 19 36 10Z"/>
-    <path fill="#ffffff" d="M20 26Q20 21 32 18Q25 22 20 26"/>
-  </g>
-  <g id="barrette" fill="#ffffff">
-    <path d="M10 26L12 13 22 21Z"/>
-    <path fill="#171922" d="M13 17L15 22 19 21Z"/>
+  <g id="frange-et-meche">
+    <path fill="#6e727d" d="M72 10C68 22 51 20 55 36C57 45 59 54 48 57Q54 51 50 39L49 23L60 9ZM68 13Q71 23 79 25L75 13Z"/>
+    <path fill="none" stroke="#0b0c11" stroke-width="2"
+          d="M79 25Q72 23 69 15C63 21 51 21 55 36C57 45 59 54 48 57Q54 51 50 39"/>
+    <path id="barrette-prisme" fill="#ffffff" d="M49 24L52 16L55 15L52 23Z"/>
   </g>
 </svg>
