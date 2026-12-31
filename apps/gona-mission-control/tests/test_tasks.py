@@ -543,6 +543,8 @@ class TasksTests(unittest.TestCase):
         self.assertEqual(tasks.readable_title('GONA — ' + 'mot ' * 40).endswith('…'), True)
         self.assertLessEqual(len(tasks.readable_title('GONA — ' + 'mot ' * 40)), 90)
         self.assertEqual(tasks.plain_sentence('PR 271 fusionnée commit 4c647e6 : /home/thibaud/x est servie. Autre phrase.'), 'La mise en ligne fusionnée la version en ligne : le fichier est servie')
+        self.assertEqual(tasks.plain_sentence('PR, CI verte, fusion'), 'Mise en ligne, intégration verte, fusion')
+        self.assertEqual(tasks.plain_sentence('Fusion des cartes ci-jointes'), 'Fusion des cartes ci-jointes')
         self.assertEqual(tasks.plain_result('## En clair\nDeux phrases. Point.\n\n## Détails\nt_12345678'), 'Deux phrases. Point.')
 
     def test_refused_closure_keeps_card_open_and_names_the_remainder(self):

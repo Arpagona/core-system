@@ -68,12 +68,14 @@ VERSION_TAIL_RE = re.compile(r'\s*\((?:version\s+)?[0-9a-f]{8,}\)\s*$', re.I)
 PAREN_JARGON_RE = re.compile(r'\s*\([^()]*(?:[0-9a-f]{7,40}|/|PR\s*#?\d+|t_[0-9a-f]{6,}|\bPCI?D\b|\bCDP\b)[^()]*\)', re.I)
 JARGON_RE = (
     (re.compile(r'\bPR\s*#?\d+', re.I), 'la mise en ligne'),
+    (re.compile(r'\bPR\b'), 'mise en ligne'),      # « PR, CI verte, fusion » reste lisible au lieu de devenir « Verte, fusion »
+    (re.compile(r'\bCI\b'), 'intégration'),
     (re.compile(r'\bcommit\s+[0-9a-f]{7,40}', re.I), 'la version en ligne'),
     (re.compile(r'\b[0-9a-f]{7,40}\b'), 'la version en ligne'),
     (re.compile(r'/(?:home|tmp|opt|srv|var|usr|etc)/\S+'), 'le fichier'),
     (re.compile(r'\b(?:kanban_complete|kanban_block|kanban_comment|kanban_heartbeat|MC_PROOF_V1|MC_PLAN_V1)\b'), 'la clôture'),
     (re.compile(r'\bt_[0-9a-f]{8,32}\b'), 'une autre carte'),
-    (re.compile(r'\b(?:e2e|RPC|REST|JSON|SHA-?256|PID|PR|CI|WAL|HTTP)\b', re.I), ''),
+    (re.compile(r'\b(?:e2e|RPC|REST|JSON|SHA-?256|PID|WAL|HTTP)\b', re.I), ''),
 )
 # Causes fréquentes d'un blocage côté GONA, dites en français simple (motif brut → une phrase).
 CAUSES = (
