@@ -398,7 +398,28 @@ print(json.dumps(frames))
     await p.shot(join(CAPTURES, `${PREFIXE}-${nom}.png`));
     await p.eval("avancer(45)");
   }
+  const repos = await p.eval(`(()=>{
+    avancer(40,'attente_decision');
+    const g=gona, sprite=ArtAtelier.sprite('gona');
+    const avant=g.personnage.scale.y;
+    M.fluxOk=false;
+    avancer(9);
+    const b=g.c.getBounds();
+    return {
+      visible:M.monde==='demo' && !M.relais && M.agentsListe.every(a=>a.etat==='attente') &&
+        g.c.visible && world.visible && b.x>0 && b.y>0 && b.right<app.screen.width && b.bottom<app.screen.height,
+      texture:sprite.texture===g.personnage.texture && sprite.texture.source.resolution===2,
+      plaque:g.etiquette.visible && g.etiquette.text==='GONA',
+      decor:g.c.parent===world && g.c.eventMode==='none' &&
+        ![...M.agents.keys(),...M.agentsListe.map(a=>a.nom),...M.snap.agents.map(a=>a.id)].some(v=>/gona/i.test(v)),
+      respiration:avant!==g.personnage.scale.y
+    };
+  })()`);
+  for (const [test,ok] of Object.entries(repos)) controle("GONA au repos · "+test,ok);
+  await p.shot(join(CAPTURES, PREFIXE+"-repos.png"));
+  await p.eval("M.fluxOk=true");
   await p.cmd("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+  controle("GONA fixe en mouvement réduit",await p.eval("avancer(2), gona.personnage.scale.y===1"));
   controle("mouvement réduit, ligne fixe et arrivée immédiate",await p.eval(`(()=>{
     avancer(1,'en_production');
     const ds=M.agents.get('ds'), texte=ds.ecran.text;

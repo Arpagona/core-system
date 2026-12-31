@@ -28,6 +28,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import atelier_cli
 import atelier_modeles as am
 import atelier_monde as monde
 import atelier_projection as ap
@@ -625,6 +626,12 @@ def snapshot_reel(registre, commandes, board, tenant=None, responsable=None, now
                            for e in (c.get('journal') or [])],
             'brut': {'status': 'done', 'resultat': c.get('resultat'), 'zone_source': 'termine'},
         })
+    try:
+        cli = atelier_cli.agent_astra_cli(board, taches, registre.cfg)
+    except Exception:
+        cli = None  # Une défaillance de /proc ne doit pas masquer le Kanban.
+    if cli:
+        agents.append(cli)
     vedette = None
     for t in taches:
         if t['zone'] == 'production' and re.search(r'reel', t['titre'], re.I):

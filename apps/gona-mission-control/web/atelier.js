@@ -461,7 +461,45 @@ const ArtAtelier = (() => {
     });
   }
 
+  function personnageGona() {
+    return dessin(30,44,({rect,forme,ovale,degrade})=>{
+      const peau='#ffbd85', cheveux='#48223b', or='#ffce61';
+      ovale(0,0,12,3,'#08132b88');
+      // Bottines décalées, manteau cintré et écharpe dorée, de trois quarts.
+      for (const [x,y] of [[-5,-2],[3,0]]) {
+        rect(x,y-12,4,11,'#443451',encre,2);
+        rect(x,y-4,6,4,'#291c34',encre,2);
+        rect(x+1,y-4,3,1,or);
+      }
+      ovale(-7,-27,6,11,cheveux,encre);
+      forme(degrade(-25,17,'#ff9772','#cb4154'),encre,-7,-22,4,-24,5,-16,10,-10,5,-7,-10,-10,-6,-17);
+      forme('#ffac70',null,2,-21,4,-21,6,-9,4,-9);
+      rect(-6,-16,11,2,'#633353');
+      rect(1,-16,3,2,or);
+      for (const [x,y] of [[-8,-13],[8,-15]]) {
+        ovale(x,y,2,2.6,peau,encre);
+        rect(x-2,y-8,4,7,'#ef6462',encre,2);
+        rect(x-2,y-3,4,2,or);
+      }
+      forme(or,encre,-7,-24,6,-25,4,-20,1,-18,-6,-21);
+      // Chignon haut, frange asymétrique et boucle d'oreille.
+      ovale(-7,-38,5.5,5,cheveux,encre);
+      ovale(-8,-40,3,1.3,'#994458');
+      rect(-10,-36,7,3,or,encre,1);
+      ovale(-1,-30,10,10,cheveux,encre);
+      ovale(2,-29,7.6,7.3,peau,encre);
+      forme(cheveux,null,-9,-30,-7,-36,1,-39,7,-36,9,-31,4,-34,-1,-30,-5,-29,-6,-24);
+      forme('#ac5360',null,-8,-32,-4,-37,2,-37,-3,-35);
+      ovale(-5,-27,1.8,2,peau);
+      ovale(-5,-24,1.4,1.6,or,encre);
+      for (const x of [1,7]) ovale(x,-28,1,1.6,encre);
+      rect(-2,-26,2,1,'#e47963');
+      rect(3,-25,2,1,'#a33949');
+    });
+  }
+
   const PEINTRES = {
+    gona: personnageGona,
     palette, rack, salon, bureau: poste, imprimante, poste, dossier, colis, ordi: ordinateur,
     suspension, tableau,
     // Végétation de périphérie (lot 1) et plante en pot (réutilisable par le mobilier du lot 2).
@@ -1031,6 +1069,25 @@ function dessinerInterieur(zone, g) {
   }
 }
 
+let gona;
+function installerGona() {
+  const c = new PIXI.Container();
+  c.eventMode = 'none';
+  c.zIndex = 9;
+  const sol = enRelais ? iso(8.4,6.95) : iso(11.25,10.65);
+  c.position.set(sol.x,sol.y);
+  const personnage = ArtAtelier.sprite('gona');
+  personnage.y = ArtAtelier.MARGE;
+  const etiquette = new PIXI.Text({text:'GONA',resolution:2,style:{
+    fontFamily:'sans-serif',fontSize:10,fontWeight:'bold',fill:'#ffe0a0'}});
+  etiquette.anchor.set(.5);
+  etiquette.y = 12;
+  c.addChild(personnage,new PIXI.Graphics().roundRect(-20,5,40,14,6)
+    .fill(0x381e31).stroke({color:0xffbb60,width:1.3}),etiquette);
+  world.addChild(c);
+  gona = {c,personnage,etiquette};
+}
+
 function construireMonde() {
   world = new PIXI.Container();
   world.sortableChildren = true;
@@ -1045,6 +1102,7 @@ function construireMonde() {
   dyn.sortableChildren = true;
   dyn.zIndex = 10;
   world.addChild(dyn);
+  installerGona();
   construireEnseignes();                 // dernier étage : les cinq enseignes restent lisibles
   scReady = true;
 }
@@ -1263,6 +1321,11 @@ function boucle(deltaMS) {
     appliquerCam();
   }
   const reduit = mouvementReduit.matches;
+  if (!enRelais) {
+    const sol = M.monde==='reel' ? iso(10.65,10.9) : iso(11.25,10.65);
+    gona.c.position.set(sol.x,sol.y);
+  }
+  gona.personnage.scale.y = reduit ? 1 : 1 + .014*Math.sin(horloge*1.6);
   const silence = Date.now()-M.dernierSignal;
   const frais = M.fluxOk && (!!M.relais || (silence>=0 && silence<=30000));
   if (M.relais) {
@@ -1383,6 +1446,7 @@ function deplacer(o, tx, ty, dt, vitesse, direct) {
 }
 
 function actif(a) {
+  if (a.profil==='cli') return a.etat==='travail';
   const t = M.taches.get(a.tache)?.donnee;
   if (a.etat!=='travail' || t?.zone==='atoi') return false;
   if (M.monde==='demo') return true;
@@ -1398,7 +1462,7 @@ const lignes = ['> ls','> env','> cd ..','> pwd','> cat','> grep'];
 function animerAgent(o,frais,reduit) {
   o.led.visible = frais && actif(o.donnee);
   if (!frais) return;
-  if (M.taches.get(o.donnee.tache)?.donnee.zone==='atoi') {
+  if (o.donnee.profil!=='cli' && M.taches.get(o.donnee.tache)?.donnee.zone==='atoi') {
     o.machine.y = 0;
     return;
   }
@@ -1617,7 +1681,10 @@ function panneauAgent(id) {
   if (a.profil) c.append(ligne('Profil de la carte (information technique)', a.profil));
   c.append(ligne('État', (a.etat_label || a.etat) + ' — l’animation n’est jamais une preuve d’activité'));
   if (a.dernier_signal) c.append(ligne('Dernier signal', heure(a.dernier_signal)));
-  c.append(ligne('Tâche associée', a.tache || 'aucune'));
+  if (a.mission) {
+    const {board,carte,titre} = a.mission;
+    c.append(ligne('Mission', board+'/'+carte+(titre ? ' · '+titre : '')));
+  } else c.append(ligne('Tâche associée', a.tache || 'aucune'));
   if (a.consigne) c.append(ligne('Dernière consigne', a.consigne.texte + ' — ' + (a.consigne.etat === 'prise_en_compte' ? 'prise en compte' : 'déposée')));
   const zone = el('div', 'actions');
   const bs = el('button', 'suivi', M.suivi === id ? 'Arrêter le suivi caméra' : 'Suivre avec la caméra');
@@ -1629,7 +1696,7 @@ function panneauAgent(id) {
     zone.append(bt);
   }
   c.append(zone);
-  if (enRelais) return;
+  if (enRelais || a.profil === 'cli') return;
   c.append(formulaireConsigne({ tache: a.tache ? idDepuisCle(a.tache) : null, agent_id: a.id, agent_nom: a.nom }));
   if (M.monde === 'reel') {
     c.append(formulaireChat({ tache_id: a.tache ? idDepuisCle(a.tache) : null, agent: a.id, agent_nom: a.nom }));
@@ -1839,23 +1906,37 @@ function toast(texte, ok) {
 }
 
 // -- données -----------------------------------------------------------------------------------------
-async function rafraichir(force) {
+let minuteurReel, requete = 0;
+function arreterLecture() {
+  clearInterval(minuteurReel);
+  minuteurReel = null;
+}
+function reglerLecture() {
+  arreterLecture();
+  if (M.monde==='reel' && !document.hidden && !enRelais) {
+    minuteurReel = setInterval(() => rafraichir(false, true), 2500);
+  }
+}
+async function rafraichir(force, periodique=false) {
+  const numero = ++requete;
   const u = new URL('/api/atelier/snapshot', location.origin);
   u.searchParams.set('monde', M.monde); u.searchParams.set('board', M.board);
   try {
     const r = await fetch(u, { cache: 'no-store' });
     const d = await r.json();
+    if (numero !== requete) return;
     if (!d.ok) throw new Error(d.erreur || ('HTTP ' + r.status));
-    appliquerSnapshot(d);
+    appliquerSnapshot(d, periodique);
     // un instantané réussi rétablit le bandeau d'état du flux (jamais l'inverse)
     if (M.fluxOk) majFlux(M.rattrapage ? 'flux connecté — rattrapage effectué jusqu’au curseur ' + M.dernierEvent : 'flux connecté', true);
   } catch (e) {
+    if (numero !== requete) return;
     if (!M.fluxOk) majFlux('flux interrompu — données peut-être périmées (dernière synchro ' + heure(new Date(M.derniereSynchro).toISOString()) + ')', false);
     else majFlux('instantané indisponible — ' + e.message, false);
   }
 }
 
-function appliquerSnapshot(d) {
+function appliquerSnapshot(d, periodique=false) {
   M.snap = d; M.derniereSynchro = Date.now();
   M.tachesListe = d.taches || []; M.agentsListe = d.agents || [];
   $('#etiquette').textContent = d.etiquette || '';
@@ -1871,6 +1952,12 @@ function appliquerSnapshot(d) {
     } else if (!M.flux && d.curseur > M.dernierEvent) M.dernierEvent = d.curseur;
   }
   synchroniser();
+  if (M.selection?.type==='agent' && M.selection.id==='astra-cli' && !M.agents.has('astra-cli')) {
+    M.selection = null;
+    $('#panneau').classList.remove('ouvert');
+    panneauVide();
+  }
+  if (periodique && $('#p-corps form')) return;
   if (!M.selection && !M.salle && M.monde === 'reel' && d.info && d.info.vedette) {
     M.selection = { type: 'tache', id: d.info.vedette };
     $('#panneau').classList.add('ouvert');
@@ -2007,6 +2094,15 @@ async function demarrer() {
   await app.init({ canvas, background: '#071120', antialias: false, resolution: 2, autoDensity: true, resizeTo: $('#scene') });
   app.stage.on('destroyed', () => ArtAtelier.viderCache());   // les textures partagées vivent jusqu'à la fin de l'application
   construireMonde();
+  document.addEventListener('visibilitychange', reglerLecture);
+  window.addEventListener('pagehide', arreterLecture);
+  window.addEventListener('pageshow', reglerLecture);
+  app.stage.on('destroyed', () => {
+    arreterLecture();
+    document.removeEventListener('visibilitychange', reglerLecture);
+    window.removeEventListener('pagehide', arreterLecture);
+    window.removeEventListener('pageshow', reglerLecture);
+  });
   // Le panneau change la largeur de la scène sans redimensionner la fenêtre.
   const tailleScene = new ResizeObserver(() => { app.resize(); appliquerCam(); });
   tailleScene.observe($('#scene'));
@@ -2059,6 +2155,7 @@ async function changerMonde(monde) {
 }
 
 function majBoutons() {
+  reglerLecture();
   $('#mode-demo').setAttribute('aria-pressed', String(M.monde === 'demo'));
   $('#mode-reel').setAttribute('aria-pressed', String(M.monde === 'reel'));
 }
