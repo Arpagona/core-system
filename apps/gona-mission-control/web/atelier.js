@@ -1787,6 +1787,11 @@ function panneauAgent(id) {
     bt.onclick = () => selectionner('tache', a.tache);   // clé (board/id), jamais l'id court
     zone.append(bt);
   }
+  if (a.profil === 'cli' && window.AtelierTerminal) {
+    const bt = el('button', '', 'Ouvrir le terminal en direct');
+    bt.onclick = () => AtelierTerminal.ouvrir();
+    zone.append(bt);
+  }
   c.append(zone);
   if (enRelais || a.profil === 'cli') return;
   c.append(formulaireConsigne({ tache: a.tache ? idDepuisCle(a.tache) : null, agent_id: a.id, agent_nom: a.nom }));
