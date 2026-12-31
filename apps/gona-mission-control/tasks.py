@@ -42,6 +42,7 @@ SIGNAL_MAX_AGE = 600     # 10 min sans aucun signe de vie (battement, événemen
 GROUP_S = float(os.environ.get('GONA_MC_GROUP_S') or 45)       # rafale de jalons : un seul message après ce calme
 GROUP_MAX_S = float(os.environ.get('GONA_MC_GROUP_MAX_S') or 180)  # au-delà, on envoie quand même : le fil ne reste pas muet
 TITLE_MAX = 60           # titre court d'un jalon (téléphone)
+BULLETS_MAX = 4          # lignes d'une rafale : les constats (preuves) d'abord, le reste en dernier
 PLAN_MARK = 'MC_PLAN_V1 '
 PROOF_MARK = 'MC_PROOF_V1 '
 MILESTONE_EVENTS = ('blocked', 'unblocked', 'scheduled', 'claimed', 'completed', 'completion_blocked_plan')
@@ -68,12 +69,14 @@ VERSION_TAIL_RE = re.compile(r'\s*\((?:version\s+)?[0-9a-f]{8,}\)\s*$', re.I)
 PAREN_JARGON_RE = re.compile(r'\s*\([^()]*(?:[0-9a-f]{7,40}|/|PR\s*#?\d+|t_[0-9a-f]{6,}|\bPCI?D\b|\bCDP\b)[^()]*\)', re.I)
 JARGON_RE = (
     (re.compile(r'\bPR\s*#?\d+', re.I), 'la mise en ligne'),
+    (re.compile(r'\bPR\b'), 'mise en ligne'),      # « PR, CI verte, fusion » reste lisible au lieu de devenir « Verte, fusion »
+    (re.compile(r'\bCI\b'), 'intégration'),
     (re.compile(r'\bcommit\s+[0-9a-f]{7,40}', re.I), 'la version en ligne'),
     (re.compile(r'\b[0-9a-f]{7,40}\b'), 'la version en ligne'),
     (re.compile(r'/(?:home|tmp|opt|srv|var|usr|etc)/\S+'), 'le fichier'),
     (re.compile(r'\b(?:kanban_complete|kanban_block|kanban_comment|kanban_heartbeat|MC_PROOF_V1|MC_PLAN_V1)\b'), 'la clôture'),
     (re.compile(r'\bt_[0-9a-f]{8,32}\b'), 'une autre carte'),
-    (re.compile(r'\b(?:e2e|RPC|REST|JSON|SHA-?256|PID|PR|CI|WAL|HTTP)\b', re.I), ''),
+    (re.compile(r'\b(?:e2e|RPC|REST|JSON|SHA-?256|PID|WAL|HTTP)\b', re.I), ''),
 )
 # Causes fréquentes d'un blocage côté GONA, dites en français simple (motif brut → une phrase).
 CAUSES = (
@@ -1273,10 +1276,20 @@ class TaskBoard:
         task = link['task']
         title = short_title(link.get('title') or (card or {}).get('title') or task, TITLE_MAX)
         head = items[-1]   # l'icône de tête suit le fait le plus récent (une pause n'est jamais masquée par une étape)
-        if len(items) == 1:
-            text = '%s **%s** — %s' % (head['icon'], title, head['phrase'])
+        shown, hidden = items, 0
+        if len(items) > BULLETS_MAX:   # rafale longue : les constats d'abord, le reste en une ligne
+            proofs = [it for it in items if str(it.get('key', '')).startswith('preuve')][:BULLETS_MAX - 1]
+            keep = {id(it) for it in proofs}
+            rest = [it for it in items if id(it) not in keep]
+            for it in (rest[-(BULLETS_MAX - len(proofs)):] if len(proofs) < BULLETS_MAX else []):
+                keep.add(id(it))
+            shown = [it for it in items if id(it) in keep]
+            hidden = len(items) - len(shown)
+        if len(shown) == 1 and not hidden:
+            text = '%s **%s** — %s' % (head['icon'], title, shown[0]['phrase'])
         else:
-            text = '%s **%s**\n' % (head['icon'], title) + '\n'.join('• ' + it['phrase'] for it in items)
+            lines = ['• … %d jalon%s plus tôt' % (hidden, 's' if hidden > 1 else '')] if hidden else []
+            text = '%s **%s**\n' % (head['icon'], title) + '\n'.join(lines + ['• ' + it['phrase'] for it in shown])
         planned = plain_sentence(((card or {}).get('progress') or {}).get('next'), 90)
         if (any(it.get('next') for it in items) and planned and not planned.lower().startswith('termin')
                 and not any(planned.lower() in it['phrase'].lower() for it in items)):
