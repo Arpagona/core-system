@@ -785,5 +785,26 @@ class TasksTests(unittest.TestCase):
         self.assertEqual(len(self.notices(sid)), 1)
         self.assertEqual(self.tb.tick(now=now + 70), 0); self.assertEqual(len(self.notices(sid)), 1)
 
+    def test_rafale_longue_compactee_les_resultats_d_abord(self):
+        now = int(time.time()); sid = self.be.active_id()
+        a = self.start('Banc', 'imac-mc-cap')
+        self.sql("update tasks set status='running', current_run_id=1, last_heartbeat_at=? where id=?", now, a)
+        self.plan(a, [('Étape A', False), ('Étape B', False), ('Étape C', False)], next='Étape A', ts=now - 10)
+        self.tb.tick(now=now - 5)
+        for i, txt in enumerate(['Constat un sur le banc.', 'Constat deux sur le banc.', 'Constat trois sur le banc.',
+                                 'Constat quatre sur le banc.', 'Constat cinq sur le banc.']):
+            self.proof(a, 1, txt, ts=now + i)
+        self.plan(a, [('Étape A', True), ('Étape B', True), ('Étape C', True)], next='Clôture', ts=now + 10)
+        self.tb.tick(now=now + 12)
+        self.assertEqual(self.tb.tick(now=now + 70), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 1)
+        txt = ns[0]['text']
+        bullets = [l for l in txt.split('\n') if l.startswith('• ')]
+        self.assertEqual(len(bullets), tasks.BULLETS_MAX + 1, txt)     # une ligne « … N plus tôt » + BULLETS_MAX lignes
+        self.assertTrue(bullets[0].startswith('• … 3 jalons plus tôt'), bullets[0])
+        self.assertEqual(sum('Constat' in b for b in bullets[1:]), tasks.BULLETS_MAX - 1)   # les constats d'abord
+        self.assertEqual(txt.count('Premier résultat'), 1)
+        self.assertLess(len(txt.split('\n')), 8)
+
 if __name__ == '__main__':
     unittest.main()
