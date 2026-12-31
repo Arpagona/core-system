@@ -150,9 +150,14 @@ class TasksTests(unittest.TestCase):
                 self.assertEqual(snap['running'], 0)
                 self.assertEqual(snap['tasks'][0]['state'], expected)
                 self.assertIsNone(self.tb.get(task)['decision'])
-        self.sql("update tasks set current_run_id=17, worker_pid=123, last_heartbeat_at=? where id=?", int(time.time()) - 600, task)
-        self.assertEqual(self.tb.get(task)['state'], 'unconfirmed')
-        self.assertEqual(self.tb.get(task)['detail'], 'plus de nouvelles depuis trois minutes')
+        self.sql("update tasks set current_run_id=17, worker_pid=123, last_heartbeat_at=? where id=?", int(time.time()) - 900, task)
+        item = self.tb.get(task)
+        self.assertEqual(item['state'], 'unconfirmed')
+        self.assertTrue(item['detail'].startswith('sans nouvelles depuis'), item['detail'])
+        self.assertIn('dernier signe à', item['detail'])
+        # un long appel d'outil (banc, build) ne fait pas un « signal perdu » : 5 min de silence reste « en cours »
+        self.sql("update tasks set last_heartbeat_at=? where id=?", int(time.time()) - 300, task)
+        self.assertEqual(self.tb.get(task)['state'], 'running')
         self.sql("update tasks set last_heartbeat_at=? where id=?", int(time.time()), task)
         self.assertEqual(self.tb.get(task)['state'], 'running')
         self.sql("update tasks set status='ready' where id=?", task)
@@ -551,6 +556,232 @@ class TasksTests(unittest.TestCase):
         self.plan_event(a, 6, 6)   # plan republié après le refus : l'alerte disparaît
         self.assertIsNone(self.tb.snapshot()['tasks'][0]['closure'])
 
+    # -- jalons utiles dans le fil et fiche vivante (31/12/2026) ---------------------------------------------------
+    def plan(self, tid, steps, next='', run=1, ts=None):
+        plan = {'steps': [{'label': l, 'done': d} for l, d in steps], 'next': next}
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", tid, run, 'heartbeat',
+                 json.dumps({'note': 'MC_PLAN_V1 ' + json.dumps(plan)}), ts or int(time.time()))
+
+    def proof(self, tid, step, text, author='gpt5', ts=None):
+        body = 'MC_PROOF_V1 ' + json.dumps({'step': step, 'refs': ['text:' + text]})
+        self.sql("insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)", tid, author, body, ts or int(time.time()))
+
+    def notices(self, sid):
+        return [m for m in self.be.messages(sid)['messages'] if m['role'] == 'notice']
+
+    def new_conv(self):
+        with self.be._db() as c:
+            return self.be._new_conv(c)
+
+    def test_silence_prolonge_reste_en_cours_puis_sans_nouvelles_jamais_en_panne(self):
+        now = int(time.time())
+        a = self.start('Banc Mistral', 'imac-mc-mistral')
+        reg = "update tasks set status='running', current_run_id=1, worker_pid=NULL, last_heartbeat_at=? where id=?"
+        self.sql(reg, now - 200, a)   # run du répartiteur : pas de pid, 3 min 20 sans battement → toujours en cours
+        item = self.tb.get(a)
+        self.assertEqual((item['state'], item['label']), ('running', 'en cours'))
+        self.assertTrue(item['life']['fresh']); self.assertEqual(item['life']['source'], 'battement')
+        self.sql(reg, now - 900, a)   # plus de 10 min sans le moindre signe : « sans nouvelles », pas « panne »
+        item = self.tb.get(a)
+        self.assertEqual((item['state'], item['label']), ('unconfirmed', 'sans nouvelles'))
+        self.assertIn('sans nouvelles depuis', item['detail']); self.assertIn('dernier signe à', item['detail'])
+        self.assertNotIn('panne', item['detail'])
+        self.assertEqual(self.tb.tick(now=now - 800), 0)      # le silence ne fabrique ni jalon ni message
+        self.assertEqual(self.notices(self.be.active_id()), [])
+
+    def test_signe_de_vie_vient_des_preuves_et_jamais_des_commentaires_de_thibaud(self):
+        now = int(time.time())
+        a = self.start('Banc', 'imac-mc-vie')
+        self.sql("update tasks set status='running', current_run_id=1, worker_pid=NULL, last_heartbeat_at=? where id=?", now - 900, a)
+        self.sql("insert into task_comments(task_id,author,body,created_at) values(?,?,?,?)", a, 'thibaud', 'Où ça en est ?', now - 5)
+        self.assertEqual(self.tb.get(a)['state'], 'unconfirmed')   # un commentaire de Thibaud n'est pas un signe du worker
+        self.proof(a, 1, 'Intégrité prouvée : les quatre fichiers sont conformes.', ts=now - 30)
+        item = self.tb.get(a)
+        self.assertEqual(item['state'], 'running')
+        self.assertEqual(item['life']['source'], 'preuve')
+        self.assertIn('Intégrité prouvée', item['last_result']['text'])
+        self.assertIn('Intégrité prouvée', self.tb.snapshot()['tasks'][0]['last_result']['text'])
+
+    def test_fiche_dit_heure_du_dernier_resultat_action_en_cours_et_suite(self):
+        now = int(time.time())
+        a = self.start('Banc', 'imac-mc-fiche2')
+        self.sql("update tasks set status='running', current_run_id=1, last_heartbeat_at=? where id=?", now - 300, a)
+        self.plan(a, [('Inspecter la sauvegarde', True), ('Tester la 3D ARMv7', False), ('Vérifier les licences', False)],
+                  next='Inspecter la sauvegarde', ts=now - 120)
+        item = self.tb.get(a)
+        self.assertEqual(item['current'], 'Inspecter la sauvegarde')
+        self.assertEqual(item['next_step'], 'Tester la 3D ARMv7')
+        self.assertIn('Inspecter la sauvegarde', item['last_result']['text'])
+        self.assertEqual(int(item['last_result']['at']), now - 120)
+        self.assertEqual((item['life']['source'], int(item['life']['at'])), ('plan', now - 120))
+        # plan fini sans clôture : action lisible « clôture en cours », jamais « étape 3 sur 3 »
+        self.plan(a, [('Inspecter la sauvegarde', True), ('Tester la 3D ARMv7', True)], next='Clôture : résumé et preuves', ts=now - 60)
+        item = self.tb.get(a)
+        self.assertEqual(item['detail'], 'clôture en cours : résumé et preuves')
+        self.assertEqual(item['next_step'], ''); self.assertEqual(item['current'], 'Clôture : résumé et preuves')
+        # clôture refusée : l'action dit le refus en français simple
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'completion_blocked_plan',
+                 json.dumps({'code': 'proof_missing', 'done': 2, 'total': 2, 'remaining': []}), now - 30)
+        item = self.tb.get(a)
+        self.assertEqual(item['detail'], 'clôture refusée : une preuve manque, GONA la refait')
+        self.assertEqual(item['current'], 'Clôture refusée : une preuve manque, GONA la refait.')   # l'action en cours dit le refus
+        self.assertEqual(item['next_step'], '')
+
+    def test_jalons_une_fois_par_rafale_dans_le_fil_d_origine_sans_repetition(self):
+        now = int(time.time())
+        sid = self.be.active_id()
+        a = self.start('Mistral — banc du modèle sur B70', 'imac-mc-m1')
+        self.sql("update tasks set status='running', current_run_id=1, worker_pid=NULL, last_heartbeat_at=? where id=?", now, a)
+        self.plan(a, [('Contrôler les téléchargements', False), ('Lancer le banc', False)], next='Contrôler les téléchargements', ts=now - 30)
+        self.assertEqual(self.tb.tick(now=now), 0)          # première observation : référence, aucun rejeu de l'historique
+        self.assertEqual(self.notices(sid), [])
+        # preuve vérifiée + étape cochée dans la même rafale : un seul message groupé, après 45 s de calme
+        self.proof(a, 1, 'Intégrité prouvée : les quatre fichiers sont conformes.', ts=now + 5)
+        self.plan(a, [('Contrôler les téléchargements', True), ('Lancer le banc', False)], next='Lancer le banc', ts=now + 6)
+        self.assertEqual(self.tb.tick(now=now + 10), 0)
+        self.assertEqual(self.notices(sid), [])
+        self.assertEqual(self.tb.tick(now=now + 60), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 1)
+        txt = ns[0]['text']
+        self.assertEqual(ns[0]['kind'], 'jalon'); self.assertEqual(ns[0]['ref']['task'], a); self.assertEqual(ns[0]['ref']['state'], 'running')
+        self.assertTrue(ns[0]['conversation'] == sid)
+        self.assertIn('🟢', txt); self.assertIn('Mistral — banc du modèle sur B70', txt)
+        self.assertIn('Premier résultat : Intégrité prouvée', txt)
+        self.assertNotIn('Étape 1 sur 2', txt)              # la preuve de l'étape 1 porte déjà le constat : pas de doublon
+        self.assertIn('Suite : Lancer le banc', txt)
+        self.assertNotIn('?', txt); self.assertNotIn('%', txt)
+        # rien de neuf, même après redémarrage du service : aucune répétition
+        self.assertEqual(self.tb.tick(now=now + 70), 0); self.boot()
+        self.assertEqual(self.tb.tick(now=now + 80), 0); self.assertEqual(self.tb.tick(now=now + 200), 0)
+        self.assertEqual(len(self.notices(sid)), 1)
+        # changement de piste (nouveau plan sans étape neuve) : message court « Nouvelle piste »
+        self.plan(a, [('Armer le retour arrière', False), ('Relancer le banc', False)], next='Armer le retour arrière', ts=now + 210)
+        self.assertEqual(self.tb.tick(now=now + 215), 0)
+        self.assertEqual(self.tb.tick(now=now + 270), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 2)
+        self.assertIn('🔧', ns[1]['text']); self.assertIn('Nouvelle piste : Armer le retour arrière', ns[1]['text'])
+        self.assertEqual(self.tb.tick(now=now + 280), 0)     # même piste redite : rien
+        self.assertEqual(len(self.notices(sid)), 2)
+
+    def test_blocage_refus_pause_reprise_arrivent_une_seule_fois_et_vite(self):
+        now = int(time.time())
+        sid = self.be.active_id()
+        a = self.start('Vice City', 'imac-mc-v1')
+        self.sql("update tasks set status='running', current_run_id=1, last_heartbeat_at=? where id=?", now, a)
+        self.plan(a, [('Inspecter la sauvegarde', True), ('Tester la 3D', False)], next='Tester la 3D', ts=now - 60)
+        self.proof(a, 1, 'Sauvegarde inspectée : intacte.', ts=now - 59)
+        self.tb.tick(now=now - 50)
+        self.assertEqual(self.notices(sid), [])
+        # clôture refusée : message immédiat (pas de calme à attendre pour une pause)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'completion_blocked_plan',
+                 json.dumps({'code': 'proof_missing', 'done': 2, 'total': 2, 'remaining': []}), now)
+        self.assertEqual(self.tb.tick(now=now + 1), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 1)
+        self.assertIn('Clôture refusée : une preuve manque, GONA la refait.', ns[0]['text'])
+        self.assertEqual(ns[0]['ref']['state'], 'blocked')
+        # blocage technique
+        self.sql("update tasks set status='blocked', block_kind='transient' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'blocked',
+                 json.dumps({'kind': 'transient', 'reason': 'Budget de tour épuisé : reste la fusion.'}), now + 5)
+        self.assertEqual(self.tb.tick(now=now + 6), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 2)
+        self.assertIn('En pause : budget de tours épuisé', ns[1]['text'])
+        # reprise (run relancé)
+        self.sql("update tasks set status='running', block_kind=NULL, last_heartbeat_at=? where id=?", now + 20, a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 2, 'claimed', json.dumps({}), now + 20)
+        self.assertEqual(self.tb.tick(now=now + 21), 0)      # la reprise se groupe avec le nouveau plan qui suit
+        self.assertEqual(self.tb.tick(now=now + 70), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 3)
+        self.assertIn('▶️', ns[2]['text']); self.assertIn('Reprise', ns[2]['text'])
+        # attente d'une décision dans « À toi » : phrase neutre, jamais la question dans le fil
+        self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 2, 'blocked',
+                 json.dumps({'kind': 'needs_input', 'reason': 'Quelle version garder ?'}), now + 30)
+        atoi.demander(a, 'Garder la version A du firmware ?', contexte='Oui = garde A ; non = garde B.', recommandation='oui')
+        t0 = int(time.time())
+        self.assertEqual(self.tb.tick(now=t0 + 1), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 4)
+        self.assertIn('En attente de ta réponse dans l’onglet À toi.', ns[3]['text'])
+        self.assertNotIn('Garder la version', ns[3]['text'])
+        self.assertNotIn('Quelle version', ns[3]['text'])
+
+    def test_jalon_reste_dans_le_fil_d_origine_et_les_autres_fils_intacts(self):
+        now = int(time.time())
+        sid = self.be.active_id()
+        a = self.start('Mistral', 'imac-mc-iso')
+        self.sql("update tasks set status='running', current_run_id=1, last_heartbeat_at=? where id=?", now, a)
+        self.plan(a, [('Étape un', False), ('Étape deux', False)], next='Étape un', ts=now - 10)
+        self.tb.tick(now=now - 5)
+        other = self.new_conv()
+        self.assertNotEqual(other, sid)
+        self.proof(a, 1, 'Étape un validée sur le banc.', ts=now + 1)
+        self.tb.tick(now=now + 2); self.tb.tick(now=now + 60)
+        self.assertEqual(self.notices(other), [])
+        self.assertEqual(len(self.notices(sid)), 1)
+        self.assertIn('Premier résultat : Étape un validée sur le banc', self.notices(sid)[0]['text'])
+        self.assertEqual(self.notices(self.be.active_id()), [])   # le fil actif est l'autre : aucune fuite
+
+    def test_carte_hors_chat_et_carte_arretee_ne_produisent_aucun_jalon(self):
+        now = int(time.time())
+        sid = self.be.active_id()
+        self.sql("insert into tasks(id,title,status,tenant,assignee,created_at) values('t_c0ffee01','Tâche cron','running','arpagona','gpt5',?)", now)
+        self.plan('t_c0ffee01', [('Étape A', False)], next='Étape A', ts=now - 20)
+        self.tb.tick(now=now - 10)
+        self.proof('t_c0ffee01', 1, 'Étape A faite.', ts=now)
+        self.tb.tick(now=now + 1); self.tb.tick(now=now + 60)
+        self.assertEqual(self.notices(sid), [])
+        b = self.start('Arrêtée', 'imac-mc-stop')
+        self.sql("update tasks set status='running', current_run_id=1, last_heartbeat_at=? where id=?", now, b)
+        self.plan(b, [('Étape A', False)], next='Étape A', ts=now - 20)
+        self.tb.tick(now=now - 10)
+        c = sqlite3.connect(self.chat); c.execute("update bg_tasks set stopped=1 where task=?", (b,)); c.commit(); c.close()
+        self.proof(b, 1, 'Étape A faite.', ts=now)
+        self.tb.tick(now=now + 1); self.tb.tick(now=now + 60)
+        self.assertEqual(self.notices(sid), [])
+
+    def test_chat_linked_dit_quelles_cartes_le_feed_ne_double_pas(self):
+        a = self.start('A', 'imac-mc-link')
+        self.assertEqual(self.tb.chat_linked().get(a), self.be.active_id())
+
+
+    def test_reprise_manuelle_par_deblocage_annoncee_une_fois(self):
+        now = int(time.time()); sid = self.be.active_id()
+        a = self.start('Banc', 'imac-mc-unbl')
+        self.tb.tick(now=now - 10)                      # référence (aucun rejeu)
+        self.sql("update tasks set status='blocked', block_kind='transient' where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'blocked',
+                 json.dumps({'kind': 'transient', 'reason': 'Budget de tour épuisé.'}), now)
+        self.assertEqual(self.tb.tick(now=now + 1), 1)
+        self.sql("update tasks set status='ready', block_kind=NULL where id=?", a)
+        self.sql("insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)", a, 'unblocked', '{}', now + 10)
+        self.assertEqual(self.tb.tick(now=now + 11), 0)   # reprise groupée avec la suite
+        self.assertEqual(self.tb.tick(now=now + 70), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 2)
+        self.assertIn('▶️', ns[1]['text']); self.assertIn('Reprise', ns[1]['text'])
+        self.assertEqual(self.tb.tick(now=now + 80), 0); self.assertEqual(len(self.notices(sid)), 2)
+
+    def test_base_indisponible_au_posting_aucune_perte_aucun_doublon(self):
+        now = int(time.time()); sid = self.be.active_id()
+        a = self.start('Banc', 'imac-mc-err')
+        self.sql("update tasks set status='running', current_run_id=1, last_heartbeat_at=? where id=?", now, a)
+        self.plan(a, [('Étape A', False)], next='Étape A', ts=now - 10)
+        self.tb.tick(now=now - 5)
+        self.proof(a, 1, 'Étape A validée sur le banc.', ts=now)
+        self.tb.tick(now=now + 1)
+        real, calls = self.be.commit_feed, {'n': 0}
+
+        def flaky(notices, cursors):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise RuntimeError('base verrouillée')
+            return real(notices, cursors)
+
+        with patch.object(self.be, 'commit_feed', side_effect=flaky):
+            with self.assertRaises(RuntimeError):
+                self.tb.tick(now=now + 60)              # la passe échoue, le jalon reste en attente
+            self.assertEqual(self.tb.tick(now=now + 65), 1)   # la passe suivante le poste une fois
+        self.assertEqual(len(self.notices(sid)), 1)
+        self.assertEqual(self.tb.tick(now=now + 70), 0); self.assertEqual(len(self.notices(sid)), 1)
 
 if __name__ == '__main__':
     unittest.main()

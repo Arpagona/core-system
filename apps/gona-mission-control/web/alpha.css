@@ -995,6 +995,13 @@ header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;bo
   .atelier-chat-x:active {transform:none}
 }
 
+/* Fiche tâche : état vivant (31/12/2026) — dernier résultat, action en cours, suite, dernière activité */
+.task-live{margin:6px 0 10px;padding:6px 10px;border-left:4px solid #4cd7f6;border-radius:0 10px 10px 0;background:#4cd7f60d;font-size:.95rem}
+.task-live .live-line{margin:2px 0;overflow-wrap:anywhere}
+.task-live .live-k{font-weight:600;color:var(--dim)}
+.task-live .live-k::after{content:" : "}
+.msg.notice .notice-fiche{margin:6px 6px 0 0;min-height:40px}
+
 /* Bandeau blanc (06/12, préférence esthétique de Thibaud : « comme sur Atlas »). Seules les COULEURS changent : fond blanc, encre #0f172a,
    sous-titre #526079, filets #d3d7e0 (mêmes valeurs que le thème Atlas, theme.css). Aucune dimension, aucune position : hauteur 50 px + encoche,
    bandeau fixe sur téléphone/tablette, colonne sticky sur bureau, Menu et 👤 restent tels quels. Le tiroir Menu et le reste de l'interface restent sombres. */

@@ -121,6 +121,16 @@ class FeedTests(unittest.TestCase):
         self.feed.poll_once()
         self.assertEqual(len(self.notices()), 1)
 
+    def test_blocked_of_a_chat_card_is_left_to_its_milestone(self):
+        class Linked:
+            def chat_linked(self): return {'t_linked': 'conv-1'}
+        self.feed.poll_once()
+        self.be.tasks = Linked()
+        self.event('t_linked', 'blocked', {'kind': 'transient', 'reason': 'Budget de tour épuisé.'})
+        self.event('t_other', 'blocked', {'kind': 'transient', 'reason': 'Budget de tour épuisé.'})
+        self.assertEqual(self.feed.poll_once(), 1)   # seule la carte hors chat reçoit la notice du Feed
+        self.assertEqual(self.notices()[0]['ref']['task'], 't_other')
+
     def test_blocked_plain_and_failure_kinds(self):
         self.feed.poll_once()
         self.event('t_cccccccc', 'blocked', {'reason': 'Accès refusé', 'kind': 'capability'})

@@ -196,6 +196,10 @@ function addNotice(m) {
   const body = document.createElement("div"); body.className = "notice-body"; body.innerHTML = fmt(m.text || "");
   el.appendChild(body);
   if(ref.type === "kanban" && ref.task) {
+    if(ref.jalon) {   // jalon d'une tâche : la fiche dit où ça en est, ce qui s'est passé et ce qui suit
+      const f = node("button", "Ouvrir la fiche", "btn primary notice-fiche"); f.type = "button";
+      f.onclick = () => (window.Tasks && window.Tasks.openFiche ? window.Tasks.openFiche(ref.task) : openCard(ref.task)); el.appendChild(f);
+    }
     if(ref.atoi) {   // la question n'est jamais recopiée dans le fil : un lien vers « À toi » seulement
       const a = node("button", "Ouvrir À toi", "btn primary notice-atoi"); a.type = "button";
       a.onclick = ouvrirAtoi; el.appendChild(a);
@@ -1494,8 +1498,8 @@ function projectSignal(t, now=Date.now()/1000) {
   const s=native && (!check || native.at>=check.at) ? native : check;
   if(!s) return {text:'Aucune activité confirmée',kind:'quiet'};
   const age=now-s.at, time=new Date(s.at*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-  const stale=s.state==='run' && (age<0 || age>60);
-  return {text:(stale?'Signal perdu · dernier signal':s.state==='run'?'En cours':s.state==='done'?'Terminé':'Interrompu')+' · '+s.label+' · '+time,kind:stale?'stale':s.state};
+  const stale=s.state==='run' && (age<0 || age>600);   // 10 min : un banc ou un build long ne fait pas un « signal perdu »
+  return {text:(stale?'Sans nouvelles':s.state==='run'?'En cours':s.state==='done'?'Terminé':'Interrompu')+' · '+s.label+' · '+time,kind:stale?'stale':s.state};
 }
 function decorateProject(b,t) {
   const d=Pilotage.dossier(t), s=projectSignal(t);
@@ -1761,8 +1765,8 @@ if(typeof module!=='undefined')module.exports=Pilotage;
 // Tâches de fond (fil vivant T2) : pastille sous le message d'origine, ligne d'état, fiche, réponse ciblée.
 (function(){
   const LABEL = {scheduled:"reportée", running:"en cours", waiting:"attend ton geste", blocked:"bloquée côté GONA", queued:"attend son tour",
-    done:"terminée", failed:"échec", stopped:"arrêtée", unconfirmed:"signal perdu", partial:"clôture incomplète"};
-  const ICON = {scheduled:"◷", running:"⏳", waiting:"👉", blocked:"⛔", queued:"⌛", done:"✅", failed:"❌", stopped:"⏹", unconfirmed:"⚠", partial:"⚠"};
+    done:"terminée", failed:"échec", stopped:"arrêtée", unconfirmed:"sans nouvelles", partial:"clôture incomplète"};
+  const ICON = {scheduled:"◷", running:"⏳", waiting:"👉", blocked:"⛔", queued:"⌛", done:"✅", failed:"❌", stopped:"⏹", unconfirmed:"◌", partial:"⚠"};
   const active = s => ["running", "waiting", "blocked", "queued", "unconfirmed"].includes(s);
   const say = t => t.label || LABEL[t.state] || t.state;
   const why = t => t.detail || t.reason || "";
@@ -1779,7 +1783,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(blk) parts.push(blk + (blk > 1 ? " bloquées" : " bloquée") + " côté GONA");
     if(que) parts.push(que + (que > 1 ? " attendent" : " attend") + " son tour");
     if(d.partial) parts.push(d.partial + (d.partial > 1 ? " clôtures incomplètes" : " clôture incomplète"));
-    if(stale) parts.push(stale + (stale > 1 ? " signaux perdus" : " signal perdu"));
+    if(stale) parts.push(stale + (stale > 1 ? " tâches sans nouvelles" : " tâche sans nouvelles"));
     return parts.join(" · ");
   }
   // Esprit de GONA (en-tête du chat) : UN état issu de data.presence (calculé côté serveur, sans doublon).
@@ -1792,11 +1796,11 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     if(p.working) parts.push(plural(p.working, "tâche en cours", "tâches en cours"));
     if(p.waiting) parts.push(plural(p.waiting, "attend ton geste", "attendent ton geste"));
     if(p.blocked) parts.push(plural(p.blocked, "bloquée côté GONA", "bloquées côté GONA"));
-    if(p.stale) parts.push(plural(p.stale, "signal perdu", "signaux perdus"));
+    if(p.stale) parts.push(plural(p.stale, "tâche sans nouvelles", "tâches sans nouvelles"));
     if(p.queued) parts.push(plural(p.queued, "attend son tour", "attendent leur tour"));
     const head = {rest:"GONA est au repos", working:"GONA travaille", waiting:"À toi de jouer",
                   blocked:"GONA est bloqué de son côté, il reprend la main",
-                  stale:"Activité non confirmée (signal perdu)", queued:"GONA : rien ne tourne, des tâches attendent leur tour"}[p.mode] || "GONA";
+                  stale:"Sans nouvelles de la tâche en cours", queued:"GONA : rien ne tourne, des tâches attendent leur tour"}[p.mode] || "GONA";
     return parts.length ? head + " — " + parts.join(" · ") : head;
   }
   function paintSpirit(unknown) {
@@ -1888,6 +1892,32 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     $("reply-chip-text").textContent = "↪ Réponse à la tâche : " + title; $("reply-chip").hidden = false; $("text").focus();
   }
   function clearTarget() { targetTask = null; $("reply-chip").hidden = true; }
+  function agoText(sec) {
+    sec = Math.max(0, Number(sec) || 0);
+    if(sec < 60) return "à l’instant";
+    if(sec < 3600) return "il y a " + Math.floor(sec / 60) + " min";
+    return "il y a " + Math.floor(sec / 3600) + " h " + String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+  }
+  const LIFE_SAY = {battement:"signe de vie", commentaire:"commentaire de GONA", preuve:"preuve déposée",
+                    plan:"plan mis à jour", "événement":"activité de la tâche"};
+  // État vivant de la fiche : dernier résultat vérifié (heure), action en cours, suite si connue, dernière activité.
+  // Rien n'est inventé : tout vient de la carte relue par le serveur (aucun pourcentage, aucun faux battement).
+  function fillLive(t) {
+    const box = $("task-live"); if(!box) return;
+    const lines = [];
+    const lr = t.last_result;
+    lines.push(["Dernier résultat", lr && lr.text ? lr.text + " · " + stamp(lr.at) : "aucun résultat vérifié pour l’instant"]);
+    if(t.current) lines.push(["Action en cours", t.current]);
+    if(t.next_step) lines.push(["Suite", t.next_step]);
+    const life = t.life || {};
+    if(life.at) lines.push(["Dernière activité", (LIFE_SAY[life.source] || "activité") + " à " + stamp(life.at) + " (" + agoText(life.age) + ")"]);
+    box.replaceChildren(...lines.map(([k, v]) => {
+      const p = document.createElement("p"); p.className = "live-line";
+      const s = document.createElement("span"); s.className = "live-k"; s.textContent = k;
+      p.append(s, document.createTextNode(v)); return p;
+    }));
+    box.hidden = !lines.length;
+  }
   async function fillFiche(id) {
     const req = ++requestNo;
     const t = await api("/api/task?id=" + encodeURIComponent(id));
@@ -1901,6 +1931,7 @@ if(typeof module!=='undefined')module.exports=Pilotage;
     const att = t.atoi || {};
     const neutral = att.texte || why(t);
     $("task-question").hidden = !neutral; $("task-question").textContent = neutral;
+    fillLive(t);
     $("task-consequences").hidden = true; $("task-consequences").textContent = "";
     $("task-atoi-box").hidden = !(att.etat === "atoi" || att.etat === "repondu");
     const finished = t.state === "done" || t.state === "failed" || t.state === "partial";   // terminée : l'aperçu tronqué cède la place au rapport complet

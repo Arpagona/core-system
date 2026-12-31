@@ -318,10 +318,13 @@ class Feed:
                     rows = c.execute('select id,task_id,kind,payload from task_events where id>? and kind in (%s) '
                                      'order by id limit 200' % marks, (int(last), *KANBAN_KINDS)).fetchall()
                     top = c.execute('select coalesce(max(id),0) from task_events').fetchone()[0]
+                    linked = self.be.tasks.chat_linked() if getattr(self.be, 'tasks', None) else {}
                     for r in rows:
                         task = c.execute('select * from tasks where id=?', (r['task_id'],)).fetchone()
                         if r['kind'] in KANBAN_FAILURE_KINDS and _failure_after_completion(c, task, r['id']):
                             continue
+                        if r['kind'] == 'blocked' and r['task_id'] in linked:
+                            continue   # carte du chat : le blocage arrive par son jalon, dans son fil d'origine (tasks._milestones)
                         closed = closure_of(c, dict(task)) if task and r['kind'] == 'completed' else None
                         n = kanban_notice(board, dict(task) if task else {'id': r['task_id']}, r['kind'], r['payload'], r['id'], closed)
                         if r['kind'] == 'completed' and task:

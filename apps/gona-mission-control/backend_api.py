@@ -600,21 +600,26 @@ class ApiBackend:
 
     def commit_feed(self, notices, cursors):
         """Poste les comptes rendus (rattachés à leur source) et avance les curseurs : une seule transaction,
-        donc jamais de doublon après un redémarrage. Renvoie le nombre de messages réellement ajoutés."""
+        donc jamais de doublon après un redémarrage. Renvoie le nombre de messages réellement ajoutés.
+        Un jalon (`conv`, `seen`, `kind`) va dans le fil indiqué (jamais dans un autre) et n'est pas relu par l'agent."""
         posted = []
         with self._lock, self._db() as c:
             cid = c.execute('select id from conversations where active=1 order by created desc').fetchone()['id']
             for n in notices:
+                conv = n.get('conv')
+                if conv and not c.execute('select 1 from conversations where id=?', (conv,)).fetchone():
+                    conv = None
+                conv = conv or cid
                 cur = c.execute('insert or ignore into messages(conv,role,text,ts,source,kind,ref,seen) '
-                                'values(?,?,?,?,?,?,?,0)',
-                                (cid, 'notice', n['text'], time.time(), n['source'], n['ref'].get('type', 'notice'),
-                                 json.dumps(n['ref'], ensure_ascii=False)))
+                                'values(?,?,?,?,?,?,?,?)',
+                                (conv, 'notice', n['text'], time.time(), n['source'], n.get('kind') or n['ref'].get('type', 'notice'),
+                                 json.dumps(n['ref'], ensure_ascii=False), int(n.get('seen') or 0)))
                 if cur.rowcount:
-                    posted.append(n)
+                    posted.append((conv, n))
             for k, v in cursors.items():
                 c.execute('insert into feed_cursors(k,v) values(?,?) on conflict(k) do update set v=excluded.v', (k, v))
-        for n in posted:
-            self._publish(cid, {"type": "feed", 'text': n['text'], 'ref': n['ref']})
+        for conv, n in posted:
+            self._publish(conv, {"type": "feed", 'text': n['text'], 'ref': n['ref']})
             if not n['ref'].get('recette'):   # données fictives de recette : jamais copiées vers Telegram
                 self._mirror('notice', n['text'], 'n:' + n['source'], n['ref'])
         return len(posted)
