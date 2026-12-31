@@ -1263,6 +1263,74 @@ const Atelier = {
     if (src === "about:blank" || !src) f.src = "/atelier?monde=reel";
   }
 };
+
+// Un seul fil : on déplace la vue entière, avec ses écouteurs et son composeur.
+const AtelierChat = {
+  suivant: $("view-chat").nextSibling,
+  position: null,
+  refuses: 0,
+  journal: [],
+  messages() { return this.journal.slice(); },
+  estOuvert() { return !$("atelier-chat").hidden; },
+  retenir() {
+    // Une fois masqué, le fil ne donne plus sa position de lecture.
+    this.position = chatLog.scrollHeight - chatLog.clientHeight - chatLog.scrollTop <= 1 ? null : chatLog.scrollTop;
+  },
+  restaurer() { chatLog.scrollTop = this.position ?? chatLog.scrollHeight; },
+  signaler(ouvert) {
+    $("atelier-frame").contentWindow.postMessage({ source: "gona-mc", type: "conversation:etat", ouvert }, location.origin);
+  },
+  ouvrir({ focus = true } = {}) {
+    if (this.estOuvert() || $("app-view").dataset.view !== "atelier") return;
+    const vue = $("view-chat"), calque = $("atelier-chat");
+    $("atelier-chat-slot").appendChild(vue);
+    vue.classList.add("superpose");
+    vue.hidden = false;
+    clearTimeout(this.finSortie);
+    calque.classList.remove("sortie");
+    calque.inert = false;
+    calque.hidden = false;
+    $("app-view").dataset.atelierChat = "ouvert";
+    if (focus) $("text").focus({ preventScroll: true });
+    this.restaurer();
+    this.signaler(true);
+  },
+  fermer({ focus = true } = {}) {
+    if (!this.estOuvert()) return;
+    const vue = $("view-chat"), calque = $("atelier-chat");
+    this.retenir();
+    vue.classList.remove("superpose");
+    calque.classList.add("sortie");
+    this.finSortie = setTimeout(() => calque.classList.remove("sortie"), 150);
+    calque.hidden = true;
+    calque.inert = true;
+    this.suivant.before(vue);
+    vue.hidden = true;
+    delete $("app-view").dataset.atelierChat;
+    if (focus) $("atelier-frame").focus({ preventScroll: true });
+    this.signaler(false);
+  }
+};
+
+window.addEventListener("message", ev => {
+  const data = ev.data;
+  if (!data || typeof data !== "object" || data.source !== "gona-atelier") return;
+  const accepte = ev.origin === location.origin && ev.source === $("atelier-frame").contentWindow &&
+    data.type === "conversation:ouvrir" && $("app-view").dataset.view === "atelier";
+  AtelierChat.journal.push({ accepte });
+  if (AtelierChat.journal.length > 32) AtelierChat.journal.shift();
+  if (!accepte) { AtelierChat.refuses++; return; }
+  AtelierChat.ouvrir();
+});
+$("atelier-chat-x").onclick = () => AtelierChat.fermer();
+document.addEventListener("keydown", ev => {
+  if (ev.key !== "Escape" || ev.defaultPrevented || !AtelierChat.estOuvert() ||
+      document.querySelector("dialog[open]") || window.MCLive?.active?.()) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  AtelierChat.fermer();
+});
+
 // Continuité spatiale (Sillage) : la rubrique entre du côté où se trouve son onglet dans le menu ; jamais bloquant.
 function glisseVue(from, to) {
   if(!from || from === to || !$("app-view") || $("app-view").hidden) return;
@@ -1280,6 +1348,8 @@ function openView(name, focus) {
   const prevView = $("app-view").dataset.view;
   if (prevView === 'pdca' && view !== prevView && PdcaUI.dirtyMail?.() &&
       !confirm('Un mail n’est pas enregistré. Quitter À toi sans enregistrer ?')) return;
+  if (AtelierChat.estOuvert() && view !== "atelier") AtelierChat.fermer({ focus: false });
+  if (prevView === "chat" && view !== "chat") AtelierChat.retenir();
   if(view !== "chat") $("stop-info").classList.remove("shown");
   document.querySelectorAll(".tab").forEach(t => {
     const on = t.dataset.view === view;
@@ -1287,7 +1357,8 @@ function openView(name, focus) {
     if (on) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
   });
   $("app-view").dataset.view = view;
-  for (const v of GONA_VIEWS) $("view-" + v).hidden = v !== view;
+  for (const v of GONA_VIEWS) $("view-" + v).hidden = v !== view && !(v === "chat" && AtelierChat.estOuvert());
+  if (view === "chat" && prevView === "atelier") AtelierChat.restaurer();
   glisseVue(prevView, view);
   document.body.classList.remove("nav-open");
   $("nav-toggle")?.setAttribute("aria-expanded", "false");
@@ -1319,6 +1390,7 @@ window.MCBack = function () {
   const dialogs = document.querySelectorAll("dialog[open]");
   if (dialogs.length) { try { dialogs[dialogs.length - 1].close(); } catch (e) {} return true; }
   if (document.body.classList.contains("nav-open")) { document.body.classList.remove("nav-open"); $("nav-toggle")?.setAttribute("aria-expanded", "false"); return true; }
+  if (AtelierChat.estOuvert()) { AtelierChat.fermer(); return true; }
   if ($("app-view").dataset.view !== "chat") { openView("chat", false); return true; }
   return false;
 };
