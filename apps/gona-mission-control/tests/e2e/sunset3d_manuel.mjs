@@ -15,7 +15,7 @@ const login=await fetch(BASE+'/?t='+TOKEN,{redirect:'manual'});
 assert.equal(login.status,303);
 const cookie=login.headers.get('set-cookie').match(/gona_mc=([^;]+)/)[1];
 const options=['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'];
-const url=BASE+'/atelier?vue=sunset3d';
+const url=BASE+'/atelier?vue=sunset3d&monde=demo';
 
 async function manuel(port,mobile,repli=false) {
   const page=await newPage(port,mobile ? {width:390,height:844,mobile} : {width:1440,height:900});

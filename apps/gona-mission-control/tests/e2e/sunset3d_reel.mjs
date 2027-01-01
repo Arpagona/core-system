@@ -34,9 +34,10 @@ async function parcours(port,cookie,width,height) {
   }
   try {
     await page.setCookie('gona_mc',cookie,base);
-    await page.goto(url+'&monde=reel',300);
+    await page.goto(url,300);
     await pret('reel');
     assert.equal(await texte('#origine'),'Source réelle · lecture seule');
+    assert(await page.eval("document.querySelector('#bascule').hidden && !__sunset3d.etat().indisponible"));
     assert.equal(await page.eval("document.querySelector('#legere').href"),base+'/atelier?vue=sunset&monde=reel&board=gona');
     assert.deepEqual(await compteurs(),[0,1,1,1]);
     await clic('[data-filtre=blocage]');
@@ -56,9 +57,14 @@ async function parcours(port,cookie,width,height) {
     await clic('[data-filtre=decision]');
     assert.match(await texte('#fiche'),/Aucune décision dans la source/);
     await clic('[data-personnage=gona]');
-    assert.match(await texte('#fiche'),/Direction · directrice 3D originale.*fil de conversation n’est pas connecté/s);
+    assert.equal(await texte('#titre'),'GONA · conversation');
+    assert.match(await texte('#fiche'),/Direction · directrice 3D originale.*Parler à GONA.*Mission Control/s);
+    await page.eval("document.querySelector('#parler-gona').focus()");
+    for (const type of ['keyDown','keyUp'])
+      await page.cmd('Input.dispatchKeyEvent',{type,key:' ',code:'Space',windowsVirtualKeyCode:32});
+    assert.match(await texte('#fiche'),/Ouvre l'onglet Atelier de Mission Control/);
     assert.equal(await page.eval("document.querySelectorAll('.message').length"),0);
-    await clic('#bascule');
+    await page.goto(url+'&monde=demo',300);
     await pret('demo');
     assert.equal(await texte('#origine'),'Démo fictive');
     assert.deepEqual(await compteurs(),[1,1,1,2]);
@@ -70,15 +76,20 @@ async function parcours(port,cookie,width,height) {
         requestId:params.requestId,responseCode:width===1440 ? 503 : 200,
         body:Buffer.from('{}').toString('base64')});
     });
+    assert.equal(await page.eval("document.querySelector('#bascule').href"),url+'&monde=reel&board=gona');
     await clic('#bascule');
-    assert(await page.waitFor("document.querySelector('#origine')?.textContent.includes('indisponible')",20000));
-    await pret('demo');
-    assert.equal(await texte('#origine'),'Source réelle indisponible · démo fictive');
-    assert.equal(await texte('[role=status]'),'Source réelle indisponible · démo fictive affichée');
-    assert.deepEqual(await compteurs(),[1,1,1,2]);
-    await clic('#focus');
-    assert.match(await texte('#fiche'),/Démo fictive affichée · source réelle indisponible/);
+    await pret('reel');
+    assert(await page.eval("__sunset3d.etat().indisponible && document.querySelector('#bascule').hidden && document.querySelector('#focus').hidden"));
+    assert.equal(await texte('#origine'),'Source réelle indisponible');
+    assert.match(await texte('[role=status]'),/Source réelle indisponible.*Vue légère/);
+    assert.deepEqual(await page.eval("Array.from(document.querySelectorAll('#compteurs strong'),e=>e.textContent)"),Array(4).fill('–'));
+    await clic('#liste');
+    assert.equal((await texte('#fiche')).match(/Donnée indisponible/g)?.length,6);
+    await clic('[data-poste=poste-1]');
+    assert.match(await texte('#fiche'),/Donnée indisponible.*État · Indisponible/s);
+    assert.doesNotMatch(await texte('body'),/démo|fictif|FICT-|Préparer la démonstration/i);
     const requetes=page.events.filter(e=>e.method==='Network.requestWillBeSent').map(e=>e.params.request);
+    assert.equal(requetes.filter(r=>r.url===base+'/api/atelier/sunset3d/demo').length,1);
     assert(requetes.every(r=>r.method==='GET' && r.url.startsWith(base+'/')));
     assert(requetes.some(r=>r.url===base+'/api/atelier/sunset3d/reel?board=gona'));
     assert.deepEqual(page.consoleErrors(),[]);
@@ -108,6 +119,17 @@ base(Path.home(), [
   chrome=await launch(19456,options);
   await parcours(chrome.port,cookie,1440,900);
   await parcours(chrome.port,cookie,390,844);
+  chrome.close();
+  chrome=await launch(19457,[...options,'--disable-webgl']);
+  const page=await newPage(chrome.port);
+  try {
+    await page.setCookie('gona_mc',cookie,base);
+    await page.goto(url,300);
+    assert(await page.waitFor(`location.href==='${base}/atelier?vue=sunset&monde=reel&board=gona' &&
+      document.querySelector('#decor')?.naturalWidth>0 && document.querySelector('#mode')?.textContent.startsWith('Réel')`));
+    assert.deepEqual(page.consoleErrors(),[]);
+    console.log('Repli réel sans WebGL OK');
+  } finally { page.close(); }
 } finally {
   chrome?.close();
   if (serveur && serveur.exitCode===null) {

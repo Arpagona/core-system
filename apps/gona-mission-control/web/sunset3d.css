@@ -15,8 +15,8 @@ nav { margin-left:auto; flex-wrap:wrap }
 button,a { display:inline-grid; place-items:center; border-radius:10px; padding:0 15px; min-height:42px;
   cursor:pointer; font:inherit; font-weight:650; color:inherit; text-decoration:none;
   background:#ffffff0b; border:1px solid #ffffff42; transition:background .16s }
-#rejouer { color:var(--ink); background:var(--coral) }
-button:hover,a:hover,#rejouer:hover { background:#ffbe83; color:var(--ink) }
+#rejouer,#parler-gona { color:var(--ink); background:var(--coral) }
+button:hover,a:hover,#rejouer:hover,#parler-gona:hover { background:#ffbe83; color:var(--ink) }
 :focus-visible { outline:3px solid #4cd7f6; outline-offset:-3px }
 main { position:relative; min-width:0; background:linear-gradient(165deg,#ffba66 3%,#fa8169 34%,#ce557b 58%,#562142 93%) }
 canvas { display:block; width:100%; height:100%; touch-action:none; cursor:grab }

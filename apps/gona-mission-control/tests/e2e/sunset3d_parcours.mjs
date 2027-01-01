@@ -15,7 +15,7 @@ const login=await fetch(BASE+'/?t='+TOKEN,{redirect:'manual'});
 assert.equal(login.status,303);
 const cookie=login.headers.get('set-cookie').match(/gona_mc=([^;]+)/)[1];
 const options=['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'];
-const url=BASE+'/atelier?vue=sunset3d';
+const url=BASE+'/atelier?vue=sunset3d&monde=demo';
 
 async function parcours(port,nom,width,height,repli=false) {
   const page=await newPage(port,{width,height,mobile:width<800});

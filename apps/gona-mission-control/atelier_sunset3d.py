@@ -120,7 +120,7 @@ def depuis_reel(snap):
         avertissement='Lecture Kanban réelle en lecture seule. Aucune donnée publiée par cette vue.',
         postes=postes,
         gona=dict(nom='GONA', role='Direction · directrice 3D originale', envoi=False, fil=[],
-                  note='Source réelle : le fil de conversation n’est pas connecté à cette vue.'),
+                  note="Source réelle en lecture seule : la conversation s'ouvre dans Mission Control, bouton Parler à GONA."),
         compteurs=dict(atoi=sum(t['zone'] == 'atoi' for t in taches),
                        blocages=sum(bool(t['bloque']) for t in taches),
                        resultats=sum(bool(t['resultat']) for t in taches),

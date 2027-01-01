@@ -55,7 +55,9 @@ class Routes(unittest.TestCase):
 
     def test_pages(self):
         for suffixe, texte in [('', b'banc de test V2'), ('?vue=sunset', b'sunset.js'),
-                               ('?vue=sunset3d', b'sunset3d.js')]:
+                               ('?vue=sunset3d', b'sunset3d.js'),
+                               ('?monde=reel&vue=sunset3d', b'id="bascule" hidden'),
+                               ('?vue=sunset3d&monde=demo', b'sunset3d.js')]:
             code, headers, body = self.requete('/atelier' + suffixe)
             self.assertEqual(code, 200)
             self.assertIn(texte, body)
@@ -118,6 +120,9 @@ class DepuisReel(unittest.TestCase):
         self.assertEqual(missions[1]['blocage'], dict(categorie='technique', cause='raison technique (outil)'))
         self.assertEqual(missions[3]['resultat'], 'Résultat disponible')
         self.assertEqual(d['compteurs'], dict(atoi=0, blocages=1, resultats=1, production=1))
+        self.assertEqual(set(d['gona']), set(demo()['gona']))
+        self.assertEqual(d['gona']['note'], "Source réelle en lecture seule : la conversation s'ouvre "
+                         "dans Mission Control, bouton Parler à GONA.")
         self.assertEqual(d['gona']['fil'], [])
         self.assertIs(d['gona']['envoi'], False)
         self.assertEqual(d['gona']['role'], 'Direction · directrice 3D originale')

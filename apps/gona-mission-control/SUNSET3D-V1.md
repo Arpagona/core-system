@@ -1,39 +1,41 @@
 # Sunset Headquarters — V1 jouable Three.js (volumes gris)
 
-Brouillon de travail de la PR liée à l'issue publique #328. Aucune production modifiée.
+Issue publique #328. Cette fiche décrit le comportement de la version, sans attester d’un déploiement.
 
 ## Accès
 
-- `GET /atelier?vue=sunset3d` : page expérimentale `web/sunset3d.html` (Three.js, volumes gris, démo fictive).
-- `GET /atelier` (ancienne vue) et `GET /atelier?vue=sunset` (vue légère Sunset) : **inchangés**, toujours servis comme avant.
-- Sur la mezzanine, sélectionner GONA dans la scène ou via `Liste` ouvre son fil en lecture seule. La directrice se tourne vers la caméra et salue de la main gauche. En mouvement réduit, elle prend directement la pose.
+- Le bouton **Sunset** ouvre directement la villa 3D de production dans Mission Control à l’adresse `/atelier?monde=reel&vue=sunset3d`. Même sans `monde`, `/atelier?vue=sunset3d` utilise la source réelle authentifiée.
+- **Vue légère** ouvre `/atelier?vue=sunset&monde=reel` avec le tableau courant. On peut aussi utiliser `/?atelier=legere`. Rouvrir Sunset conserve cette vue. Depuis **Ancienne vue** (`/?atelier=classique`), Sunset ramène à la 3D.
+- Sélectionner GONA sur la mezzanine ou dans **Liste** ouvre son panneau. La directrice se tourne vers la caméra et salue de la main gauche. En mouvement réduit, elle prend directement la pose.
 - Repli : si WebGL est absent (ou si le module Three.js ne se charge pas), la page redirige vers la vue légère en conservant le mode demandé et le tableau en réel.
 
 ## Périmètre V1
 
 1. Villa en L autour d'un patio (volumes gris, aucune texture) : réception à gauche au premier plan, axe piéton dégagé, quatre postes en deux îlots au centre, local technique vitré en retrait à droite, escalier au fond vers la mezzanine et le bureau de GONA.
 2. Démarrage manuel stable, en vue d’ensemble sur bureau et près de l’entrée jusqu’à 660 px. Le bouton `Ensemble` recadre uniquement la caméra. Le panneau, la sélection, la mission suivie et l’historique sont conservés. Une ouverture depuis ce cadrage permet d’y revenir avec Retour, × ou Échap. Rejouer lance le parcours déterministe en une prise (~20 s), étiquettes masquées :
-   vue d'ensemble → orbite partielle → entrée dans la salle → un agent rétro traverse la porte vitrée sans traverser le mobilier → la caméra le suit jusqu'à son poste → sélection du poste → la fiche montre la mission, le responsable, l'état, la dernière mise à jour, le blocage et sa cause, l'échange associé → GONA sur la mezzanine se tourne et ouvre sa conversation (lecture seule, aucun envoi) → retour au cadrage précédent sans perdre la mission.
+   vue d'ensemble → orbite partielle → entrée dans la salle → un agent rétro traverse la porte vitrée sans traverser le mobilier → la caméra le suit jusqu'à son poste → sélection du poste → la fiche montre la mission, le responsable, l'état, la dernière mise à jour, le blocage et sa cause, l'échange associé → GONA sur la mezzanine se tourne et ouvre son panneau de conversation → retour au cadrage précédent sans perdre la mission.
 3. Boutons : `Rejouer`, `Liste` (six postes, Agent et GONA, accessibles aussi par Entrée ou Espace), `Vue légère` (repli), `Retour` / `Échap` (remonter d'un niveau).
 4. En démo, À toi, Blocages et Résultats cadrent la réception, le poste 1 et le poste 3. Production liste les deux missions en cours. Le résumé ouvre la fiche indiquée. **Blocage prioritaire** désigne le premier poste bloqué dans l’ordre réception, postes 1 à 4, local technique. Sans blocage, **Mission suivie** désigne la mission suivie, sinon **Mission en cours** présente la première mission en cours ou, à défaut, la première mission renseignée. Sans référence de mission, le résumé est masqué.
 5. Glisser pour tourner et changer de hauteur, pincer ou utiliser la molette pour zoomer. Le premier volume opaque rencontré intercepte le survol et la sélection. Les vitrages laissent passer le rayon. Un clic ou un toucher sur l’agent lance le suivi jusqu’au poste 1. GONA ouvre son fil à la demande.
 
 ## Critère métier non négociable
 
-- Hermès/Kanban reste la référence. La démo par défaut ne lit aucune donnée réelle : l'API de démo `/api/atelier/sunset3d/demo` renvoie un jeu **fictif, déterministe**, marqué `fictif: true`.
+- Hermès/Kanban reste la référence. Seule l’URL explicite `/atelier?vue=sunset3d&monde=demo` active la démo pour les tests et la prévisualisation. Elle ne lit aucune donnée réelle.
 - Chaque poste expose : mission (référence et titre), responsable, état, dernière mise à jour, blocage (cause) et échange associé.
 - Une donnée absente ou périmée est **affichée comme telle** (« non renseignée », « aucun échange associé », « horodatage fictif ») : aucune activité n'est inventée.
-- Aucun envoi : le fil de GONA est en lecture seule et le dit.
+- La page 3D ne comporte aucun champ de saisie et n’envoie aucun message de conversation. En démo, le fil fictif est en lecture seule.
 
 ## Chemin Réel
 
-Pour l’essai privé, ouvrir `/atelier?vue=sunset3d&monde=reel&board=gona` ou choisir **Réel** dans la démo. La page accepte `gona` par défaut et `default`. **Démo** revient aux données fictives. Sans session Mission Control, l’API refuse la lecture.
+Le tableau par défaut est `gona`. Le paramètre `board=default` sélectionne l’autre tableau. Sans session Mission Control, l’API refuse la lecture. Le lien **Réel** de la démo conserve le tableau. La vue réelle ne propose aucun lien vers la démo.
 
-`GET /api/atelier/sunset3d/reel?board=gona` traduit à l’ouverture le même instantané expurgé que la vue légère. La réponse indique `monde: "reel"` et `fictif: false`. Elle exclut l’identité du lecteur, les pièces jointes et le journal brut. Seuls les quatre derniers libellés du journal apparaissent dans l’échange associé. Aucune commande, écriture Kanban ou publication de données réelles. Le fil GONA reste déconnecté. La source ne fournit ni détail ni action de blocage.
+`GET /api/atelier/sunset3d/reel?board=gona` traduit à l’ouverture le même instantané expurgé que la vue légère. La réponse indique `monde: "reel"` et `fictif: false`. Elle exclut l’identité du lecteur, les pièces jointes et le journal brut. Seuls les quatre derniers libellés du journal apparaissent dans l’échange associé. Aucune commande, écriture Kanban ou publication de données réelles. La source conserve `gona.fil: []` et `gona.envoi: false`. La source ne fournit ni détail ni action de blocage.
 
 Les compteurs portent sur toutes les tâches de l’instantané. Chaque carte apparaît au plus une fois. La réception, le blocage (poste 1), le résultat (poste 3), la production (poste 2) et le local technique (exception ou report) prennent chacun la première carte disponible correspondante, dans cet ordre. Le poste 4 accueille la première autre carte ouverte. Les postes vides indiquent « Libre ». Production liste les postes en cours. À toi, Blocages et Résultats ouvrent directement la fiche si un seul poste correspond. Si plusieurs correspondent, la liste filtrée indique leur nombre et permet de choisir un dossier. Si aucun ne correspond, la liste complète explique cette absence.
 
-Si la lecture échoue ou si la réponse est invalide, l’en-tête, le statut et les fiches signalent le retour à la démo fictive. Dans `etat()`, `monde` et `fictif` décrivent les données affichées, tandis que `mode` conserve le mode d’interaction.
+Si la lecture échoue ou si la réponse est invalide, la villa grise reste accessible. Le statut « Source réelle indisponible » invite à réessayer ou à ouvrir la vue légère. Les compteurs affichent « – », le résumé disparaît et les six postes indiquent « Donnée indisponible » dans la liste et les fiches. Aucun appel à la démo. `etat()` conserve `monde: 'reel'` et `fictif: false`, avec `indisponible: true` pendant la panne et `false` en fonctionnement normal.
+
+En réel, **Parler à GONA** demande au parent de même origine d’ouvrir la conversation Mission Control par `postMessage` (`source: 'gona-atelier'`, `type: 'conversation:ouvrir'`). La fermeture du calque conserve le cadrage et la sélection. Hors iframe, une indication renvoie vers l’onglet Atelier.
 
 ## Données fictives (`atelier_sunset3d.py`)
 
@@ -47,7 +49,7 @@ Si la lecture échoue ou si la réponse est invalide, l’en-tête, le statut et
 
 - WebGL absent ou module Three.js en échec → redirection vers `/atelier?vue=sunset&monde=demo` ou `/atelier?vue=sunset&monde=reel&board=…`.
 - `server.py` : `send_atelier_page` accepte `vue=sunset3d` ; liste blanche statique : `/sunset3d.js`, `/sunset3d.css`, `/vendor/three.module.min.js` ; `/api/version` inclut `sunset3d.html`, `sunset3d.js`, `sunset3d.css`.
-- Fichiers de la vue actuelle (`sunset.*`, `atelier.*`, `app.js`) non modifiés.
+- Les vues légère et classique conservent leurs fichiers et leurs routes.
 
 ## Atelier et personnages 3D
 
@@ -74,8 +76,9 @@ GONA porte une veste grise à revers blancs et des bottines sombres. Son carré 
 
 ## Tests
 
-- `node tests/e2e/sunset3d_reel.mjs` lance un banc synthétique jetable sur le port 18746 et Chrome sur 19456 (bureau et mobile, bascule et erreur 503).
-- `python3 -m unittest tests.test_atelier_sunset3d tests.test_atelier_sunset` : contrats réel et fictif, routes, repli de routage, vue par défaut inchangée.
+- `node tests/e2e/sunset3d_reel.mjs` lance un banc synthétique jetable sur le port 18746 et Chrome sur 19456 et 19457. Il couvre le réel par défaut, la démo explicite, le bouton hors iframe, l’erreur 503 et la réponse 200 hors contrat et le repli réel sans WebGL.
+- `python3 -m unittest tests.test_atelier_sunset3d tests.test_atelier_sunset tests.test_atelier` vérifie les contrats, les routes et l’entrée 3D.
+- Sur le banc synthétique décrit ci-dessous, `atelier_sunset_defaut.mjs` vérifie les trois vues et le rechargement. `atelier_chat_superposition.mjs` vérifie le clic sur GONA, les contrôles d’origine et la conservation de la scène sur bureau et mobile.
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_parcours.mjs captures --temps-reel` (banc synthétique démarré comme dans `tests/e2e/atelier_sunset_defaut.mjs`, port 18745) : parcours complet bureau 1440×900 et pliable 390×844 et 717×512, sélection, retour, fil GONA sans envoi, API indisponible et repli sans WebGL. Sans l’option `--temps-reel`, la recette avance uniquement par positions déterministes.
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_manuel.mjs captures` utilise le même banc et pilote la souris, le clavier et le tactile émulé par CDP. La recette vérifie le geste direct sur GONA et le retour au poste 4 après Ensemble. Le navigateur intercepte les variantes sans détail ni action, sans blocage, avec deux blocages, avec un blocage au poste 2 et sans mission.
 - `node --check` sur les nouveaux scripts, `git diff --check`.
