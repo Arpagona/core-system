@@ -1265,7 +1265,8 @@ const Atelier = {
     const f = $("atelier-frame");
     if (!f) return;
     const src = f.getAttribute("src") || "";
-    if (src === "about:blank" || !src) f.src = "/atelier?monde=reel";
+    if (src === "about:blank" || !src) f.src = "/atelier?monde=reel" +
+      (new URLSearchParams(location.search).get("atelier") === "sunset" ? "&vue=sunset" : "");
   }
 };
 

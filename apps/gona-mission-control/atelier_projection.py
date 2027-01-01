@@ -282,7 +282,9 @@ def _plan_du_run(payload):
         d = json.loads(payload or '{}')
     except ValueError:
         return None
-    note = str((d or {}).get('note') or '')
+    if not isinstance(d, dict):
+        return None
+    note = str(d.get('note') or '')
     if 'MC_PLAN_V1' not in note:
         return None
     brut = note.split('MC_PLAN_V1', 1)[1].strip()
@@ -290,7 +292,7 @@ def _plan_du_run(payload):
         p = json.loads(brut)
     except ValueError:
         return None
-    if not isinstance(p, dict):
+    if not isinstance(p, dict) or not isinstance(p.get('steps'), list):
         return None
     etapes = []
     for e in p.get('steps') or []:
@@ -313,7 +315,7 @@ class Registre:
         self.lectures = 0
 
     # -- lecture SQLite -------------------------------------------------------------------------
-    def _lire(self, now):
+    def _lire(self, now, complement=None):
         path = self.cfg.board_path(self.board)
         lots, verrous = lire_atoi(self.cfg)
         con = _ro(path)
@@ -384,6 +386,8 @@ class Registre:
                 elif SECURITE.search(r['body'] or ''):
                     motif = 'arrêt de sécurité inscrit sur la carte'
                 secu_commentaires[r['task_id']] = motif
+            if complement is not None:
+                complement(con, taches, tries)
             con.execute('rollback')
         finally:
             con.close()
@@ -561,7 +565,10 @@ class Registre:
         gen = 'g' + empreinte
         self.max_event_id = max_event
         self.temps_snapshot = temps
-        if gen not in self.generations:
+        if gen in self.generations:
+            # Le tri paginé est stable, les signaux et le curseur restent vivants.
+            self.generations[gen] = dict(self.generations[gen], cartes=cartes, max_event_id=max_event, temps=temps)
+        else:
             closes = sorted(((c['_completed_at'], c['id'], k) for k, c in cartes.items()
                              if c['raw']['status'] in ('done', 'archived')), key=lambda x: (x[0], x[1]), reverse=True)
             self.generations[gen] = {'cartes': cartes, 'closes': closes, 'max_event_id': max_event,

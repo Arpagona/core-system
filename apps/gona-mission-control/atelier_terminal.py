@@ -158,9 +158,10 @@ def _carte_par_argv(dossier, parent):
         except OSError:
             break
         for a in argv:
-            m = re.search(r'/workspaces/(t_[a-zA-Z0-9_-]+)(?:/|$)', a)
-            if m:
-                return m.group(1)
+            # Le script peut lui-même être dans un workspace de test imbriqué.
+            cartes = re.findall(r'/workspaces/(t_[a-zA-Z0-9_-]+)(?=/|$)', a)
+            if cartes:
+                return cartes[-1]
         try:
             anc_parent, _ = _stat(anc)
         except (OSError, ValueError, IndexError):

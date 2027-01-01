@@ -59,7 +59,7 @@ const arrondi = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 // -- état client ------------------------------------------------------------------------------------
 const PARAMS = new URLSearchParams(location.search);
 const M = {
-  monde: PARAMS.get('monde') === 'reel' ? 'reel' : 'demo', board: 'gona', snap: null,
+  monde: PARAMS.get('monde') === 'reel' ? 'reel' : 'demo', board: PARAMS.get('board') || 'gona', snap: null,
   taches: new Map(), agents: new Map(), tachesListe: [], agentsListe: [],
   dernierEvent: 0, flux: null, fluxEtat: '', fluxOk: true, derniereSynchro: 0, dernierSignal: 0,
   selection: null, salle: null, suivi: null, commande: null, chats: [], journalFlux: [], rattrapage: false,

@@ -136,6 +136,67 @@ class AtelierDansMissionControl(unittest.TestCase):
             self.assertEqual(s, 200, ressource)
             self.assertIn(type_, t.get('Content-Type', ''), ressource)
 
+    def test_sunset_optionnel_et_authentifie(self):
+        status, headers, page = self.requete('/atelier?vue=sunset')
+        self.assertEqual(status, 200)
+        self.assertIn(b'sunset.js', page)
+        self.assertIn("frame-ancestors 'self'", headers['Content-Security-Policy'])
+        for suffix in ('.js', '.css', '-scene.js', '-gona.svg', '.webp', '-terrasse.webp', '-mini.webp'):
+            self.assertEqual(self.requete('/sunset' + suffix)[0], 200)
+        self.assertNotIn(b'sunset.js', self.requete('/atelier?monde=reel')[2])
+        url = '/api/atelier/snapshot?vue=sunset&monde=reel&board=gona'
+        self.assertEqual(self.requete(url)[0], 401)
+        code, _, snap = self.requete(url, entetes=self.session())
+        self.assertEqual(code, 200)
+        self.assertEqual(len(snap['taches']), 3)
+        self.assertNotIn('actions', str(snap))
+        self.assertNotIn('chats', snap)
+        self.assertNotIn('owner', str(snap))
+        self.assertNotIn('worker_pid', str(snap))
+
+    def test_retour_historique_sans_migration(self):
+        before = self.gona_db.read_bytes()
+        page = (server.ROOT / 'web' / 'atelier.html').read_bytes()
+        self.assertEqual(self.requete('/atelier')[2], page)
+        self.assertEqual(self.requete('/atelier?vue=sunset')[0], 200)
+        code, _, _ = self.requete('/api/atelier/snapshot?vue=sunset', entetes=self.session())
+        self.assertEqual(code, 200)
+        self.assertEqual(self.requete('/atelier')[2], page)
+        self.assertEqual(self.gona_db.read_bytes(), before)
+
+    def test_villa_technique(self):
+        with patch.object(server._atelier_b70, 'sonde') as sonde:
+            sonde.return_value.releve.return_value = dict(disponible=True, epoch=time.time()-20,
+                temperature=dict(courante_c=63), inference=dict(url='privé'), etat='arrete')
+            code, _, data = self.requete('/api/atelier/b70?vue=sunset', entetes=self.session())
+            self.assertEqual(code, 200)
+            self.assertGreaterEqual(data['age'], 20)
+            self.assertEqual(data['temperature'], 63)
+            self.assertNotIn('privé', str(data))
+            self.assertNotIn('arrete', str(data))
+
+    def test_villa_livrable(self):
+        url = '/api/atelier/piece?board=gona&ref='
+        self.assertEqual(self.requete(url+'x')[0], 401)
+        with patch.object(server.Handler, 'humain', return_value=False):
+            self.assertEqual(self.requete(url+'x', entetes=self.session())[0], 403)
+        piece = self.root / 'exemple.pdf'
+        piece.write_bytes(b'demo')
+        with sqlite3.connect(self.gona_db) as con:
+            con.execute('create table task_attachments(id integer,task_id text,stored_path text)')
+            con.execute("insert into task_attachments values (1,'t_a0000003',?)", (str(piece),))
+        try:
+            with patch.object(server, 'FILE_ROOTS', (self.root,)), patch.object(server.Handler,'humain',return_value=True):
+                _, _, s = self.requete('/api/atelier/snapshot?vue=sunset', entetes=self.session())
+                self.assertNotIn('exemple.pdf', str(s))
+                ref = s['taches'][-1]['pieces'][0]
+                self.assertEqual(self.requete(url+ref, entetes=self.session())[2], b'demo')
+                piece.unlink()
+                self.assertEqual(self.requete(url+ref, entetes=self.session())[0], 404)
+        finally:
+            con.execute('drop table task_attachments')
+            con.close()
+
     def test_me_publie_l_atelier_quand_le_kanban_est_lisible(self):
         statut, _, me = self.requete('/api/me', entetes=self.session())
         self.assertEqual(statut, 200)
