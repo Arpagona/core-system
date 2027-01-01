@@ -154,6 +154,13 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
         for e in con.execute("select task_id,run_id,id,created_at,payload from task_events "
                              "where kind='completed' order by created_at,id"):
             closes[e['task_id']] = e
+        # Les 60 lignes par tentative ne sont utiles que pour les cartes de la fenêtre.
+        # Même ordre et mêmes filtres que la projection. Une clôture exige completed.
+        scoped = [t for t in tasks if (not tenant or t['tenant'] == tenant)
+                  and (not responsable or t['assignee'] == responsable)]
+        closed = sorted((t for t in scoped if t['status'] == 'done' and t['id'] in closes),
+                        key=lambda t: (float(t['completed_at'] or 0), t['id']), reverse=True)
+        scope = [t for t in scoped if t['status'] not in ('done', 'archived')] + closed[:3]
         attachments = defaultdict(list)
         if con.execute("select 1 from sqlite_master where type='table' and name='task_attachments'").fetchone():
             for row in con.execute('select task_id,stored_path from task_attachments order by id'):
@@ -165,10 +172,8 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
                 key = r['task_id']
                 last[key] = max(last.get(key, (0, 0)), (r['ended_at'], r['id']))
         tries = {}
-        for task in tasks:
+        for task in scope:
             tid = task['id']
-            if task['status'] == 'archived':
-                continue
             end = closes.get(tid) if task['status'] == 'done' else None
             rid = end['run_id'] if end else task['current_run_id']
             if not rid and task['status'] == 'blocked' and tid in last:
@@ -183,12 +188,20 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
         history = defaultdict(lambda: deque(maxlen=60))
         plans = {}
         work = set()
-        for e in con.execute("""select id,task_id,run_id,kind,created_at,
+        # Requête indexée en lots pour ne pas dépasser la limite de paramètres SQLite.
+        def events():
+            ids = [r['id'] for r in tries.values()]
+            for offset in range(0, len(ids), 400):
+                batch = ids[offset:offset+400]
+                marks = ','.join('?' for _ in batch)
+                yield from con.execute(f"""select id,task_id,run_id,kind,created_at,
                 case when kind='heartbeat' and payload like '%MC_PLAN_V1%' then payload end as plan,
                 case when kind in ('tool_call','tool_result','rate_limited','file_changed','completed',
                                   'worker_result') then payload end as trace
-                from task_events where run_id is not null and
-                (kind!='heartbeat' or payload like '%MC_PLAN_V1%') order by created_at,id"""):
+                from task_events where run_id in ({marks}) and
+                (kind!='heartbeat' or payload like '%MC_PLAN_V1%') order by created_at,id""", batch)
+
+        for e in events():
             tid = e['task_id']
             run = tries.get(tid)
             if not run or e['run_id'] != run['id'] or not e['created_at'] or e['created_at'] > now:

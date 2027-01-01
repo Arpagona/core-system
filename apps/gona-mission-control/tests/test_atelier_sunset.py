@@ -183,3 +183,17 @@ class Production(unittest.TestCase):
                                       vram=dict(utilisee_mib=0), ventilateur=dict(rpm=145)))
             self.assertEqual((r['age'], r['charge'], r['utilisee'], r['ventilateur']), (20, 0, 0, 145))
             self.assertLess(sunset.technique(dict(epoch=1001))['age'], 0)
+
+    def test_fenetre_des_journaux_apres_filtrage(self):
+        with closing(sqlite3.connect(self.db)) as con, con:
+            for i in range(6):
+                tid = 'z%d' % i
+                con.execute("insert into tasks(id,status,tenant,assignee,completed_at) values(?,'done',?,?,?)",
+                            (tid, 'autre' if i==4 else 'demo', 'Ada' if i==5 else 'Leo', 900+i))
+                con.execute("insert into task_events(task_id,kind,created_at) values(?,'completed',?)",
+                            (tid, 900+i))
+            con.execute("insert into tasks(id,status,tenant,assignee,completed_at) "
+                        "values('sans-preuve','done','demo','Leo',999)")
+        s = sunset.reel(self.reg, 1000, tenant='demo', responsable='Leo')
+        self.assertEqual(s['closes'], 4)
+        self.assertEqual([i['key'] for i in s['taches']], ['gona/z3','gona/z2','gona/z1'])

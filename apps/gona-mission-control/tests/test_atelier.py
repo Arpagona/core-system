@@ -141,7 +141,7 @@ class AtelierDansMissionControl(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'sunset.js', page)
         self.assertIn("frame-ancestors 'self'", headers['Content-Security-Policy'])
-        for suffix in ('.js', '.css', '-scene.js', '-gona.svg', '.webp', '-terrasse.webp'):
+        for suffix in ('.js', '.css', '-scene.js', '-gona.svg', '.webp', '-terrasse.webp', '-mini.webp'):
             self.assertEqual(self.requete('/sunset' + suffix)[0], 200)
         self.assertNotIn(b'sunset.js', self.requete('/atelier?monde=reel')[2])
         url = '/api/atelier/snapshot?vue=sunset&monde=reel&board=gona'
@@ -153,6 +153,16 @@ class AtelierDansMissionControl(unittest.TestCase):
         self.assertNotIn('chats', snap)
         self.assertNotIn('owner', str(snap))
         self.assertNotIn('worker_pid', str(snap))
+
+    def test_retour_historique_sans_migration(self):
+        before = self.gona_db.read_bytes()
+        page = (server.ROOT / 'web' / 'atelier.html').read_bytes()
+        self.assertEqual(self.requete('/atelier')[2], page)
+        self.assertEqual(self.requete('/atelier?vue=sunset')[0], 200)
+        code, _, _ = self.requete('/api/atelier/snapshot?vue=sunset', entetes=self.session())
+        self.assertEqual(code, 200)
+        self.assertEqual(self.requete('/atelier')[2], page)
+        self.assertEqual(self.gona_db.read_bytes(), before)
 
     def test_villa_technique(self):
         with patch.object(server._atelier_b70, 'sonde') as sonde:
