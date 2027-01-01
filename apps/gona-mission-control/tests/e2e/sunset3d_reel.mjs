@@ -36,7 +36,7 @@ async function parcours(port,cookie,width,height) {
     await page.setCookie('gona_mc',cookie,base);
     await page.goto(url,300);
     await pret('reel');
-    assert.equal(await texte('#origine'),'Source réelle · lecture seule');
+    assert.match(await texte('#origine'),/^Source réelle · lecture seule · instantané \d\d:\d\d:\d\d$/);
     assert(await page.eval("document.querySelector('#bascule').hidden && !__sunset3d.etat().indisponible"));
     assert.equal(await page.eval("document.querySelector('#legere').href"),base+'/atelier?vue=sunset&monde=reel&board=gona');
     assert.deepEqual(await compteurs(),[0,1,1,1]);
@@ -81,6 +81,7 @@ async function parcours(port,cookie,width,height) {
     await pret('reel');
     assert(await page.eval("__sunset3d.etat().indisponible && document.querySelector('#bascule').hidden && document.querySelector('#focus').hidden"));
     assert.equal(await texte('#origine'),'Source réelle indisponible');
+    assert(await page.eval("!document.querySelector('#reessayer').hidden && document.querySelector('#reessayer').innerText==='Réessayer'"));
     assert.match(await texte('[role=status]'),/Source réelle indisponible.*Vue légère/);
     assert.deepEqual(await page.eval("Array.from(document.querySelectorAll('#compteurs strong'),e=>e.textContent)"),Array(4).fill('–'));
     await clic('#liste');

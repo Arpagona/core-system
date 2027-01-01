@@ -46,6 +46,11 @@ strong { font-size:19px; color:var(--gold) }
 #focus strong { overflow-wrap:anywhere; max-width:100%; font-size:16px; color:#fff5e8 }
 #focus small { font-size:12px }
 #compteurs { gap:6px }
+#reessayer { color:var(--ink); background:var(--gold) }
+#contenu h3 { margin-top:16px }
+.hors-item { padding:9px 0; border-top:1px solid #ffffff1f }
+.hors-item strong { display:block; font-size:15px; color:#fff5e8; overflow-wrap:anywhere }
+.hors-item small { display:block }
 @media(max-width:1100px) {
   footer { gap:6px }
   #focus { width:100%; align-items:center }
