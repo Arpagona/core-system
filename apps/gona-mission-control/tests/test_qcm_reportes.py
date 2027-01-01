@@ -132,15 +132,17 @@ class ReportsQcm(unittest.TestCase):
                 qcm.report(*args)
         self.assertFalse((self.root / 'reports.json').exists())
 
-    def test_sync_ancien_report_local_ne_remplace_jamais(self):
+    def test_sync_ancien_report_local_ne_raccourcit_jamais(self):
         # Un ancien report local (localStorage) arrive en sync : il crée le report s'il n'existe pas…
         self.assertEqual(qcm.report('veille-2027-01-01', 'a-fluidifia', '2027-01-05', sync=True)['date'], '2027-01-05')
-        # … mais un second envoi (autre appareil, date différente) ne remplace pas le report enregistré.
+        # … une date plus courte venue d'un autre appareil ne raccourcit pas le report enregistré…
         r = qcm.report('veille-2027-01-01', 'a-fluidifia', '2027-01-02', sync=True)
         self.assertTrue(r.get('conserve')); self.assertEqual(r['date'], '2027-01-05')
         self.assertEqual(json.loads((self.root / 'reports.json').read_text()),
                          {'veille-2027-01-01/a-fluidifia': '2027-01-05'})
-        # Un report explicite (bouton Reporter) fixe la date choisie.
+        # … une date plus lointaine le prolonge (choix plus récent sur cet appareil)…
+        self.assertEqual(qcm.report('veille-2027-01-01', 'a-fluidifia', '2027-01-09', sync=True)['date'], '2027-01-09')
+        # … et un report explicite (bouton Reporter) fixe la date choisie, même plus courte.
         self.assertEqual(qcm.report('veille-2027-01-01', 'a-fluidifia', '2027-01-07')['date'], '2027-01-07')
         # Une date passée en sync est ignorée sans erreur (horloge d'appareil en retard) : la question reste visible.
         self.assertTrue(qcm.report('veille-2027-01-01', 'b-lbke', '2026-12-30', sync=True).get('ignore'))

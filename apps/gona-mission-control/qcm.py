@@ -330,7 +330,10 @@ def report(set_id, item_id, date_iso, sync=False):
             raise QcmError('Cette question est déjà répondue.', 'question_inconnue')
         d = {k: v for k, v in _lire_reports().items() if v > aujourd.isoformat()}
         if sync and cle in d:
-            return {'ok': True, 'set': set_id, 'item': item_id, 'date': d[cle], 'conserve': True}
+            # Ancien report local d'un autre appareil : il ne raccourcit jamais le report enregistré ;
+            # une date plus lointaine (choix plus récent sur cet appareil) le prolonge.
+            if date_iso <= d[cle]:
+                return {'ok': True, 'set': set_id, 'item': item_id, 'date': d[cle], 'conserve': True}
         d[cle] = date_iso
         _ecrire_reports(d)
     return {'ok': True, 'set': set_id, 'item': item_id, 'date': date_iso}
