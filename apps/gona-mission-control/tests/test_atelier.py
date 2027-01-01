@@ -154,32 +154,36 @@ class AtelierDansMissionControl(unittest.TestCase):
         self.assertNotIn('owner', str(snap))
         self.assertNotIn('worker_pid', str(snap))
 
-    def test_selecteur_sunset_dans_application(self):
-        # Sélecteur de vue dans l'onglet L'Atelier (01/01/2027) : Sunset Headquarters visible sans paramètre d'URL.
+    def test_entree_sunset_par_defaut(self):
+        # Entrée Sunset de la navigation principale (01/01/2027) : Sunset réel par défaut, sans sélecteur.
         status, _, page = self.requete('/')
         self.assertEqual(status, 200)
         html = page.decode('utf-8')
-        self.assertIn('class="atelier-vues"', html)
-        self.assertRegex(html, r'data-atelier-vue="classique" aria-pressed="true">Vue classique<')
-        self.assertRegex(html, r'data-atelier-vue="sunset" aria-pressed="false">Sunset Headquarters<')
-        # Le sélecteur est dans la vue Atelier, avant l'iframe : visible sans ouvrir de scène.
-        bloc = html.split('id="view-atelier"', 1)[1].split('id="atelier-frame"', 1)[0]
-        self.assertIn('data-atelier-vue="sunset"', bloc)
-        self.assertIn('data-atelier-vue="classique"', bloc)
-        # Le défaut reste la vue classique ; l'iframe démarre à blanc et le choix vaut pour tous les accès.
-        detail = page.decode('utf-8')
-        self.assertNotIn('src="/atelier?monde=reel"', detail)
+        self.assertIn('class="tab tab-sec tab-sunset"', html)
+        self.assertIn('data-view="atelier"', html)
+        self.assertIn('aria-label="Sunset Headquarters"', html)
+        self.assertRegex(html, r'<button class="tab tab-sec tab-sunset"[^>]*>\s*<svg class="tab-sunset-icone"')
+        self.assertRegex(html, r'<span>Sunset</span></button>')
+        self.assertNotIn('?>L\'Atelier</button>', html)
+        self.assertNotIn('atelier-vues', html)          # plus de sélecteur intermédiaire
+        self.assertNotIn('data-atelier-vue', html)
         status, _, app = self.requete('/app.js')
         self.assertEqual(status, 200)
-        self.assertIn(b'data-atelier-vue', app)
-        self.assertIn(b'&vue=sunset', app)
-        self.assertIn(b'mc.atelier.vue', app)
+        self.assertIn(b'&vue=sunset', app)               # Sunset est chargé par défaut
+        self.assertIn(b'VUES: ["sunset", "classique"]', app)
+        self.assertIn(b'get("atelier")', app)            # lien direct ?atelier=classique conservé
         status, _, css = self.requete('/alpha.css')
         self.assertEqual(status, 200)
-        self.assertIn(b'.atelier-vue', css)
-        # Les liens directs et le retour Sunset -> vue classique restent en place.
-        status, _, sunset = self.requete('/atelier?vue=sunset')
-        self.assertEqual(status, 200)
+        self.assertIn(b'#nav .tab.tab-sunset', css)
+        self.assertIn(b'linear-gradient(100deg,#ff9f43 0%,#ff7a59 55%,#ff5c8a 100%)', css)
+        self.assertIn(b'color:#1f0a14', css)
+        self.assertIn(b'#nav .tab.tab-sunset:focus-visible', css)
+        # L'ancienne vue reste servie par /atelier et par le lien de retour de Sunset : rien n'est supprimé.
+        code, _, classique = self.requete('/atelier')
+        self.assertEqual(code, 200)
+        self.assertIn(b'banc de test V2', classique)
+        code, _, sunset = self.requete('/atelier?vue=sunset')
+        self.assertEqual(code, 200)
         self.assertIn(b'id="ancien" href="/atelier?monde=reel"', sunset)
 
     def test_retour_historique_sans_migration(self):

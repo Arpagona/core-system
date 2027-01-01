@@ -1260,76 +1260,44 @@ async function openReportTarget(key) {
 const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "formation", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "navigateur", "atelier", "engagements", "settings"];
 // L'Atelier (30/12) : scène de gestion interactive du Kanban Hermès. Page isolée chargée dans l'onglet par iframe
 // (sa propre session, même origine) ; le chargement n'a lieu qu'à la première ouverture de l'onglet.
-// Sélecteur de vue (01/01/2027) : Sunset Headquarters ou vue classique, visible dans l'application sans paramètre
-// d'URL. La vue classique reste le défaut ; le choix explicite et le lien direct /?atelier=sunset sont conservés.
+// Sunset Headquarters est la vue par défaut (consigne Thibaud du 01/01/2027) : l'entrée Sunset de la navigation
+// ouvre directement /atelier?monde=reel&vue=sunset, sans sélecteur intermédiaire. L'ancienne vue reste un accès
+// secondaire (lien « Ancienne vue » de Sunset, ou lien direct /?atelier=classique) ; elle n'est pas supprimée.
 const Atelier = {
-  VUES: ["classique", "sunset"],
-  CLE: "mc.atelier.vue",
-  vue: "classique",
+  VUES: ["sunset", "classique"],
+  vue: "sunset",
   lien(vue) { return "/atelier?monde=reel" + (vue === "sunset" ? "&vue=sunset" : ""); },
   lue() {
     const p = new URLSearchParams(location.search).get("atelier");
-    if (this.VUES.includes(p)) return p;
-    try {
-      const v = localStorage.getItem(this.CLE);
-      if (this.VUES.includes(v)) return v;
-    } catch (e) {}
-    return "classique";
+    return this.VUES.includes(p) ? p : "sunset";
   },
-  retenir(vue) {
-    try { localStorage.setItem(this.CLE, vue); } catch (e) {}
-    try {
-      const u = new URL(location.href);
-      if (vue === "sunset") u.searchParams.set("atelier", "sunset");
-      else u.searchParams.delete("atelier");
-      history.replaceState(history.state, "", u.pathname + u.search + u.hash);
-    } catch (e) {}
-  },
-  peindre() {
-    for (const b of document.querySelectorAll("[data-atelier-vue]"))
-      b.setAttribute("aria-pressed", String(b.dataset.atelierVue === this.vue));
-  },
-  charger() {
+  charger(vue) {
     const f = $("atelier-frame");
-    if (f) f.src = this.lien(this.vue);
-  },
-  choisir(vue) {
-    if (!this.VUES.includes(vue)) return;
-    const change = vue !== this.vue;
-    this.vue = vue;
-    this.retenir(vue);
-    this.peindre();
-    const f = $("atelier-frame");
-    if (f && (change || !f.getAttribute("src") || f.getAttribute("src") === "about:blank")) this.charger();
+    if (f) f.src = this.lien(vue);
   },
   open() {
     const f = $("atelier-frame");
     if (!f) return;
     if (!f.dataset.vues) {
       f.dataset.vues = "1";
-      // Retour par un lien interne (« Ancienne vue ») ou par l'historique de l'iframe : le sélecteur suit la page affichée.
+      // L'ancienne vue (lien « Ancienne vue » ou historique de l'iframe) est suivie : l'entrée Sunset la ramène.
       f.addEventListener("load", () => {
         const src = f.getAttribute("src") || "";
         if (!src || src === "about:blank") return;
-        let vue;
         try {
           const u = new URL(f.contentWindow.location.href);
           if (!/^\/atelier/.test(u.pathname)) return;
-          vue = u.searchParams.get("vue") === "sunset" ? "sunset" : "classique";
-        } catch (e) { return; }
-        if (vue === this.vue) return;
-        this.vue = vue;
-        this.retenir(vue);
-        this.peindre();
+          this.vue = u.searchParams.get("vue") === "sunset" ? "sunset" : "classique";
+        } catch (e) {}
       });
-      for (const b of document.querySelectorAll("[data-atelier-vue]"))
-        b.addEventListener("click", () => this.choisir(b.dataset.atelierVue));
     }
     const src = f.getAttribute("src") || "";
     if (!src || src === "about:blank") {
       this.vue = this.lue();
-      this.peindre();
-      this.charger();
+      this.charger(this.vue);
+    } else if (this.vue !== "sunset") {
+      this.vue = "sunset";
+      this.charger("sunset");
     }
   }
 };

@@ -14,8 +14,10 @@ La clé `HERMES_KANBAN_TASK` du processus ou de ses cinq premiers ancêtres perm
 
 La démo locale de relais s’active uniquement avec `?monde=demo&relais=1`. Elle affiche une simulation locale sans créer d’activité réelle.
 
-## Sélecteur de vue (01/01/2027)
+## Entrée Sunset et vue par défaut (01/01/2027)
 
-L'onglet L'Atelier de Mission Control porte, au-dessus de l'iframe, deux boutons : **Vue classique** et **Sunset Headquarters**. La vue classique reste le défaut : sans choix explicite et sans paramètre d'URL, `/atelier?monde=reel` est chargée dans l'iframe. Un clic sur Sunset Headquarters charge `/atelier?monde=reel&vue=sunset` dans la même session, sans changer de page.
+L'entrée de la navigation principale qui ouvre L'Atelier est un bouton **Sunset** : dégradé orange vers rose, petit palmier et soleil couchant en SVG (même origine, pas d'image externe), texte sombre `#1f0a14` contrasté (≥ 6,4 sur les trois arrêts du dégradé), focus visible. Il remplace l'ancienne entrée « L'Atelier ». Un clic ouvre directement **Sunset Headquarters** en mode réel : l'iframe charge `/atelier?monde=reel&vue=sunset`, sans sélecteur intermédiaire.
 
-Le choix explicite est gardé (`localStorage` `mc.atelier.vue`) et l'adresse de l'onglet porte `?atelier=sunset` ; `?atelier=classique` revient à la vue classique. Un lien direct `/?atelier=sunset` ouvre Sunset à l'ouverture de l'onglet, comme avant. Le sélecteur suit la page réellement affichée : le lien « Ancienne vue » de Sunset et l'historique de l'iframe réactivent « Vue classique ». Le serveur sert toujours `sunset.html` sur `/atelier?vue=sunset` et `atelier.html` sinon.
+L'ancienne vue n'est pas supprimée : le lien discret « Ancienne vue » de Sunset charge `/atelier?monde=reel` dans l'iframe, et un lien direct `/?atelier=classique` l'ouvre aussi. Un clic sur l'entrée Sunset depuis l'ancienne vue ramène Sunset ; sans paramètre, aucun autre chemin ne mène à l'ancienne vue. Le sélecteur à deux boutons n'existe plus.
+
+Le serveur est inchangé : `/atelier?vue=sunset` sert toujours `sunset.html` et `/atelier` sert `atelier.html` quand on ouvre la page seule. Le lien direct `/?atelier=sunset` reste valable.
