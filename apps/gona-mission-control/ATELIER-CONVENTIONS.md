@@ -13,3 +13,11 @@ Les workers sont des ordinateurs rétro affinés à écran CRT (48 × 44). Ils g
 La clé `HERMES_KANBAN_TASK` du processus ou de ses cinq premiers ancêtres permet de rattacher une mission au board consulté. Le panneau ne propose aucune commande. Dès la fin, l’erreur ou l’interruption du dernier processus, le prochain instantané retire le worker. L’onglet réel visible relit cet instantané toutes les 2,5 secondes. Aucun état de présence n’est enregistré.
 
 La démo locale de relais s’active uniquement avec `?monde=demo&relais=1`. Elle affiche une simulation locale sans créer d’activité réelle.
+
+## Entrée Sunset et vue par défaut (01/01/2027)
+
+L'entrée de la navigation principale qui ouvre L'Atelier est un bouton **Sunset** : dégradé orange vers rose, petit palmier et soleil couchant en SVG (même origine, pas d'image externe), texte sombre `#1f0a14` contrasté (≥ 6,4 sur les trois arrêts du dégradé), focus visible. Il remplace l'ancienne entrée « L'Atelier ». Un clic ouvre directement **Sunset Headquarters** en mode réel : l'iframe charge `/atelier?monde=reel&vue=sunset`, sans sélecteur intermédiaire.
+
+L'ancienne vue n'est pas supprimée : le lien discret « Ancienne vue » de Sunset charge `/atelier?monde=reel` dans l'iframe, et un lien direct `/?atelier=classique` l'ouvre aussi. Un clic sur l'entrée Sunset depuis l'ancienne vue ramène Sunset ; sans paramètre, aucun autre chemin ne mène à l'ancienne vue. Le sélecteur à deux boutons n'existe plus.
+
+Le serveur est inchangé : `/atelier?vue=sunset` sert toujours `sunset.html` et `/atelier` sert `atelier.html` quand on ouvre la page seule. Le lien direct `/?atelier=sunset` reste valable.

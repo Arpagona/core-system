@@ -1260,13 +1260,45 @@ async function openReportTarget(key) {
 const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "formation", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "navigateur", "atelier", "engagements", "settings"];
 // L'Atelier (30/12) : scène de gestion interactive du Kanban Hermès. Page isolée chargée dans l'onglet par iframe
 // (sa propre session, même origine) ; le chargement n'a lieu qu'à la première ouverture de l'onglet.
+// Sunset Headquarters est la vue par défaut (consigne Thibaud du 01/01/2027) : l'entrée Sunset de la navigation
+// ouvre directement /atelier?monde=reel&vue=sunset, sans sélecteur intermédiaire. L'ancienne vue reste un accès
+// secondaire (lien « Ancienne vue » de Sunset, ou lien direct /?atelier=classique) ; elle n'est pas supprimée.
 const Atelier = {
+  VUES: ["sunset", "classique"],
+  vue: "sunset",
+  lien(vue) { return "/atelier?monde=reel" + (vue === "sunset" ? "&vue=sunset" : ""); },
+  lue() {
+    const p = new URLSearchParams(location.search).get("atelier");
+    return this.VUES.includes(p) ? p : "sunset";
+  },
+  charger(vue) {
+    const f = $("atelier-frame");
+    if (f) f.src = this.lien(vue);
+  },
   open() {
     const f = $("atelier-frame");
     if (!f) return;
+    if (!f.dataset.vues) {
+      f.dataset.vues = "1";
+      // L'ancienne vue (lien « Ancienne vue » ou historique de l'iframe) est suivie : l'entrée Sunset la ramène.
+      f.addEventListener("load", () => {
+        const src = f.getAttribute("src") || "";
+        if (!src || src === "about:blank") return;
+        try {
+          const u = new URL(f.contentWindow.location.href);
+          if (!/^\/atelier/.test(u.pathname)) return;
+          this.vue = u.searchParams.get("vue") === "sunset" ? "sunset" : "classique";
+        } catch (e) {}
+      });
+    }
     const src = f.getAttribute("src") || "";
-    if (src === "about:blank" || !src) f.src = "/atelier?monde=reel" +
-      (new URLSearchParams(location.search).get("atelier") === "sunset" ? "&vue=sunset" : "");
+    if (!src || src === "about:blank") {
+      this.vue = this.lue();
+      this.charger(this.vue);
+    } else if (this.vue !== "sunset") {
+      this.vue = "sunset";
+      this.charger("sunset");
+    }
   }
 };
 

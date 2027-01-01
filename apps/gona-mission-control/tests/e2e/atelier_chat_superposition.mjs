@@ -39,7 +39,7 @@ async function parcours(p, mobile) {
   async function geste(id) {
     const {x,y} = await p.eval(`(() => {
       const r = $(${JSON.stringify(id || "atelier-frame")}).getBoundingClientRect();
-      const pt = ${id ? "{x:r.width/2,y:r.height/2}" : 'banc.scene.__atelier.coordsObjet("gona")'};
+      const pt = ${id ? "{x:r.width/2,y:r.height/2}" : 'banc.gona()'};
       return {x:r.left+pt.x, y:r.top+pt.y};
     })()`);
     if (mobile) {
@@ -51,14 +51,23 @@ async function parcours(p, mobile) {
     }
   }
   async function ouvrir() {
+    // Sunset : le clic sur GONA ouvre sa fiche, d'où « Parler à GONA » demande le fil à Mission Control.
     await geste();
+    await attendre("Fiche GONA de Sunset", `(() => { const a=banc.doc.querySelector("aside");
+      if (!a || a.hidden) return false;
+      const b=[...a.querySelectorAll("button")].find(x => x.textContent.trim() === "Parler à GONA");
+      return !!(b && b.offsetWidth); })()`);
+    await p.eval(`(() => { const b=[...banc.doc.querySelectorAll("aside button")]
+      .find(x => x.textContent.trim() === "Parler à GONA"); b.click(); return true; })()`);
     await attendre("GONA ouvre le fil actif", 'AtelierChat.estOuvert() && $("atelier-chat-slot").contains(banc.log)');
     await sleep(250);
   }
   async function ferme() {
     await attendre("Retour à la scène", '!AtelierChat.estOuvert() && !$("atelier-chat").offsetWidth');
-    await verifier("Cadrage, fenêtre et source inchangés", `banc.intact() && document.activeElement === banc.cadre &&
-      document.elementFromPoint(...banc.centre(banc.cadre)) === banc.cadre`);
+    await p.eval(`banc.fermerPanneau()`);
+    await sleep(400);
+    await verifier("Cadrage, fenêtre et source inchangés", `banc.intact() && banc.cadrage() === banc.cam0 &&
+      document.activeElement === banc.cadre && document.elementFromPoint(...banc.centre(banc.cadre)) === banc.cadre`);
   }
   const fini = async texte => {
     await attendre("Réponse complète et unique à " + texte,
@@ -81,8 +90,15 @@ async function parcours(p, mobile) {
       return compte("user",texte)===1 && compte("assistant","Réponse à : "+texte)===1 &&
         this.log.textContent.split("Réponse à : "+texte).length===2;
     },
+    gona() { const g=this.doc.querySelector("#gona"), r=g.getBoundingClientRect();
+      return {x:r.left+r.width/2, y:r.top+r.height/2}; },
+    cadrage() { const v=this.doc.querySelector("#villa");
+      return JSON.stringify([v.style.transform, v.style.width, v.style.height]); },
+    fermerPanneau() { const d=this.doc, f=d.querySelector("#fermer");
+      if (!d.querySelector("aside").hidden && f) f.click();
+      return d.querySelector("aside").hidden; },
     intact() { return this.cadre.src===this.src && this.cadre.contentWindow===this.scene &&
-      this.scene.__banc===1 && JSON.stringify(this.scene.__atelier.cam)===this.cam; }
+      this.scene.__banc===1 && this.scene.document===this.doc; }
   }; true`);
   const avant = "Bonjour " + format, direct = "Décris le trajet du dossier vers la production " + format;
   const lent = "lent retour dans le fil " + format, brouillon = "brouillon à garder";
@@ -94,11 +110,13 @@ async function parcours(p, mobile) {
     banc.messages=banc.log.querySelectorAll(".msg").length; banc.texte=banc.log.textContent; true`);
   await capture("conversation-avant");
   await onglet("atelier");
-  await attendre("Scène réelle prête", `banc.cadre.contentWindow.__atelier?.etat.snap &&
-    banc.cadre.contentWindow.__atelier.etat.fluxOk`);
-  await sleep(900);
-  await p.eval(`banc.scene=banc.cadre.contentWindow; banc.scene.__banc=1; banc.src=banc.cadre.src;
-    banc.cam=JSON.stringify(banc.scene.__atelier.cam); true`);
+  await attendre("Scène Sunset réelle prête", `(() => { const w=banc.cadre.contentWindow, d=w && w.document;
+    if (!d || !d.querySelector("#decor")) return false;
+    const i=d.querySelector("#decor"), c=d.querySelector("#compteurs");
+    return !!(i.complete && i.naturalWidth>0 && c && !c.innerText.includes("–")); })()`);
+  await sleep(1200);
+  await p.eval(`banc.scene=banc.cadre.contentWindow; banc.scene.__banc=1; banc.doc=banc.scene.document;
+    banc.src=banc.cadre.src; banc.cam0=banc.cadrage(); true`);
   await capture("atelier-avant");
 
   // Exécuter postMessage dans la fenêtre émettrice, même sous la CSP sans script inline.
