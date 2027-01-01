@@ -37,8 +37,13 @@ function salleProduction() {
     for(const [key,button] of Object.entries(labels)){
       const n=key==='technique'?'':items.filter(t=>t.zone===key).length;
       button.querySelector('b').textContent=ready?n:'';
-      button.setAttribute('aria-label',rooms[key][4]+' '+(ready?n:''));
+      const unit=key==='reception'?'dossier'+(n>1?'s':'')+' en attente d’affectation':
+        key==='reporte'?'report'+(n>1?'s':''):'';
+      button.title=rooms[key][4]+(ready?' · '+n+' '+unit:'');
+      button.setAttribute('aria-label',button.title);
+      if(unit)button.querySelector('b').dataset.unite=key==='reception'?(n>1?'dossiers':'dossier'):(n>1?'reports':'report');
     }
+    document.querySelector('#poste').classList.toggle('occupe',!!main);
     document.querySelector('#parapheur').hidden=!items.some(t=>t.zone==='atoi');
     document.querySelector('#outil').textContent=({document:'▤',terminal:'>_',loupe:'⚲'})[main?.outil]||'';
     const extra=document.querySelector('#terrasse');
@@ -87,9 +92,9 @@ function salleProduction() {
       [.42,'#f78675'],[.61,'#78527b'],[.84,'#253559'],[1,'#101932']]) sky.addColorStop(t,col);
     c.fillStyle=sky;c.fillRect(0,0,w,h);
     const glow=c.createRadialGradient(sun,h*(w>900?.142:.29),0,sun,h*(w>900?.142:.29),h*.55);
-    glow.addColorStop(0,'#ffec9f');glow.addColorStop(.33,'#ff935587');glow.addColorStop(1,'#fa5d6300');
+    glow.addColorStop(0,'#ffd899');glow.addColorStop(.33,'#ff935587');glow.addColorStop(1,'#fa5d6300');
     c.fillStyle=glow;c.fillRect(0,0,w,h);
-    c.fillStyle='#fff5ca';c.beginPath();c.arc(sun,h*(w>900?.142:.29),radius,0,Math.PI*2);c.fill();
+    c.fillStyle='#ffe1a0';c.beginPath();c.arc(sun,h*(w>900?.142:.29),radius,0,Math.PI*2);c.fill();
     for(let i=0;i<60;i++){
       c.fillStyle=i%2?'#ffcdad29':'#ffc39826';
       c.beginPath();c.ellipse(rnd()*w,rnd()*h*.32,rnd()*w*.18,rnd()*3,0,0,7);c.fill();
@@ -176,12 +181,12 @@ function salleProduction() {
     };
     for(const [key,button] of Object.entries(labels)){
       const [,,u,v]=rooms[key];
-      visibility(button,u,v,21+reveal*39);
+      visibility(button,u,v,21+reveal*(key==='reception'||key==='reporte'?83:46));
     }
     const gona=document.querySelector('#gona span');
     visibility(gona,.57,.34,30);
     gona.style.opacity*=fade((k-395)/90);
-    visibility(document.querySelector('#poste span'),.47,.60+Math.max(.09,38/k),37);
+    visibility(document.querySelector('#poste span'),.40,.61,42);
   }
   function change(factor) {
     zoom=Math.min(3.4,Math.max(.7,zoom*factor));frame();

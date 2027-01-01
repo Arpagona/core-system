@@ -5,7 +5,7 @@ const scene=salleProduction(), params=new URLSearchParams(location.search);
 const mode=$('#mode'), board=$('#board'), aside=$('aside'), body=$('#fiche');
 if(params.get('board')==='default')board.add(new Option('default','default',true,true));
 const filters={reception:'Réception',reporte:'Archives · reports',termine:'Livrables · terminé',atoi:'À toi',decision:'À toi',blocage:'Blocages',resultat:'Résultats',active:'Production',all:'Tous les dossiers'};
-const zone={production:'En production',atoi:'À toi',termine:'Terminé',reporte:'Reporté',reception:'Réception',exception:'À contrôler'};
+const zone={production:'Production',atoi:'À toi',termine:'Terminé',reporte:'Reporté',reception:'Réception',exception:'À contrôler'};
 const clock=t=>t?new Date(t).toLocaleTimeString('fr-FR'):'heure inconnue';
 const date=t=>t?new Date(t).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'medium'}):'date inconnue';
 let source, selected, returnFocus, notice;
@@ -36,6 +36,7 @@ function selectItems(filter){
 }
 function status(text,ok=false){
   $('#flux').textContent=text;
+  $('#flux').setAttribute('aria-label',(demo()?'Mode ':'Flux réseau · ')+text);
   $('#flux').classList.toggle('muet',!ok);
 }
 function inform(text){
@@ -44,6 +45,8 @@ function inform(text){
   notice=setTimeout(()=>$('#message').hidden=true,5500);
 }
 function connection(){
+  $('#incident').hidden=!source.problem;
+  $('#incident').textContent=source.problem||'';
   if(demo())status('Simulation',true);
   else if(source.error)status('À vérifier');
   else status(source.live?'Connecté':'Hors ligne',source.live);
@@ -54,10 +57,13 @@ function summary(){
   const n=s?Math.min(s.closes||0,3):0;
   const period=source.last?'Résultats depuis le '+date(source.last.at):'État au '+date(s?.temps);
   $('#periode').textContent=!s?'Lecture en cours':demo()?'Simulation locale':
-    period+' · dossiers ouverts et '+n+' derniers terminés';
+    period+' · dossiers ouverts'+(n?' et '+n+(n===1?' dernier terminé':' derniers terminés'):'');
   const blocked=selectItems('blocage');
+  const decisions=selectItems('decision').length;
+  $('#perso').textContent=blocked.length&&!decisions?'À surveiller · aucun ne te concerne':'';
+  $('[data-filtre=decision]').classList.toggle('attend',decisions>0);
   const breakdown=[['decision','décision'],['technique','technique'],['arret','arrêt'],['echec','échec'],['autre','autre']];
-  $('#causes').textContent=breakdown.map(([key,label],i)=>{
+  $('#causes').textContent=!s?'':breakdown.map(([key,label],i)=>{
     const count=blocked.filter(t=>(t.categorie||'autre')===key).length;
     return count||i<2?count+' '+label+(count>1?'s':''):'';
   }).filter(Boolean).join(' · ');
@@ -96,6 +102,76 @@ function chat(){
   if(demo())return inform('Conversation réelle indisponible en démo.');
   window.parent.postMessage({source:'gona-atelier',type:'conversation:ouvrir'},location.origin);
 }
+// Le volet ne s'abonne à aucun flux. Une pause conserve uniquement les lignes
+// de la tentative sélectionnée, les compteurs continuent de suivre le board.
+let watch;
+function controls(root,t){
+  const row=element('div','','actions');
+  if(t.run)row.append(action('Journal',()=>{
+    watch={key:t.key,run:t.run};
+    body.scrollTop=0;panel();$('#pause')?.focus({preventScroll:true});
+  },'journal'));
+  if(!demo())row.append(action('Parler à GONA',chat,'primary'));
+  root.append(row);
+}
+function silence(){
+  const el=$('#silence');
+  if(!el||!watch)return;
+  const t=source.items.find(i=>i.key===watch.key&&i.run===watch.run);
+  if(!t)return;
+  const last=t.journal.at(-1), age=last?Math.max(0,Math.floor((now()-Date.parse(last.at))/1000)):null;
+  const label=t.fin_run?'Fin du run · '+date(t.fin_run):!last?'Aucune trace publiée':
+    (age>source.snap.seuil?'Silence · ':'')+'Dernière trace à '+clock(last.at);
+  el.textContent=(watch.frozen?'Défilement en pause · ':'')+label;
+}
+function journal(root,t){
+  const back=action('Retour à la fiche',()=>{watch=null;panel()});
+  if(!t||watch.run!==t.run||watch.key!==t.key){
+    watch.frozen=null;
+    root.append(element('p','Exécution hors de la lecture courante. Le suivi a été fermé.','notice'),back);
+    return;
+  }
+  root.append(element('h2',t.titre),element('p',t.key+' · exécution '+t.run,'sub'),
+    element('p',(t.agent||'Worker inconnu')+' · '+(t.modele_observe?'Modèle observé · '+t.modele_observe:
+      (t.defaut?'Modèle par défaut · ':'Modèle configuré · ')+(t.modele||'inconnu')),'bon'));
+  const line=element('p','');line.id='silence';root.append(line);
+  const buttons=element('div','','actions');
+  const pause=action(watch.frozen?'Reprendre':'Pause',()=>{
+    watch.frozen=watch.frozen?null:t.journal;
+    panel();
+  });
+  pause.id='pause';buttons.append(pause,back);root.append(buttons);
+  const log=element('div','');log.id='traces';log.tabIndex=0;
+  log.setAttribute('aria-label','Chronologie de cette exécution');
+  for(const e of watch.frozen||t.journal){
+    const row=element('p',e.texte+(e.info?' · '+e.info:''),e.texte.includes('erreur')||e.texte.startsWith('Erreur')?'alerte':'');
+    row.prepend(element('time',date(e.at)+' · #'+e.id));
+    log.append(row);
+  }
+  if(!log.childElementCount)log.append(element('p','Aucun événement rattaché à ce run.'));
+  root.append(log,element('p','60 dernières traces au maximum. Les commandes et sorties brutes restent privées.','sub'));
+  if(!demo())root.append(action('Parler à GONA',chat));
+}
+async function download(t,ref){
+  const ctx=source;
+  const url='/api/atelier/piece?'+new URLSearchParams({board:ctx.board,ref});
+  try{
+    const r=await fetch(url,{cache:'no-store',signal:ctx.abort.signal,redirect:'error'});
+    if(ctx!==source||selected!==t.key)return;
+    if(!r.ok||!r.headers.get('Content-Type')?.startsWith('application/octet-stream')){
+      ctx.refus.add(ref);panel();refresh(ctx);return;
+    }
+    const blob=await r.blob();
+    if(ctx!==source||selected!==t.key)return;
+    const link=element('a','');
+    link.href=URL.createObjectURL(blob);
+    link.download=r.headers.get('Content-Disposition')?.match(/livrable[.][a-z0-9]+/i)?.[0]||'livrable';
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  }catch{
+    if(ctx===source&&selected===t.key){ctx.refus.add(ref);panel()}
+  }
+}
+
 function detail(root,t){
   const p=(s,cls)=>root.append(element('p',s,cls));
   const title=s=>root.append(element('h3',s));
@@ -108,6 +184,7 @@ function detail(root,t){
     const minutes=Math.floor((now()-Date.parse(t.debut))/60000);
     p('Exécution '+t.run+' · lancée à '+clock(t.debut)+(minutes>=0?' · '+minutes+' min écoulées':''),'sub');
   }
+  controls(root,t);
   if(t.zone==='atoi'&&!demo())p('Consulter la question dans « À toi » de Mission Control. Aucune validation depuis la villa.','bon');
   if(t.zone==='reception'){
     p('Priorité '+(t.priorite??'inconnue')+' · '+(t.origine||'Origine inconnue'));
@@ -138,28 +215,18 @@ function detail(root,t){
   else p('Aucun résultat publié.');
   if(t.preuve)p('Preuve de carte #'+t.preuve.id+(t.preuve.etape?' · étape '+t.preuve.etape:'')+' · '+date(t.preuve.at),'bon');
   if(t.cloture)p('Clôture Kanban #'+t.cloture);
-  if(t.zone==='termine'||t.resultat){
+  if(t.zone==='termine'||t.resultat||t.pieces?.length){
     if(!t.pieces?.length)p('Aucun fichier joint','sub');
     const missing=t.pieces?.filter(ref=>!ref).length;
     if(missing)p(missing===1?'Fichier annoncé absent ou accès refusé.':missing+' fichiers annoncés absents ou accès refusé.','alerte');
     for(const [index,ref] of (t.pieces||[]).entries()){
       if(!ref||demo())continue;
-      const link=element('a','Télécharger la pièce '+(index+1));
-      link.download='';link.href='/api/atelier/piece?'+new URLSearchParams({board:source.board,ref});
-      root.append(link);
+      if(source.refus.has(ref))p('Pièce indisponible ou accès refusé.','alerte');
+      root.append(action('Télécharger la pièce '+(index+1),()=>download(t,ref)));
     }
   }
   if(t.suite){title('Suite annoncée');p(t.suite)}
   if(t.objectif){title('Dernière étape du plan');p(t.objectif)}
-  const journal=element('details','');
-  journal.append(element('summary','Journal · '+(t.run?'exécution '+t.run:'aucune exécution liée')));
-  journal.append(element('p',t.key+' · '+t.statut));
-  if(t.debut)journal.append(element('p','Début · '+date(t.debut)));
-  if(t.signal)journal.append(element('p','Dernier signal · '+date(t.signal)));
-  for(const e of t.journal)journal.append(element('p',date(e.at)+' · '+e.texte+' #'+e.id));
-  if(!t.journal.length)journal.append(element('p','Aucun événement rattaché.'));
-  root.append(journal);
-  if(!demo())root.append(action('Parler à GONA',chat,'primary'));
   root.append(action('Tous les dossiers',()=>open('all')));
 }
 const categories={decision:'Décision',technique:'Technique',arret:'Arrêt',echec:'Échec',autre:'Cause à vérifier'};
@@ -173,9 +240,15 @@ function caption(t){
 function panel(){
   const root=document.createDocumentFragment(), t=source.items.find(i=>i.key===selected);
   let title=filters[selected]||'Mission';
-  if(t)detail(root,t);
+  if(watch){
+    title='Journal · '+watch.run;
+    journal(root,t);
+  }else if(t)detail(root,t);
   else if(filters[selected]){
     const items=selectItems(selected);
+    if(source.snap&&selected==='reception')root.append(element('p','Dossiers en attente d’affectation ou de prise en charge.','sub'));
+    if(source.snap&&['termine','resultat'].includes(selected))root.append(element('p','Livrables regroupe les trois derniers dossiers terminés. Résultats compte les preuves nouvelles, y compris sur les missions ouvertes.','sub'));
+    if(source.snap&&selected==='reporte')root.append(element('p','Reports et motifs de reprise.','sub'));
     if(!source.snap)root.append(element('p','Instantané indisponible.'));
     else if(!items.length)root.append(element('p','Aucun dossier dans cette sélection.'));
     if(source.snap)root.append(element('p',items.length+' dossier'+(items.length>1?'s':'')+
@@ -206,6 +279,7 @@ function panel(){
     if(m){
       const metric=(label,v,unit)=>root.append(element('p',label+' · '+(Number.isFinite(v)?v+' '+unit:'inconnu')));
       metric('Température',m.temperature,'°C');
+      metric('Ventilateur',m.ventilateur,'tr/min');
       metric('Charge GPU',m.charge,'%');
       metric('VRAM utilisée',m.utilisee,'Mio');
       metric('Capacité',m.capacite,'Mio');
@@ -236,13 +310,15 @@ function panel(){
       element('p','Dernier instantané · '+date(s?.temps)),
       element('p','Curseur · '+(s?.curseur??'inconnu')),
       element('p','La connexion au board ne confirme pas l’activité. Un signal de plus de '+(s?.seuil??'…')+' s, un processus non vérifiable ou une action absente rendent l’activité incertaine.'),
-      element('p','Les compteurs À toi, Blocages et En production indiquent l’état actuel. Les résultats signalent les changements dans les dossiers affichés depuis la dernière visite.'));
+      element('p','Les compteurs À toi, Blocages et Production indiquent l’état actuel. Les résultats signalent les changements dans les dossiers affichés depuis la dernière visite.'));
   }else root.append(element('p','Dossier hors de l’instantané courant.'));
   $('#rubrique').textContent=title;
-  const scroll=body.scrollTop, expanded=body.querySelector('details')?.open;
+  const scroll=body.scrollTop, position=$('#traces')?.scrollTop||0;
   const focus=[...body.querySelectorAll('button,summary')].indexOf(document.activeElement);
   body.replaceChildren(root);
-  if(expanded&&body.querySelector('details'))body.querySelector('details').open=true;
+  const log=$('#traces');
+  if(log)log.scrollTop=watch.frozen?position:log.scrollHeight;
+  silence();
   if(focus>=0)body.querySelectorAll('button,summary')[focus]?.focus({preventScroll:true});
   body.scrollTop=scroll;freshness();
 }
@@ -252,7 +328,7 @@ function open(key){
     history.pushState({sunset:true},'');
     document.body.classList.add('panel');aside.hidden=false;
   }
-  selected=key;
+  watch=null;selected=key;
   const t=source.items.find(i=>i.key===key);
   scene.open(t?.zone||({decision:'atoi',active:'production',resultat:'termine'})[key]||key,!!t);
   if(key==='technique')measure(source);
@@ -260,7 +336,7 @@ function open(key){
 }
 function close(back=true){
   if(!selected)return;
-  selected=null;aside.hidden=true;body.replaceChildren();document.body.classList.remove('panel');
+  watch=null;selected=null;aside.hidden=true;body.replaceChildren();document.body.classList.remove('panel');
   scene.close();returnFocus?.focus({preventScroll:true});
   if(back&&history.state?.sunset)history.back();
 }
@@ -295,15 +371,19 @@ async function measure(ctx){
     return;
   }
   ctx.probing=true;
+  const controller=new AbortController(),cancel=()=>controller.abort();
+  ctx.abort.signal.addEventListener('abort',cancel,{once:true});
+  const timer=setTimeout(cancel,6500);
   try{
     const start=Date.now();
-    const r=await fetch('/api/atelier/b70?vue=sunset',{cache:'no-store',signal:ctx.abort.signal});
+    const r=await fetch('/api/atelier/b70?vue=sunset',{cache:'no-store',signal:controller.signal});
     const m=await r.json();
     if(ctx!==source)return;
     if(!r.ok||!m.disponible||!m.at||!Number.isFinite(m.age))throw Error();
+    if(ctx.measure&&Date.parse(m.at)<Date.parse(ctx.measure.at))throw Error();
     ctx.measure={...m,received:start};ctx.probeError=false;
   }catch{ctx.probeError=true}
-  finally{ctx.probing=false}
+  finally{clearTimeout(timer);ctx.abort.signal.removeEventListener('abort',cancel);ctx.probing=false}
   if(ctx===source&&selected==='technique')panel();
 }
 setInterval(()=>measure(source),4000);
@@ -379,24 +459,39 @@ async function refresh(ctx){
   try{
     const r=await fetch('/api/atelier/snapshot?vue=sunset&monde='+ctx.mode+'&board='+ctx.board,
       {cache:'no-store',signal:controller.signal});
-    if(!r.ok)throw Error();
+    if(!r.ok)throw Object.assign(Error(),{status:r.status});
     const s=await r.json();
     if(ctx!==source||document.hidden)return;
     if(!s.ok||!Array.isArray(s.taches)||(!demo()&&!Number.isSafeInteger(s.curseur))||s.monde!==ctx.mode||s.board!==(demo()?'demo':ctx.board))throw Error();
     if(ctx.snap&&s.curseur<ctx.snap.curseur)throw Error();
     transition(ctx,s);
     ctx.synced=ctx.live;
-    ctx.received=started;ctx.snap=s;ctx.error=false;
+    ctx.received=started;ctx.snap=s;ctx.error=false;ctx.problem=null;
     ctx.items=[...new Map(s.taches.map(t=>[t.key,t])).values()];
+    for(const t of ctx.items){
+      if(t.pieces?.length&&t.texte_present===false&&!t.pieces.some(ref=>ref&&!ctx.refus.has(ref)))t.resultat=false;
+      t.journal=[...new Map(t.journal.map(e=>[e.id,e])).values()]
+        .sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id-b.id);
+    }
     // À confirmation égale, privilégier la mission dont on peut expliquer l'avancement.
     const rank=t=>(t.confirme?2:0)+(progress(t)?1:0);
     ctx.main=ctx.items.filter(active).sort((a,b)=>rank(b)-rank(a))[0];
     remember(s);connection();draw();
     if(!ctx.stream&&!ctx.retry)connect(ctx);
-  }catch{
-    if(ctx!==source)return;
-    ctx.event=null;ctx.synced=false;ctx.error=true;connection();
-    if(!ctx.snap)inform('Lecture indisponible. Nouvelle tentative automatique.');
+  }catch(err){
+    if(ctx!==source||document.hidden)return;
+    ctx.event=null;ctx.synced=false;ctx.error=true;
+    const denied=[401,403].includes(err.status);
+    if(denied||[404,409,503].includes(err.status)){
+      ctx.stream?.close();ctx.stream=null;ctx.live=false;
+      clearTimeout(ctx.retry);ctx.retry=null;
+      ctx.snap=null;ctx.items=[];ctx.main=null;ctx.measure=null;
+      close();scene.cancel();draw();
+    }
+    ctx.problem=denied?'Accès refusé. Vérifie la session Mission Control.':
+      ctx.snap?'Lecture interrompue · dernière synchronisation le '+date(ctx.snap.temps):
+        'Board illisible ou source absente. Nouvelle tentative automatique.';
+    connection();
   }finally{
     clearTimeout(timeout);
     ctx.abort.signal.removeEventListener('abort',cancel);
@@ -409,10 +504,10 @@ function change(){
   source?.abort.abort();source?.stream?.close();clearTimeout(source?.retry);
   scene.cancel();
   const ttl=Number(params.get('b70_s'));
-  source={ttl:ttl>=1&&ttl<=120?ttl:15,board:board.value,mode:mode.value,items:[],abort:new AbortController()};
+  source={refus:new Set(),ttl:ttl>=1&&ttl<=120?ttl:15,board:board.value,mode:mode.value,items:[],abort:new AbortController()};
   document.body.classList.toggle('demo',demo());board.disabled=demo();
   $('#ancien').href='/atelier?monde='+source.mode+'&board='+source.board;
-  $('#message').hidden=true;status('Lecture');scene.reset();draw();refresh(source);
+  $('#incident').hidden=true;$('#incident').textContent='';$('#message').hidden=true;status('Lecture');scene.reset();draw();refresh(source);
 }
 mode.value=params.get('monde')==='demo'?'demo':'reel';
 document.body.classList.toggle('demo',demo());
@@ -428,6 +523,7 @@ fetch('/api/atelier/health',{cache:'no-store'}).then(r=>r.json()).then(h=>{
 setInterval(()=>{
   if(document.hidden)return;
   freshness();
+  silence();
   if(source.live&&Date.now()-source.ping>25000)source.stream.onerror();
   if(source.main)$('#signal').textContent=signal(source.main);
   const t=source.items.find(i=>i.key===selected);

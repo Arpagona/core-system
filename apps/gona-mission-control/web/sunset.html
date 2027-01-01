@@ -41,6 +41,7 @@
       <button id="moins" aria-label="Zoom arrière">−</button>
       <button id="plus" aria-label="Zoom sur le poste">+</button>
     </nav>
+    <div id="incident" role="status" hidden></div>
     <div id="message" role="status" hidden></div>
   </section>
   <aside hidden aria-labelledby="rubrique">
@@ -52,7 +53,7 @@
   <button id="bilan" aria-expanded="true">Depuis ta dernière visite <span id="periode"></span></button>
   <div id="compteurs">
     <button data-filtre="decision"><b>–</b>À toi</button>
-    <button data-filtre="blocage"><b>–</b><span>Blocages<small id="causes"></small></span></button>
+    <button data-filtre="blocage"><b>–</b><span>Blocages<small id="causes"></small><small id="perso"></small></span></button>
     <button data-filtre="resultat"><b>–</b>Résultats</button>
     <button data-filtre="active"><b>–</b>Production</button>
   </div>

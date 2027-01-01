@@ -29,7 +29,7 @@ try{
     await p.click('[data-filtre="resultat"]');
     await p.click('#fiche button');
     await p.wait('document.querySelector("#fiche").textContent.includes("Clôture Kanban")');
-    await p.click('summary');
+    await p.click('.journal');
     await shot('resultat');
     await p.click('#fermer');await sleep(220);
   }

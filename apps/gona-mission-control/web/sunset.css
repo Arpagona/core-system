@@ -63,7 +63,6 @@ footer{padding:10px 2%;gap:3%;border-top:1px solid var(--line)}
 #compteurs{flex:1}
 #compteurs button{display:flex;gap:12px;flex:1;align-items:center;justify-content:center;min-height:60px;background:linear-gradient(115deg,#18253f,#161f34)}
 #compteurs b{font-size:25px;color:var(--amber)}
-#compteurs button:nth-child(2) b{color:#ff818a}
 #compteurs button:nth-child(3) b{color:var(--mint)}
 #compteurs button:nth-child(4) b{color:var(--cyan)}
 @container (max-width:900px){
@@ -195,4 +194,46 @@ body.panel #focus{display:none}
 @media(max-height:540px){
  #focus{max-height:68%;overflow:auto;touch-action:pan-y}
  body:not(.panel) #scene #focus{width:43%;left:10px;display:flex;flex-direction:column}
+}
+/* Le contour identifie le poste sélectionnable, indépendamment du signal. */
+#poste.occupe:before{content:'';position:absolute;inset:0 6%;border:2px solid #66effc;border-radius:28%;box-shadow:0 0 15px #48daf2b5,inset 0 0 9px #48daf25c}
+#poste span{left:6%;top:54%;transform:translate(-100%,-50%);border-radius:9px 0 0 9px;font-size:15px}
+#villa #terrasse{filter:brightness(.85) saturate(.9)}
+#reflets{opacity:.26}
+#villa .room b[data-unite]:after{content:' ' attr(data-unite);font-weight:500;font-size:.86em}
+@container(min-width:950px){
+ #villa button.room,#gona span{font-size:16px}
+ #villa .room span{max-width:calc(var(--reveal)*100px)}
+}
+@container(max-width:949px){
+ #villa .room b[data-unite]:after{display:none}
+}
+#flux{width:156px}
+#flux:before{content:'●  Flux · ';font-size:.92em}
+.demo #flux:before{content:'●  '}
+#signal:before,#activite:before{content:'Worker · ';font-weight:bold}
+#signal:empty:before,.demo #signal:before,.demo #activite:before{content:none}
+#compteurs [data-filtre=blocage] b{color:#c6d5f3}
+#compteurs .attend{border-color:var(--amber);background:#493426}
+#perso{display:block;color:#cad7ec;white-space:normal;font-weight:500}
+#perso:empty{display:none}
+#incident{position:absolute;bottom:78px;left:50%;transform:translateX(-50%);background:var(--night);color:var(--amber);padding:10px 15px;border-radius:12px;width:max-content;max-width:92%}
+#incident:empty{display:none}
+#fiche .actions{display:flex;gap:8px;align-items:stretch}
+#fiche .actions button{text-align:center;margin:5px 0;padding:6px}
+#traces{display:grid;gap:8px;max-height:42dvh;overflow:auto;overscroll-behavior:contain;background:#080e1a;border:1px solid var(--line);border-radius:12px;padding:12px;scrollbar-color:#506082 #080e1a}
+#traces p{margin:0;font:13px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#traces time{display:block;color:#a6bad7;font:12px/1.6 system-ui}
+#silence{font-size:14px;color:var(--muted)}
+#fiche .notice{color:var(--amber)}
+@media(max-width:680px){
+ #flux{width:80px;font-size:12px;line-height:1.15}
+ #flux:before{display:block;content:'● Flux';font-size:11px}
+ .demo #flux:before{display:none}
+ #perso{font-size:11px;line-height:1.1}
+ #compteurs button:nth-child(2){flex:1.8}
+ #traces{max-height:22dvh}
+}
+@container(max-width:580px){
+ #villa #poste span{font-size:12px;padding:3px 6px}
 }
