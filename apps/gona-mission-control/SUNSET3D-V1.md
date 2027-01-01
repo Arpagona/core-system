@@ -79,6 +79,20 @@ Composition visible en orbite, avec parallaxe naturelle : dôme de ciel dégrad�
 
 Performance : boucle de rendu à 30 i/s au plus, coupée quand l’onglet est caché ; les ombres ne sont recalculées que lorsqu’un personnage se déplace ; en mouvement réduit, pas de boucle (rafraîchissement toutes les 20 s et au retour sur l’onglet). Contrôle : `window.__sunset3d.panorama.etat()` (heure, période, palettes, plans), `figer(heure)` pour imposer une heure de 0 à 24 (`figer(null)` rend la main à l’heure locale), `projeter(azimut)` pour la parallaxe. Repli sans WebGL inchangé : vue légère.
 
+## Identité de l’espace (revue REVUE-02 §3)
+
+Le gel esthétique est levé pour l’identité proposée par la revue (`web/sunset3d.js`, section « Identité de l’espace »). Tout est peint par code, sans image ni asset tiers ; la géométrie et les couleurs sont originales ARPAGONA.
+
+- **Accueil ambre** : comptoir courbe (secteur arrondi tourné vers l’entrée), rampe émissive ambre sous le plateau et au socle, lampe chaude au-dessus du comptoir. Le retour droit d’origine est conservé.
+- **Production cyan** : chaque plateau porte un liseré cyan ; deux lampes cyan éclairent les deux îlots ; les quatre écrans de poste sont cyan ; les armoires du local technique portent deux rangées de LED cyan. L’état réel reste porté par la fiche et le contour (survol, sélection), jamais par la couleur seule.
+- **Mezzanine** : bureau panoramique courbe tourné vers la salle, rampe ambre sous le bureau et au pied du garde-corps, lampe dorée. GONA reste la silhouette féminine originale en volume, devant la mer.
+- **Soleil rasant, ombres de palmes et reflets** : une lumière chaude rasante vient du patio (sans ombre portée, carte d’ombres stable) ; deux nappes d’ombres de palmes au sol (patio et salle), deux voiles sur les vitres fixes ; six reflets additifs sur les vitres fixes de la baie et un sur le bassin du patio. La palette du panorama (`SunsetPanorama.atmosphere(heure)`) pilote la rasance : lumière et ombres fortes au coucher, faibles le jour, éteintes la nuit ; les reflets restent sobres la nuit.
+- **Couleurs d’alerte** : les couleurs d’alerte de l’interface (bandeau périmé, bordure et compteur de blocage) sont inchangées ; contraste du bandeau périmé ≥ 4,5 vérifié par la recette.
+- **Résultat confirmé** : quand une mission passe réellement à « terminé » entre deux instantanés réels (comparaison des références), l’écran du poste concerné s’allume 2,1 s puis s’éteint. Au chargement et pour toute autre actualisation, aucun éclat. En mouvement réduit, l’éclat est fixe sans animation (2,5 s).
+- **Aucun mouvement décoratif** : les repères d’identité sont fixes ; seuls le panorama (vagues, nuages) et l’éclat d’un résultat confirmé bougent.
+- **Mouvement réduit** : pas de boucle d’animation (rafraîchissement 20 s et retour sur l’onglet) ; l’éclat d’un résultat confirmé est fixe.
+- Contrôle : `window.__sunset3d.identite.etat()` (courbe, rampes, lampes, plans d’ombres et de reflets, opacités, soleil rasant, palette) ; `window.__sunset3d.identite.allumer('poste-3')` rejoue l’éclat d’un poste qui a un écran ; `etat().allumage` vaut `{poste, fixe}` pendant l’éclat, sinon `null`.
+
 ## Three.js
 
 - Vendorisé : `web/vendor/three.module.min.js` (three 0.170.0, licence MIT, `web/vendor/three.LICENSE.txt`), servi en local par le serveur, aucune ressource externe (CSP `'self'`).
@@ -100,6 +114,7 @@ Performance : boucle de rendu à 30 i/s au plus, coupée quand l’onglet est ca
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_parcours.mjs captures --temps-reel` (banc synthétique démarré comme dans `tests/e2e/atelier_sunset_defaut.mjs`, port 18745) : parcours complet bureau 1440×900 et pliable 390×844 et 717×512, sélection, retour, fil GONA sans envoi, API indisponible et repli sans WebGL. Sans l’option `--temps-reel`, la recette avance uniquement par positions déterministes.
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_manuel.mjs captures` utilise le même banc et pilote la souris, le clavier et le tactile émulé par CDP. La recette vérifie le geste direct sur GONA et le retour au poste 4 après Ensemble. Le navigateur intercepte les variantes sans détail ni action, sans blocage, avec deux blocages, avec un blocage au poste 2 et sans mission.
 - `BASE=http://127.0.0.1:<port> TOKEN=sandbox-token node tests/e2e/sunset3d_panorama.mjs captures` (banc synthétique, démo explicite) : heure locale réelle, quatre heures simulées, transition continue jour→coucher, animation à heure figée, parallaxe des trois plans, orbite à hauteur d’homme, interactions préservées, bureau 1440×900 et mobile 390×844.
+- `node tests/e2e/sunset3d_identite.mjs captures` : banc autonome (base et Chrome jetables) — structure de l’identité, rasance pilotée par la palette (coucher, jour, nuit), agent et GONA toujours cliquables, couleurs d’alerte lisibles (contraste ≥ 4,5), aucun éclat au repos, mouvement réduit (éclat fixe puis extinction), résultat confirmé sur données réelles simulées (le poste 3 s’allume, puis plus aucun éclat sans nouveau résultat), bureau 1440×900 et mobile 390×844, captures.
 - `node --check` sur les nouveaux scripts, `git diff --check`.
 
 
