@@ -89,7 +89,6 @@ async function parcours(browser, mobile) {
       JSON.stringify([["Vue classique", "true"], ["Sunset Headquarters", "false"]]));
     controle("Sélecteur dans l'écran et sans débordement", a.debordement <= a.largeur &&
       a.cadre.h > (mobile ? 300 : 500) && a.cadre.b <= a.hauteur + 0.5 && a.cadre.w > 300);
-    controles += 2;
     await capture("01-defaut-classique");
 
     // 2. Clic sur Sunset Headquarters : la villa remplace la scène, avec les données réelles.
