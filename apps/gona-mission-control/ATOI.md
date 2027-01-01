@@ -10,4 +10,4 @@ Le nom de vue `pdca`, les liens et les droits restent inchangés. Le client lit 
 
 ## Contrôles
 
-`python3 -m unittest discover -s tests`, `node --check web/pdca-ui.js`, `node tests/e2e/atoi_focus.mjs` (Chrome et playwright-core disponibles sur le poste de test, aucune dépendance en production). Ce dernier sert une page isolée sur la boucle locale avec micro synthétique. Le test de reprise réelle sur base temporaire est dans `tests/test_qcm_reprise.py`.
+`python3 -m unittest discover -s tests`, `node --check web/pdca-ui.js`, `node tests/e2e/atoi_focus.mjs` (Chrome et playwright-core disponibles sur le poste de test, aucune dépendance en production). Ce dernier sert une page isolée sur la boucle locale avec micro synthétique. Le test de reprise réelle sur base temporaire est dans `tests/test_qcm_reprise.py`. Accusé de réponse durable (« Ta réponse de HH:MM … · carte en cours · suite : … ») : `node tests/e2e/reprise_visible_ui.mjs` (affichage, boutons) et `python3 tests/e2e/reprise_visible_banc.py` (bout en bout sur base jetable + sandbox.py, port dédié).
