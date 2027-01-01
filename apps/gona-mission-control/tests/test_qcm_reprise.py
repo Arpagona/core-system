@@ -428,6 +428,27 @@ class AccuseDurable(Base):
         self.assertEqual(qcm.snapshot()['reprises'], [])
         self.assertEqual(qcm.snapshot()['lots'][0]['reprise']['etat'], 'ignoree')
 
+    def test_lot_range_apres_la_reponse_reste_dans_les_accuses(self):
+        # Cas normal d'une reprise réussie : le balayage range (ferme) le lot ~40 s après la réponse.
+        # L'accusé « ta réponse » doit rester consultable dans À toi, avec l'état réel de la carte.
+        self.pose(sid='atoi-range', n=1); self.k.carte('blocked', events=BLOQUEE)
+        self.k.set(title='Atelier — Sunset')
+        r = self.repondre('atoi-range', 'q1')
+        self.assertEqual(r['reprise']['etat'], 'faite')
+        f = self.root / 'sets' / 'atoi-range.json'
+        d = json.loads(f.read_text()); d['ferme'] = {'motif': 'réponse dans À toi traitée', 'le': '2027-01-01T12:43:53'}
+        f.write_text(json.dumps(d))
+        snap = qcm.snapshot()
+        self.assertEqual([l['id'] for l in snap['lots']], [])            # le lot a bien quitté la liste
+        self.assertEqual([x['set'] for x in snap['reprises']], ['atoi-range'])
+        x = snap['reprises'][0]
+        self.assertEqual((x['etat'], x['reponse'], x['titre']), ('faite', 'Oui', 'Atelier — Sunset'))
+        self.assertEqual(x['carte']['libelle'], 'en file')
+        # la carte repart et travaille : l'accusé suit l'état réel
+        self.k.set(status='running'); self.plan('Pousser la branche', ts=5)
+        self.assertEqual((qcm.snapshot()['reprises'][0]['carte']['libelle'],
+                          qcm.snapshot()['reprises'][0]['carte']['suite']), ('en cours', 'Pousser la branche'))
+
     def test_lot_sans_carte_n_apparait_pas_dans_les_reprises(self):
         # Question sans carte (mesure, objectif) : aucune reprise n'était due, rien dans « ta réponse ».
         d = self.pose(sid='atoi-sans-carte', n=1)
