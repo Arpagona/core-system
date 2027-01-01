@@ -152,8 +152,11 @@ class Decouverte(unittest.TestCase):
         self.assertNotIn('secret42', json.dumps(r, ensure_ascii=False))
 
     def test_flux_stdout_refuse(self):
-        for cible in ('/dev/null', str(self.root / 'x.txt'), '/tmp/autre.jsonl'):
-            d = self.proc.processus(30 + abs(hash(cible)) % 50, EXEC, parent=1)
+        # Identifiants de processus fixes et distincts : le hachage d'une chaîne
+        # change à chaque processus (PYTHONHASHSEED), deux cibles pouvaient tomber
+        # sur le même pid et le second mkdir échouait (FileExistsError).
+        for i, cible in enumerate(('/dev/null', str(self.root / 'x.txt'), '/tmp/autre.jsonl')):
+            d = self.proc.processus(30 + i, EXEC, parent=1)
             (d / 'fd').mkdir()
             os.symlink(cible, d / 'fd' / '1')
             self.assertIsNone(term._flux_stdout(d), cible)
