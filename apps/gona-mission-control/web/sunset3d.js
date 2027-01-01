@@ -111,7 +111,13 @@
   bloc(0,.022,seuil,2*passage,.004,.30,metal,{solide:false});
   bloc(0,.028,seuil,2*passage,.012,.25,0xffffff,{solide:false});
   bloc(0,2.525,seuil,2*passage,.55,.07,vitrage,{verre:.42});
-  bloc(0,2.25,seuil,2*passage,.1,.12,metal);
+  // Traverses de baie : une par vitrage fixe, la porte centrale reste libre.
+  const traverses=[-1,1].map(signe=>{
+    const l = demiLargeur-passage;
+    const t=bloc(signe*(passage+l/2),2.25,seuil,l,.1,.12,metal);
+    t.name='traverse';
+    return t;
+  });
   for (const signe of [-1,1]) {
     const l = demiLargeur-passage;
     bloc(signe*(passage+l/2),1.4,seuil,l,2.8,.07,vitrage,{verre:.42});
@@ -131,7 +137,9 @@
     // Enveloppe conservatrice après rotation, poignée comprise.
     vantaux.push(new T.Box3().setFromObject(parent));
   }
-  bloc(0,2.85,seuil,largeur,.15,.25,pierre);
+  const linteau=bloc(0,2.85,seuil,largeur,.15,.25,pierre);
+  linteau.name='linteau';
+  const bandeau=[...traverses,linteau];
   bloc(7,1.4,-4,.09,2.8,6,pierre,{verre:.22});
   bloc(9,1.4,-1,4,2.8,.08,pierre,{verre:.22});
   bloc(7,1.4,-1,.12,2.8,.12,metal);
@@ -152,6 +160,7 @@
   bloc(0,etage+.82,-4.8,3,.14,.95,pierre);
   for (const x of [-1.25,1.25]) bloc(x,etage+.38,-4.8,.16,.76,.85,encre);
 
+  const ecrans=new Map();
   for (const [id,[x,z]] of Object.entries(postes)) {
     if (id === 'reception') {
       bloc(x,.48,z,3.5,.96,1.2,pierre,{id});
@@ -169,26 +178,38 @@
     }
     bloc(x,.76,z,2.55,.12,1.25,pierre,{id});
     for (const dx of [-1.08,1.08]) bloc(x+dx,.35,z,.16,.7,1.15,metal,{id});
-    bloc(x,.91,z,.42,.18,.42,encre,{id});
-    bloc(x,1.36,z-.08,1,.76,.63,metal,{id});
-    bloc(x,1.38,z+.245,.82,.54,.035,encre,{id});
-    bloc(x,.85,z+.46,.77,.06,.24,metal,{id});
+    bloc(x,.92,z-.2,.42,.2,.42,encre,{id});
+    bloc(x,1.44,z-.22,1.18,.86,.63,metal,{id});
+    const dalle=bloc(x,1.45,z+.105,1.04,.71,.035,encre,{id});
+    ecrans.set(id,dalle);
+    dalle.userData.emissive=new T.Color(0x244456);
+    bloc(x,.85,z+.46,.86,.06,.28,encre,{id});
+    for (const dz of [-.08,0,.08]) bloc(x,.886,z+.46+dz,.76,.018,.05,sol,{id});
+    bloc(x-.74,.34,z,.49,.68,1,metal,{id});
+    for (const y of [.23,.54]) bloc(x-.74,y,z+.51,.44,.27,.04,sol,{id});
   }
 
-  function mannequin(id) {
-    const parent = new T.Group(), c = encre;
+  const rayonRoue=.085;
+  function terminal() {
+    const parent=new T.Group(), roues=[];
     scene.add(parent);
-    const piece = (...args) => bloc(...args,{parent,id});
-    piece(0,.73,0,.56,.72,.4,c);
-    piece(0,1.38,0,.68,.54,.54,c);
-    piece(0,1.39,.28,.54,.28,.04,metal);
-    const pieds = [];
-    for (const s of [-1,1]) {
-      piece(s*.13,1.42,.31,.06,.1,.02,pierre);
-      piece(s*.35,.76,0,.12,.52,.28,metal);
-      pieds.push(piece(s*.15,.18,.04,.24,.36,.33,encre));
+    const piece=(...args)=>bloc(...args,{parent,id:'agent'});
+    piece(0,.89,-.055,.5,.4,.43,metal);
+    for (const y of [.91,.955,1]) piece(0,y,-.273,.34,.018,.012,encre);
+    piece(0,.89,.17,.56,.44,.1,pierre);
+    const dalle=piece(0,.9,.224,.46,.32,.018,encre);
+    dalle.userData.emissive=new T.Color(0x214642);
+    piece(0,.65,.065,.58,.04,.68,metal);
+    piece(0,.69,.31,.48,.04,.17,encre).rotation.x=.18;
+    piece(0,.48,0,.18,.3,.2,sol);
+    piece(0,.245,0,.54,.19,.53,encre);
+    const pneu=new T.CylinderGeometry(rayonRoue,rayonRoue,.085,16).rotateZ(Math.PI/2);
+    for (const x of [-.23,.23]) for (const z of [-.18,.18]) {
+      const roue=bloc(x,rayonRoue,z,1,1,1,0x202026,{parent,id:'agent',geo:pneu});
+      bloc(0,0,0,.09,.025,.115,sol,{parent:roue,id:'agent'});
+      roues.push(roue);
     }
-    return {parent,pieds};
+    return {parent,roues};
   }
 
   function directrice() {
@@ -314,7 +335,7 @@
     }
     return {racine,poser};
   }
-  const agent = mannequin('agent');
+  const agent = terminal();
   const direction=directrice(), gona=direction.racine;
   gona.scale.setScalar(1.2);
   gona.position.set(-2.15,etage,-5.85);
@@ -392,7 +413,10 @@
   actualiserResume();
   function afficher(type,id,mission=parId[id] ? id : suivi,filtre=null) {
     if (type!=='liste' && type===panneau && id===selection && mission===suivi) return;
-    if (panneau==='fil' && type!=='fil' && mode==='manuel') direction.poser(t,0);
+    if (panneau==='fil' && type!=='fil' && mode==='manuel') {
+      gona.rotation.y=troisQuarts;
+      direction.poser(t,0);
+    }
     selection=id;
     panneau=type;
     if (suivi!==mission) {
@@ -462,6 +486,8 @@
   const vue=(position,point,marge=0)=>({position,point,marge});
   const actuel=()=>vue(camera.position.clone(),cible.clone(),decalage);
   const ensemble=()=>vue(vec(0,19,24).applyAxisAngle(axe,.34),vec(0,1,0));
+  const observateur=ensemble().position.sub(gona.position);
+  const troisQuarts=Math.atan2(observateur.x,observateur.z)-Math.PI/4;
   const poste=()=>vue(vec(-.55,2.1,1.72),vec(px,1,-.72),1);
   function cadrage(s) {
     const large=ensemble();
@@ -493,7 +519,22 @@
     decalage=v.marge;
   }
 
+  const visee=new T.Raycaster();
+  const visibles=mesh=>mesh.visible;
+  function degagerPoste() {
+    for (const mesh of bandeau) mesh.visible=true;
+    const dalle=ecrans.get(selection);
+    if (panneau!=='fiche' || !dalle) return;
+    scene.updateMatrixWorld();
+    const direction=dalle.position.clone().sub(camera.position);
+    visee.far=direction.length();
+    visee.set(camera.position,direction.normalize());
+    const premier=visee.intersectObjects(opaques.filter(visibles),false)[0]?.object;
+    if (bandeau.includes(premier)) premier.visible=false;
+  }
+
   function dessiner() {
+    degagerPoste();
     // Conserver la villa entière sur les écrans étroits, sans éloigner les gros plans.
     const distance=camera.position.distanceTo(cible);
     const vertical=Math.max(.425, Math.min(.95,.39/camera.aspect), .53/camera.aspect*doux(distance,6,26));
@@ -503,7 +544,7 @@
     camera.setViewOffset(w,h,portrait ? 0 : Math.min(w*.2,205)*decalage,
       portrait ? h*.215*decalage : 0,w,h);
     camera.lookAt(cible);
-    for (const mesh of cibles) {
+    for (const mesh of cibles.filter(visibles)) {
       const id=mesh.userData.id;
       mesh.material.emissive.setHex(id===survol ? 0x996332 : id===selection ? 0x703423 : 0);
       if (mesh.userData.emissive) mesh.material.emissive.add(mesh.userData.emissive);
@@ -525,12 +566,15 @@
   function personnages(t) {
     agent.parent.position.copy(marche(t));
     agent.parent.rotation.y=Math.PI - 1.18*(1-doux(t,4,4.6)) + 1.35*doux(t,6.5,7.1)*(1-doux(t,7.6,8));
-    agent.pieds.forEach((p,i)=>{
-      const pas=t>2 && t<8 && !reduit.matches ? Math.sin((t-2)*Math.PI*3+i*Math.PI) : 0;
-      p.position.set(p.position.x,.18+.12*Math.max(0,pas),.04+.18*pas);
-    });
-    const tour=reduit.matches ? Number(t>=14) : doux(t,14,15.4);
-    gona.rotation.y=Math.PI-(Math.PI-faceCamera)*tour;
+    // Distance absolue pour conserver la phase lors des sauts dans la prise.
+    let distance=0;
+    for (let i=1;i<chemin.length;i++) {
+      const [a,x,z]=chemin[i-1], [b,X,Z]=chemin[i];
+      distance+=fraction(t,a,b)*Math.hypot(X-x,Z-z);
+    }
+    for (const roue of agent.roues) roue.rotation.x=distance/rayonRoue;
+    const tour=reduit.matches ? Number(t>=14 && t<17) : doux(t,14,15.4)*(1-doux(t,17,18.4));
+    gona.rotation.y=troisQuarts+(faceCamera-troisQuarts)*tour;
     direction.poser(t,reduit.matches ? Number(t>=14 && t<17) : doux(t,14.7,15.5)*(1-doux(t,17,17.7)));
   }
   function prise(secondes) {
@@ -680,7 +724,7 @@
   function pointer(e) {
     const r=canvas.getBoundingClientRect();
     rayon.setFromCamera({x:2*(e.clientX-r.left)/r.width-1,y:1-2*(e.clientY-r.top)/r.height},camera);
-    return rayon.intersectObjects(opaques,false)[0]?.object.userData.id || '';
+    return rayon.intersectObjects(opaques.filter(visibles),false)[0]?.object.userData.id || '';
   }
   function zoom(facteur) {
     pause();
@@ -740,7 +784,7 @@
 
   function ecran(id) {
     const r=canvas.getBoundingClientRect();
-    const pieces=cibles.filter(m=>m.userData.id===id);
+    const pieces=cibles.filter(m=>m.visible && m.userData.id===id);
     const points=pieces.map(m=>{
       const v=m.getWorldPosition(vec()).project(camera);
       return {x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2};
@@ -755,6 +799,7 @@
   window.__sunset3d={
     pret:true, ecran, visible:id=>!!atteint(ecran(id),id), collision, detail, allerA, rejouer, selectionner, fermer,
     etat:()=>({t,etape,selection,panneau,camera:xyz(camera.position),cible:xyz(cible),
+      masque:bandeau.filter(m=>!m.visible).map(m=>m.name),traverseVisible:traverses.every(m=>m.visible),
       suivi,mode,monde:source.monde,fictif:source.fictif,survol,collision,postes:Object.keys(postes)})
   };
   personnages(0);

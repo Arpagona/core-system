@@ -79,6 +79,22 @@ async function manuel(port,mobile,repli=false) {
     const initial=await etat();
     assert.equal(initial.mode,'manuel');
     assert.equal(initial.collision,false);
+    await page.shot(join(dossier,mobile?'mobile-ensemble.png':'bureau-ensemble.png'));
+    assert(await visible('agent'),'agent au départ');
+    if (!mobile) {
+      for (const id of ['poste-3','poste-4']) {
+        await clic('#liste');
+        await clic('[data-poste='+id+']');
+        const vue=await etat();
+        assert.equal(vue.selection,id);
+        assert.deepEqual(vue.masque,['traverse']);
+        assert.equal(vue.traverseVisible,false);
+        assert(await visible(id),id);
+        await clic('#fermer');
+        assert.deepEqual((await etat()).masque,[]);
+        assert.equal((await etat()).traverseVisible,true);
+      }
+    }
     assert(await page.eval(`document.documentElement.scrollWidth<=innerWidth &&
       document.querySelector('header a').innerText==='Vue légère' &&
       document.querySelector('header a').getAttribute('href')==='/atelier?vue=sunset&monde=demo' &&
@@ -109,6 +125,7 @@ async function manuel(port,mobile,repli=false) {
     assert.equal(poste4.panneau,'fiche');
     await clic('#ensemble');
     const large=await etat();
+    assert.equal(large.traverseVisible,true);
     for (const k of ['selection','suivi','panneau','etape','t']) assert.equal(large[k],poste4[k]);
     assert.notDeepEqual(large.camera,poste4.camera);
     const ref4=parId['poste-4'].mission.ref;

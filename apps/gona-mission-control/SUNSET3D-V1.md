@@ -49,11 +49,17 @@ Si la lecture échoue ou si la réponse est invalide, l’en-tête, le statut et
 - `server.py` : `send_atelier_page` accepte `vue=sunset3d` ; liste blanche statique : `/sunset3d.js`, `/sunset3d.css`, `/vendor/three.module.min.js` ; `/api/version` inclut `sunset3d.html`, `sunset3d.js`, `sunset3d.css`.
 - Fichiers de la vue actuelle (`sunset.*`, `atelier.*`, `app.js`) non modifiés.
 
-## GONA 3D
+## Atelier et personnages 3D
+
+Le comptoir en L marque l’accueil. Les deux îlots décalés se reconnaissent à leurs écrans sombres légèrement lumineux, aux rangées de touches et aux caissons à tiroirs. Sur mobile, Ensemble montre la villa entière depuis le cadrage initial rapproché.
+
+L’agent est un terminal CRT de 1,11 m de haut sur 58 cm de large (424 triangles). Un caisson bas et une colonne portent le moniteur à cadre clair et le clavier incliné. De 2 à 8 s, les quatre roulettes tournent selon la distance parcourue divisée par leur rayon de 8,5 cm. Elles restent immobiles aux deux extrémités du parcours. Toutes les pièces sélectionnent l’agent sans créer d’obstacle.
+
+Au repos sur la mezzanine, GONA est tournée de trois quarts, à 45° de la direction de la caméra d’ensemble. Elle fait face à la caméra du fil et du plan guidé, puis reprend sa pose de repos.
 
 GONA porte une veste grise à revers blancs et des bottines sombres. Son carré asymétrique, sa barrette et ses yeux prisme corail, or et cyan la distinguent des agents CRT sur roulettes. Le bassin, le torse, le cou, la tête et les membres sont articulés. La main droite reste sur la hanche et les pieds restent fixes pendant le salut. En démo et en réel, `gona.role` vaut `Direction · directrice 3D originale`.
 
-**Licence** — GONA 3D : création originale ARPAGONA (dérivée du SVG interne `web/sunset-gona.svg`), géométrie et matériaux écrits dans `web/sunset3d.js`, aucune licence tierce, aucun asset externe ; Three.js reste vendorisé 0.170.0 (MIT, `web/vendor/three.LICENSE.txt`).
+**Licence** — GONA 3D (dérivée du SVG interne `web/sunset-gona.svg`) et le terminal CRT sont des créations originales ARPAGONA. La géométrie et les matériaux sont écrits dans `web/sunset3d.js`, sans asset externe. Three.js reste vendorisé 0.170.0 (MIT, `web/vendor/three.LICENSE.txt`).
 
 ## Three.js
 
@@ -78,6 +84,8 @@ GONA porte une veste grise à revers blancs et des bottines sombres. Son carré 
 ## Contrôle de la prise
 
 Dans la page 3D prête (`data-pret="1"`), `window.__sunset3d.allerA(secondes)` fige la prise entre 0 et 20 s. `etat()` renvoie le temps, l’étape, la caméra, sa cible, les identifiants des postes, la sélection, la mission suivie, le panneau et le booléen de collision. La marche se superpose à l’orbite et à l’entrée. L’étape principale devient `agent` de 7 à 8 s. En cas de collision, `window.__sunset3d.detail` indique le premier échantillon fautif et l’obstacle. Les commandes `selectionner(id)`, `fermer()` et `rejouer()` reprennent les interactions de la page.
+
+Chaque vitrage fixe de la baie porte une traverse à 2,25 m ; la porte centrale reste libre. Quand une fiche de poste est ouverte, un rayon vise le centre de sa dalle à chaque rendu. Si la traverse ou le linteau est le premier volume opaque rencontré, il disparaît du rendu et des tests de pointage. Le verre laisse passer le rayon. Le masquage est recalculé après tout changement de cadrage ou de sélection et cesse à la fermeture de la fiche. `etat().masque` liste les éléments cachés (`traverse` ou `linteau`) et `etat().traverseVisible` indique la visibilité de la traverse. La recette manuelle vérifie les postes 3 et 4 depuis Liste et le rétablissement après fermeture.
 
 Les captures `porte` (5,6 s) et `porte-6.2` (6,2 s) encadrent le franchissement à 5,8 s. Depuis le patio, la caméra montre en biais les meneaux de 12 cm, l’imposte et les deux vantaux ouverts à 83°. Le verre de la baie a une opacité de 42 %. La bande claire de 25 cm marque le seuil. Le contrôle de collision vérifie tous les dixièmes de seconde une marge de 25 cm entre le corps de rayon 45 cm et les boîtes englobantes des vantaux, poignées comprises. À 7 s, la caméra est dans la salle (capture `entree`).
 
