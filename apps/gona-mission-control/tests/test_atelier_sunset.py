@@ -39,7 +39,10 @@ class Production(unittest.TestCase):
         items = self.items()
         a, b = items['gona/a'], items['gona/b']
         self.assertEqual(a['modele'], b['modele'])
-        self.assertNotEqual(a['agent'], b['agent'])
+        self.assertEqual(a['agent'], b['agent'])
+        self.assertEqual(a['agent'], a['modele'])
+        self.assertNotEqual(a['run'], b['run'])
+        self.assertNotIn('Leo', str(items))
         self.assertEqual(a['preuve']['etape'], 1)
         self.assertEqual(a['faites'], 1)
         self.assertNotIn('total', b)
@@ -81,3 +84,42 @@ class Production(unittest.TestCase):
         self.assertIsNone(sunset.plan('{"note":"MC_PLAN_V1 {}"}'))
         self.assertIsNone(sunset.plan('[]'))
         self.assertIsNone(ap._plan_du_run('[]'))
+
+    def test_outil_du_run(self):
+        with closing(sqlite3.connect(self.db)) as con, con:
+            for run in (7, 8):
+                con.execute("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)",
+                            ('a', run, 'tool_call', json.dumps({'tool': 'terminal' if run==7 else 'search',
+                                                                'args': 'privé'}), 987))
+        a = self.items()['gona/a']
+        self.assertEqual(a['outil'], 'terminal')
+        self.assertNotIn('privé', str(a))
+
+    def test_categories(self):
+        for q, expected in [('arrêt humain','arret'),('échec','echec'),('raison technique','technique'),
+                            ('attente de décision sans lot ouvert','autre')]:
+            c = dict(raw=dict(status='blocked'), qualifier=q, zone='reporte')
+            self.assertEqual(sunset.categorie(c), expected)
+            self.assertEqual(sunset.categorie(dict(c, zone='atoi')), 'decision')
+            self.assertIsNone(sunset.categorie(dict(c, raw=dict(status='scheduled'))))
+
+    def test_pieces(self):
+        with closing(sqlite3.connect(self.db)) as con, con:
+            con.execute('create table task_attachments(id integer,task_id text,stored_path text)')
+            con.execute("insert into task_attachments values (1,'c','reports/prive.pdf')")
+        def refuse(raw):
+            raise FileNotFoundError()
+        self.assertEqual(sunset.reel(self.reg, 1000, verifier=refuse)['taches'][-1]['pieces'], [None])
+        fichiers = {}
+        snap = sunset.reel(self.reg, 1000, verifier=lambda p: (p,'pdf'), fichiers=fichiers)
+        self.assertNotIn('prive', str(snap))
+        self.assertIn(snap['taches'][-1]['pieces'][0], fichiers)
+        self.assertEqual(list(sunset.annonces('{"artifacts":["MEDIA:reports/a.pdf","note"]}')), ['reports/a.pdf'])
+
+    def test_sonde_minimale(self):
+        r = sunset.technique(dict(disponible=True, epoch=1, temperature=dict(courante_c=63),
+                                   etat='arrete', inference=dict(url='privé', modele='qwen3.8-27b-exl3')))
+        self.assertEqual(r['modele'], 'Qwen')
+        self.assertEqual(r['temperature'], 63)
+        self.assertNotIn('privé', str(r))
+        self.assertNotIn('arrete', str(r))

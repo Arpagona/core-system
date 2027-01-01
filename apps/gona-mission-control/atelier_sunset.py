@@ -7,6 +7,7 @@ import time
 from collections import defaultdict, deque
 
 import atelier_projection as ap
+import atelier_modeles as modeles
 from atelier_reel import TRAVAIL_VERS
 from atelier_terminal import expurger
 from task_progress import normalize_plan
@@ -36,17 +37,70 @@ def plan(payload):
         return None
 
 
-def reel(registre, now, tenant=None, responsable=None):
+def categorie(c):
+    if c['raw']['status'] != 'blocked':
+        return None
+    if c['zone'] == 'atoi':
+        return 'decision'
+    q = c['qualifier']
+    if q in ('arrêt humain', 'verrou de sécurité'):
+        return 'arret'
+    if q == 'échec':
+        return 'echec'
+    if q.startswith('raison technique'):
+        return 'technique'
+    return 'autre'
+
+
+def technique(r):
+    """Sous-ensemble sans URL, processus, chemin, ni état déduit du silence."""
+    m = (r.get('inference') or {}).get('modele')
+    return dict(ok=True, disponible=bool(r.get('disponible')), at=r.get('releve_at'),
+                age=max(r.get('age_s') or 0, time.time()-r.get('epoch', 0)),
+                temperature=(r.get('temperature') or {}).get('courante_c'),
+                charge=(r.get('activite') or {}).get('gpu_pct'),
+                utilisee=(r.get('vram') or {}).get('utilisee_mib'),
+                capacite=(r.get('vram') or {}).get('totale_mib'),
+                modele=texte(modeles.libelle(m)) if m and re.fullmatch(r'[\w.-]+', m) else None)
+
+
+def outil(payload):
+    try:
+        name = json.loads(payload or '{}').get('tool')
+        return {'read_file': 'document', 'write_file': 'document', 'search': 'loupe',
+                'web_search': 'loupe', 'terminal': 'terminal'}.get(name)
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def annonces(raw):
+    try:
+        refs = json.loads(raw or '{}').get('artifacts')
+    except (ValueError, AttributeError):
+        return
+    if isinstance(refs, list):
+        for ref in refs:
+            if isinstance(ref, str) and ref.startswith(('/', 'reports/', 'MEDIA:')):
+                yield ref.removeprefix('MEDIA:').strip()
+
+
+
+def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=None):
     """Joindre exécution, plan, chronologie et clôture dans la transaction du Kanban."""
     details = {}
     ttl = seuil()
+    chemins = {}
 
     def lire(con, tasks, runs):
         # Sur une carte close, seul completed peut désigner la tentative qui a livré.
         closes = {}
-        for e in con.execute("select task_id,run_id,id,created_at from task_events "
+        for e in con.execute("select task_id,run_id,id,created_at,payload from task_events "
                              "where kind='completed' order by created_at,id"):
             closes[e['task_id']] = e
+        attachments = defaultdict(list)
+        if con.execute("select 1 from sqlite_master where type='table' and name='task_attachments'").fetchone():
+            for row in con.execute('select task_id,stored_path from task_attachments order by id'):
+                attachments[row[0]].append(row[1])
         tries = {}
         for task in tasks:
             tid = task['id']
@@ -59,11 +113,14 @@ def reel(registre, now, tenant=None, responsable=None):
                 tries[tid] = run
             details[tid] = dict(fin=ap._iso(task['completed_at']), cloture=end['id'] if end else None,
                                  journal=[], run=None, signal=None, debut=None, confirme=False)
+            if end:
+                chemins[tid] = list(dict.fromkeys(attachments[tid] + list(annonces(end['payload']))))
         history = defaultdict(lambda: deque(maxlen=6))
         plans = {}
         work = set()
         for e in con.execute("""select id,task_id,run_id,kind,created_at,
-                case when kind='heartbeat' and payload like '%MC_PLAN_V1%' then payload end as plan
+                case when kind='heartbeat' and payload like '%MC_PLAN_V1%' then payload end as plan,
+                case when kind='tool_call' then payload end as trace
                 from task_events where run_id is not null and
                 (kind!='heartbeat' or payload like '%MC_PLAN_V1%') order by created_at,id"""):
             tid = e['task_id']
@@ -73,6 +130,11 @@ def reel(registre, now, tenant=None, responsable=None):
             if run['started_at'] and e['created_at'] < run['started_at']:
                 continue
             name = TRAVAIL_VERS.get(e['kind'])
+            if e['trace']:
+                icon = outil(e['trace'])
+                if icon:
+                    name = 'Outil · ' + icon
+                    details[tid]['outil'] = icon
             if e['plan']:
                 value = plan(e['plan'])
                 if value:
@@ -104,7 +166,7 @@ def reel(registre, now, tenant=None, responsable=None):
             active = (fresh and run['status'] == 'running' and not run['ended_at']
                       and tid in work and ap._pid_vivant(run['worker_pid']))
             d = details[tid]
-            d.update(run=run['id'], agent=texte(run['profile']), debut=ap._iso(run['started_at']),
+            d.update(run=run['id'], debut=ap._iso(run['started_at']),
                      signal=ap._iso(beat), confirme=bool(active), journal=list(history[tid]))
             if tid in plans:
                 p = plans[tid]
@@ -125,12 +187,26 @@ def reel(registre, now, tenant=None, responsable=None):
         status = c['raw']['status']
         if status != 'running' or c['zone'] != 'production':
             d.update(confirme=False, suite='', objectif='')
-        if not d.get('agent'):
-            d['agent'] = texte(c['agent']['profil'])
+        d['agent'] = texte(modeles.nom_worker(c['agent']['modele_effectif'])) if (
+            c['agent']['profil'] or d['run'] or status == 'running') else ''
+        d['pieces'] = []
+        for raw in chemins.get(c['id'], []):
+            ref = hashlib.sha256(json.dumps([c['key'], d['cloture'], raw]).encode()).hexdigest()
+            try:
+                fichier = verifier(raw) if verifier else None
+            except (ValueError, OSError, RuntimeError):
+                fichier = None
+            d['pieces'].append(ref if fichier else None)
+            if fichier and fichiers is not None:
+                fichiers[ref] = fichier
+        creator = c['scope']['cree_par']
+        origine = 'GONA' if str(creator).lower() == 'gona' else 'Kanban · ' + registre.board.upper()
+        d.update(arrivee=c['raw']['created_at'], origine=origine, priorite=c['priorite'],
+                 categorie=categorie(c), dependances=c['dependances_ouvertes'])
         # Un résultat réel reste une référence Kanban. Jamais de texte libre de tasks.result.
         d.update(key=c['key'], titre=texte(c['titre']), zone=c['zone'], statut=status,
                  modele=texte(c['agent']['modele_libelle']), defaut=c['agent']['modele_source'] == 'defaut',
-                 resultat=c['resultat']['present'],
+                 resultat=c['resultat']['present'] or bool(d['pieces']), texte_present=c['resultat']['present'],
                  bloque=status == 'blocked', motif=texte(c['qualifier']) if status != 'running' else '',
                  preuves=c['preuves'], reprise=c['echeance'])
         items.append(d)
@@ -140,22 +216,24 @@ def reel(registre, now, tenant=None, responsable=None):
 
 def demo(now):
     """Scénario local déterministe. Aucun accès aux bases ou aux processus."""
-    t = dict(key='demo/charente', titre='Qualifier les entreprises de Charente', agent='Prospection',
-             modele='DeepSeek', zone='production', statut='running', run=1, confirme=True,
+    t = dict(key='demo/charente', titre='Qualifier les entreprises de Charente', agent=modeles.nom_worker('deepseek-v4.1-flash'), outil='document',
+             modele=modeles.libelle('deepseek-v4.1-flash'), zone='production', statut='running', run=1, confirme=True,
              signal=ap._iso(now-4), debut=ap._iso(now-805), faites=14, total=21, unite='fiches examinées',
              suite='Vérifier les 7 fiches restantes', resultat=True,
              extrait='3 profils retenus · Fiches 02, 08 et 14',
              journal=[dict(id=14, at=ap._iso(now-4), texte='Fiche entreprise enregistrée')])
     return dict(ok=True, monde='demo', board='demo', temps=ap._iso(now), curseur=14, seuil=180,
-                taches=[t], closes=0)
+                taches=[t, dict(key='demo/avis', titre='Valider le brouillon de présentation',
+                      zone='atoi', statut='blocked', bloque=True, categorie='decision',
+                      motif='Choisir la version courte ou longue. Aucun envoi.', journal=[])], closes=0)
 
 
-def instantane(banc, monde, board, user, tenant=None, responsable=None):
+def instantane(banc, monde, board, user, tenant=None, responsable=None, verifier=None, fichiers=None):
     now = time.time()
     if monde == 'demo':
         return demo(now)
     if monde != 'reel' or not banc.mode_reel:
         raise ap.AtelierError('Monde indisponible')
-    snap = reel(banc.registre(board), now, tenant, responsable)
+    snap = reel(banc.registre(board), now, tenant, responsable, verifier, fichiers)
     snap['lecteur'] = hashlib.sha256(user.encode()).hexdigest()[:20] if user else None
     return snap
