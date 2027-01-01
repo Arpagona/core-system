@@ -169,3 +169,17 @@ class Production(unittest.TestCase):
         self.assertEqual(c['run'], 9)
         self.assertTrue(c['fin_run'])
         self.assertFalse(c['confirme'])
+
+    def test_sortie_reduite_aux_quantites(self):
+        result = sunset.trace('worker_result', json.dumps(dict(
+            last_output='sortie privée de test\nRan 42 tests in 0.39s\n\nOK\n', exit_code=0)), {})
+        self.assertIn('42 tests · succès', result)
+        self.assertNotIn('de test', result)
+        self.assertNotIn('0.39', result)
+
+    def test_b70_zero_et_fraicheur(self):
+        with patch.object(sunset.time, 'time', return_value=1000):
+            r = sunset.technique(dict(disponible=True, epoch=980, age_s=1, activite=dict(gpu_pct=0),
+                                      vram=dict(utilisee_mib=0), ventilateur=dict(rpm=145)))
+            self.assertEqual((r['age'], r['charge'], r['utilisee'], r['ventilateur']), (20, 0, 0, 145))
+            self.assertLess(sunset.technique(dict(epoch=1001))['age'], 0)

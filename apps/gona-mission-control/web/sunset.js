@@ -154,21 +154,28 @@ function journal(root,t){
 }
 async function download(t,ref){
   const ctx=source;
+  function refuse(){
+    ctx.refus.add(ref);
+    const current=ctx.items.find(item=>item.key===t.key);
+    if(current?.texte_present===false&&!current.pieces?.some(id=>id&&!ctx.refus.has(id)))current.resultat=false;
+    summary();panel();refresh(ctx);
+  }
   const url='/api/atelier/piece?'+new URLSearchParams({board:ctx.board,ref});
   try{
     const r=await fetch(url,{cache:'no-store',signal:ctx.abort.signal,redirect:'error'});
     if(ctx!==source||selected!==t.key)return;
     if(!r.ok||!r.headers.get('Content-Type')?.startsWith('application/octet-stream')){
-      ctx.refus.add(ref);panel();refresh(ctx);return;
+      refuse();return;
     }
     const blob=await r.blob();
     if(ctx!==source||selected!==t.key)return;
+    if(ctx.refus.delete(ref))refresh(ctx);
     const link=element('a','');
     link.href=URL.createObjectURL(blob);
     link.download=r.headers.get('Content-Disposition')?.match(/livrable[.][a-z0-9]+/i)?.[0]||'livrable';
     link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   }catch{
-    if(ctx===source&&selected===t.key){ctx.refus.add(ref);panel()}
+    if(ctx===source&&selected===t.key)refuse()
   }
 }
 
@@ -432,7 +439,7 @@ function connect(ctx){
     ctx.ping=Date.now();
     // L'événement invalide la lecture. Seul l'instantané cohérent avance le curseur.
     const id=Number(ev.lastEventId);
-    if(id<=ctx.snap.curseur)return;
+    if(!Number.isSafeInteger(id)||id<=ctx.snap.curseur)return;
     try{
       const data=JSON.parse(ev.data);
       ctx.event=ctx.synced&&data.id===id&&id===ctx.snap.curseur+1&&data.board===ctx.board&&
@@ -464,15 +471,16 @@ async function refresh(ctx){
     if(ctx!==source||document.hidden)return;
     if(!s.ok||!Array.isArray(s.taches)||(!demo()&&!Number.isSafeInteger(s.curseur))||s.monde!==ctx.mode||s.board!==(demo()?'demo':ctx.board))throw Error();
     if(ctx.snap&&s.curseur<ctx.snap.curseur)throw Error();
-    transition(ctx,s);
-    ctx.synced=ctx.live;
-    ctx.received=started;ctx.snap=s;ctx.error=false;ctx.problem=null;
-    ctx.items=[...new Map(s.taches.map(t=>[t.key,t])).values()];
-    for(const t of ctx.items){
+    if(!Number.isFinite(Date.parse(s.temps))||s.taches.some(t=>!t?.key||!Array.isArray(t.journal)))throw Error();
+    const items=[...new Map(s.taches.map(t=>[t.key,t])).values()];
+    for(const t of items){
       if(t.pieces?.length&&t.texte_present===false&&!t.pieces.some(ref=>ref&&!ctx.refus.has(ref)))t.resultat=false;
       t.journal=[...new Map(t.journal.map(e=>[e.id,e])).values()]
         .sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id-b.id);
     }
+    transition(ctx,s);
+    ctx.synced=ctx.live;
+    ctx.received=started;ctx.snap=s;ctx.error=false;ctx.problem=null;ctx.items=items;
     // À confirmation égale, privilégier la mission dont on peut expliquer l'avancement.
     const rank=t=>(t.confirme?2:0)+(progress(t)?1:0);
     ctx.main=ctx.items.filter(active).sort((a,b)=>rank(b)-rank(a))[0];
@@ -507,7 +515,9 @@ function change(){
   source={refus:new Set(),ttl:ttl>=1&&ttl<=120?ttl:15,board:board.value,mode:mode.value,items:[],abort:new AbortController()};
   document.body.classList.toggle('demo',demo());board.disabled=demo();
   $('#ancien').href='/atelier?monde='+source.mode+'&board='+source.board;
-  $('#incident').hidden=true;$('#incident').textContent='';$('#message').hidden=true;status('Lecture');scene.reset();draw();refresh(source);
+  $('#incident').hidden=true;$('#incident').textContent='';
+  $('#message').hidden=true;$('#message').textContent='';
+  status('Lecture');scene.reset();draw();refresh(source);
 }
 mode.value=params.get('monde')==='demo'?'demo':'reel';
 document.body.classList.toggle('demo',demo());
@@ -517,7 +527,8 @@ fetch('/api/atelier/health',{cache:'no-store'}).then(r=>r.json()).then(h=>{
   if(!h.boards?.length)return;
   const preferred=board.value;
   board.replaceChildren(...h.boards.map(b=>new Option(b==='gona'?'GONA':b,b)));
-  if(h.boards.includes(preferred))board.value=preferred;
+  if(!h.boards.includes(preferred))board.add(new Option(preferred==='gona'?'GONA':preferred,preferred));
+  board.value=preferred;
   if(source.board!==board.value)change();
 }).catch(()=>{});
 setInterval(()=>{

@@ -89,7 +89,7 @@ INCIDENTS = {
 
 def trace(kind, payload, detail):
     try:
-        data = json.loads(payload or '{}')
+        data = json.loads(payload) if payload else {}
     except (ValueError, TypeError):
         data = {}
     if not isinstance(data, dict):
@@ -110,8 +110,15 @@ def trace(kind, payload, detail):
         model = data.get('model')
         if isinstance(model, str) and model in modeles.LIBELLES:
             detail['modele_observe'] = modeles.nom_worker(model)
-        if data.get('last_output'):
+        output = data.get('last_output')
+        if output:
             label += ' · sortie privée'
+            # Extraire uniquement les quantités d'un bilan unittest complet.
+            if isinstance(output, str):
+                summary = re.search(r'(?m)^Ran ([0-9]{1,6}) tests? in [0-9.]+s\s+'
+                                    r'(OK|FAILED)(?: \([^)\n]{1,90}\))?\s*$', output[-1000:])
+                if summary:
+                    label += ' · ' + summary[1] + ' tests · ' + ('succès' if summary[2] == 'OK' else 'échec')
     if kind in ('worker_result', 'rate_limited', 'tool_result'):
         label = label or 'Sortie d’outil'
         code = data.get('exit_code')
@@ -178,7 +185,8 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
         work = set()
         for e in con.execute("""select id,task_id,run_id,kind,created_at,
                 case when kind='heartbeat' and payload like '%MC_PLAN_V1%' then payload end as plan,
-                case when kind not in ('heartbeat','claimed','worker_bound') then payload end as trace
+                case when kind in ('tool_call','tool_result','rate_limited','file_changed','completed',
+                                  'worker_result') then payload end as trace
                 from task_events where run_id is not null and
                 (kind!='heartbeat' or payload like '%MC_PLAN_V1%') order by created_at,id"""):
             tid = e['task_id']
@@ -242,8 +250,9 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
         status = c['raw']['status']
         if status != 'running' or c['zone'] != 'production':
             d.update(confirme=False, suite='', objectif='')
-        d['agent'] = d.get('modele_observe') or texte(modeles.nom_worker(c['agent']['modele_effectif'])) if (
-            c['agent']['profil'] or d['run'] or status == 'running') else ''
+        d['agent'] = ''
+        if c['agent']['profil'] or d['run'] or status == 'running':
+            d['agent'] = d.get('modele_observe') or texte(modeles.nom_worker(c['agent']['modele_effectif']))
         d['pieces'] = []
         for raw in chemins.get(c['id'], []):
             ref = hashlib.sha256(json.dumps([c['key'], d['cloture'], raw]).encode()).hexdigest()
