@@ -1,3 +1,4 @@
 # Les vues de recette peuvent comporter des références internes. Conservation locale.
 /lot1/
 *.bundle
+/lot2/

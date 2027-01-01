@@ -25,7 +25,14 @@ if __name__ == '__main__':
             for name in ('suite', 'objectif', 'etapes', 'motif'):
                 t.pop(name, None)
         else:
-            minimal = {k: t[k] for k in ('zone', 'statut', 'bloque', 'resultat')}
-            minimal.update(key=str(index), titre='Dossier masqué', journal=[])
+            minimal = {k: t[k] for k in ('zone', 'statut', 'bloque', 'resultat', 'categorie', 'arrivee', 'priorite', 'origine', 'reprise')}
+            if t['zone'] == 'reception' and t['motif'] in ('prête à être prise','à qualifier (triage)'):
+                minimal['motif'] = t['motif']
+            minimal.update(key=str(index), titre='Dossier · titre masqué', journal=[])
             snapshot['taches'][index] = minimal
-    print(json.dumps([snapshot, sunset.demo(now)]))
+    output = [snapshot, sunset.demo(now)]
+    if '--villa' in sys.argv:
+        import atelier_b70
+        probe = atelier_b70.sonde().releve(fetch=lambda cfg: dict(disponible=False))
+        output.append(sunset.technique(probe))
+    print(json.dumps(output))

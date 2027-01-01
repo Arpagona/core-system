@@ -46,7 +46,7 @@ try{
   await check(`document.querySelector('#signal').textContent.includes('activité non confirmée')`);
   await check(`!document.querySelector('#decor').hidden`);
   await p.click('#liste');
-  await check(`document.querySelectorAll('#fiche button').length===38`);
+  await check(`document.querySelectorAll('#fiche button span').length===38`);
   await close();
   await p.click('#plus');
   await p.evaluate("window.cadrage=document.querySelector('#villa').style.cssText");
