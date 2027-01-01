@@ -40,6 +40,10 @@
       (m.avancement===null || Number.isInteger(m.avancement?.faites)) &&
       Array.isArray(m.echange) && m.echange.every(e=>typeof e?.texte==='string' && (!e.at || typeof e.at==='string'));
   }
+  // Dossier hors scène : mêmes états que les postes, sans position dans la villa.
+  function horsValide(h) {
+    return ['ref','titre','etat','etat_code','responsable'].every(k=>typeof h?.[k]==='string' && h[k]);
+  }
   async function charger(monde) {
     const fictif = monde === 'demo';
     const res = await fetch('/api/atelier/sunset3d/'+(fictif ? 'demo' : 'reel?board='+board));
@@ -48,25 +52,19 @@
     if (d?.ok !== true || d.fictif !== fictif || d.monde !== monde || d.gona?.envoi !== false ||
         !Array.isArray(d.gona.fil) || typeof d.gona.note!=='string' || typeof d.gona.role!=='string' ||
         d.gona.nom!=='GONA' || (!fictif && (d.board !== board || d.gona.fil.length)) ||
+        (!fictif && typeof d.temps !== 'string') ||
         !compteurs.every(k=>Number.isInteger(d.compteurs?.[k]) && d.compteurs[k]>=0) ||
+        !Array.isArray(d.hors_scene) || !d.hors_scene.every(horsValide) ||
         !Array.isArray(d.postes) || d.postes.length !== 6 ||
         !Object.keys(postes).every(id=>d.postes.some(p=>p?.id===id && posteValide(p)))) throw Error();
     return d;
   }
   let indisponible = false;
   const alerte = 'Source réelle indisponible. Réessayez ou ouvrez la Vue légère.';
-  try {
-    source = await charger(reel ? 'reel' : 'demo');
-    if (reel) $('origine').textContent = 'Source réelle · lecture seule';
-  } catch {
-    if (!reel) {
-      status.textContent = 'Démo fictive indisponible · utilisez le lien Vue légère';
-      return;
-    }
-    indisponible = true;
-    $('origine').textContent = 'Source réelle indisponible';
-    source = {
-      monde:'reel', fictif:false, board, compteurs:{},
+  const alerteVide = 'Source réelle vide : aucune tâche dans ce board pour le moment.';
+  function sourceIndisponible() {
+    return {
+      monde:'reel', fictif:false, board, temps:null, compteurs:{}, hors_scene:[],
       gona:{nom:'GONA', role:'Direction · directrice 3D originale', note:alerte, fil:[], envoi:false},
       postes:Object.keys(postes).map(id=>({
         id, nom:id==='reception' ? 'Réception' : id==='technique' ? 'Local technique' : 'Poste '+id.slice(-1)+' · Production',
@@ -76,8 +74,24 @@
       }))
     };
   }
-  const provenance = indisponible ? alerte :
-    source.fictif ? 'Données fictives · aucune donnée réelle' : 'Source réelle · Kanban '+board+' · lecture seule';
+  try {
+    source = await charger(reel ? 'reel' : 'demo');
+  } catch {
+    if (!reel) {
+      status.textContent = 'Démo fictive indisponible · utilisez le lien Vue légère';
+      return;
+    }
+    indisponible = true;
+    source = sourceIndisponible();
+  }
+  function provenance() {
+    if (indisponible) return alerte;
+    return source.fictif ? 'Données fictives · aucune donnée réelle' : 'Source réelle · Kanban '+board+' · lecture seule';
+  }
+  function estVide() {
+    return !source.fictif && !indisponible && !source.hors_scene.length &&
+      source.postes.every(p=>p.mission.ref==null);
+  }
 
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(46, 1, .04, 150);
   const vec = (...args) => new T.Vector3(...args);
@@ -388,13 +402,29 @@
   }
   const detail = verifier(), collision = !!detail;
 
-  const parId = Object.fromEntries(source.postes.map(p=>[p.id,p]));
-  for (const id of compteurs) {
-    $(id).textContent=source.compteurs[id] ?? '–';
-    $(id).closest('button').disabled=indisponible;
-  }
   const contenu = $('contenu'), fiche = $('fiche');
   const heure = at => at ? at.slice(11,19) : 'non renseignée';
+  let parId, ordonnes, missions, prioritaire, courante, panneauFiltre = null;
+  function libelleOrigine() {
+    if (indisponible) return 'Source réelle indisponible';
+    if (source.fictif) return 'Démo fictive';
+    return (estVide() ? 'Source réelle · aucune tâche' : 'Source réelle · lecture seule') +
+      (source.temps ? ' · instantané '+heure(source.temps) : '');
+  }
+  function preparer() {
+    parId = Object.fromEntries(source.postes.map(p=>[p.id,p]));
+    ordonnes = Object.keys(postes).map(id=>parId[id]);
+    missions = ordonnes.filter(p=>p.mission.ref!=null);
+    prioritaire = missions.find(p=>p.mission.etat_code==='bloque');
+    courante = missions.find(p=>p.mission.etat_code==='en_cours') ?? missions[0];
+    for (const id of compteurs) {
+      $(id).textContent = source.compteurs[id] ?? '–';
+      $(id).closest('button').disabled = indisponible;
+    }
+    $('reessayer').hidden = !indisponible;
+    $('origine').textContent = libelleOrigine();
+  }
+  preparer();
   function ajouter(tag,texte,classe='',parent=contenu) {
     const e=document.createElement(tag);
     e.textContent=texte;
@@ -409,10 +439,6 @@
       ligne.append(m.texte);
     }
   }
-  const ordonnes=Object.keys(postes).map(id=>parId[id]);
-  const missions=ordonnes.filter(p=>p.mission.ref!=null);
-  const prioritaire=missions.find(p=>p.mission.etat_code==='bloque');
-  const courante=missions.find(p=>p.mission.etat_code==='en_cours') ?? missions[0];
   const resume=$('focus');
   function actualiserResume() {
     const suivie=missions.find(p=>p.id===suivi);
@@ -430,8 +456,21 @@
   const noms={agent:'Agent rétro',gona:source.gona.nom};
   let selection='', panneau='', suivi='', survol='', etape='ensemble', t=0, animation, mode='manuel';
   actualiserResume();
-  function afficher(type,id,mission=parId[id] ? id : suivi,filtre=null) {
-    if (type!=='liste' && type===panneau && id===selection && mission===suivi) return;
+  function elementHors(h) {
+    const ligne=ajouter('div','','hors-item');
+    ligne.dataset.hors=h.ref;
+    ajouter('strong',h.titre,'',ligne);
+    ajouter('small',h.etat+' · '+h.responsable+' · '+h.ref,'',ligne);
+  }
+  function listerHors(code=null) {
+    const items=code===null ? source.hors_scene : source.hors_scene.filter(h=>h.etat_code===code);
+    if (!items.length) return 0;
+    ajouter('h3',(code===null ? 'Hors scène · ' : 'Hors scène correspondants · ')+items.length,'',contenu);
+    for (const h of items) elementHors(h);
+    return items.length;
+  }
+  function afficher(type,id,mission=parId[id] ? id : suivi,filtre=null,force=false) {
+    if (!force && type!=='liste' && type===panneau && id===selection && mission===suivi) return;
     if (panneau==='fil' && type!=='fil' && mode==='manuel') {
       gona.rotation.y=troisQuarts;
       direction.poser(t,0);
@@ -448,19 +487,25 @@
     contenu.replaceChildren();
     fiche.scrollTop=0;
     if (type==='liste' || type==='active') {
+      panneauFiltre = type==='active' ? null : filtre;
+      const code = type==='active' ? 'en_cours' : filtre;
       $('titre').textContent=type==='active' ? 'Production en cours' : filtre ? 'Liste filtrée' : 'Liste des postes et personnages';
+      if (type==='liste' && filtre) ajouter('p',texteFiltre(filtre),'explication');
+      else if (type==='liste' && explicationListe) ajouter('p',explicationListe,'explication');
+      else if (type==='liste' && estVide()) ajouter('p',alerteVide,'explication');
       if (type==='liste' && !filtre) for (const [cle,nom] of Object.entries(noms)) {
         const ligne=ajouter('button',nom);
         ligne.dataset.personnage=cle;
         ligne.onclick=()=>selectionner(cle);
       }
-      for (const p of filtre ?? source.postes) {
-        if (type==='active' && p.mission.etat_code!=='en_cours') continue;
+      for (const p of source.postes) {
+        if (code && p.mission.etat_code!==code) continue;
         const m=p.mission, ligne=ajouter('button',p.nom);
         ligne.dataset.poste=p.id;
         ajouter('small',m.titre+' · '+m.responsable+' · '+m.etat,'',ligne);
         ligne.onclick=()=>selectionner(p.id);
       }
+      listerHors(code);
     } else if (type==='agent') {
       $('titre').textContent='Agent rétro · Production';
       ajouter('p',parId['poste-1'].mission.titre);
@@ -491,7 +536,7 @@
       ajouter('div','Responsable · '+m.responsable);
       ajouter('div','État · '+m.etat);
       ajouter('div','Dernière mise à jour · '+heure(m.maj));
-      if (indisponible) { ajouter('small',provenance); return; }
+      if (indisponible) { ajouter('small',provenance()); return; }
       ajouter('p',m.blocage ? '⚠ Blocage'+(m.blocage.cause ? ' · '+m.blocage.cause : '') : 'Aucun blocage',m.blocage?'alerte':'');
       if (m.blocage) {
         const {categorie,detail,action}=m.blocage;
@@ -506,7 +551,7 @@
         ajouter('h3','Échange associé');
         messages(m.echange);
       } else ajouter('p','Aucun échange associé');
-      ajouter('small',provenance);
+      ajouter('small',provenance());
     }
   }
 
@@ -718,35 +763,97 @@
     dessiner();
     (avant?.focus?.isConnected && avant.focus!==document.body ? avant.focus : $('retour')).focus();
   }
-  function liste(type,explication='',filtre=null) {
+  let explicationListe='';
+  function liste(type,filtre=null,explication='') {
     if (panneau!=='liste' && panneau!=='active') memoriser();
-    afficher(type,selection,suivi,filtre);
-    if (explication) contenu.prepend(ajouter('p',explication,'explication'));
+    explicationListe = filtre ? '' : explication;
+    afficher(type,selection,suivi,filtre,true);
     dessiner();
     $('fermer').focus();
   }
   $('liste').onclick=()=>liste('liste');
   const codes={decision:'a_toi',blocage:'bloque',resultat:'termine'};
+  const compteurDe={a_toi:'atoi',bloque:'blocages',termine:'resultats'};
+  const singulier={a_toi:'décision',bloque:'blocage',termine:'résultat'};
+  const pluriel={a_toi:'décisions',bloque:'blocages',termine:'résultats'};
+  const vide={a_toi:'Aucune décision',bloque:'Aucun blocage',termine:'Aucun résultat'};
+  function texteFiltre(code) {
+    const postes=ordonnes.filter(p=>p.mission.etat_code===code).length;
+    const hors=source.hors_scene.filter(h=>h.etat_code===code).length;
+    const total=source.compteurs[compteurDe[code]] ?? postes+hors;
+    if (!postes && !hors) return vide[code]+(total ? ' parmi les postes affichés' : ' dans la source');
+    const nombre=total===1 ? '1 '+singulier[code] : total+' '+pluriel[code];
+    const detail=hors ? ' · '+(postes ? postes+' sur un poste + '+hors+' hors scène' : hors+' hors scène') : '';
+    return nombre+detail+' · choisissez un dossier';
+  }
   for (const bouton of document.querySelectorAll('[data-filtre]')) {
     const filtre=bouton.dataset.filtre;
     bouton.onclick=()=>{
+      if (indisponible) return;
       if (filtre==='active') return liste('active');
-      const choix=ordonnes.filter(p=>p.mission.etat_code===codes[filtre]);
-      const compteur=bouton.querySelector('strong').id;
-      const total=source.compteurs[compteur] ?? choix.length;
-      if (choix.length===1 && total<=1) return selectionner(choix[0].id);
-      if (choix.length>1 || (choix.length===1 && total>1)) {
-        const singulier={decision:'décision',blocage:'blocage',resultat:'résultat'};
-        const pluriel={decision:'décisions',blocage:'blocages',resultat:'résultats'};
-        const affiches=choix.length===1 ? '1 '+singulier[filtre] : choix.length+' '+pluriel[filtre];
-        const texte=total>choix.length
-          ? affiches+' parmi les postes affichés · '+total+' dans la source · choisissez un dossier'
-          : affiches+' · choisissez un dossier';
-        return liste('liste',texte,choix);
-      }
-      const vide={decision:'Aucune décision',blocage:'Aucun blocage',resultat:'Aucun résultat'};
-      liste('liste',vide[filtre]+(total ? ' parmi les postes affichés' : ' dans la source'));
+      const code=codes[filtre];
+      const choix=ordonnes.filter(p=>p.mission.etat_code===code);
+      const hors=source.hors_scene.some(h=>h.etat_code===code);
+      const total=source.compteurs[compteurDe[code]] ?? choix.length;
+      if (choix.length===1 && !hors && total<=1) return selectionner(choix[0].id);
+      if (!choix.length && !hors) return liste('liste',null,texteFiltre(code));
+      liste('liste',code);
     };
+  }
+  function cleSource(d) {
+    return JSON.stringify({...d, temps:null});
+  }
+  let derniereCle = cleSource(source);
+  function redessinerPanneau() {
+    if (!panneau) return;
+    afficher(panneau,selection,suivi,panneau==='liste' ? panneauFiltre : null,true);
+  }
+  async function actualiser() {
+    if (!reel || indisponible) return false;
+    let d;
+    try { d = await charger('reel'); } catch { return false; }
+    const avantSuivi = suivi && parId[suivi]?.mission.ref;
+    source = d;
+    preparer();
+    if (suivi && parId[suivi]?.mission.ref !== avantSuivi) {
+      // La mission suivie a changé de poste (ex. passée à Terminé) : la retrouver par sa référence.
+      const hote = avantSuivi && Object.keys(parId).find(id=>parId[id].mission.ref===avantSuivi);
+      if (hote) {
+        if (selection===suivi) selection=hote;
+        suivi=hote;
+      }
+    }
+    $('suivi').hidden=!suivi;
+    $('suivi').textContent=suivi ? 'Mission suivie · '+parId[suivi].mission.titre : '';
+    const nouvelleCle = cleSource(d);
+    const change = nouvelleCle !== derniereCle;
+    derniereCle = nouvelleCle;
+    actualiserResume();
+    if (change) redessinerPanneau();
+    return true;
+  }
+  async function reessayer() {
+    if (!reel || !indisponible) return false;
+    try {
+      const d = await charger('reel');
+      indisponible = false;
+      source = d;
+      derniereCle = cleSource(d);
+      preparer();
+      actualiserResume();
+      afficher(panneau,selection,suivi,panneau==='liste' ? panneauFiltre : null,true);
+      identifier('');
+      dessiner();
+      return true;
+    } catch {
+      status.textContent = alerte;
+      return false;
+    }
+  }
+  $('reessayer').onclick=()=>reessayer();
+  if (reel) {
+    setInterval(()=>{ if (!document.hidden) actualiser(); },20000);
+    document.addEventListener('visibilitychange',()=>{ if (!document.hidden) actualiser(); });
   }
   $('ensemble').onclick=()=>{
     pause();
@@ -836,9 +943,11 @@
   const xyz=({x,y,z})=>({x,y,z});
   window.__sunset3d={
     pret:true, ecran, visible:id=>!!atteint(ecran(id),id), collision, detail, allerA, rejouer, selectionner, fermer,
+    actualiser, reessayer,
     etat:()=>({t,etape,selection,panneau,camera:xyz(camera.position),cible:xyz(cible),
       masque:bandeau.filter(m=>!m.visible).map(m=>m.name),traverseVisible:traverses.every(m=>m.visible),
-      suivi,mode,monde:source.monde,fictif:source.fictif,indisponible,survol,collision,postes:Object.keys(postes)})
+      suivi,mode,monde:source.monde,fictif:source.fictif,indisponible,survol,collision,postes:Object.keys(postes),
+      temps:source.temps,horsScene:source.hors_scene.length})
   };
   personnages(0);
   placer(innerWidth<=660 ? vue(vec(-2.6,10,11),vec(-2.6,1,1.5)) : ensemble());

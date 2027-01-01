@@ -120,6 +120,7 @@ class DepuisReel(unittest.TestCase):
         self.assertEqual(missions[1]['blocage'], dict(categorie='technique', cause='raison technique (outil)'))
         self.assertEqual(missions[3]['resultat'], 'Résultat disponible')
         self.assertEqual(d['compteurs'], dict(atoi=0, blocages=1, resultats=1, production=1))
+        self.assertEqual(d['hors_scene'], [])
         self.assertEqual(set(d['gona']), set(demo()['gona']))
         self.assertEqual(d['gona']['note'], "Source réelle en lecture seule : la conversation s'ouvre "
                          "dans Mission Control, bouton Parler à GONA.")
@@ -132,6 +133,7 @@ class DepuisReel(unittest.TestCase):
     def test_vide(self):
         d = depuis_reel(self.instantane([]))
         self.assertEqual(d['compteurs'], dict(atoi=0, blocages=0, resultats=0, production=0))
+        self.assertEqual(d['hors_scene'], [])
         self.assertEqual([p['zone'] for p in d['postes']], ['libre'] * 6)
         for p in d['postes']:
             self.assertEqual(p['mission'], dict(ref=None, titre='Aucune mission dans cette zone',
@@ -159,8 +161,9 @@ class DepuisReel(unittest.TestCase):
         d = depuis_reel(snap)
         bloques = {p['id']: p['mission']['ref'] for p in d['postes']
                    if p['mission']['etat_code'] == 'bloque'}
-        self.assertEqual(bloques, {'poste-1': 'premiere', 'poste-2': 'seconde'})
-        self.assertEqual(d['compteurs']['blocages'], 2)
+        # Une tâche bloquée n'occupe plus le poste Production (mêmes critères pour compter et filtrer).
+        self.assertEqual(bloques, {'poste-1': 'premiere', 'poste-4': 'seconde'})
+        self.assertEqual(d['compteurs'], dict(atoi=0, blocages=2, resultats=0, production=0))
 
     def test_priorites_et_compteurs_au_dela_des_postes(self):
         snap = self.instantane([])
@@ -176,7 +179,61 @@ class DepuisReel(unittest.TestCase):
         ]
         d = depuis_reel(snap)
         self.assertEqual(len(snap['taches']), 8)
+        # Une décision À toi n'occupe pas le poste Blocage ; le poste 4 prend le dossier restant.
         self.assertEqual([p['mission']['ref'] for p in d['postes']],
-                         ['accueil', 'choix', 'travail', 'livré', 'suite', 'attente'])
-        self.assertEqual(d['postes'][1]['mission']['etat_code'], 'a_toi')
-        self.assertEqual(d['compteurs'], dict(atoi=1, blocages=1, resultats=3, production=3))
+                         ['accueil', None, 'travail', 'livré', 'choix', 'attente'])
+        self.assertEqual(d['postes'][4]['mission']['etat_code'], 'a_toi')
+        # Compteurs sur l'état affiché (_mission) : un blocage en zone atoi reste une décision À toi.
+        self.assertEqual(d['compteurs'], dict(atoi=1, blocages=0, resultats=2, production=3))
+        self.assertEqual([h['ref'] for h in d['hors_scene']], ['autre', 'suite', 'hors champ'])
+
+    def test_revue2_bloquee_en_production_et_hors_scene(self):
+        snap = self.instantane([])
+
+        def carte(key, zone, bloque=False, resultat=False):
+            return dict(key=key, titre=key, zone=zone, bloque=bloque, resultat=resultat)
+
+        snap['taches'] = [
+            carte('accueil', 'reception', resultat=True),
+            carte('bloque-prod', 'production', bloque=True),
+            carte('encours', 'production'),
+            carte('livre', 'termine', resultat=True),
+            carte('attente', 'reporte'),
+            carte('decision', 'atoi'),
+            carte('hors-encours', 'production'),
+            carte('hors-recu', 'reception'),
+        ]
+        d = depuis_reel(snap)
+        self.assertEqual(len(snap['taches']), 8)
+        self.assertEqual([p['mission']['ref'] for p in d['postes']],
+                         ['accueil', 'bloque-prod', 'encours', 'livre', 'decision', 'attente'])
+        self.assertEqual(d['postes'][1]['mission']['etat_code'], 'bloque')
+        # Une tâche zone=production bloquée compte en blocage, jamais en production.
+        self.assertEqual(d['compteurs'], dict(atoi=1, blocages=1, resultats=1, production=2))
+        self.assertEqual([(h['ref'], h['etat_code'], h['etat']) for h in d['hors_scene']],
+                         [('hors-encours', 'en_cours', 'En cours'), ('hors-recu', 'recu', 'Reçu')])
+        self.assertEqual(set(d['hors_scene'][0]), set('ref titre etat etat_code responsable'.split()))
+
+    def test_revue2_transition_termine(self):
+        snap = self.instantane([])
+
+        def carte(key, zone, bloque=False, resultat=False):
+            return dict(key=key, titre=key, zone=zone, bloque=bloque, resultat=resultat)
+
+        avant = [carte('accueil', 'reception', resultat=True), carte('bloque-prod', 'production', bloque=True),
+                 carte('encours', 'production'), carte('livre', 'termine', resultat=True),
+                 carte('attente', 'reporte'), carte('decision', 'atoi'),
+                 carte('hors-encours', 'production'), carte('hors-recu', 'reception')]
+        snap['taches'] = list(avant)
+        d1 = depuis_reel(snap)
+        self.assertEqual(d1['postes'][2]['mission']['ref'], 'encours')
+        self.assertEqual(d1['compteurs'], dict(atoi=1, blocages=1, resultats=1, production=2))
+        # Transition : la mission suivie passe à Terminé, premier dossier clos de l'instantané.
+        snap['taches'] = ([carte('encours', 'termine', resultat=True)]
+                          + [t for t in avant if t['key'] != 'encours'])
+        d2 = depuis_reel(snap)
+        poste3 = d2['postes'][3]['mission']
+        self.assertEqual((poste3['ref'], poste3['etat_code'], poste3['etat'], poste3['resultat']),
+                         ('encours', 'termine', 'Terminé', 'Résultat disponible'))
+        self.assertEqual(d2['compteurs'], dict(atoi=1, blocages=1, resultats=2, production=1))
+        self.assertEqual([h['ref'] for h in d2['hors_scene']], ['livre', 'hors-recu'])

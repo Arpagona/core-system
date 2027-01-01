@@ -52,6 +52,7 @@ def demo():
                     {'de': 'GONA', 'at': heure(41), 'texte': 'Le poste 1 attend encore la pièce jointe.'}],
         },
         'compteurs': {'atoi': 1, 'blocages': 1, 'resultats': 1, 'production': 2},
+        'hors_scene': [],
     }
 
 
@@ -90,30 +91,43 @@ def _mission(t):
 
 
 def depuis_reel(snap):
-    """Réserver les postes par priorité sans modifier l'instantané ni exposer ses champs internes."""
+    """Réserver les postes par priorité sans modifier l'instantané ni exposer ses champs internes.
+
+    Les postes, les filtres et les quatre compteurs lisent le même état (_mission) :
+    une tâche zone=production bloquée est bloquée partout, jamais comptée en production.
+    Les tâches hors des six postes sont rendues consultables dans « hors_scene ».
+    """
     taches = snap['taches']
-    restantes = list(taches)
+    missions = [_mission(t) for t in taches]
+    codes = [m['etat_code'] for m in missions]
+    pris = set()
     affectations = {}
     for poste, critere in (
-        ('reception', lambda t: t['zone'] == 'reception'),
-        ('poste-1', lambda t: t['bloque']),
-        ('poste-3', lambda t: t['resultat']),
-        ('poste-2', lambda t: t['zone'] == 'production'),
-        ('technique', lambda t: t['zone'] in ('exception', 'reporte')),
-        ('poste-4', lambda t: t['zone'] not in ('termine', 'archive')),
+        ('reception', lambda c: c == 'recu'),
+        ('poste-1', lambda c: c == 'bloque'),
+        ('poste-3', lambda c: c == 'termine'),
+        ('poste-2', lambda c: c == 'en_cours'),
+        ('technique', lambda c: c in ('exception', 'reporte')),
+        ('poste-4', lambda c: c != 'termine'),
     ):
-        for i, t in enumerate(restantes):
-            if critere(t):
-                affectations[poste] = restantes.pop(i)
+        for i, code in enumerate(codes):
+            if i not in pris and critere(code):
+                affectations[poste] = i
+                pris.add(i)
                 break
 
     postes = []
     for ident, nom in (('reception', 'Réception'), ('poste-1', 'Poste 1 · Production'),
                        ('poste-2', 'Poste 2 · Production'), ('poste-3', 'Poste 3 · Production'),
                        ('poste-4', 'Poste 4 · Production'), ('technique', 'Local technique')):
-        t = affectations.get(ident)
-        postes.append(dict(id=ident, nom=nom, zone=t['zone'] if t else 'libre', mission=_mission(t)))
+        i = affectations.get(ident)
+        t = taches[i] if i is not None else None
+        postes.append(dict(id=ident, nom=nom, zone=t['zone'] if t else 'libre',
+                           mission=missions[i] if i is not None else _mission(None)))
 
+    hors_scene = [dict(ref=m['ref'], titre=m['titre'], etat=m['etat'], etat_code=m['etat_code'],
+                       responsable=m['responsable'])
+                  for i, m in enumerate(missions) if i not in pris]
     return dict(
         ok=True, fictif=False, monde='reel', board=snap['board'], temps=snap['temps'], seuil=snap['seuil'],
         titre='Sunset Headquarters — source réelle',
@@ -121,7 +135,6 @@ def depuis_reel(snap):
         postes=postes,
         gona=dict(nom='GONA', role='Direction · directrice 3D originale', envoi=False, fil=[],
                   note="Source réelle en lecture seule : la conversation s'ouvre dans Mission Control, bouton Parler à GONA."),
-        compteurs=dict(atoi=sum(t['zone'] == 'atoi' for t in taches),
-                       blocages=sum(bool(t['bloque']) for t in taches),
-                       resultats=sum(bool(t['resultat']) for t in taches),
-                       production=sum(t['zone'] == 'production' for t in taches)))
+        hors_scene=hors_scene,
+        compteurs=dict(atoi=codes.count('a_toi'), blocages=codes.count('bloque'),
+                       resultats=codes.count('termine'), production=codes.count('en_cours')))
