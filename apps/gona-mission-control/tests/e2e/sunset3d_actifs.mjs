@@ -61,6 +61,20 @@ async function parcours(port, cookie, pidServeur, width, height) {
     for (const type of ['mousePressed', 'mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent', {type, ...pos, button: 'left', clickCount: 1});
   }
+  // Coupure de l'API des agents : un seul écouteur, actif selon un drapeau.
+  let coupe = false;
+  page.on(({method, params}) => {
+    if (coupe && method === 'Fetch.requestPaused' && params.request.url.includes('/sunset3d/agents'))
+      page.cmd('Fetch.fulfillRequest', {requestId: params.requestId, responseCode: 503,
+        body: Buffer.from('{}').toString('base64')}).catch(() => {});
+  });
+  const couper = async () => {
+    coupe = true;
+    await page.cmd('Fetch.enable', {patterns: [{urlPattern: base + '/api/atelier/sunset3d/agents*'}]});
+  };
+  const relacher = async () => { await page.cmd('Fetch.disable'); coupe = false; };
+  const signaler = (run, task) =>
+    sql(`insert into task_events (task_id,run_id,kind,payload,created_at) values ('${task}',${run},'heartbeat','{}',${epoque()});`);
   async function pret(monde) {
     assert(await page.waitFor(`document.body.dataset.pret==='1' &&
       window.__sunset3d.etat().monde==='${monde}' && window.__sunset3d.etat().fictif===${monde === 'demo'}`, 20000),
@@ -167,8 +181,16 @@ async function parcours(port, cookie, pidServeur, width, height) {
     // ── 2. Réel : agents vérifiés, transitions mesurées, panne, débordement ──
     sql(`update tasks set status='running', current_run_id=7 where id='t_run';`);
     runActif(7, 't_run', pidServeur, {plan: [['Préparer la mission', true], ['Coder le rendu', true], ['Tester sur iMac', false]]});
+    // Première lecture des agents en échec : l'en-tête est visible et dit l'état inconnu, jamais une fin.
+    await couper();
     await page.goto(url, 300);
     await pret('reel');
+    assert(await page.waitFor("!document.querySelector('#actifs').hidden", 8000), 'en-tête visible dès la première panne');
+    assert.match(await texte('#actifs'), /^Activité non vérifiée · état inconnu$/);
+    assert.equal(await page.eval("document.querySelector('#actifs').dataset.etat"), 'panne');
+    assert.equal(await page.eval('window.__sunset3d.etat().actifsEtat'), 'inconnu');
+    await relacher();
+    signaler(7, 't_run');
     assert(await page.waitFor("window.__sunset3d.etat().actifs.length===1", 15000), 'agent réel détecté');
     let e = await etat();
     assert.equal(e.actifs[0].id, 'run:7');
@@ -277,24 +299,81 @@ async function parcours(port, cookie, pidServeur, width, height) {
     retirerCli(9001);
     sql(`insert into task_events (task_id,run_id,kind,payload,created_at) values ('t_run',9,'heartbeat','{}',${epoque()});`);
     assert(await page.waitFor("window.__sunset3d.etat().actifs.length===2", 8000), 'Codex CLI parti');
-    // Panne du flux d'agents : dernier état conservé, signalé non vérifié, puis péremption.
-    await page.cmd('Fetch.enable', {patterns: [{urlPattern: base + '/api/atelier/sunset3d/agents*'}]});
-    page.on(({method, params}) => {
-      if (method === 'Fetch.requestPaused' && params.request.url.includes('/sunset3d/agents'))
-        page.cmd('Fetch.fulfillRequest', {requestId: params.requestId, responseCode: 503,
-          body: Buffer.from('{}').toString('base64')});
-    });
-    sql(`insert into task_events (task_id,run_id,kind,payload,created_at) values ('t_run',8,'heartbeat','{}',${epoque()});`);
+    // Panne du flux d'agents : les quatre surfaces passent en « état inconnu », jamais en fin.
+    await page.eval("window.__sunset3d.selectionner('actif:run:8')");
+    let ficheA = await texte('#fiche');
+    assert(ficheA.includes('Agent actif · worker Hermes'), ficheA);
+    assert(ficheA.includes('Progression réelle · 67 % des étapes validées (2/3) · Aucun blocage'), ficheA);
+    await couper();
+    signaler(8, 't_run');
     assert(await page.waitFor("window.__sunset3d.etat().actifsErreur===true", 10000), 'panne signalée');
-    assert.match(await texte('#actifs'), /^Activité non vérifiée · dernière lecture \d\d:\d\d:\d\d$/);
+    assert.match(await texte('#actifs'), /^Activité non vérifiée · dernière observation \d\d:\d\d:\d\d · état inconnu$/);
     assert.equal(await page.eval("document.querySelector('#actifs').dataset.etat"), 'panne');
+    ficheA = await texte('#fiche');
+    assert(ficheA.includes('Dernière observation · état inconnu'), ficheA);
+    assert(!ficheA.includes('Agent actif ·'), ficheA);
+    assert(ficheA.includes('Mission active'), 'titre conservé pendant la panne');
     assert.equal((await bulles()).length, 2, 'dernier état conservé moins de 30 s');
+    // Liste ouverte pendant la péremption : elle suit l'état inconnu sans rechargement.
+    await clic('#liste');
+    let listeA = await texte('#fiche');
+    assert.match(listeA, /Dernière observation · 2/, listeA);
+    assert(listeA.includes('état inconnu'), listeA);
     assert(await page.waitFor('window.__sunset3d.etat().actifs.length===0', 40000), 'péremption à 30 s');
+    assert(await page.waitFor("window.__sunset3d.etat().actifsEtat==='inconnu'", 5000), 'état inconnu après péremption');
     assert.equal((await bulles()).length, 0, 'aucune activité fictive après péremption');
-    await page.cmd('Fetch.disable');
+    listeA = await texte('#fiche');
+    assert(listeA.includes('Activité des agents · état inconnu'), listeA);
+    assert(!listeA.includes('Agents réellement actifs'), listeA);
+    // Production : même état, puis reprise en direct sans rechargement.
+    await clic('[data-filtre=active]');
+    assert.match(await texte('#fiche'), /Activité des agents · état inconnu/);
+    await relacher();
     assert(await page.waitFor("window.__sunset3d.etat().actifsErreur===false && window.__sunset3d.etat().actifs.length===2", 15000),
       'reprise après panne');
+    assert(await page.waitFor("window.__sunset3d.etat().actifsEtat==='confirme'", 5000), 'état confirmé après reprise');
+    listeA = await texte('#fiche');
+    assert.match(listeA, /Agents réellement actifs · 2/, listeA);
+    assert.match(listeA, /Poste 2 · Production/);
+    // Redessin de la Production : focus et défilement conservés.
+    const focusAvant = await page.eval(`(()=>{const b=document.querySelector('#contenu [data-actif="run:8"]');
+      if (!b) return null; b.focus(); const f=document.querySelector('#fiche');
+      f.scrollTop = 40;
+      return {actif:document.activeElement?.dataset?.actif || '', defil:f.scrollTop,
+        max:f.scrollHeight - f.clientHeight};})()`);
+    assert(focusAvant && focusAvant.actif === 'run:8', JSON.stringify(focusAvant));
+    if (focusAvant.max > 0) assert(focusAvant.defil > 0, 'liste défilable ' + JSON.stringify(focusAvant));
+    runActif(12, 't_autre', pidServeur, {battement: -2});
+    assert(await page.waitFor("window.__sunset3d.etat().actifs.length===3", 10000), 'troisième agent');
+    let apresFocus = await page.eval(`({actif:document.activeElement?.dataset?.actif || '',
+      defil:document.querySelector('#fiche').scrollTop})`);
+    assert.equal(apresFocus.actif, 'run:8', 'focus conservé après redessin ' + JSON.stringify([focusAvant, apresFocus]));
+    assert.equal(apresFocus.defil, focusAvant.defil, 'défilement conservé ' + JSON.stringify([focusAvant, apresFocus]));
+    sql(`update task_runs set status='done', ended_at=${epoque()} where id=12;`);
+    signaler(8, 't_run');
+    assert(await page.waitFor("window.__sunset3d.etat().actifs.length===2", 10000), 'retour à deux agents');
+    apresFocus = await page.eval(`({actif:document.activeElement?.dataset?.actif || '',
+      defil:document.querySelector('#fiche').scrollTop})`);
+    assert.equal(apresFocus.actif, 'run:8', 'focus conservé après retrait');
+    assert.equal(apresFocus.defil, focusAvant.defil, 'défilement conservé après retrait');
+    // Fin confirmée : lecture valide et exhaustive sans l'agent (aucune troncature).
+    await page.eval("window.__sunset3d.selectionner('actif:run:9')");
+    assert.match(await texte('#fiche'), /Agent actif · worker Hermes/);
+    sql(`update task_runs set status='done', ended_at=${epoque()} where id=9;`);
+    signaler(8, 't_run');
+    assert(await page.waitFor("window.__sunset3d.etat().actifs.length===1", 12000), 'fin de run:9');
+    let finA = await texte('#fiche');
+    assert(finA.includes('Agent inactif · fin confirmée'), finA);
+    assert(!finA.includes('Hors des 8'), finA);
+    assert.equal(await page.eval('window.__sunset3d.etat().selection'), 'actif:run:9', 'fiche tenue sans clic');
+    // Retour à deux exécutions pour la suite (débordement à 10).
+    runActif(11, 't_run', pidServeur, {battement: -6});
+    assert(await page.waitFor("window.__sunset3d.etat().actifs.length===2", 10000), 'deux exécutions de nouveau');
 
+    // Retour au cadrage d'origine, volet fermé (deux Retour : fiche de run:8 puis vue initiale).
+    await page.eval("window.__sunset3d.fermer(); window.__sunset3d.fermer();");
+    await sleep(400);
+    assert.equal(await page.eval("document.querySelector('#fiche').hidden"), true, 'volet fermé avant le débordement');
     // Débordement : 10 exécutions actives → 8 terminaux, +2 annoncés.
     let sqls = '';
     for (let i = 0; i < 8; i++) {
@@ -320,8 +399,71 @@ async function parcours(port, cookie, pidServeur, width, height) {
     const dossier = '/home/thibaud/.hermes/profiles/gpt5/reports/2027-01-01-sunset3d-agents-actifs/captures';
     mkdirSync(dossier, {recursive: true});
     await page.shot(`${dossier}/agents-debordement-${width}.png`);
+    // ── Hors des 8 affichés : un agent toujours actif n'est jamais déclaré inactif ──
+    const affiches = (await etat()).actifs;
+    const A = affiches.filter(a => !a.poste).at(-1);          // agent affiché sans poste, le plus ancien
+    assert(A, 'agent affiché sans poste pour le va-et-vient');
+    const runA = Number(A.id.slice(4));
+    const titreA = A.mission.split('/')[1].replace('t_b', 'Mission ');
+    await page.eval(`window.__sunset3d.selectionner(${JSON.stringify('actif:' + A.id)})`);
+    assert.match(await texte('#fiche'), /Agent actif · worker Hermes/);
+    // Les autres exécutions deviennent plus récentes : A passe au 9e rang sans s'arrêter.
+    const tA = epoque();
+    sql(`update task_runs set last_heartbeat_at=${tA} where id between 20 and 27 and id<>${runA};`);
+    signaler(8, 't_run');
+    assert(await page.waitFor(`window.__sunset3d.etat().actifs.length===8 &&
+      !window.__sunset3d.etat().actifs.some(a=>a.id===${JSON.stringify(A.id)})`, 15000), 'A sorti des 8 affichés');
+    const horsInfo = (await etat()).actifsInfo;
+    assert.equal(horsInfo.total, 10);
+    assert.equal(horsInfo.tronque, 2);
+    let horsFiche = await texte('#fiche');
+    assert(horsFiche.includes('Hors des 8 affichés · état à confirmer'), horsFiche);
+    assert(horsFiche.includes('Exécution · ' + A.id), horsFiche);
+    assert(horsFiche.includes(titreA), 'identifiant et titre conservés : ' + horsFiche);
+    assert(!/inactif/i.test(horsFiche), 'aucune conclusion de fin : ' + horsFiche);
+    assert.equal(await page.eval("document.querySelector('#titre').textContent"), A.nom);
+    assert.equal(await page.eval('window.__sunset3d.etat().selection'), 'actif:' + A.id, 'fiche tenue sans clic');
+    const dossierIci = '/home/thibaud/.hermes/profiles/gpt5/reports/2027-01-01-sunset3d-signal-fiable/captures';
+    mkdirSync(dossierIci, {recursive: true});
+    await page.shot(`${dossierIci}/agents-hors-8-${width}.png`);
+    // A revient parmi les 8 (activité plus récente) : la fiche reprend d'elle-même, sans clic.
+    await sleep(1500);
+    sql(`update task_runs set last_heartbeat_at=${epoque()} where id=${runA};`);
+    signaler(8, 't_run');
+    assert(await page.waitFor(`window.__sunset3d.etat().actifs.some(a=>a.id===${JSON.stringify(A.id)})`, 15000),
+      'A de retour dans les 8');
+    horsFiche = await texte('#fiche');
+    assert(horsFiche.includes('Agent actif · worker Hermes'), horsFiche);
+    assert(!horsFiche.includes('Hors des 8'), horsFiche);
+    assert.equal(await page.eval('window.__sunset3d.etat().selection'), 'actif:' + A.id, 'même fiche, sans clic');
+    // Fin confirmée par une lecture exhaustive (total ≤ 8) sans A.
+    const autres = (await etat()).actifs.map(a => Number(a.id.slice(4))).filter(id => id !== runA).slice(0, 3);
+    sql(`update task_runs set status='done', ended_at=${epoque()} where id in (${[runA, ...autres].join(',')});`);
+    signaler(8, 't_run');
+    assert(await page.waitFor(`window.__sunset3d.etat().actifs.length===6 &&
+      window.__sunset3d.etat().actifsInfo.tronque===0`, 15000), 'lecture exhaustive sans A');
+    const finA2 = await texte('#fiche');
+    assert(finA2.includes('Agent inactif · fin confirmée'), finA2);
+    assert(!finA2.includes('Hors des 8'), finA2);
+    // ── Blocage + progression : la bulle montre le blocage ET le pourcentage ──
+    // Le contrat de plan borne les étapes à 16 : 10/15 donne le même 67 % que 14/21.
+    const etapes = Array.from({length: 15}, (_, i) => ['Étape ' + (i + 1), i < 10]);
+    sql(`insert into tasks (id,title,status,assignee,tenant,created_at,current_run_id) ` +
+      `values ('t_bloc','Mission bloquée','blocked','gpt5','arpagona',1,30);`);
+    runActif(30, 't_bloc', pidServeur, {plan: etapes});
+    assert(await page.waitFor("window.__sunset3d.etat().actifs.some(a=>a.id==='run:30')", 15000), 'agent bloqué affiché');
+    const blo = (await etat()).actifs.find(a => a.id === 'run:30');
+    assert.equal(blo.poste, 'poste-1');
+    assert.equal(blo.progression, 67);
+    assert.equal(blo.blocage !== null, true);
+    assert(await page.waitFor(`document.querySelector('.bulle[data-actif="run:30"]')?.textContent.includes('67 % · Bloqué')`,
+      10000), 'bulle : blocage et 67 %');
+    await page.eval("window.__sunset3d.selectionner('actif:run:30')");
+    const ficheBloc = await texte('#fiche');
+    assert(ficheBloc.includes('Progression réelle · 67 % des étapes validées (10/15) · ⚠ Blocage · '), ficheBloc);
+    await page.shot(`${dossierIci}/agents-blocage-67-${width}.png`);
     assert.deepEqual(page.consoleErrors(), []);
-    console.log(width + '×' + height, 'OK', JSON.stringify({delaiFin, delaiDebut}));
+    console.log(width + '×' + height, 'OK', JSON.stringify({delaiFin, delaiDebut, horsInfo}));
   } finally { page.close(); }
 }
 

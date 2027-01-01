@@ -836,6 +836,12 @@
       'Aucune autre mission n’est affichée à sa place.','explication');
     ajouter('small',provenance());
   }
+  function cleFocus(el) {
+    if (el.id) return '#'+el.id;
+    for (const attr of ['poste','actif','hors','personnage'])
+      if (el.dataset && el.dataset[attr]) return '[data-'+attr+'="'+el.dataset[attr]+'"]';
+    return '';
+  }
   function afficher(type,ref=suivi,cible='',filtre=null,force=false) {
     if (type==='fiche') cible = cibleFiche(ref, cible);
     if (!force && type!=='liste' && type===panneau && cible===selection && ref===suivi) { majSuivi(); return; }
@@ -843,6 +849,11 @@
       gona.rotation.y=troisQuarts;
       direction.poser(t,0);
     }
+    // Redessin de la même vue (nouvelles données, changement de validité) : garder défilement et focus.
+    const memeVue = type===panneau && cible===selection && ref===suivi &&
+      (type!=='liste' || (filtre||null)===(panneauFiltre||null));
+    const defil = fiche.scrollTop;
+    const focus = contenu.contains(document.activeElement) ? cleFocus(document.activeElement) : '';
     selection=cible;
     panneau=type;
     if (suivi!==ref) {
@@ -852,7 +863,6 @@
     majSuivi();
     fiche.hidden=!type;
     contenu.replaceChildren();
-    fiche.scrollTop=0;
     if (type==='liste' || type==='active') {
       panneauFiltre = type==='active' ? null : filtre;
       const code = type==='active' ? 'en_cours' : filtre;
@@ -875,33 +885,57 @@
       listerHors(code);
       if (type==='active' || (!code && !filtre)) listerActifs();
     } else if (type==='actif') {
-      const a = actifs.find(x=>x.id===cible.slice(6));
+      const id = cible.slice(6);
+      const a = actifs.find(x=>x.id===id);
+      const connu = actifsConnus.get(id);
+      const etat = etatActifs();
       if (!a) {
-        $('titre').textContent='Agent inactif';
-        ajouter('p','Cette exécution n’est plus active : elle ne figure plus dans la télémétrie vérifiée de cet instantané.','explication');
+        // Trois états distincts : jamais de fin conclue sur une panne ni sur une liste tronquée.
+        $('titre').textContent = connu?.nom || 'Exécution non affichée';
+        if (connu?.titre) ajouter('h3', connu.titre);
+        ajouter('small','Exécution · '+id);
+        if (etat !== 'confirme') {
+          ajouter('small','État inconnu · activité non vérifiée');
+          ajouter('p','La dernière lecture des agents a échoué ou n’a pas abouti : cette exécution n’est ni confirmée active, ni déclarée terminée.','explication');
+        } else if (actifsInfo.tronque > 0) {
+          ajouter('small','Hors des 8 affichés · état à confirmer');
+          ajouter('p','Cet agent n’est pas parmi les 8 exécutions affichées et la liste est tronquée (total '+
+            actifsInfo.total+') : son état n’est pas confirmé, aucune fin n’est conclue.','explication');
+        } else {
+          ajouter('small','Agent inactif · fin confirmée');
+          ajouter('p','Cette exécution n’est plus active : elle ne figure plus dans la télémétrie vérifiée de cet instantané.','explication');
+        }
         ajouter('small',provenanceActifs());
-        return;
-      }
-      $('titre').textContent = a.nom;
-      ajouter('small','Agent actif · '+(a.source==='cli' ? 'Codex CLI' : 'worker Hermes'));
-      if (a.mission) {
-        ajouter('h3', a.mission.titre || 'Mission sans titre');
-        ajouter('div','Mission vérifiée · '+a.mission.ref);
       } else {
-        ajouter('h3','Sans attribution');
-        ajouter('p','Aucune mission vérifiée n’est rattachée à cette exécution : elle est affichée sans attribution.','explication');
+        $('titre').textContent = a.nom;
+        ajouter('small', etat === 'confirme'
+          ? 'Agent actif · '+(a.source==='cli' ? 'Codex CLI' : 'worker Hermes')
+          : 'Dernière observation · état inconnu');
+        if (a.mission) {
+          ajouter('h3', a.mission.titre || 'Mission sans titre');
+          ajouter('div','Mission vérifiée · '+a.mission.ref);
+        } else {
+          ajouter('h3','Sans attribution');
+          ajouter('p','Aucune mission vérifiée n’est rattachée à cette exécution : elle est affichée sans attribution.','explication');
+        }
+        ajouter('div','Dernière activité vérifiée · '+heure(a.activite.at)+' · '+GENRES[a.activite.genre]);
+        if (a.modele_observe) ajouter('div','Modèle observé · '+a.nom);
+        else {
+          ajouter('div','Modèle non observé');
+          if (a.modele_demande) ajouter('small','Modèle demandé par la carte, non observé · '+a.modele_demande);
+        }
+        // Le blocage reste lisible à côté du pourcentage, jamais remplacé par lui.
+        const bloc = a.blocage ? ' · ⚠ Blocage'+(a.blocage.cause ? ' · '+a.blocage.cause : '') : ' · Aucun blocage';
+        if (a.progression) ajouter('div','Progression réelle · '+a.progression.pct+' % des étapes validées ('+
+          a.progression.faites+'/'+a.progression.total+')'+bloc, a.blocage ? 'alerte' : '');
+        else {
+          ajouter('div', a.etat ? 'Progression non déclarée · état · '+a.etat : 'Progression non déclarée');
+          ajouter('p', a.blocage ? '⚠ Blocage'+(a.blocage.cause ? ' · '+a.blocage.cause : '') : 'Aucun blocage',
+            a.blocage ? 'alerte' : '');
+        }
+        ajouter('small', a.poste ? 'Poste · '+parId[a.poste].nom : (a.mission ? 'Mission hors des postes affichés · affichée sans attribution' : 'Aucun poste attribué'));
+        ajouter('small',provenanceActifs());
       }
-      ajouter('div','Dernière activité vérifiée · '+heure(a.activite.at)+' · '+GENRES[a.activite.genre]);
-      if (a.modele_observe) ajouter('div','Modèle observé · '+a.nom);
-      else {
-        ajouter('div','Modèle non observé');
-        if (a.modele_demande) ajouter('small','Modèle demandé par la carte, non observé · '+a.modele_demande);
-      }
-      if (a.progression) ajouter('div','Progression réelle · '+a.progression.pct+' % des étapes validées ('+a.progression.faites+'/'+a.progression.total+')');
-      else ajouter('div', a.etat ? 'Progression non déclarée · état · '+a.etat : 'Progression non déclarée');
-      ajouter('p', a.blocage ? '⚠ Blocage'+(a.blocage.cause ? ' · '+a.blocage.cause : '') : 'Aucun blocage', a.blocage ? 'alerte' : '');
-      ajouter('small', a.poste ? 'Poste · '+parId[a.poste].nom : (a.mission ? 'Mission hors des postes affichés · affichée sans attribution' : 'Aucun poste attribué'));
-      ajouter('small',provenanceActifs());
     } else if (type==='agent') {
       $('titre').textContent='Agent rétro · Production';
       ajouter('p','Visite guidée : l’agent rétro traverse la villa jusqu’au Poste 1. Il ne déclare aucune activité.','explication');
@@ -935,6 +969,13 @@
       ajouter('p',source.gona.note);
     } else if (type==='fiche') {
       remplirFiche(cible, ref);
+    }
+    // Défilement rétabli une fois le contenu reconstruit (sinon le volet vide le borne à 0).
+    fiche.scrollTop = memeVue ? defil : 0;
+    if (focus) {
+      const suivant = (focus[0]==='#' ? document : contenu).querySelector(focus);
+      if (suivant && typeof suivant.focus==='function') suivant.focus({preventScroll:true});
+      else $('fermer').focus();
     }
   }
 
@@ -1436,6 +1477,7 @@
   let actifs = [], actifsInfo = {total:0, tronque:0, temps:null, seuil:180};
   let actifsCle = '', actifsErreur = false, actifsPret = false, actifsVoie = 'repli';
   let actifsDernierSucces = 0, actifsChargement = false;
+  let actifsPerime = false, actifsConnus = new Map();
   let actifEvts = null, actifPoll = null, actifRebond = null, actifReprise = null;
 
   function actifValide(a) {
@@ -1509,6 +1551,7 @@
   }
   function appliquerActifs(liste) {
     actifs = liste;
+    for (const a of liste) actifsConnus.set(a.id, {nom:a.nom, titre:a.mission ? a.mission.titre : '', source:a.source});
     const vus = new Set(liste.map(a=>a.id));
     for (const cle of [...terminaux.keys()]) if (!vus.has(cle)) retirerTerminal(cle);
     for (const a of liste) if (!terminaux.has(a.id)) terminaux.set(a.id, terminal('actif:'+a.id));
@@ -1523,7 +1566,7 @@
     return (espace > n*.55 ? coupe.slice(0, espace) : coupe).trimEnd()+'…';
   }
   function texteBulle(a) {
-    if (a.progression) return a.progression.pct+' %';
+    if (a.progression) return a.progression.pct+' %'+(a.blocage ? ' · Bloqué' : '');
     if (a.blocage) return 'Bloqué';
     return a.etat || '—';
   }
@@ -1637,20 +1680,35 @@
     }
   }
   const ancreBulles = vec(), pointProtege = vec(), viseurBulles = new T.Raycaster();
+  // États du signal : activité confirmée (lecture valide récente), état inconnu (échec ou
+  // péremption, jamais une fin), fin confirmée (lecture valide et exhaustive sans l'agent).
+  // « attente » = aucune lecture encore aboutie ni en échec : rien à dire, la vue reste muette.
+  function etatActifs() {
+    if (actifsErreur || actifsPerime) return 'inconnu';
+    return actifsPret ? 'confirme' : 'attente';
+  }
+  function texteInconnu() {
+    return 'Activité non vérifiée'+(actifsDernierSucces ? ' · dernière observation '+
+      new Date(actifsDernierSucces).toTimeString().slice(0,8) : '')+' · état inconnu';
+  }
   function provenanceActifs() {
-    if (actifsErreur) return 'Activité non vérifiée · dernière lecture '+
-      (actifsDernierSucces ? new Date(actifsDernierSucces).toTimeString().slice(0,8) : 'inconnue');
+    if (etatActifs() !== 'confirme') return texteInconnu();
     return 'Télémétrie Atelier · lecture seule'+(actifsInfo.temps ? ' · relevé '+heure(actifsInfo.temps) : '');
   }
   function listerActifs() {
-    // Rien à dire (source vide ou panne silencieuse) : pas de section, la liste reste lisible.
-    if (!actifs.length && !actifsErreur) return;
-    ajouter('h3','Agents réellement actifs · '+actifs.length,'',contenu);
+    const etat = etatActifs();
+    if (etat === 'attente') return;
+    // Lecture valide et exhaustive sans agent : rien à lister, la liste reste lisible.
+    if (etat === 'confirme' && !actifs.length) return;
+    ajouter('h3', etat === 'confirme' ? 'Agents réellement actifs · '+actifs.length
+      : (actifs.length ? 'Dernière observation · '+actifs.length : 'Activité des agents · état inconnu'), '', contenu);
     if (!reel) ajouter('p','Démo fictive : agents d’exemple, aucune activité réelle.','explication');
+    if (etat !== 'confirme') {
+      ajouter('p', texteInconnu()+' : la lecture des agents a échoué ou n’a pas abouti ; aucune conclusion de fin n’est tirée.','explication');
+      if (!actifs.length) return;
+    }
     if (!actifs.length) {
-      ajouter('p', !reel ? 'Aucun agent actif.'
-        : actifsErreur ? 'Activité des agents non vérifiée pour le moment.'
-        : 'Aucune exécution active vérifiée : une carte en cours est assignée, sans agent actif confirmé.','explication');
+      ajouter('p','Aucune exécution active vérifiée : une carte en cours est assignée, sans agent actif confirmé.','explication');
       return;
     }
     for (const a of actifs) {
@@ -1665,51 +1723,59 @@
   }
   function resumeActifs() {
     const el = $('actifs');
-    if (!reel || !actifsPret) { el.hidden = true; return; }
+    const etat = etatActifs();
+    if (!reel || etat === 'attente') { el.hidden = true; return; }
     el.hidden = false;
-    el.dataset.etat = actifsErreur ? 'panne' : 'ok';
-    if (actifsErreur) {
-      el.textContent = 'Activité non vérifiée'+(actifsDernierSucces ? ' · dernière lecture '+
-        new Date(actifsDernierSucces).toTimeString().slice(0,8) : '');
-      return;
-    }
+    el.dataset.etat = etat === 'confirme' ? 'ok' : 'panne';
+    if (etat !== 'confirme') { el.textContent = texteInconnu(); return; }
     const n = actifs.length;
     el.textContent = (n ? n+(n===1 ? ' agent actif' : ' agents actifs') : 'Aucun agent actif vérifié')+
       (actifsInfo.temps ? ' · '+heure(actifsInfo.temps) : '')+
       (actifsInfo.tronque ? ' · +'+actifsInfo.tronque : '');
+  }
+  function rafraichirSurfacesActifs() {
+    // En-tête, Liste, Production et fiche agent ensemble, sans rechargement.
+    resumeActifs();
+    if (panneau==='actif' || panneau==='liste' || panneau==='active') redessinerPanneau();
   }
   async function actualiserActifs() {
     if (!reel || indisponible || actifsChargement || perime) return false;
     actifsChargement = true;
     let d;
     try { d = await chargerActifs(); }
-    catch { actifsChargement = false; actifsErreur = true; resumeActifs(); return false; }
+    catch {
+      actifsChargement = false;
+      actifsErreur = true;
+      rafraichirSurfacesActifs();
+      return false;
+    }
     actifsChargement = false;
+    const avant = etatActifs();
     actifsErreur = false;
+    actifsPerime = false;
     actifsPret = true;
     actifsDernierSucces = Date.now();
     actifsInfo = {total:d.total, tronque:d.tronque, temps:d.temps || null, seuil:d.seuil};
     if (Number.isInteger(d.curseur)) actifsCurseur = d.curseur;
-    const cle = JSON.stringify(d.agents);
+    const cle = JSON.stringify(d.agents)+'|'+d.total+'|'+d.tronque;
     const change = cle !== actifsCle;
     actifsCle = cle;
-    if (change || terminaux.size !== d.agents.length) {
-      appliquerActifs(d.agents);
-      if (panneau==='actif' || panneau==='liste' || panneau==='active') redessinerPanneau();
-      dessiner();
-    }
-    resumeActifs();
+    const scene = change || terminaux.size !== d.agents.length;
+    if (scene) appliquerActifs(d.agents);
+    if (scene || avant !== 'confirme') { rafraichirSurfacesActifs(); if (scene) dessiner(); }
+    else resumeActifs();
     return true;
   }
   function horlogeActifs() {
     // Péremption : sans lecture réussie depuis PEREMPTION_MS, plus aucun agent montré comme actif.
-    if (!reel || !actifs.length || !actifsDernierSucces) return;
+    if (!reel || !actifsDernierSucces || actifsPerime) return;
     if (Date.now() - actifsDernierSucces > PEREMPTION_MS) {
+      actifsPerime = true;
       actifsCle = '';
-      appliquerActifs([]);
-      resumeActifs();
-      if (panneau==='actif') redessinerPanneau();
-      dessiner();
+      const presents = actifs.length > 0;
+      if (presents) appliquerActifs([]);
+      rafraichirSurfacesActifs();
+      if (presents) dessiner();
     }
   }
   function planifierRepli(delai) {
@@ -1769,6 +1835,7 @@
         progression:a.progression ? a.progression.pct : null,etat:a.etat,observe:a.modele_observe,
         genre:a.activite.genre,at:a.activite.at,blocage:a.blocage ? a.blocage.cause : null})),
       actifsInfo,actifsVoie,actifsErreur,actifsPret,actifsDernierSucces,
+      actifsPerime,actifsEtat:etatActifs(),
       bulles:Array.from(bulles.entries()).map(([id,b])=>({id,texte:b.textContent,
         masquee:b.hidden,x:+b.dataset.x||null,y:+b.dataset.y||null,
         l:b.offsetWidth,h:b.offsetHeight}))})
