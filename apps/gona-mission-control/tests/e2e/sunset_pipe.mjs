@@ -7,7 +7,7 @@ import {extname} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 
-export async function browser(snapshot) {
+export async function browser(snapshot,fixture=()=>null) {
   const dir=mkdtempSync(tmpdir()+'/sunset-');
   const proc=spawn(process.env.CHROME || 'google-chrome', [
     '--headless=new','--remote-debugging-pipe','--user-data-dir='+dir,'--no-first-run',
@@ -32,11 +32,15 @@ export async function browser(snapshot) {
     let data, type='application/json', responseCode=200;
     assert.equal(request.method,'GET');
     assert.equal(u.origin,'https://atelier.test');
-    if(path==='/api/atelier/events'){
+    const local=fixture(u);
+    if(local){
+      type=local.type;data=local.data;responseCode=local.status||200;
+    }else if(path==='/api/atelier/events'){
       type='text/event-stream';
       data='retry: 60000\n\n';
     } else if(path.startsWith('/api/')){
       const result=snapshot(path.split('/').pop(),u.searchParams);
+      if(result===null)responseCode=503;
       data=JSON.stringify(result??{ok:false});
     } else {
       const file=path==='/atelier' ? (u.searchParams.get('vue')==='sunset'?'/sunset.html':'/atelier.html') : path;
@@ -59,7 +63,7 @@ export async function browser(snapshot) {
         const p=waiting.get(m.id);waiting.delete(m.id);
         if(m.error)p.ko(Error(m.error.message));else p.ok(m.result);
       }else if(m.method==='Fetch.requestPaused')respond(m.params).catch(()=>errors.push('requête abandonnée'));
-      else if(m.method==='Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.text);
+      else if(m.method==='Runtime.exceptionThrown') {const d=m.params.exceptionDetails;errors.push([d.text,d.exception?.className,d.lineNumber+1,d.columnNumber+1,d.stackTrace?.callFrames[0]?.functionName].join(' '))};
     }
   });
   const {targetId}=await send('Target.createTarget',{url:'about:blank',enableBeginFrameControl:false});
