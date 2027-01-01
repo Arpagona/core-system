@@ -1,0 +1,82 @@
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import atelier_projection as ap
+import atelier_sunset as sunset
+from tests.test_atelier_projection import base
+
+
+class Production(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        payload = json.dumps({'note': 'MC_PLAN_V1 ' + json.dumps(
+            {'steps': [{'label': 'Dossier constitué', 'done': True}], 'next': 'Vérifier'})})
+        cfg = base(Path(tmp.name), [
+            dict(id='a', title='Dossier /home/exemple/x', status='running', current_run_id=7),
+            dict(id='b', title='Mission B', status='running', current_run_id=8),
+            dict(id='c', title='Mission C', status='done', completed_at=980, result='privé'),
+        ], runs=[(7, 'a', 'Leo', 'running', os.getpid(), 800, 990, None),
+                 (8, 'b', 'Ada', 'running', os.getpid(), 950, 995, None),
+                 (9, 'c', 'Ada', 'done', None, 920, 970, None)],
+            events=[('a', 7, 'heartbeat', payload, 980), ('b', 6, 'heartbeat', payload, 960),
+                    ('b', 7, 'commented', '{}', 981), ('c', 9, 'completed', None, 980)],
+            comments=[('a', 'Leo', 'MC_PROOF_V1 {"step":1,"refs":["text:privé"]}', 982)])
+        self.reg = ap.Registre(cfg, 'gona')
+        self.db = cfg.boards['gona']
+
+    def items(self, now=1000):
+        return {t['key']: t for t in sunset.reel(self.reg, now)['taches']}
+
+    def test_isolation_et_preuve(self):
+        before = self.db.read_bytes()
+        items = self.items()
+        a, b = items['gona/a'], items['gona/b']
+        self.assertEqual(a['modele'], b['modele'])
+        self.assertNotEqual(a['agent'], b['agent'])
+        self.assertEqual(a['preuve']['etape'], 1)
+        self.assertEqual(a['faites'], 1)
+        self.assertNotIn('total', b)
+        self.assertFalse(b['journal'])
+        self.assertFalse(b['confirme'])
+        self.assertNotIn('/home', str(items))
+        self.assertNotIn('privé', str(items))
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_cloture(self):
+        c = self.items()['gona/c']
+        self.assertEqual(c['run'], 9)
+        self.assertEqual(c['cloture'], c['journal'][-1]['id'])
+        self.assertTrue(c['resultat'])
+        self.assertFalse(c['confirme'])
+
+    @patch.dict(os.environ, ATELIER_SIGNAL_S='10')
+    def test_limite_et_silence(self):
+        self.assertTrue(self.items()['gona/a']['confirme'])
+        self.assertFalse(self.items(1001)['gona/a']['confirme'])
+        self.assertFalse(self.items(989)['gona/a']['confirme'])
+        self.assertEqual(self.items(1200)['gona/a']['zone'], 'production')
+
+    def test_signal_sans_changement_de_colonne(self):
+        s = ap.snapshot(self.reg, now=1000)
+        with sqlite3.connect(self.db) as con:
+            con.execute('update task_runs set last_heartbeat_at=1001 where id=7')
+        t = ap.snapshot(self.reg, now=1002, frais=True)
+        self.assertEqual(t['generation'], s['generation'])
+        self.assertEqual(t['cartes_ouvertes'][0]['tentative']['dernier_signal'], ap._iso(1001))
+
+    def test_demo_autonome(self):
+        d = sunset.instantane(None, 'demo', 'gona', 'test')
+        self.assertEqual(d['board'], 'demo')
+        self.assertEqual(d['taches'][0]['total'], 21)
+        self.assertNotIn('lecteur', d)
+
+    def test_plan_invalide(self):
+        self.assertIsNone(sunset.plan('{"note":"MC_PLAN_V1 {}"}'))
+        self.assertIsNone(sunset.plan('[]'))
+        self.assertIsNone(ap._plan_du_run('[]'))
