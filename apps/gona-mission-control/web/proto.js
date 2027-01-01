@@ -11,7 +11,7 @@
   var KEYG = "arpagona.proto.groupes";
   var root = document.documentElement;
   var GROUPES = [
-    { id: "travail", nom: "Travail", vues: ["atelier", "tasks", "kanban", "reports", "engagements", "pilotage", "navigateur"] },
+    { id: "travail", nom: "Travail", vues: ["atelier", "tasks", "kanban", "reports", "engagements", "pilotage", "navigateur", "gonaphone"] },
     { id: "argent", nom: "Argent", vues: ["compta", "relances"] },
     { id: "carriere", nom: "Carrière", vues: ["candidatures", "freelance", "marche"] },
     { id: "systeme", nom: "Agent et réglages", vues: ["formation", "memoire", "settings"] }
@@ -48,6 +48,7 @@
     engagements: "M3 6h18v15H3ZM7 3v5M17 3v5M3 11h18M9 16l2 2 4-4",
     relances: "M4 10a8 8 0 1 1 1 7M4 4v6h6M12 8v5l3 2",
     navigateur: "M3 4h18v16H3ZM3 9h18M7 6.5h.2M10 6.5h.2",
+    gonaphone: "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM10 18.5h4",
     candidatures: "M3 5h18v14H3ZM3 6l9 7 9-7",
     freelance: "M3 7h18v13H3ZM8 7V4h8v3M3 11q9 5 18 0M12 13v3",
     marche: "M3 4v16h18M7 15l4-5 4 2 6-7M16 5h5v5",

@@ -52,6 +52,7 @@ import navigateur
 import compta
 import finom_view
 import telephone
+import gonaphone
 import telegram_sync
 import session_rotation
 import bridge_token
@@ -378,6 +379,23 @@ def _telephone():
     generateur = generer_reponse_telephone if (API and os.environ.get('GONA_MC_TELEPHONE_REPONSE', '1') != '0') else None
     return telephone.Telephone(config.DATA_DIR, retention=retention, generateur=generateur)
 TEL = _telephone()
+
+
+def _gonaphone():
+    """Accès privé « GONA Phone » : l'émulateur Android dédié du Ryzen. Activation explicite (GONA_MC_GONAPHONE=1) ;
+    absent = 404 (donc coupé sur Atlas et hors périmètre personnel). Aucun shell générique, aucune saisie de texte."""
+    if not gonaphone.actif():
+        return None
+    try:
+        ttl = int(os.environ.get('GONA_MC_GONAPHONE_TTL', gonaphone.PRISE_TTL_DEFAUT))
+    except ValueError:
+        ttl = gonaphone.PRISE_TTL_DEFAUT
+    try:
+        serial = gonaphone.serie()
+    except gonaphone.GonaPhoneError:
+        serial = gonaphone.SERIE_DEFAUT
+    return gonaphone.GonaPhone(config.DATA_DIR, serial=serial, adb_path=gonaphone.adb(), ttl=ttl)
+GP = _gonaphone()
 def _marche():
     """Onglet Marché (observatoire Intelligence marché) : PRIVÉ, vue calculée hors dépôt (MARCHE_ROOT). Activation explicite ; absent = 404."""
     if os.environ.get('GONA_MC_MARCHE') != '1' or not os.environ.get('MARCHE_ROOT'):
@@ -1685,6 +1703,104 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def gp_role(self):
+        """GONA Phone : ('humain', 0) ou (None, code de refus). Vérifié sur CHAQUE route.
+        Réservé à Thibaud authentifié : le jeton de service (agent), un compte Access ou pont autre que le
+        propriétaire, et une requête anonyme sont refusés. Une requête venue d'un autre site est refusée."""
+        if GP is None:
+            return None, 404
+        if not self.authorized():
+            return None, 401
+        acces, pont = self.via_access(), self.via_bridge()
+        if acces and not gonaphone.proprietaire(self.headers.get('X-Auth-User', '')):
+            return None, 403
+        if self.is_agent():
+            return None, 403
+        try:
+            c = SimpleCookie(self.headers.get('Cookie', ''))
+            local = 'gona_mc' in c and hmac.compare_digest(c['gona_mc'].value, COOKIE)
+            login = bridge_token.verify(BRIDGE_KEY, c[bridge_token.COOKIE].value, config.BRIDGE_LOGINS) if pont else ''
+            if pont and not gonaphone.proprietaire(login or ''):
+                return None, 403
+        except Exception:
+            return None, 403
+        if local or acces or (login and gonaphone.proprietaire(login)):
+            return 'humain', 0
+        return None, 403
+
+    def gp_refus(self, code):
+        self.close_connection = True
+        return self.send(code, {'error': {404: 'Accès indisponible', 401: 'Authentification requise'}.get(code, 'Réservé à Thibaud')})
+
+    def gp_get(self, u, q):
+        """GET /api/gonaphone/* — état de l'appareil et capture d'écran (propriétaire seulement, prise exclusive)."""
+        role, code = self.gp_role()
+        if code:
+            return self.gp_refus(code)
+        if role != 'humain' or self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
+            return self.gp_refus(403)
+        session = q.get('session', [''])[0]
+        try:
+            if u.path == '/api/gonaphone/etat':
+                return self.send(200, dict(GP.etat(), actif=True))
+            if u.path == '/api/gonaphone/ecran':
+                png = GP.ecran(session)
+                self.send_response(200)
+                for k, v in (('Content-Type', 'image/png'), ('Content-Length', str(len(png))), ('Cache-Control', 'no-store'),
+                             ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer'),
+                             ('Content-Security-Policy', "default-src 'none'; sandbox")):
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(png)
+                return
+        except gonaphone.GonaPhoneError as e:
+            return self.send(e.status, {'error': e.message})
+        return self.send(404, {'error': 'Route inconnue'})
+
+    def gp_post(self, b):
+        """POST /api/gonaphone/* — prise en main, libération, appui, glissement, trois touches système."""
+        role, code = self.gp_role()
+        if code:
+            return self.gp_refus(code)
+        origin = self.headers.get('Origin') or ''
+        if role != 'humain' or not origin or self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
+            return self.gp_refus(403)
+        ops = ('prendre', 'liberer', 'tactile', 'touche')
+        op = self.path[len('/api/gonaphone/'):]
+        if op not in ops:
+            return self.send(404, {'error': 'Opération inconnue'})
+        session = self.headers.get('X-Gona-Session', '')
+        try:
+            if op == 'prendre':   # force=True : reprise explicite par le propriétaire (libère l'autre onglet)
+                return self.send(200, GP.prendre(session, maintenant=(isinstance(b, dict) and b.get('force') is True)))
+            if op == 'liberer':
+                return self.send(200, GP.liberer(session))
+            if op == 'tactile':
+                return self.send(200, GP.tactile(session, b))
+            return self.send(200, GP.touche(session, b))
+        except gonaphone.GonaPhoneError as e:
+            return self.send(e.status, {'error': e.message})
+
+    def send_gonaphone_page(self):
+        """Page privée GONA Phone : écran de l'appareil + commandes tactiles. Même origine, aucune ressource externe."""
+        role, code = self.gp_role()
+        if code:
+            return self.gp_refus(code)
+        if role != 'humain':
+            return self.gp_refus(403)
+        try:
+            data = (ROOT / 'web' / 'gonaphone.html').read_bytes()
+        except OSError:
+            return self.send(404, {'error': 'Page absente'})
+        self.send_response(200)
+        for k, v in (('Content-Type', 'text/html; charset=utf-8'), ('Content-Length', str(len(data))),
+                     ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer'),
+                     ('Content-Security-Policy',
+                      "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; frame-ancestors 'self'; base-uri 'none'")):
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
     def marche_post(self, b):
         if not self.cand_gate('marche'):
             return
@@ -1953,12 +2069,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, {'error':'Jeton invalide'})
         if u.path in ('/atelier', '/atelier.html'):   # scène L'Atelier : page isolée (iframe de l'onglet, CSP frame-ancestors 'self')
             return self.send_atelier_page(parse_qs(u.query).get('vue') == ['sunset'])
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css', '/navigateur-ui.js', '/navigateur.css', '/gona-source.svg', '/sunset.js', '/sunset.css', '/sunset-scene.js', '/sunset.webp', '/sunset-mini.webp', '/sunset-terrasse.webp', '/sunset-gona.svg', '/atelier.js', '/atelier.css', '/atelier-b70.js', '/atelier-logo.png', '/vendor/pixi.min.js', '/atelier_terminal.js', '/atelier_terminal.css', '/telephone-ui.js'):
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css', '/navigateur-ui.js', '/navigateur.css', '/gona-source.svg', '/sunset.js', '/sunset.css', '/sunset-scene.js', '/sunset.webp', '/sunset-mini.webp', '/sunset-terrasse.webp', '/sunset-gona.svg', '/atelier.js', '/atelier.css', '/atelier-b70.js', '/atelier-logo.png', '/vendor/pixi.min.js', '/atelier_terminal.js', '/atelier_terminal.css', '/telephone-ui.js', '/gonaphone-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css', 'navigateur-ui.js', 'navigateur.css', 'atelier.html', 'sunset.html', 'sunset.js', 'sunset.css', 'sunset-scene.js', 'sunset.webp', 'sunset-mini.webp', 'sunset-terrasse.webp', 'sunset-gona.svg', 'gona-source.svg', 'atelier.js', 'atelier.css', 'atelier-b70.js', 'atelier_terminal.js', 'atelier_terminal.css', 'telephone.html', 'telephone-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css', 'navigateur-ui.js', 'navigateur.css', 'atelier.html', 'sunset.html', 'sunset.js', 'sunset.css', 'sunset-scene.js', 'sunset.webp', 'sunset-mini.webp', 'sunset-terrasse.webp', 'sunset-gona.svg', 'gona-source.svg', 'atelier.js', 'atelier.css', 'atelier-b70.js', 'atelier_terminal.js', 'atelier_terminal.css', 'telephone.html', 'telephone-ui.js', 'gonaphone.html', 'gonaphone-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})
@@ -1975,6 +2091,7 @@ class Handler(BaseHTTPRequestHandler):
                       'freelance': FREE is not None and self.cand_owner_quiet('free'),
                       'marche': MARCHE is not None and self.cand_owner_quiet('marche'),
                       'telephone': TEL is not None and self.cand_owner_quiet('tel'),
+                      'gonaphone': GP is not None and self.gp_role()[0] == 'humain',
                       'formation': self.ryzen_owner() and formation.present(FORMATION),
                       'navigateur': self.nav_role()[0] == 'humain',
                       'quotas': quotas.enabled() and self.ryzen_owner(),
@@ -2011,6 +2128,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_telephone_page()
             if u.path == '/api/telephone' or u.path.startswith('/api/telephone/'):
                 return self.tel_get(u, q)
+            if u.path == '/gonaphone':
+                return self.send_gonaphone_page()
+            if u.path == '/api/gonaphone' or u.path.startswith('/api/gonaphone/'):
+                return self.gp_get(u, q)
             if u.path.startswith('/api/compta'):
                 return self.compta_get(u.path, q)
             if u.path == '/api/pdca':
@@ -2249,6 +2370,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.marche_post(b)
             if self.path == '/api/telephone' or self.path.startswith('/api/telephone/'):
                 return self.tel_post(b)
+            if self.path.startswith('/api/gonaphone/'):
+                return self.gp_post(b)
             if self.path.startswith('/api/compta/'):
                 return self.compta_post(self.path, b)
             if self.path == '/api/logout':

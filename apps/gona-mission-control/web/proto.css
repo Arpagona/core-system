@@ -41,6 +41,7 @@ html[data-px~="menu"] .rail .tab[data-view="reports"]{order:13}
 html[data-px~="menu"] .rail .tab[data-view="engagements"]{order:14}
 html[data-px~="menu"] .rail .tab[data-view="pilotage"]{order:15}
 html[data-px~="menu"] .rail .tab[data-view="navigateur"]{order:16}
+html[data-px~="menu"] .rail .tab[data-view="gonaphone"]{order:17}
 html[data-px~="menu"] .rail .tab[data-view="compta"]{order:21}
 html[data-px~="menu"] .rail .tab[data-view="relances"]{order:22}
 html[data-px~="menu"] .rail .tab[data-view="candidatures"]{order:31}

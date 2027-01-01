@@ -34,6 +34,7 @@
   <button class="tab tab-sec" data-view="candidatures" data-g="reglages" hidden>Candidatures</button>
   <button class="tab tab-sec" data-view="freelance" data-g="reglages" hidden>Freelance</button>
   <button class="tab tab-sec" data-view="navigateur" data-g="atelier" hidden>Navigateur</button>
+  <button class="tab tab-sec" data-view="gonaphone" data-g="atelier" hidden>GONA Phone</button>
   <button class="tab tab-sec" data-view="marche" data-g="reglages" hidden>Marché</button>
   <button class="tab tab-sec" data-view="relances" data-g="compta">Relances<span id="relances-badge" class="badge" hidden></span></button>
   <button class="tab tab-sec" data-view="formation" data-g="reglages" hidden>Bonnes pratiques</button>
@@ -95,6 +96,9 @@
    <div id="model-panel" class="model-panel" hidden></div>
    <div class="composer-bottom"><span id="attach-list" class="attach-list"></span><span class="composer-actions"><button id="stop" class="btn danger" type="button" hidden aria-label="Arrêter la réponse" title="Interrompre le tour en cours">■ Stop</button><button id="voicecancel" class="btn" type="button" hidden title="Annuler">✕</button><input id="filepick" type="file" accept="image/*,.pdf,.txt,.md,.csv,.json,.log,.py,.yaml,.yml,.xml,.html" hidden><span class="more-wrap"><button id="morebtn" class="btn more" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="composer-menu" aria-label="Plus d’actions" title="Plus d’actions : joindre, modèle et voix, réponse vocale">＋</button><div id="composer-menu" class="composer-menu" role="group" aria-label="Autres actions" hidden><button id="attachbtn" class="btn" type="button" title="Joindre une image ou un document">📎</button><button id="modelbtn" class="btn" type="button" title="Modèle et voix" aria-haspopup="true" aria-label="Modèle et voix">⚙</button><button id="speakerbtn" class="btn speaker on" type="button" aria-pressed="true" title="Réponse à voix haute">🔊</button><button id="livefast" class="btn live-fast" type="button" hidden aria-pressed="false" aria-label="Live rapide" title="Live rapide : voix temps réel OpenAI (expérimental, désactivé par défaut ; repli automatique sur le mode standard)">⚡</button></div></span><button id="voicebtn" class="btn mic" type="button" title="Maintenir pour parler (ou Espace)" aria-label="Maintenir pour parler">🎙</button><button id="send" class="btn primary" type="submit" title="Envoyer (Entrée) · / pour les commandes" aria-label="Envoyer"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span></div>
   </form>
+ </section>
+ <section id="view-gonaphone" class="page panel" hidden>
+  <iframe id="gonaphone-frame" title="GONA Phone — téléphone Android dédié" src="about:blank" loading="lazy"></iframe>
  </section>
  <section id="view-atelier" class="page panel" hidden>
   <iframe id="atelier-frame" title="L'Atelier — scène de gestion interactive du Kanban Hermès" src="about:blank" loading="lazy"></iframe>

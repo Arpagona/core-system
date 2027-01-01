@@ -605,7 +605,7 @@ async function start() {
   }
   $("who-name").textContent = me.name;
   window.MC_BACKEND = me.backend || "telegram";
-  for (const view of ["formation", "memoire", "pilotage", "pdca", "compta", "candidatures", "freelance", "marche", "navigateur", "atelier"]) {
+  for (const view of ["formation", "memoire", "pilotage", "pdca", "compta", "candidatures", "freelance", "marche", "navigateur", "gonaphone", "atelier"]) {
     const tab = document.querySelector(`.tab[data-view="${view}"]`);
     if (tab) tab.hidden = !me[view]; // Une vue interne n’a pas forcément de bouton.
   }
@@ -1257,7 +1257,7 @@ async function openReportTarget(key) {
 }
 
 // Une page par rubrique (30/11) : la navigation latérale n'affiche qu'une section à la fois.
-const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "formation", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "navigateur", "atelier", "engagements", "settings"];
+const GONA_VIEWS = ["chat", "kanban", "tasks", "reports", "relances", "formation", "memoire", "pdca", "pilotage", "compta", "candidatures", "freelance", "marche", "navigateur", "gonaphone", "atelier", "engagements", "settings"];
 // L'Atelier (30/12) : scène de gestion interactive du Kanban Hermès. Page isolée chargée dans l'onglet par iframe
 // (sa propre session, même origine) ; le chargement n'a lieu qu'à la première ouverture de l'onglet.
 // Sunset Headquarters est la vue par défaut (consigne Thibaud du 01/01/2027) : l'entrée Sunset de la navigation
@@ -1381,6 +1381,19 @@ function glisseVue(from, to) {
   el.classList.add(calme ? "vue-entre-calme" : "vue-entre");
   clearTimeout(el._vueT); el._vueT = setTimeout(() => el.classList.remove("vue-entre", "vue-entre-calme"), 500);
 }
+// GONA Phone : page privée du téléphone Android dédié, chargée dans une iframe même origine à la première
+// ouverture de l'onglet. Quitter l'onglet libère la prise en main (message à la page) et arrête son rafraîchissement.
+const GonaPhone = {
+  cadre() { return $("gonaphone-frame"); },
+  message(type) { const f = this.cadre(); try { f && f.contentWindow && f.contentWindow.postMessage({ source: "gona-mc", type }, location.origin); } catch (e) {} },
+  entrer() {
+    const f = this.cadre();
+    if (!f) return;
+    const src = f.getAttribute("src") || "";
+    if (!src || src === "about:blank") f.src = "/gonaphone"; else this.message("gonaphone:revenir");
+  },
+  quitter() { this.message("gonaphone:quitter"); },
+};
 function openView(name, focus) {
   const view = GONA_VIEWS.includes(name) ? name : "chat";
   const prevView = $("app-view").dataset.view;
@@ -1414,6 +1427,8 @@ function openView(name, focus) {
   if (view === "marche") Marche.load();
   if (view === "navigateur") Navigateur.load(); else Navigateur.quitter();
   if (view === "atelier") Atelier.open();
+  if (view === "gonaphone") GonaPhone.entrer();
+  if (prevView === "gonaphone" && view !== "gonaphone") GonaPhone.quitter();
   if (view === "kanban") loadKanban();
   if (view === "settings") loadSettings();
   if (view === "chat" && focus !== false) $("text").focus();
