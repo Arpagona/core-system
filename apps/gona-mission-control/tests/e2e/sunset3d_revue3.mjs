@@ -373,6 +373,132 @@ async function parcoursMobile(port,cookie,V1) {
   } finally { page.close(); }
 }
 
+// Retour après rafraîchissement : le titre annoncé reste celui de la référence suivie (A),
+// jamais celui du dernier dossier ouvert (B) ni celui du nouveau venu (X).
+async function retourTitre(port,cookie,payload) {
+  const page=await newPage(port,{width:1440,height:900});
+  const texte=sel=>page.eval(`document.querySelector(${JSON.stringify(sel)}).innerText`);
+  const etat=()=>page.eval('window.__sunset3d.etat()');
+  async function clic(sel) {
+    const pos=await page.eval(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});
+      e.scrollIntoView({block:'center'});
+      const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    for (const type of ['mousePressed','mouseReleased'])
+      await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+  }
+  const mission=({ref,titre})=>({ref,titre,responsable:'Non renseigné',etat:'En cours',etat_code:'en_cours',
+    maj:'2027-01-02T09:00:00+01:00',blocage:null,resultat:null,avancement:null,echange:[]});
+  const A={ref:'gona/t_premier',titre:'Dossier A ouvert au poste 2'};
+  const B={ref:'gona/t_second',titre:'Dossier B toujours au poste 4'};
+  const X={ref:'gona/t_nouveau',titre:'Dossier X arrivé au poste 2'};
+  // Départ : A au poste 2, B au poste 4, tous les autres postes libres.
+  const D0=postesLibres(structuredClone(payload));
+  D0.postes.find(p=>p.id==='poste-2').mission=mission(A);
+  D0.postes.find(p=>p.id==='poste-4').mission=mission(B);
+  D0.temps='2027-01-02T10:00:00+01:00';
+  recompter(D0);
+  // Rafraîchissement : A retirée de l'instantané, X au poste 2, B conservée au poste 4.
+  const D1=structuredClone(D0);
+  D1.postes.find(p=>p.id==='poste-2').mission=mission(X);
+  D1.temps='2027-01-02T10:05:00+01:00';
+  recompter(D1);
+  // Variante : A seulement hors scène (toujours listée), X au poste 2, B au poste 4.
+  const D2=structuredClone(D1);
+  D2.hors_scene.push({ref:A.ref,titre:A.titre,etat:'En cours',etat_code:'en_cours',responsable:'Non renseigné'});
+  D2.temps='2027-01-02T10:10:00+01:00';
+  recompter(D2);
+  async function ouvrirApuisB() {
+    await clic('#liste');
+    await clic('[data-poste=poste-2]');
+    let s=await etat();
+    assert.equal(s.suivi,A.ref); assert.equal(s.suiviTitre,A.titre);
+    assert((await texte('#fiche')).includes(A.titre));
+    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre);
+    // Détour par la Liste : B, au poste 4, devient la mission suivie.
+    await clic('#liste');
+    await clic('[data-poste=poste-4]');
+    s=await etat();
+    assert.equal(s.suivi,B.ref); assert.equal(s.suiviTitre,B.titre);
+    assert((await texte('#fiche')).includes(B.titre));
+    assert.equal(await texte('#suivi'),'Mission suivie · '+B.titre);
+  }
+  try {
+    const reponse=await brancher(page);
+    await page.setCookie('gona_mc',cookie,base);
+    reponse.mode='corps'; reponse.corps=D0;
+    await page.goto(url,300);
+    assert(await page.waitFor("document.body.dataset.pret==='1'",20000),JSON.stringify(page.consoleErrors()));
+    // 1. A ouverte au poste 2, puis B ouverte via la Liste.
+    await ouvrirApuisB();
+    // 2. Rafraîchissement : A absente de l'instantané, X au poste 2, B toujours au poste 4.
+    reponse.corps=D1;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    let s=await etat();
+    assert.equal(s.suivi,B.ref); assert.equal(s.suiviTitre,B.titre);
+    // 3. Retour : la référence suivie est A, son titre aussi, dans les trois surfaces.
+    await clic('#fermer');
+    s=await etat();
+    assert.equal(s.suivi,A.ref);
+    assert.equal(s.suiviTitre,A.titre);
+    assert.equal(s.panneau,'fiche'); assert.equal(s.selection,'');
+    assert.equal(await texte('#titre'),A.titre);
+    const fiche=await texte('#fiche');
+    assert(fiche.includes(A.titre),'titre de A dans la fiche');
+    assert(fiche.includes('Mission absente de l’instantané · '+A.ref),'référence A dans la fiche');
+    assert(fiche.includes('Aucune autre mission n’est affichée à sa place'));
+    assert(!fiche.includes(B.titre),'jamais le titre de B dans la fiche');
+    assert(!fiche.includes(X.titre),'jamais le titre de X dans la fiche');
+    assert(!fiche.includes(B.ref)); assert(!fiche.includes(X.ref));
+    const bandeau=await texte('#suivi');
+    assert.equal(bandeau,'Mission suivie · '+A.titre+' · absente de l’instantané');
+    assert(!bandeau.includes(B.titre)); assert(!bandeau.includes(X.titre));
+    const resume=await texte('#focus');
+    assert.match(resume,/^Mission suivie · absente/);
+    assert(resume.includes(A.titre),'titre de A dans le résumé');
+    assert(resume.includes('Absente de l’instantané'));
+    assert(!resume.includes(B.titre),'jamais le titre de B dans le résumé');
+    assert(!resume.includes(X.titre),'jamais le titre de X dans le résumé');
+    await page.shot(join(dossier,'bureau-retour-titre-A.png'));
+    // 4. B rouverte par la liste : toujours disponible à son poste, sans passer par A.
+    await clic('#fermer');
+    s=await etat();
+    assert.equal(s.suivi,''); assert.equal(s.panneau,''); assert.equal(s.selection,'');
+    await clic('#liste');
+    await clic('[data-poste=poste-4]');
+    s=await etat();
+    assert.equal(s.suivi,B.ref); assert.equal(s.suiviTitre,B.titre); assert.equal(s.selection,'poste-4');
+    assert((await texte('#fiche')).includes(B.titre));
+    assert.equal(await texte('#suivi'),'Mission suivie · '+B.titre);
+    // 5. Variante : au rafraîchissement A passe seulement hors scène.
+    reponse.corps=D0;
+    await page.goto(url,300);
+    assert(await page.waitFor("document.body.dataset.pret==='1'",20000),JSON.stringify(page.consoleErrors()));
+    await ouvrirApuisB();
+    reponse.corps=D2;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    s=await etat();
+    assert.equal(s.suivi,B.ref); assert.equal(s.suiviTitre,B.titre);
+    await clic('#fermer');
+    s=await etat();
+    assert.equal(s.suivi,A.ref); assert.equal(s.suiviTitre,A.titre);
+    assert.equal(s.panneau,'fiche'); assert.equal(s.selection,'');
+    assert.equal(await texte('#titre'),A.titre);
+    const ficheH=await texte('#fiche');
+    assert(ficheH.includes(A.titre));
+    assert(ficheH.includes('Hors scène · '+A.ref));
+    assert(ficheH.includes('n’occupe plus de poste dans la villa'));
+    assert(!ficheH.includes(B.titre)); assert(!ficheH.includes(X.titre));
+    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre+' · hors scène');
+    const resumeH=await texte('#focus');
+    assert.match(resumeH,/^Mission suivie · hors scène/);
+    assert(resumeH.includes(A.titre));
+    assert(!resumeH.includes(B.titre)); assert(!resumeH.includes(X.titre));
+    await page.shot(join(dossier,'bureau-retour-titre-A-hors-scene.png'));
+    assert.deepEqual(page.consoleErrors(),[]);
+    console.log('retour titre par référence OK');
+  } finally { page.close(); }
+}
+
 let serveur,chrome;
 try {
   execFileSync('python3',['-c',`
@@ -413,6 +539,7 @@ base(Path.home(), [
   await reprise(chrome.port,cookie,1440,900,'bureau');
   await reprise(chrome.port,cookie,390,844,'mobile');
   await identite(chrome.port,cookie,payload);
+  await retourTitre(chrome.port,cookie,payload);
   await parcours(chrome.port,cookie,V1,V2);
   await parcoursMobile(chrome.port,cookie,V1);
   chrome.close();

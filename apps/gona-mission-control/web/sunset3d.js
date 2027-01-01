@@ -412,6 +412,12 @@
   const contenu = $('contenu'), fiche = $('fiche');
   const heure = at => at ? at.slice(11,19) : 'non renseignée';
   let parId, ordonnes, missions, prioritaire, courante, panneauFiltre = null;
+  // Dernier titre connu par référence : un titre n’est jamais emprunté à une autre référence.
+  const titresParRef = {};
+  function noterTitre(ref, titre) {
+    if (ref && titre) titresParRef[ref] = titre;
+    return titre;
+  }
   function libelleOrigine() {
     if (indisponible) return 'Source réelle indisponible';
     if (source.fictif) return 'Démo fictive';
@@ -434,6 +440,8 @@
       $(id).textContent = source.compteurs[id] ?? '–';
       $(id).closest('button').disabled = indisponible;
     }
+    for (const p of source.postes) if (p.mission.ref) noterTitre(p.mission.ref, p.mission.titre);
+    for (const h of source.hors_scene) noterTitre(h.ref, h.titre);
     majEntete();
   }
   preparer();
@@ -461,15 +469,17 @@
     return ref ? source.hors_scene.find(h=>h.ref===ref) || null : null;
   }
   function titreDeRef(ref) {
+    if (!ref) return '';
     const id = posteDeRef(ref);
-    if (id) return parId[id].mission.titre;
+    if (id) return noterTitre(ref, parId[id].mission.titre);
     const h = horsDeRef(ref);
-    if (h) return h.titre;
-    return suiviTitre || 'Mission absente de l’instantané';
+    if (h) return noterTitre(ref, h.titre);
+    // Référence absente de l’instantané : son propre dernier titre, sinon la référence elle-même.
+    return titresParRef[ref] || ref;
   }
   function suivre(ref) {
     suivi = ref || '';
-    if (suivi) suiviTitre = titreDeRef(suivi);
+    suiviTitre = suivi ? titreDeRef(suivi) : '';
   }
   function etiquettePoste(id) {
     const nom = parId[id]?.nom || id;
@@ -506,7 +516,7 @@
         responsable:horsSuivie.responsable, blocage:null}};
       libelle = 'Mission suivie · hors scène';
     } else if (suivi) {
-      cible = {ref:suivi, m:{titre:suiviTitre || 'Mission indisponible',
+      cible = {ref:suivi, m:{titre:titreDeRef(suivi),
         etat:'Absente de l’instantané', responsable:'—', blocage:null}};
       libelle = 'Mission suivie · absente';
     } else if (courante) {
@@ -607,8 +617,8 @@
       ajouter('small',provenance());
       return;
     }
-    $('titre').textContent = suiviTitre || 'Mission indisponible';
-    ajouter('small','Mission absente de l’instantané');
+    $('titre').textContent = titreDeRef(ref) || 'Mission indisponible';
+    ajouter('small','Mission absente de l’instantané · '+ref);
     ajouter('p','Cette mission ne figure plus dans l’instantané actuel : elle a été retirée du tableau ou n’est plus lisible. '+
       'Aucune autre mission n’est affichée à sa place.','explication');
     ajouter('small',provenance());
@@ -827,7 +837,7 @@
   }
   function memoriser() {
     pause();
-    historique.push({vue:actuel(),selection,panneau,suivi,visite,t,focus:document.activeElement,
+    historique.push({vue:actuel(),selection,panneau,suivi,suiviTitre,visite,t,focus:document.activeElement,
       scroll:fiche.scrollTop});
   }
   function cadrePoste(id) {
@@ -920,6 +930,9 @@
         else if (hote!==avant.selection) cadre=cadrePoste(hote);
       }
       placer(cadre);
+      // Titre mémorisé avec la référence : secours si l’instantané ne la connaît plus.
+      if (avant.suivi && avant.suiviTitre && !titresParRef[avant.suivi])
+        titresParRef[avant.suivi] = avant.suiviTitre;
       afficher(avant.panneau,avant.suivi,avant.selection);
       fiche.scrollTop=avant.scroll;
     } else if (panneau) {
@@ -1000,7 +1013,7 @@
       if (!suivi && selection && parId[selection]?.mission.ref) suivre(parId[selection].mission.ref);
       selection = cibleFiche(suivi, selection);
     }
-    if (suivi) suiviTitre = titreDeRef(suivi);
+    suiviTitre = suivi ? titreDeRef(suivi) : '';
     const nouvelleCle = cleSource(d);
     const change = nouvelleCle !== derniereCle;
     derniereCle = nouvelleCle;
