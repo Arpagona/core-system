@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atelier · Comparatif de recette</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:clamp(16px,3vw,52px);font:16px/1.5 system-ui;color:#fff3de;background:#0b1224;max-width:1800px}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between}
+small{color:#ff978b;letter-spacing:2px;font-weight:bold}
+h1{font-size:clamp(22px,3vw,42px);line-height:1.15;margin:6px 0}
+a{color:#48daf2;display:inline-flex;align-items:center;min-height:44px}
+p{color:#bdcbe1;margin:8px 0 16px}
+nav{display:flex;gap:14px;flex-wrap:wrap}
+label{display:grid;gap:5px;font-weight:600}
+select{background:#19243b;color:inherit;font:inherit;border:1px solid #536489;border-radius:8px;padding:8px 12px;min-height:44px}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:22px}
+figure{margin:0;display:grid;align-content:start}
+figcaption{font-weight:bold;padding:10px 0}
+figure a{display:flex;justify-content:center;align-items:flex-start;border-radius:10px;background:#151e33;overflow:hidden}
+img{max-width:100%;max-height:76vh;object-fit:contain}
+@media(max-width:670px){main{grid-template-columns:1fr}}
+</style>
+<header><div><small>ARPAGONA · RECETTE DU 1ᵉʳ JANVIER 2027</small>
+<h1>De l’Atelier à la villa</h1></div>
+<a href="lot4/parcours.mp4">Voir le parcours · 14 s</a></header>
+<p>Choisis un écran et une vue finale. Ouvre une image pour examiner les détails à taille réelle.</p>
+<nav aria-label="Comparer les captures">
+<label>Écran<select id="format">
+<option value="bureau">Bureau · 1440 × 900</option>
+<option value="pliable">Pliable · 760 × 780</option>
+<option value="mobile">Mobile · 390 × 844</option>
+</select></label>
+<label>Vue finale<select id="vue">
+<option value="ensemble">Crépuscule</option><option value="matin">Matin</option><option value="nuit">Nuit</option>
+<option value="poste">Zoom sur le poste</option><option value="fiche">Fiche de mission</option>
+<option value="journal">Journal</option><option value="resultat">Résultat</option><option value="demo">Simulation</option>
+</select></label></nav>
+<main>
+<figure><figcaption>Avant · démo historique</figcaption><a id="avant"><img alt="Atelier avant la refonte"></a></figure>
+<figure><figcaption id="titre" aria-live="polite"></figcaption><a id="apres"><img alt="Atelier après la refonte"></a></figure>
+</main>
+<p>Les deux séries sont des captures Chromium sur banc isolé. Le lot 0 utilise la démo historique. La villa affiche des lectures réelles avec titres tiers masqués, sauf en simulation. Les effectifs ne sont donc pas directement comparables.</p>
+<script>
+const format=document.querySelector('#format'),vue=document.querySelector('#vue');
+function update(){
+  const show=(id,path)=>{
+    const link=document.querySelector(id);
+    link.href=path;
+    link.querySelector('img').src=path;
+  };
+  show('#avant','lot0/'+format.value+'.png');
+  show('#apres','lot4/'+format.value+'-'+vue.value+'.png');
+  document.querySelector('#titre').textContent='Après · '+vue.selectedOptions[0].textContent+(vue.value==='demo'?'':' · lecture réelle');
+}
+format.onchange=vue.onchange=update;
+update();
+</script>
+</html>

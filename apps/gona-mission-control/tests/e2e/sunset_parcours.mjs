@@ -14,8 +14,9 @@ function simulate(board){
       resultat:zone==='termine',bloque:zone==='reporte'&&i===0&&blocked
     });
   }
+  if(blocked)Object.assign(taches[8],{motif:'Dépendance de test',categorie:'technique'});
   Object.assign(taches[7],{run:8,signal:iso(-181),confirme:true,faites:14,total,unite:'fiches examinées'});
-  return {ok:true,board,monde:'reel',lecteur:'demo',temps:iso(0),seuil:180,curseur:version,closes:3,taches:[...taches,taches[0]]};
+  return {ok:true,board,monde:'reel',lecteur:'demo',temps:iso(0),seuil:180,curseur:version,closes:3,taches:[...taches,{...taches[0],agent:'Beta'}]};
 }
 const p=await browser((name,q)=>{
   if(name==='health')return {boards:['gona','default']};
@@ -45,6 +46,9 @@ try{
   await check(`[...document.querySelectorAll('#compteurs b')].map(e=>e.textContent).join()==='0,1,3,1'`);
   await check(`document.querySelector('#signal').textContent.includes('activité non confirmée')`);
   await check(`!document.querySelector('#decor').hidden`);
+  await p.click('[data-filtre=blocage]');await p.click('#fiche button');
+  await check("document.querySelector('#fiche').textContent.includes('Dépendance de test') && document.querySelector('#fiche').textContent.includes('Alpha')");
+  await close();
   await p.click('#liste');
   await check(`document.querySelectorAll('#fiche button span').length===38`);
   await close();

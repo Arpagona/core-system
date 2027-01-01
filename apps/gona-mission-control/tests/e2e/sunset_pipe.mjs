@@ -10,10 +10,12 @@ import assert from 'node:assert/strict';
 export async function browser(snapshot,fixture=()=>null) {
   const dir=mkdtempSync(tmpdir()+'/sunset-');
   const proc=spawn(process.env.CHROME || 'google-chrome', [
+    ...(process.env.FREE_RAF?['--disable-frame-rate-limit']:[]),
     '--headless=new','--remote-debugging-pipe','--user-data-dir='+dir,'--no-first-run',
     '--disable-background-networking','--use-gl=angle','--use-angle=swiftshader',
     '--enable-unsafe-swiftshader','--ignore-certificate-errors'
   ], {stdio:['ignore','ignore',process.env.DEBUG_PIPE?'inherit':'ignore','pipe','pipe']});
+  let onFrame;
   let id=0, buf='', sessionId;
   const waiting=new Map(), errors=[], requests=[];
   function send(method,params={}) {
@@ -23,7 +25,7 @@ export async function browser(snapshot,fixture=()=>null) {
       proc.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
     });
   }
-  proc.on('exit',()=>{for(const p of waiting.values())p.ko(Error('Chrome fermé'))});
+  proc.on('exit',(code,signal)=>{for(const p of waiting.values())p.ko(Error('Chrome fermé '+(signal||code)))});
   const types={'.html':'text/html','.js':'text/javascript','.css':'text/css',
     '.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml'};
   function respond({requestId,request}){
@@ -62,6 +64,10 @@ export async function browser(snapshot,fixture=()=>null) {
       if(m.id){
         const p=waiting.get(m.id);waiting.delete(m.id);
         if(m.error)p.ko(Error(m.error.message));else p.ok(m.result);
+      }else if(m.method==='Page.screencastFrame'){
+        const {metadata,data,sessionId:ack}=m.params;
+        send('Page.screencastFrameAck',{sessionId:ack}).catch(()=>{});
+        onFrame?.(metadata.timestamp*1000,Buffer.from(data,'base64'));
       }else if(m.method==='Fetch.requestPaused')respond(m.params).catch(()=>errors.push('requête abandonnée'));
       else if(m.method==='Runtime.exceptionThrown') {const d=m.params.exceptionDetails;errors.push([d.text,d.exception?.className,d.lineNumber+1,d.columnNumber+1,d.stackTrace?.callFrames[0]?.functionName].join(' '))};
     }
@@ -79,11 +85,18 @@ export async function browser(snapshot,fixture=()=>null) {
     throw Error('Expiration '+expression+' '+errors.join(',')+' '+requests.slice(-10));
   }
   return {send,errors,requests,evaluate,wait,
+    async record(options,callback){
+      onFrame=callback;
+      await send('Page.startScreencast',options);
+    },
+    async stop(){
+      await send('Page.stopScreencast');onFrame=null;
+    },
     resize:(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,mobile:!process.env.PRINT_CDP&&width<800,deviceScaleFactor:1}),
     goto:query=>send('Page.navigate',{url:'https://atelier.test/atelier?'+query}),
     async click(selector){
       if(process.env.PRINT_CDP)return evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
-      const xy=await evaluate(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+      const xy=await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
       for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...xy,button:'left',clickCount:1});
     },
     async shot(path){
