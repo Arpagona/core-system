@@ -424,8 +424,21 @@ class AccuseDurable(Base):
         self.assertEqual(r['reprise']['etat'], 'ignoree')
         self.assertIn('déjà terminée', r['reprise']['msg'])
         self.assertEqual(self.k.nb('unblock'), 0)
-        x = qcm.snapshot()['reprises'][0]
-        self.assertEqual((x['etat'], x['carte']['libelle']), ('ignoree', 'terminée'))
+        # carte terminée (compte rendu, veille) : aucune reprise n'était due → pas de ligne « ta réponse » dans À toi
+        self.assertEqual(qcm.snapshot()['reprises'], [])
+        self.assertEqual(qcm.snapshot()['lots'][0]['reprise']['etat'], 'ignoree')
+
+    def test_lot_sans_carte_n_apparait_pas_dans_les_reprises(self):
+        # Question sans carte (mesure, objectif) : aucune reprise n'était due, rien dans « ta réponse ».
+        d = self.pose(sid='atoi-sans-carte', n=1)
+        d.pop('card'); (self.root / 'sets' / 'atoi-sans-carte.json').write_text(json.dumps(d))
+        r = self.repondre('atoi-sans-carte', 'q1')
+        self.assertEqual(r['reprise']['etat'], 'ignoree')
+        self.assertEqual(qcm.snapshot()['reprises'], [])
+        # une vraie reprise à côté reste, elle, visible
+        self.pose(sid='atoi-vraie', n=1); self.k.carte('blocked', events=BLOQUEE)
+        self.repondre('atoi-vraie', 'q1')
+        self.assertEqual([x['set'] for x in qcm.snapshot()['reprises']], ['atoi-vraie'])
 
 
 class Statique(unittest.TestCase):

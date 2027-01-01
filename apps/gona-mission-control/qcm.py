@@ -259,12 +259,20 @@ def snapshot():
     except Exception:   # noqa: BLE001
         suivi = []
     reprises.sort(key=lambda x: -(float(x.get('ts') or 0)))
-    for x in reprises[:5]:   # état réel lu seulement pour les dernières réponses (lecture Kanban bornée)
+    gardees = []
+    for x in reprises[:12]:   # état réel lu pour les dernières réponses seulement (lecture Kanban bornée)
         b = x.pop('board')
         carte = _etat_carte_suivi(b, x.get('card')) if x.get('card') else {}
-        x['carte'] = carte or {}
-        x['titre'] = (carte or {}).get('titre') or x.get('titre') or x['set']
-    return {'items': items, 'lots': lots, 'declenchements': suivi, 'reprises': reprises[:5],
+        # Lot sans carte, ou carte déjà terminée/arrêtée (compte rendu, veille, lettre) : aucune reprise n'était due,
+        # donc aucune ligne « ta réponse » dans À toi.
+        if not carte or (x.get('etat') == 'ignoree' and carte.get('statut') in ('done', 'archived')):
+            continue
+        x['carte'] = carte
+        x['titre'] = carte.get('titre') or x.get('titre') or x['set']
+        gardees.append(x)
+        if len(gardees) >= 5:
+            break
+    return {'items': items, 'lots': lots, 'declenchements': suivi, 'reprises': gardees,
             'historique': sorted(historique, key=lambda x: str(x['ts']), reverse=True)[:30]}
 
 
