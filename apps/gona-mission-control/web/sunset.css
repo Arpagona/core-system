@@ -121,9 +121,6 @@ body.panel #focus{display:none}
 
 /* Le panorama commence au bord du cartouche mesuré. */
 #scene{background:#121c33}
-#scene[data-heure=matin] #baie{filter:hue-rotate(-36deg) saturate(.72) brightness(1.17)}
-#scene[data-heure=nuit] #baie{filter:hue-rotate(-88deg) brightness(.46)}
-#scene[data-heure=nuit] #villa{filter:drop-shadow(0 18px 22px #080b24a3) brightness(.82) saturate(1.18)}
 #terrasse{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #terrasse:not([src]){display:none}
 #villa #gona{left:51.5%;top:41.5%;width:7.8%;height:19%;transform:translate(-50%,-100%)}
@@ -196,7 +193,6 @@ body.panel #focus{display:none}
  body:not(.panel) #scene #focus{width:43%;left:10px;display:flex;flex-direction:column}
 }
 /* Le contour identifie le poste sélectionnable, indépendamment du signal. */
-#poste.occupe:before{content:'';position:absolute;inset:0 6%;border:2px solid #66effc;border-radius:28%;box-shadow:0 0 15px #48daf2b5,inset 0 0 9px #48daf25c}
 #poste span{left:6%;top:54%;transform:translate(-100%,-50%);border-radius:9px 0 0 9px;font-size:15px}
 #villa #terrasse{filter:brightness(.85) saturate(.9)}
 #reflets{opacity:.26}
@@ -236,4 +232,33 @@ body.panel #focus{display:none}
 }
 @container(max-width:580px){
  #villa #poste span{font-size:12px;padding:3px 6px}
+}
+.skip{position:fixed;left:8px;top:-150px;z-index:10}
+.skip:focus{top:8px}
+.dossiers{margin:0;padding:0;list-style:none}
+#traces:focus-visible{outline:2px solid var(--cyan)}
+#compteurs [data-filtre=blocage] b{font-size:17px;font-weight:500;color:#acbad2}
+#compteurs [data-filtre=blocage].urgent{border-color:var(--amber)}
+#compteurs [data-filtre=blocage].urgent b{font-size:24px;color:var(--amber);font-weight:900}
+#attente:not(.prioritaire){color:var(--muted);font-weight:500}
+.atoi.vide{color:var(--muted)!important}
+.atoi.vide:before{background:#121c33db;box-shadow:none;border-color:#fff3}
+.atoi.vide b{display:none}
+#poste.occupe:before{content:'';position:absolute;inset:-1% 4%;border:3px solid white;filter:drop-shadow(0 1px 2px #121c33);clip-path:polygon(0 0,25% 0,25% 25%,75% 25%,75% 0,100% 0,100% 25%,75% 25%,75% 75%,100% 75%,100% 100%,75% 100%,75% 75%,25% 75%,25% 100%,0 100%,0 75%,25% 75%,25% 25%,0 25%)}
+#scene[data-heure=nuit] :is(#villa canvas,#decor,#terrasse){filter:brightness(.76) saturate(1.13) hue-rotate(-12deg)}
+#scene[data-heure=matin] :is(#villa canvas,#decor){filter:brightness(1.04) saturate(.88)}
+#scene.sobre #villa,#scene.rapproche #villa{filter:none}
+#scene.sobre #reflets,#scene.sobre #palmes{display:none}
+#scene.pause *{animation-play-state:paused!important}
+@media (prefers-reduced-motion:reduce){
+ #villa{filter:none}
+ #reflets,#palmes{animation:none}
+}
+@media(max-height:540px){
+ #focus>*{flex-shrink:0}
+ #scene #focus{overflow-y:auto}
+}
+@media(max-width:680px){
+ #compteurs [data-filtre=blocage] b{font-size:15px}
+ #compteurs [data-filtre=blocage].urgent b{font-size:21px}
 }

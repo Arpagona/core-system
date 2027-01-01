@@ -5,6 +5,7 @@
 <title>L’Atelier · Villa · ARPAGONA</title>
 <link rel="stylesheet" href="sunset.css">
 <body>
+<a class="skip" href="#liste">Accéder à la liste des dossiers</a>
 <header>
   <button id="menu" aria-label="Menu de l’Atelier">☰</button>
   <img src="atelier-logo.png" width="38" height="38" alt="ARPAGONA">
@@ -19,7 +20,7 @@
     <canvas id="baie" aria-hidden="true"></canvas>
     <canvas id="palmes" aria-hidden="true"></canvas>
     <div id="villa">
-      <img id="decor" src="sunset.webp" alt="Villa, bureaux de Production et galerie vitrée" draggable="false">
+      <img id="decor" decoding="async" fetchpriority="low" alt="Villa, bureaux de Production et galerie vitrée" draggable="false">
       <img id="terrasse" alt="" draggable="false">
       <i id="reflets"></i><i id="parapheur" hidden></i><i id="outil"></i>
       <button id="gona" aria-label="Direction de GONA"><img src="sunset-gona.svg" alt="" draggable="false"><span>GONA</span></button>
@@ -36,21 +37,21 @@
       <span id="signal"></span>
     </button>
     <nav aria-label="Cadrage">
-      <button id="liste">☷ Liste</button>
-      <button id="centre">◎ Recentrer</button>
+      <button id="liste" aria-label="Liste des dossiers">☷ Liste</button>
+      <button id="centre" aria-label="Recentrer la villa">◎ Recentrer</button>
       <button id="moins" aria-label="Zoom arrière">−</button>
       <button id="plus" aria-label="Zoom sur le poste">+</button>
     </nav>
     <div id="incident" role="status" hidden></div>
     <div id="message" role="status" hidden></div>
   </section>
-  <aside hidden aria-labelledby="rubrique">
-    <div class="top"><strong id="rubrique"></strong><button id="fermer" aria-label="Fermer">×</button></div>
-    <div id="fiche"></div>
+  <aside hidden tabindex="-1" aria-labelledby="rubrique">
+    <div class="top"><strong id="rubrique" role="heading" aria-level="1"></strong><button id="fermer" aria-label="Fermer">×</button></div>
+    <div id="fiche" role="region" aria-labelledby="rubrique"></div>
   </aside>
 </main>
 <footer>
-  <button id="bilan" aria-expanded="true">Depuis ta dernière visite <span id="periode"></span></button>
+  <button id="bilan" aria-controls="compteurs" aria-expanded="true">Depuis ta dernière visite <span id="periode"></span></button>
   <div id="compteurs">
     <button data-filtre="decision"><b>–</b>À toi</button>
     <button data-filtre="blocage"><b>–</b><span>Blocages<small id="causes"></small><small id="perso"></small></span></button>
@@ -58,7 +59,6 @@
     <button data-filtre="active"><b>–</b>Production</button>
   </div>
 </footer>
-<script src="vendor/pixi.min.js"></script>
 <script src="sunset-scene.js"></script>
 <script src="sunset.js"></script>
 </body>

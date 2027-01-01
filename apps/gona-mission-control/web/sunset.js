@@ -4,7 +4,7 @@ const $=q=>document.querySelector(q);
 const scene=salleProduction(), params=new URLSearchParams(location.search);
 const mode=$('#mode'), board=$('#board'), aside=$('aside'), body=$('#fiche');
 if(params.get('board')==='default')board.add(new Option('default','default',true,true));
-const filters={reception:'Réception',reporte:'Archives · reports',termine:'Livrables · terminé',atoi:'À toi',decision:'À toi',blocage:'Blocages',resultat:'Résultats',active:'Production',all:'Tous les dossiers'};
+const filters={reception:'Réception',reporte:'Archives · dossiers reportés',termine:'Livrables · terminé',atoi:'À toi',decision:'À toi',blocage:'Blocages',resultat:'Résultats',active:'Production',all:'Tous les dossiers'};
 const zone={production:'Production',atoi:'À toi',termine:'Terminé',reporte:'Reporté',reception:'Réception',exception:'À contrôler'};
 const clock=t=>t?new Date(t).toLocaleTimeString('fr-FR'):'heure inconnue';
 const date=t=>t?new Date(t).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'medium'}):'date inconnue';
@@ -24,11 +24,22 @@ function progress(t){
   const count=Number.isInteger(t.total)&&t.total>=t.faites&&t.total>0?t.faites+' / '+t.total:t.faites;
   return count+' '+t.unite;
 }
+const FLUX_MS=25000;
+function ageLabel(at,old){
+  const age=now()-Date.parse(at);
+  if(!Number.isFinite(age)||age<0)return 'heure incertaine';
+  return age<=source.snap.seuil*1000?'récent':old;
+}
+function actionLabel(t){
+  const last=t?.journal.at(-1);
+  return t?(t.agent||'Agent non renseigné')+' · '+(last?last.texte+' à '+clock(last.at)+
+    ' · '+ageLabel(last.at,'ancien'):'Action inconnue'):'Voir les dossiers';
+}
 function signal(t){
   if(!active(t))return '';
   const age=(now()-Date.parse(t.signal))/1000;
-  if(t.confirme&&age>=0&&age<=source.snap.seuil)return (demo()?'Simulation':'Activité confirmée')+' il y a '+Math.floor(age)+' s';
-  return (t.signal?'Dernier signal à '+clock(t.signal)+' · ':'')+'activité non confirmée';
+  if(t.confirme&&age>=0&&age<=source.snap.seuil)return (demo()?'Simulation':'Activité confirmée')+' il y a '+Math.floor(age)+' s · récent';
+  return (t.signal?'Dernier signal à '+clock(t.signal)+' · '+ageLabel(t.signal,'expiré')+' · ':'')+'activité non confirmée';
 }
 function selectItems(filter){
   return source.items.filter(t=>matches[filter](t)&&
@@ -52,14 +63,19 @@ function connection(){
   else status(source.live?'Connecté':'Hors ligne',source.live);
   if(selected==='flux')panel();
 }
-function summary(){
+function periodLabel(){
   const s=source.snap;
   const n=s?Math.min(s.closes||0,3):0;
   const period=source.last?'Résultats depuis le '+date(source.last.at):'État au '+date(s?.temps);
   $('#periode').textContent=!s?'Lecture en cours':demo()?'Simulation locale':
-    period+' · dossiers ouverts'+(n?' et '+n+(n===1?' dernier terminé':' derniers terminés'):'');
+    period+(elapsed()<=FLUX_MS?' · à jour':' · ancien')+' · dossiers ouverts'+(n?' et '+n+(n===1?' dernier terminé':' derniers terminés'):'');
+}
+function summary(){
+  periodLabel();
+  const s=source.snap;
   const blocked=selectItems('blocage');
   const decisions=selectItems('decision').length;
+  $('[data-filtre=blocage]').classList.toggle('urgent',!!decisions&&!!blocked.length);
   $('#perso').textContent=blocked.length&&!decisions?'À surveiller · aucun ne te concerne':'';
   $('[data-filtre=decision]').classList.toggle('attend',decisions>0);
   const breakdown=[['decision','décision'],['technique','technique'],['arret','arrêt'],['echec','échec'],['autre','autre']];
@@ -76,17 +92,18 @@ function draw(){
   $('#focus').hidden=!source.snap;
   $('#nombre').textContent=selectItems('active').length;
   $('#titre').textContent=t?.titre||'Aucune mission en production';
-  const last=t?.journal.at(-1);
   const decisions=selectItems('decision').length;
-  $('#agent').textContent=t?(t.agent||'Agent non renseigné')+' · '+(last?last.texte+' à '+clock(last.at):'Action inconnue'):'Voir les dossiers';
+  $('#agent').textContent=actionLabel(t);
   $('#etape').textContent=t?.etapes?.length?'✓ '+t.etapes.at(-1):t?.extrait||'';
-  $('#attente').textContent='À toi · '+(decisions?decisions+(decisions===1?' décision t’attend':' décisions t’attendent'):'rien ne t’attend');
+  $('#attente').classList.toggle('prioritaire',decisions>0);
+  $('#attente').textContent='Thibaud · '+(decisions?decisions+(decisions===1?' décision t’attend':' décisions t’attendent'):'rien ne t’attend');
   $('#suite').textContent=t?'Suite · '+(t.suite||'non annoncée'):'';
   $('#avance').textContent=t?progress(t)||'Avancement non renseigné':'';
   $('#signal').textContent=t?signal(t):'';
   $('#poste span').textContent=source.snap?(t?(t.agent||'Non attribué'):'Poste libre'):'…';
+  summary();
   scene.update(source.items,t,!!source.snap);
-  summary();scene.frame();
+  scene.frame();
   if(selected)panel();
 }
 function element(tag,text,cls){
@@ -191,6 +208,7 @@ function detail(root,t){
     const minutes=Math.floor((now()-Date.parse(t.debut))/60000);
     p('Exécution '+t.run+' · lancée à '+clock(t.debut)+(minutes>=0?' · '+minutes+' min écoulées':''),'sub');
   }
+  if(t===source.main)p('Les coins blancs marquent le poste sélectionné. Seul le signal renseigne sur l’activité.','sub');
   controls(root,t);
   if(t.zone==='atoi'&&!demo())p('Consulter la question dans « À toi » de Mission Control. Aucune validation depuis la villa.','bon');
   if(t.zone==='reception'){
@@ -241,7 +259,7 @@ function caption(t){
   if(t.zone==='reception')return ['Priorité '+(t.priorite??'—'),t.origine,date(t.arrivee),t.motif];
   if(t.zone==='termine')return [date(t.fin),t.resultat?'Résultat disponible':'Résultat absent',
     t.pieces?.length?(t.pieces.some(Boolean)?'Pièce vérifiée':'Fichier absent ou refusé'):'Aucun fichier joint'];
-  if(t.zone==='reporte'||t.zone==='atoi')return [t.bloque?categories[t.categorie]||'Blocage':'Report',t.motif,t.reprise?date(t.reprise):''];
+  if(t.zone==='reporte'||t.zone==='atoi')return [t.bloque?categories[t.categorie]||'Blocage':'Reporté',t.motif,t.reprise?date(t.reprise):''];
   return [t.agent,progress(t),t.journal.at(-1)?.texte];
 }
 function panel(){
@@ -255,7 +273,7 @@ function panel(){
     const items=selectItems(selected);
     if(source.snap&&selected==='reception')root.append(element('p','Dossiers en attente d’affectation ou de prise en charge.','sub'));
     if(source.snap&&['termine','resultat'].includes(selected))root.append(element('p','Livrables regroupe les trois derniers dossiers terminés. Résultats compte les preuves nouvelles, y compris sur les missions ouvertes.','sub'));
-    if(source.snap&&selected==='reporte')root.append(element('p','Reports et motifs de reprise.','sub'));
+    if(source.snap&&selected==='reporte')root.append(element('p','Dossiers reportés et motifs de reprise.','sub'));
     if(!source.snap)root.append(element('p','Instantané indisponible.'));
     else if(!items.length)root.append(element('p','Aucun dossier dans cette sélection.'));
     if(source.snap)root.append(element('p',items.length+' dossier'+(items.length>1?'s':'')+
@@ -263,11 +281,15 @@ function panel(){
     if(selected==='all'){
       root.append(action('Direction · GONA',()=>open('direction')),action('Technique · B70',()=>open('technique')));
     }
+    const list=element('ul','','dossiers');
+    list.setAttribute('aria-label',title);
     for(const i of items){
       const b=action(i.titre,()=>open(i.key));
       b.append(element('span',[zone[i.zone],...caption(i)].filter(Boolean).join(' · ')));
-      root.append(b);
+      b.dataset.key=i.key;
+      const li=element('li','');li.append(b);list.append(li);
     }
+    if(items.length)root.append(list);
   }else if(selected==='direction'){
     title='Direction · GONA';
     root.append(element('h2','Synthèse du board'),element('p',source.items.length+' dossiers distincts affichés · '+
@@ -308,6 +330,7 @@ function panel(){
       if(source.silence){change();return}
       source.silence=true;draw();open(source.main.key);
     }));
+    root.append(element('p','Ambiance · '+({matin:'Matin',soir:'Crépuscule',nuit:'Nuit'})[$('#scene').dataset.heure],'sub'));
     root.append(element('p','Lecture seule · menu et profil dans Mission Control.','sub'));
   }else if(selected==='flux'){
     title='Connexion et signaux';
@@ -317,16 +340,23 @@ function panel(){
       element('p','Dernier instantané · '+date(s?.temps)),
       element('p','Curseur · '+(s?.curseur??'inconnu')),
       element('p','La connexion au board ne confirme pas l’activité. Un signal de plus de '+(s?.seuil??'…')+' s, un processus non vérifiable ou une action absente rendent l’activité incertaine.'),
+      element('p','Les dates du plan et du signal sont comparées au seuil du worker. L’état du board est ancien après '+FLUX_MS/1000+' s sans lecture.'),
       element('p','Les compteurs À toi, Blocages et Production indiquent l’état actuel. Les résultats signalent les changements dans les dossiers affichés depuis la dernière visite.'));
   }else root.append(element('p','Dossier hors de l’instantané courant.'));
   $('#rubrique').textContent=title;
   const scroll=body.scrollTop, position=$('#traces')?.scrollTop||0;
-  const focus=[...body.querySelectorAll('button,summary')].indexOf(document.activeElement);
+  const current=document.activeElement;
+  const focus=[...body.querySelectorAll('button,summary')].indexOf(current);
   body.replaceChildren(root);
   const log=$('#traces');
   if(log)log.scrollTop=watch.frozen?position:log.scrollHeight;
   silence();
-  if(focus>=0)body.querySelectorAll('button,summary')[focus]?.focus({preventScroll:true});
+  if(current.id==='traces')log?.focus({preventScroll:true});
+  if(focus>=0){
+    const choices=[...body.querySelectorAll('button,summary')];
+    const next=current.dataset.key?choices.find(n=>n.dataset.key===current.dataset.key):choices[focus];
+    (next||$('#fermer')).focus({preventScroll:true});
+  }
   body.scrollTop=scroll;freshness();
 }
 function open(key){
@@ -535,14 +565,18 @@ setInterval(()=>{
   if(document.hidden)return;
   freshness();
   silence();
-  if(source.live&&Date.now()-source.ping>25000)source.stream.onerror();
-  if(source.main)$('#signal').textContent=signal(source.main);
+  if(source.live&&Date.now()-source.ping>FLUX_MS)source.stream.onerror();
+  if(source.snap)periodLabel();
+  if(source.main){
+    $('#signal').textContent=signal(source.main);
+    $('#agent').textContent=actionLabel(source.main);
+  }
   const t=source.items.find(i=>i.key===selected);
   if(t&&$('#activite'))$('#activite').textContent=signal(t);
 },1000);
 setInterval(()=>{if(!demo()||!source.snap)refresh(source)},2500);
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){source.event=null;scene.cancel();source.stream?.close();source.stream=null;source.live=false;clearTimeout(source.retry);source.retry=null}
-  else refresh(source);
+  else {connection();refresh(source)}
 });
 })();
