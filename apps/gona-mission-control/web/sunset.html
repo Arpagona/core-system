@@ -2,24 +2,27 @@
 <html lang="fr">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>L’Atelier · Production · ARPAGONA</title>
+<title>L’Atelier · Villa · ARPAGONA</title>
 <link rel="stylesheet" href="sunset.css">
 <body>
 <header>
   <button id="menu" aria-label="Menu de l’Atelier">☰</button>
   <img src="atelier-logo.png" width="38" height="38" alt="ARPAGONA">
   <strong>L’Atelier</strong>
-  <select id="board" aria-label="Board Kanban"><option>gona</option></select>
+  <select id="board" aria-label="Board Kanban"><option value="gona">GONA</option></select>
   <select id="mode" aria-label="Mode"><option value="reel">Réel</option><option value="demo">Démo</option></select>
   <button id="flux" aria-label="Diagnostic de connexion">Lecture</button>
   <a id="ancien" href="/atelier?monde=reel">Ancienne vue</a>
 </header>
 <main>
-  <section id="scene" aria-label="Production, glisser pour déplacer" tabindex="0">
+  <section id="scene" aria-label="Villa, glisser pour déplacer" tabindex="0">
     <canvas id="baie" aria-hidden="true"></canvas>
+    <canvas id="palmes" aria-hidden="true"></canvas>
     <div id="villa">
-      <img id="decor" src="sunset.webp" alt="Salle Production, ses postes, sa bibliothèque et le bassin" draggable="false">
-      <button id="gona" aria-label="Parler à GONA"><img src="sunset-gona.svg" alt="" draggable="false"><span>GONA</span></button>
+      <img id="decor" src="sunset.webp" alt="Villa, bureaux de Production et galerie vitrée" draggable="false">
+      <img id="terrasse" alt="" draggable="false">
+      <i id="reflets"></i><i id="parapheur" hidden></i><i id="outil"></i>
+      <button id="gona" aria-label="Direction de GONA"><img src="sunset-gona.svg" alt="" draggable="false"><span>GONA</span></button>
       <button id="poste" aria-label="Ouvrir la mission au poste principal"><span></span></button>
     </div>
     <button id="focus" hidden>
@@ -27,6 +30,9 @@
       <strong id="titre"></strong>
       <span id="agent"></span>
       <span id="avance"></span>
+      <span id="etape"></span>
+      <span id="attente"></span>
+      <span id="suite"></span>
       <span id="signal"></span>
     </button>
     <nav aria-label="Cadrage">
@@ -46,9 +52,9 @@
   <button id="bilan" aria-expanded="true">Depuis ta dernière visite <span id="periode"></span></button>
   <div id="compteurs">
     <button data-filtre="decision"><b>–</b>À toi</button>
-    <button data-filtre="blocage"><b>–</b>Blocages</button>
+    <button data-filtre="blocage"><b>–</b><span>Blocages<small id="causes"></small></span></button>
     <button data-filtre="resultat"><b>–</b>Résultats</button>
-    <button data-filtre="active"><b>–</b>En prod.</button>
+    <button data-filtre="active"><b>–</b>Production</button>
   </div>
 </footer>
 <script src="vendor/pixi.min.js"></script>

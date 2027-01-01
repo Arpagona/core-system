@@ -123,3 +123,12 @@ class Production(unittest.TestCase):
         self.assertEqual(r['temperature'], 63)
         self.assertNotIn('privé', str(r))
         self.assertNotIn('arrete', str(r))
+
+    def test_reference_indisponible_seule(self):
+        with closing(sqlite3.connect(self.db)) as con, con:
+            con.execute("update tasks set result='' where id='c'")
+            con.execute("update task_events set payload=? where task_id='c'",
+                        (json.dumps({'artifacts':['reports/absent.pdf']}),))
+        c = self.items()['gona/c']
+        self.assertEqual(c['pieces'], [None])
+        self.assertFalse(c['resultat'])

@@ -17,7 +17,7 @@ header img{background:var(--cream);border-radius:12px;padding:4px}
 body.demo #mode{color:var(--night);background:var(--amber);text-transform:uppercase;font-weight:900}
 main{flex:1;display:flex;min-height:0}
 #scene{position:relative;overflow:hidden;isolation:isolate;flex:1;min-width:0;background:linear-gradient(#663e70,#fc9276 34%,#75466b 45%,#102139);touch-action:none;user-select:none;container-type:inline-size}
-#baie,#villa,#decor,#villa canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#palmes,#baie,#villa,#decor,#villa canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #villa{transform-origin:0 0;will-change:transform;filter:drop-shadow(0 18px 22px #080b24a3)}
 #villa button{position:absolute;background:transparent;border:0;pointer-events:auto;padding:0;min-width:0;min-height:0}
 #gona{left:23%;bottom:42%;width:10%;height:25%;filter:drop-shadow(0 5px 3px #31213885)}
@@ -120,6 +120,79 @@ body.panel #focus{display:none}
 #villa #poste,#villa #gona{min-width:44px;min-height:44px}
 @media(max-width:430px){header #board{max-width:65px}header strong{font-size:14px}header #mode{max-width:65px}}
 
-@container (min-width:581px) and (max-width:900px){
- .rapproche #focus #agent,.rapproche #focus #avance{display:none}
+/* Le panorama commence au bord du cartouche mesuré. */
+#scene{background:#121c33}
+#scene[data-heure=matin] #baie{filter:hue-rotate(-36deg) saturate(.72) brightness(1.17)}
+#scene[data-heure=nuit] #baie{filter:hue-rotate(-88deg) brightness(.46)}
+#scene[data-heure=nuit] #villa{filter:drop-shadow(0 18px 22px #080b24a3) brightness(.82) saturate(1.18)}
+#terrasse{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#terrasse:not([src]){display:none}
+#villa #gona{left:51.5%;top:41.5%;width:7.8%;height:19%;transform:translate(-50%,-100%)}
+#gona span{left:120%;top:55%;font-size:12px}
+#villa #poste{left:47%;top:60%;width:11%;height:16%;transform:translate(-50%,-50%)}
+#poste span{top:102%;background:#102036;color:var(--cyan);font-size:14px;max-width:none}
+#villa button.room{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:44px;transform:translate(-50%,-50%);white-space:nowrap;isolation:isolate;color:var(--cream);font-size:14px;padding-inline:11px}
+.room:before{content:'';position:absolute;inset:6px 0;background:#0b1224f5;box-shadow:0 3px 8px #1119;border:1px solid #fff5;border-radius:20px;z-index:-1}
+.room:hover:before{border-color:var(--cyan)}
+.room b:empty{display:none}
+.room b{color:var(--accent,var(--cream))}
+.atoi{--accent:var(--amber)}
+.termine{--accent:var(--mint)}
+.reporte{--accent:#ccbaff}
+#villa .room span{opacity:var(--reveal);max-width:calc(var(--reveal)*86px);overflow:hidden}
+#villa button.room{gap:calc(3px + 3px*var(--reveal));padding-inline:calc(6px + 5px*var(--reveal))}
+@container(max-width:800px){
+ #villa button.room,#poste span{font-size:12px}
+}
+#villa #parapheur{position:absolute;left:28.2%;top:27.5%;width:3.3%;height:1.9%;background:#ffdf75;border-radius:4px;box-shadow:0 0 15px 7px #ffb449;transform:rotate(8deg)}
+#outil{position:absolute;left:47%;top:46.5%;background:#13263c;color:var(--cyan);padding:1px 5px;transform:translate(-50%,-50%) rotate(9deg);font:700 15px monospace}
+#outil:empty{display:none}
+.dossier{position:absolute;width:30px;height:20px;border-radius:3px;background:#ffbc57;border-top:4px solid ivory;box-shadow:0 4px 10px #10142a99;transform:rotate(-8deg)}
+#reflets{position:absolute;left:27%;top:70%;width:26%;height:8%;transform:rotate(8deg);background:repeating-linear-gradient(170deg,transparent 0 8px,#ecffff4a 9px,transparent 10px);mask-image:radial-gradient(black,transparent 70%)}
+@media(prefers-reduced-motion:no-preference){
+ #reflets{animation:eau 6s ease-in-out infinite alternate}
+ #palmes{animation:brise 12s ease-in-out infinite alternate;transform-origin:bottom}
+ @keyframes eau{to{translate:4% 5%;opacity:.25}}
+ @keyframes brise{to{transform:skewX(.29deg) scale(1.009)}}
+}
+#focus{left:20px;top:24px;width:clamp(298px,24%,350px);border-color:#ffffff26;gap:10px}
+#attente{font-weight:800;color:var(--amber)}
+#suite,#etape{font-size:14px}
+#suite:empty,#etape:empty{display:none}
+#suite,#etape,#agent{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#causes{display:block;color:var(--muted);font-weight:500;white-space:normal;font-size:12px}
+#compteurs button:nth-child(2){flex:1.65}
+#bilan{max-width:30%}
+@container(max-width:949px){
+ #focus{top:10px;left:12px;width:calc(100% - 24px);grid-template-columns:1fr 1fr;padding:12px 16px;gap:5px 16px}
+ #focus strong{grid-row:2;grid-column:1;font-size:18px;margin:0}
+ #focus .kicker{grid-column:1}
+ #attente{grid-row:1;grid-column:2}
+ #agent{grid-row:3;grid-column:1}
+ #signal{grid-row:4;grid-column:1}
+ #avance{grid-row:2;grid-column:2}
+ #suite,#etape{grid-column:2}
+ #suite{grid-row:4}
+ #etape{grid-row:3}
+ #signal{padding:0;border:0}
+}
+@container(max-width:580px){
+ #focus{display:flex;flex-direction:column;gap:4px;font-size:13px;padding:11px 14px}
+ #focus strong{font-size:17px}
+ #focus #agent,#focus #signal,#suite,#etape{font-size:13px;-webkit-line-clamp:2}
+ #focus .kicker{width:100%}
+}
+@media(max-width:940px){
+ #bilan{max-width:none}
+ #compteurs button{min-width:0;padding:4px 2px;align-self:stretch}
+}
+@media(max-width:680px){
+ #compteurs button{font-size:12px}
+ #causes{font-size:11px;line-height:1.12}
+ #periode{line-height:1.2}
+ header #board{max-width:74px}
+}
+@media(max-height:540px){
+ #focus{max-height:68%;overflow:auto;touch-action:pan-y}
+ body:not(.panel) #scene #focus{width:43%;left:10px;display:flex;flex-direction:column}
 }

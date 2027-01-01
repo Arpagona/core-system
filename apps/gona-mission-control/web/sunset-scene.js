@@ -4,14 +4,79 @@ function salleProduction() {
   const scene = document.querySelector('#scene'), villa = document.querySelector('#villa');
   const decor = document.querySelector('#decor'), baie = document.querySelector('#baie');
   const annotation = document.querySelector('#focus');
-  const poste = {x:.484, y:.575};
+  // Centre de lecture et ancrage des étiquettes dans le repère du rendu.
+  const rooms={
+    reception:[.196,.49,.184,.593,'Réception','✉'],
+    atoi:[.273,.238,.275,.093,'À toi','✎'],
+    direction:[.519,.28,.523,.125,'Direction',''],
+    technique:[.787,.358,.79,.223,'Technique','⚙'],
+    production:[.473,.554,.471,.708,'Production',''],
+    reporte:[.774,.522,.805,.522,'Archives','▤'],
+    termine:[.738,.653,.721,.708,'Livrables','✓']
+  };
+  let target='production', flight;
+  function anchor(el,a,b){
+    el.style.left=a*100+'%';el.style.top=b*100+'%';
+  }
+  const labels={};
+  function init(enter){
+    for(const [key,[,,a,b,title,icon]] of Object.entries(rooms)){
+      if(!icon)continue;
+      const button=labels[key]=document.createElement('button');
+      button.className='room '+key;
+      button.dataset.room=key;
+      anchor(button,a,b);
+      const label=document.createElement('span'),count=document.createElement('b');
+      label.textContent=title;
+      button.append(icon,label,count);
+      button.onclick=()=>enter(key);
+      villa.append(button);
+    }
+  }
+  function update(items,main,ready){
+    for(const [key,button] of Object.entries(labels)){
+      const n=key==='technique'?'':items.filter(t=>t.zone===key).length;
+      button.querySelector('b').textContent=ready?n:'';
+      button.setAttribute('aria-label',rooms[key][4]+' '+(ready?n:''));
+    }
+    document.querySelector('#parapheur').hidden=!items.some(t=>t.zone==='atoi');
+    document.querySelector('#outil').textContent=({document:'▤',terminal:'>_',loupe:'⚲'})[main?.outil]||'';
+    const extra=document.querySelector('#terrasse');
+    if(ready&&!extra.hasAttribute('src')&&!navigator.connection?.saveData){
+      decor.decode().then(()=>{extra.src='sunset-terrasse.webp'}).catch(()=>{});
+    }
+  }
+  function cancel(){
+    flight?.remove();flight=null;
+  }
+  function move(from,to){
+    if(!rooms[from]||!rooms[to]||matchMedia('(prefers-reduced-motion: reduce)').matches||document.hidden)return;
+    cancel();
+    const sheet=flight=document.createElement('i');
+    sheet.className='dossier';villa.append(sheet);
+    const point=([a,b])=>({left:a*100+'%',top:b*100+'%'});
+    const bridge=([a])=>[a,.49+(a-.5)*.24];
+    const path=[rooms[from],bridge(rooms[from]),bridge(rooms[to]),rooms[to]];
+    const animation=sheet.animate(path.map(point),{duration:1450,easing:'ease-in-out'});
+    animation.onfinish=()=>sheet.remove();
+  }
+  function ambiance(){
+    const hour=new Date().getHours();
+    let fixed=false;
+    try{fixed=localStorage.getItem('atelier:soleil')==='fixe'}catch{}
+    scene.dataset.heure=fixed?'soir':hour<6||hour>=21?'nuit':hour<16?'matin':'soir';
+    return fixed;
+  }
+  ambiance();
+  setInterval(ambiance,60000);
+
   let x=0, y=0, zoom=1, before, previous, dragged=false;
   const pointers = new Map();
 
   // Le panorama est peint au redimensionnement, jamais dans la boucle de déplacement.
   function panorama(w,h) {
     baie.width=w*2; baie.height=h*2;
-    const c=baie.getContext('2d');
+    let c=baie.getContext('2d');
     if (!c) return;
     c.scale(2,2);
     let seed=381;
@@ -68,7 +133,12 @@ function salleProduction() {
       }
       c.restore();
     }
-    palm(-6,h*.59,h/540);palm(w+7,h*.46,h/790);
+    const palms=document.querySelector('#palmes');
+    palms.width=baie.width;palms.height=baie.height;
+    c=palms.getContext('2d');
+    if(!c)return;
+    c.scale(2,2);
+    palm(-6,h*.66,h/800);palm(w+7,h*.46,h/790);
   }
 
   function frame() {
@@ -76,23 +146,47 @@ function salleProduction() {
     if(!w||!h)return;
     if(zoom>1.4)scene.classList.add('rapproche');
     if(zoom<1.28)scene.classList.remove('rapproche');
-    if(baie.width!==w*2||baie.height!==h*2)panorama(w,h);
-    const narrow=w<581, panel=document.body.classList.contains('panel');
-    const top=annotation.offsetHeight ? (narrow ? annotation.offsetHeight+17 : w<901 ? 94 : 6) : 0;
-    const bottom=narrow||panel?63:25;
-    const width=Math.max(150,Math.min(w*(narrow?1.16:1.1), Math.max(100,h-top-bottom)*1.65));
-    const dx=!panel && !narrow ? Math.min(w*.087,Math.max(0,(w-width*.86)/2)) : 0;
-    const aimX=w/2+dx, aimY=(h+top-bottom)*.5;
+    const side=(w>=950||innerHeight<=540)&&annotation.offsetWidth?annotation.offsetWidth+34:0;
+    const top=side||!annotation.offsetHeight?0:annotation.offsetHeight+22;
+    const free=w-side, height=Math.max(100,h-top);
+    baie.style.left=side+'px';baie.style.top=top+'px';
+    baie.style.width=free+'px';baie.style.height=height+'px';
+    document.querySelector('#palmes').style.cssText=baie.style.cssText;
+    if(baie.width!==free*2||baie.height!==height*2)panorama(free,height);
+    const bottom=66;
+    const width=Math.max(150,Math.min(free*1.01, Math.max(100,height-bottom)*1.59));
+    const aimX=side+free/2, aimY=top+(height-bottom)/2+7;
+    const [tx,ty]=rooms[target];
+
     const k=width*zoom;
-    const cx=.5+(poste.x-.5)*Math.min(1,zoom-1);
-    const cy=.48+(poste.y-.48)*Math.min(1,zoom-1);
+    const cx=.5+(tx-.5)*Math.min(1,zoom-1);
+    const cy=.5+(ty-.5)*Math.min(1,zoom-1);
     villa.style.transform=`translate(${aimX+x-k*cx}px,${aimY+y-k*.625*cy}px)`;
     villa.style.width=k+'px';villa.style.height=(k*.625)+'px';
+    // Le texte se déplie à ancrage constant. Les balises hors cadre s'effacent.
+    const fade=t=>Math.min(1,Math.max(0,t));
+    const reveal=fade((k-500)/120);
+    villa.style.setProperty('--reveal',reveal);
+    const ox=aimX+x-k*cx,oy=aimY+y-k*.625*cy;
+    const visibility=(el,u,v,r)=>{
+      const left=ox+k*u,top=oy+k*.625*v;
+      const opacity=fade(Math.min(left-side-r,w-left-r,top-12,h-top-69)/14);
+      el.style.opacity=opacity;
+      el.style.visibility=opacity?'visible':'hidden';
+    };
+    for(const [key,button] of Object.entries(labels)){
+      const [,,u,v]=rooms[key];
+      visibility(button,u,v,21+reveal*39);
+    }
+    const gona=document.querySelector('#gona span');
+    visibility(gona,.57,.34,30);
+    gona.style.opacity*=fade((k-395)/90);
+    visibility(document.querySelector('#poste span'),.47,.60+Math.max(.09,38/k),37);
   }
   function change(factor) {
     zoom=Math.min(3.4,Math.max(.7,zoom*factor));frame();
   }
-  function reset(){zoom=1;x=y=0;frame()}
+  function reset(){zoom=1;target='production';x=y=0;frame()}
   function gesture(){
     const [a,b]=[...pointers.values()];
     return b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)}:{...a,d:0};
@@ -131,6 +225,7 @@ function salleProduction() {
   document.querySelector('#plus').onclick=()=>change(1.55);
   document.querySelector('#moins').onclick=()=>change(1/1.55);
   document.querySelector('#centre').onclick=reset;
+  addEventListener('resize',frame);
   new ResizeObserver(frame).observe(scene);
   new ResizeObserver(frame).observe(annotation);
   // Même moteur que l'Atelier. Rendu unique de la texture, sans ticker actif au repos.
@@ -151,11 +246,14 @@ function salleProduction() {
     app.canvas.addEventListener('webglcontextlost',()=>{decor.hidden=false;app.canvas.hidden=true});
   }
   load().catch(()=>{decor.hidden=false});
-  return {frame,reset,open(){
-    if(!before)before={x,y,zoom};
-    x=y=0;zoom=1;frame();
+  return {frame,reset,init,update,move,cancel,ambiance,open(room,mission){
+    if(!before)before={x,y,zoom,target};
+    if(rooms[room]){
+      target=room;x=y=0;zoom=mission?2.55:2.08;
+    }
+    frame();
   },close(){
-    if(before){({x,y,zoom}=before);before=null}
+    if(before){({x,y,zoom,target}=before);before=null}
     frame();
   }};
 }

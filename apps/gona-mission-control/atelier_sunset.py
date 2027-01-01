@@ -55,13 +55,14 @@ def categorie(c):
 def technique(r):
     """Sous-ensemble sans URL, processus, chemin, ni état déduit du silence."""
     m = (r.get('inference') or {}).get('modele')
+    delta = time.time() - (r.get('epoch') or 0)
     return dict(ok=True, disponible=bool(r.get('disponible')), at=r.get('releve_at'),
-                age=max(r.get('age_s') or 0, time.time()-r.get('epoch', 0)),
+                age=max(r.get('age_s') or 0, delta) if delta >= 0 else -1,
                 temperature=(r.get('temperature') or {}).get('courante_c'),
                 charge=(r.get('activite') or {}).get('gpu_pct'),
                 utilisee=(r.get('vram') or {}).get('utilisee_mib'),
                 capacite=(r.get('vram') or {}).get('totale_mib'),
-                modele=texte(modeles.libelle(m)) if m and re.fullmatch(r'[\w.-]+', m) else None)
+                modele=texte(modeles.libelle(m)) if isinstance(m, str) and re.fullmatch(r'[\w.-]+', m) else None)
 
 
 def outil(payload):
@@ -82,7 +83,6 @@ def annonces(raw):
         for ref in refs:
             if isinstance(ref, str) and ref.startswith(('/', 'reports/', 'MEDIA:')):
                 yield ref.removeprefix('MEDIA:').strip()
-
 
 
 def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=None):
@@ -142,7 +142,7 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
                     name = 'Plan mis à jour'
             if not name:
                 continue
-            if e['kind'] == 'worker_result' or tid in plans:
+            if e['kind'] in ('worker_result', 'tool_call') or tid in plans:
                 work.add(tid)
             history[tid].append(dict(id=e['id'], at=ap._iso(e['created_at']), texte=name))
         # Ces références portent sur la carte. Pas de run_id dans task_comments.
@@ -206,7 +206,7 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
         # Un résultat réel reste une référence Kanban. Jamais de texte libre de tasks.result.
         d.update(key=c['key'], titre=texte(c['titre']), zone=c['zone'], statut=status,
                  modele=texte(c['agent']['modele_libelle']), defaut=c['agent']['modele_source'] == 'defaut',
-                 resultat=c['resultat']['present'] or bool(d['pieces']), texte_present=c['resultat']['present'],
+                 resultat=c['resultat']['present'] or any(d['pieces']), texte_present=c['resultat']['present'],
                  bloque=status == 'blocked', motif=texte(c['qualifier']) if status != 'running' else '',
                  preuves=c['preuves'], reprise=c['echeance'])
         items.append(d)
