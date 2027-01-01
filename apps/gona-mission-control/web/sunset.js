@@ -388,7 +388,9 @@ async function refresh(ctx){
     ctx.synced=ctx.live;
     ctx.received=started;ctx.snap=s;ctx.error=false;
     ctx.items=[...new Map(s.taches.map(t=>[t.key,t])).values()];
-    ctx.main=ctx.items.find(t=>active(t)&&t.confirme)||ctx.items.find(active);
+    // À confirmation égale, privilégier la mission dont on peut expliquer l'avancement.
+    const rank=t=>(t.confirme?2:0)+(progress(t)?1:0);
+    ctx.main=ctx.items.filter(active).sort((a,b)=>rank(b)-rank(a))[0];
     remember(s);connection();draw();
     if(!ctx.stream&&!ctx.retry)connect(ctx);
   }catch{

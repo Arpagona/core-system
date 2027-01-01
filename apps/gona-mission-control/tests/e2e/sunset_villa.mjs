@@ -24,15 +24,21 @@ try{
   await shot('large');
   const close=async()=>{await p.click('#fermer');await sleep(180)};
   const room=async key=>{await p.click('[data-room='+key+']');await p.wait('!document.querySelector("aside").hidden')};
-  const count=async n=>assert.equal(await p.evaluate("document.querySelectorAll('#fiche button span').length"),n);
-  await room('technique');await p.wait('document.querySelector("#mesure")?.textContent.includes("à ")');await shot('technique');await close();
-  await room('reception');await count(7);await shot('reception');await close();
+  const count=async (zone,snap=real)=>{
+    const expected=new Set(snap.taches.filter(t=>t.zone===zone).map(t=>t.key)).size;
+    assert.equal(await p.evaluate("document.querySelectorAll('#fiche button span').length"),expected);
+    assert.equal(await p.evaluate("document.querySelector('[data-room="+zone+"] b').textContent"),String(expected));
+  };
+  await room('technique');
+  if(probe?.disponible)await p.wait('document.querySelector("#mesure")?.textContent.includes("à ")');
+  await shot('technique');await close();
+  await room('reception');await count('reception');await shot('reception');await close();
   await p.click('#plus');await shot('zoom');
   await p.click('#poste');await shot('production');await close();
   await p.click('#centre');
-  await room('atoi');await count(0);await shot('a-toi');await close();
-  await room('reporte');await count(27);await shot('archives');await close();
-  await room('termine');await count(3);await shot('livrables');
+  await room('atoi');await count('atoi');await shot('a-toi');await close();
+  await room('reporte');await count('reporte');await shot('archives');await close();
+  await room('termine');await count('termine');await shot('livrables');
   await p.click('#fiche button');
   await p.wait('document.querySelector("#fiche").textContent.includes("Clôture Kanban")');
   await shot('resultat');await close();
@@ -41,7 +47,7 @@ try{
   await p.wait('document.querySelector("#titre").textContent.includes("Charente")');
   assert.ok(await p.evaluate("document.querySelector('#signal').textContent.includes('Simulation')"));
   await shot('demo-production');
-  await room('atoi');await count(1);await shot('demo-decision');await close();
+  await room('atoi');await count('atoi',demo);await shot('demo-decision');await close();
   await room('technique');await shot('demo-b70');
   await p.click('#fiche button');
   assert.ok(await p.evaluate("document.querySelector('#mesure').textContent.includes('état courant inconnu')"));
