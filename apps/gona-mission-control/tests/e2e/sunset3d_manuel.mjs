@@ -24,7 +24,9 @@ async function manuel(port,mobile,repli=false) {
   const viser=id=>page.eval(`window.__sunset3d.ecran('${id}')`);
   const visible=id=>page.eval(`window.__sunset3d.visible('${id}')`);
   const centre=sel=>page.eval(`(()=>{
-    const r=document.querySelector('${sel}').getBoundingClientRect();
+    const element=document.querySelector('${sel}');
+    element.scrollIntoView({block:'nearest'});
+    const r=element.getBoundingClientRect();
     return {x:r.x+r.width/2,y:r.y+r.height/2};
   })()`);
   const souris=(type,p,buttons=0)=>page.cmd('Input.dispatchMouseEvent',
@@ -71,6 +73,9 @@ async function manuel(port,mobile,repli=false) {
     }
     const pret="document.body.dataset.pret==='1'";
     assert(await page.waitFor(pret,20000));
+    const api=BASE+'/api/atelier/sunset3d/demo';
+    const demo=await (await fetch(api,{headers:{cookie:'gona_mc='+cookie}})).json();
+    const parId=Object.fromEntries(demo.postes.map(p=>[p.id,p]));
     const initial=await etat();
     assert.equal(initial.mode,'manuel');
     assert.equal(initial.collision,false);
@@ -97,11 +102,36 @@ async function manuel(port,mobile,repli=false) {
     }
     await clic('[data-filtre=active]');
     assert.deepEqual(await page.eval("[...document.querySelectorAll('#contenu button')].map(b=>b.dataset.poste)"),['poste-2','poste-4']);
-    await clic('#retour');
+    await clic('[data-poste=poste-4]');
+    const poste4=await etat();
+    assert.equal(poste4.selection,'poste-4');
+    assert.equal(poste4.suivi,'poste-4');
+    assert.equal(poste4.panneau,'fiche');
+    await clic('#ensemble');
+    const large=await etat();
+    for (const k of ['selection','suivi','panneau','etape','t']) assert.equal(large[k],poste4[k]);
+    assert.notDeepEqual(large.camera,poste4.camera);
+    const ref4=parId['poste-4'].mission.ref;
+    assert((await texte()).includes(ref4));
+    await clic('#liste');
+    await clic('[data-personnage=gona]');
+    assert.equal((await etat()).selection,'gona');
+    await clic('#fermer');
+    await retour(large);
+    assert((await texte()).includes(ref4));
+    await clic('#fermer');
+    await retour(initial);
     const milieu=await centre('canvas');
     await geste(milieu,{x:milieu.x-28,y:milieu.y});
     const orbite=await etat();
     assert.notDeepEqual(orbite.camera,initial.camera);
+    assert(await visible('gona'),'GONA visible');
+    await geste(await viser('gona'));
+    assert.equal((await etat()).selection,'gona');
+    assert.equal((await etat()).panneau,'fil');
+    assert.match(await texte(),/Lecture seule · aucun envoi/);
+    await clic('#fermer');
+    await retour(orbite);
     assert(await visible('agent'),'agent visible');
     await geste(await viser('agent'));
     assert.equal((await etat()).selection,'agent');
@@ -141,12 +171,15 @@ async function manuel(port,mobile,repli=false) {
     await geste(cache);
     await retour(mur);
     await clic('#ensemble');
+    for (const k of ['camera','cible']) assert.deepEqual((await etat())[k],large[k]);
     if (mobile) assert.notDeepEqual((await etat()).camera,initial.camera);
     else await retour(initial);
+    await page.eval('window.__sunset3d.allerA(0)');
+    for (const k of ['camera','cible']) assert.deepEqual((await etat())[k],large[k]);
 
-    const api=BASE+'/api/atelier/sunset3d/demo';
-    const demo=await (await fetch(api,{headers:{cookie:'gona_mc='+cookie}})).json();
-    const blocage=demo.postes.find(p=>p.id==='poste-1').mission.blocage;
+    const premiere=parId['poste-1'].mission;
+    const bloquee=structuredClone(premiere);
+    const blocage=premiere.blocage;
     delete blocage.detail;
     delete blocage.action;
     await page.cmd('Fetch.enable',{patterns:[{urlPattern:api}]});
@@ -154,11 +187,60 @@ async function manuel(port,mobile,repli=false) {
       if (method==='Fetch.requestPaused') page.cmd('Fetch.fulfillRequest',{
         requestId:params.requestId,responseCode:200,body:Buffer.from(JSON.stringify(demo)).toString('base64')});
     });
-    await page.goto(url,300);
-    assert(await page.waitFor(pret,20000));
+    async function variante() {
+      await page.goto(url,300);
+      assert(await page.waitFor(pret,20000));
+    }
+    const resume=()=>page.eval("document.querySelector('#focus').innerText");
+    await variante();
     await clic('#focus');
     assert.match(await texte(),/Cause détaillée indisponible/);
     assert.doesNotMatch(await texte(),/Action utile/);
+    Object.assign(premiere,{blocage:null,etat:'En cours',etat_code:'en_cours'});
+    demo.compteurs.blocages=0;
+    demo.compteurs.production=3;
+    await variante();
+    assert.match(await resume(),/^Mission en cours/);
+    await clic('[data-filtre=blocage]');
+    assert.equal((await etat()).panneau,'liste');
+    assert.match(await texte(),/Aucun blocage/);
+    await clic('[data-poste=poste-4]');
+    assert.match(await resume(),/^Mission suivie/);
+    assert((await resume()).includes(parId['poste-4'].mission.titre));
+    await clic('#fermer');
+
+    parId['poste-1'].mission=bloquee;
+    const seconde=parId['poste-2'].mission;
+    seconde.etat=bloquee.etat;
+    seconde.etat_code='bloque';
+    seconde.blocage={cause:'Validation en attente'};
+    demo.compteurs.blocages=2;
+    demo.compteurs.production=1;
+    await variante();
+    await clic('[data-filtre=blocage]');
+    assert.equal((await etat()).panneau,'liste');
+    assert.match(await texte(),/2 blocages · choisissez un dossier/);
+    assert.deepEqual(await page.eval("[...document.querySelectorAll('#contenu button')].map(b=>b.dataset.poste)"),
+      ['poste-1','poste-2']);
+    await clic('[data-poste=poste-2]');
+    assert.equal((await etat()).selection,'poste-2');
+    assert.match(await texte(),/⚠ Blocage · Validation en attente/);
+    assert.match(await resume(),/^Blocage prioritaire/);
+    assert((await resume()).includes(bloquee.titre));
+    assert.match(await resume(),/Pièce jointe absente/);
+    await clic('#focus');
+    await dossierBloque();
+
+    parId['poste-1'].mission=premiere;
+    demo.compteurs.blocages=1;
+    demo.compteurs.production=2;
+    await variante();
+    await clic('#focus');
+    assert.equal((await etat()).selection,'poste-2');
+    for (const {mission} of demo.postes) Object.assign(mission,{ref:null,etat_code:'libre',blocage:null});
+    for (const cle of Object.keys(demo.compteurs)) demo.compteurs[cle]=0;
+    await variante();
+    assert(await page.eval("document.querySelector('#focus').hidden"));
     console.log(mobile?'mobile OK':'bureau OK');
   } finally {
     page.close();

@@ -369,33 +369,49 @@
       ligne.append(m.texte);
     }
   }
-  const principale=parId['poste-1'].mission;
+  const ordonnes=Object.keys(postes).map(id=>parId[id]);
+  const missions=ordonnes.filter(p=>p.mission.ref!=null);
+  const prioritaire=missions.find(p=>p.mission.etat_code==='bloque');
+  const courante=missions.find(p=>p.mission.etat_code==='en_cours') ?? missions[0];
   const resume=$('focus');
-  ajouter('small',source.compteurs.production+' en production · '+principale.responsable,'',resume);
-  ajouter('strong',principale.titre,'',resume);
-  ajouter('span',principale.etat+(principale.blocage?.cause ? ' · '+principale.blocage.cause : ''),'',resume);
-  resume.hidden=false;
+  function actualiserResume() {
+    const suivie=missions.find(p=>p.id===suivi);
+    const cible=prioritaire ?? suivie ?? courante;
+    resume.hidden=!cible;
+    if (!cible) return;
+    const libelle=prioritaire ? 'Blocage prioritaire' : suivie ? 'Mission suivie' : 'Mission en cours';
+    const m=cible.mission, cause=m.blocage?.cause;
+    resume.replaceChildren();
+    ajouter('small',libelle+' · '+source.compteurs.production+' en production · '+m.responsable,'',resume);
+    ajouter('strong',m.titre,'',resume);
+    ajouter('span',m.etat+(cause ? ' · '+cause : ''),'',resume);
+    resume.onclick=()=>selectionner(cible.id);
+  }
   const noms={agent:'Agent rétro',gona:source.gona.nom};
   let selection='', panneau='', suivi='', survol='', etape='ensemble', t=0, animation, mode='manuel';
-  function afficher(type,id,mission=parId[id] ? id : suivi) {
-    if (type===panneau && id===selection && mission===suivi) return;
+  actualiserResume();
+  function afficher(type,id,mission=parId[id] ? id : suivi,filtre=null) {
+    if (type!=='liste' && type===panneau && id===selection && mission===suivi) return;
     if (panneau==='fil' && type!=='fil' && mode==='manuel') direction.poser(t,0);
     selection=id;
     panneau=type;
-    suivi=mission;
+    if (suivi!==mission) {
+      suivi=mission;
+      actualiserResume();
+    }
     $('suivi').hidden=!suivi;
     $('suivi').textContent=suivi ? 'Mission suivie · '+parId[suivi].mission.titre : '';
     fiche.hidden=!type;
     contenu.replaceChildren();
     fiche.scrollTop=0;
     if (type==='liste' || type==='active') {
-      $('titre').textContent=type==='active' ? 'Production en cours' : 'Liste des postes et personnages';
-      if (type==='liste') for (const [cle,nom] of Object.entries(noms)) {
+      $('titre').textContent=type==='active' ? 'Production en cours' : filtre ? 'Liste filtrée' : 'Liste des postes et personnages';
+      if (type==='liste' && !filtre) for (const [cle,nom] of Object.entries(noms)) {
         const ligne=ajouter('button',nom);
         ligne.dataset.personnage=cle;
         ligne.onclick=()=>selectionner(cle);
       }
-      for (const p of source.postes) {
+      for (const p of filtre ?? source.postes) {
         if (type==='active' && p.mission.etat_code!=='en_cours') continue;
         const m=p.mission, ligne=ajouter('button',p.nom);
         ligne.dataset.poste=p.id;
@@ -404,7 +420,7 @@
       }
     } else if (type==='agent') {
       $('titre').textContent='Agent rétro · Production';
-      ajouter('p',principale.titre);
+      ajouter('p',parId['poste-1'].mission.titre);
       ajouter('button',"Suivre jusqu'au poste").onclick=()=>selectionner('agent');
     } else if (type==='fil') {
       $('titre').textContent='GONA · conversation (lecture seule)';
@@ -626,29 +642,35 @@
     dessiner();
     (avant?.focus?.isConnected && avant.focus!==document.body ? avant.focus : $('retour')).focus();
   }
-  function liste(type,explication='') {
+  function liste(type,explication='',filtre=null) {
     if (panneau!=='liste' && panneau!=='active') memoriser();
-    afficher(type,selection);
-    contenu.querySelector('.explication')?.remove();
+    afficher(type,selection,suivi,filtre);
     if (explication) contenu.prepend(ajouter('p',explication,'explication'));
     dessiner();
     $('fermer').focus();
   }
   $('liste').onclick=()=>liste('liste');
-  resume.onclick=()=>selectionner('poste-1');
   const codes={decision:'a_toi',blocage:'bloque',resultat:'termine'};
   for (const bouton of document.querySelectorAll('[data-filtre]')) {
     const filtre=bouton.dataset.filtre;
     bouton.onclick=()=>{
       if (filtre==='active') return liste('active');
-      const poste=source.postes.find(p=>p.mission.etat_code===codes[filtre]);
-      if (poste) return selectionner(poste.id);
+      const choix=ordonnes.filter(p=>p.mission.etat_code===codes[filtre]);
+      if (choix.length===1) return selectionner(choix[0].id);
+      if (choix.length>1) {
+        const pluriel={decision:'décisions',blocage:'blocages',resultat:'résultats'};
+        return liste('liste',choix.length+' '+pluriel[filtre]+' · choisissez un dossier',choix);
+      }
       const vide={decision:'Aucune décision',blocage:'Aucun blocage',resultat:'Aucun résultat'};
       const total=source.compteurs[bouton.querySelector('strong').id];
       liste('liste',vide[filtre]+(total ? ' parmi les postes affichés' : ' dans la source'));
     };
   }
-  $('ensemble').onclick=()=>allerA(0);
+  $('ensemble').onclick=()=>{
+    pause();
+    placer(ensemble());
+    dessiner();
+  };
   $('retour').onclick=$('fermer').onclick=fermer;
   $('rejouer').onclick=rejouer;
   window.addEventListener('keydown',e=>{ if (e.key==='Escape') fermer(); });

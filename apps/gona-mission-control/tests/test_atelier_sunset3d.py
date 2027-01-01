@@ -147,6 +147,16 @@ class DepuisReel(unittest.TestCase):
             t['faites'] = invalide
             self.assertIsNone(depuis_reel(snap)['postes'][1]['mission']['avancement'])
 
+    def test_deux_blocages_reels(self):
+        snap = self.instantane([])
+        snap['taches'] = [dict(key=ref, titre=ref, zone='production', bloque=True, resultat=False)
+                          for ref in ('premiere', 'seconde')]
+        d = depuis_reel(snap)
+        bloques = {p['id']: p['mission']['ref'] for p in d['postes']
+                   if p['mission']['etat_code'] == 'bloque'}
+        self.assertEqual(bloques, {'poste-1': 'premiere', 'poste-2': 'seconde'})
+        self.assertEqual(d['compteurs']['blocages'], 2)
+
     def test_priorites_et_compteurs_au_dela_des_postes(self):
         snap = self.instantane([])
 
