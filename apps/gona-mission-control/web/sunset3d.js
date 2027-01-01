@@ -233,10 +233,10 @@
   }
 
   const rayonRoue=.085;
-  function terminal() {
+  function terminal(ident='agent') {
     const parent=new T.Group(), roues=[];
     scene.add(parent);
-    const piece=(...args)=>bloc(...args,{parent,id:'agent'});
+    const piece=(...args)=>bloc(...args,{parent,id:ident});
     piece(0,.89,-.055,.5,.4,.43,metal);
     for (const y of [.91,.955,1]) piece(0,y,-.273,.34,.018,.012,encre);
     piece(0,.89,.17,.56,.44,.1,pierre);
@@ -248,8 +248,8 @@
     piece(0,.245,0,.54,.19,.53,encre);
     const pneu=new T.CylinderGeometry(rayonRoue,rayonRoue,.085,16).rotateZ(Math.PI/2);
     for (const x of [-.23,.23]) for (const z of [-.18,.18]) {
-      const roue=bloc(x,rayonRoue,z,1,1,1,0x202026,{parent,id:'agent',geo:pneu});
-      bloc(0,0,0,.09,.025,.115,sol,{parent:roue,id:'agent'});
+      const roue=bloc(x,rayonRoue,z,1,1,1,0x202026,{parent,id:ident,geo:pneu});
+      bloc(0,0,0,.09,.025,.115,sol,{parent:roue,id:ident});
       roues.push(roue);
     }
     return {parent,roues};
@@ -666,6 +666,35 @@
         ligne.onclick=()=>selectionner(p.id);
       }
       listerHors(code);
+      if (type==='active' || (!code && !filtre)) listerActifs();
+    } else if (type==='actif') {
+      const a = actifs.find(x=>x.id===cible.slice(6));
+      if (!a) {
+        $('titre').textContent='Agent inactif';
+        ajouter('p','Cette exécution n’est plus active : elle ne figure plus dans la télémétrie vérifiée de cet instantané.','explication');
+        ajouter('small',provenanceActifs());
+        return;
+      }
+      $('titre').textContent = a.nom;
+      ajouter('small','Agent actif · '+(a.source==='cli' ? 'Codex CLI' : 'worker Hermes'));
+      if (a.mission) {
+        ajouter('h3', a.mission.titre || 'Mission sans titre');
+        ajouter('div','Mission vérifiée · '+a.mission.ref);
+      } else {
+        ajouter('h3','Sans attribution');
+        ajouter('p','Aucune mission vérifiée n’est rattachée à cette exécution : elle est affichée sans attribution.','explication');
+      }
+      ajouter('div','Dernière activité vérifiée · '+heure(a.activite.at)+' · '+GENRES[a.activite.genre]);
+      if (a.modele_observe) ajouter('div','Modèle observé · '+a.nom);
+      else {
+        ajouter('div','Modèle non observé');
+        if (a.modele_demande) ajouter('small','Modèle demandé par la carte, non observé · '+a.modele_demande);
+      }
+      if (a.progression) ajouter('div','Progression réelle · '+a.progression.pct+' % des étapes validées ('+a.progression.faites+'/'+a.progression.total+')');
+      else ajouter('div', a.etat ? 'Progression non déclarée · état · '+a.etat : 'Progression non déclarée');
+      ajouter('p', a.blocage ? '⚠ Blocage'+(a.blocage.cause ? ' · '+a.blocage.cause : '') : 'Aucun blocage', a.blocage ? 'alerte' : '');
+      ajouter('small', a.poste ? 'Poste · '+parId[a.poste].nom : (a.mission ? 'Mission hors des postes affichés · affichée sans attribution' : 'Aucun poste attribué'));
+      ajouter('small',provenanceActifs());
     } else if (type==='agent') {
       $('titre').textContent='Agent rétro · Production';
       ajouter('p','Visite guidée : l’agent rétro traverse la villa jusqu’au Poste 1. Il ne déclare aucune activité.','explication');
@@ -775,6 +804,7 @@
     }
     if (panorama) panorama.rafraichir(camera);
     renderer.render(scene,camera);
+    majBulles();
     Object.assign(document.body.dataset,{etape,selection,panneau,pret:'1'});
   }
   function taille() {
@@ -783,10 +813,17 @@
     renderer.setSize(w,h,false);
     dessiner();
   }
+  function nomDe(id) {
+    if (id.startsWith('actif:')) {
+      const a = actifs.find(x=>x.id===id.slice(6));
+      return a ? a.nom+' · '+(a.mission?.titre || 'sans attribution') : 'Agent actif';
+    }
+    return noms[id] || parId[id]?.nom || '';
+  }
   function identifier(id) {
     survol=id;
     status.textContent = indisponible ? alerte
-      : id ? noms[id] || parId[id].nom
+      : id ? nomDe(id)
       : perime ? alertePerime() : '';
   }
   const historique=[];
@@ -884,7 +921,21 @@
     }
     avancer();
   }
+  function montrerActif(cle) {
+    const a = actifs.find(x=>x.id===cle.slice(6));
+    if (!a) return;
+    if (panneau!=='liste' && panneau!=='active' && (selection!==cle || !panneau)) memoriser();
+    else pause();
+    visite='';
+    const t = terminaux.get(a.id);
+    const x = t ? t.parent.position.x : 0, z = t ? t.parent.position.z : .9;
+    placer(vue(vec(x+.85,1.95,z+2.35),vec(x,.95,z),1));
+    afficher('actif',suivi,cle,null,true);
+    dessiner();
+    $('fermer').focus();
+  }
   function selectionner(id) {
+    if (id.startsWith('actif:')) return montrerActif(id);
     if (!Object.hasOwn(parId,id) && !Object.hasOwn(noms,id)) return;
     // La liste sert de raccourci vers la cible depuis le panneau courant.
     if (panneau!=='liste' && panneau!=='active' && (selection!==id || !panneau)) memoriser();
@@ -1124,6 +1175,336 @@
       pointer({clientX:p.x,clientY:p.y})===id;
   }
   const xyz=({x,y,z})=>({x,y,z});
+  // ── Agents réellement actifs (télémétrie Atelier) ──────────────────────────
+  // Un terminal par exécution active distincte, aucun mouvement inventé, modèle
+  // court seulement s'il est observé, progression seulement si des étapes
+  // réelles sont déclarées (% des étapes validées, jamais le rang courant).
+  const GENRES = {appel_modele:'appel au modèle observé', battement:'battement du worker',
+    processus:'processus vivant'};
+  const SLOTS_LIBRES = [[-.9,1.15],[0,1.15],[.9,1.15],[-.9,1.72],[0,1.72],[.9,1.72],[-1.75,1.4],[1.75,1.4]];
+  const PEREMPTION_MS = 30000, REPLI_MS = 3000, REPLI_SEREIN_MS = 15000, SSE_REPRISE_MS = 30000;
+  const bullesZone = $('bulles'), terminaux = new Map(), bulles = new Map();
+  let actifs = [], actifsInfo = {total:0, tronque:0, temps:null, seuil:180};
+  let actifsCle = '', actifsErreur = false, actifsPret = false, actifsVoie = 'repli';
+  let actifsDernierSucces = 0, actifsChargement = false;
+  let actifEvts = null, actifPoll = null, actifRebond = null, actifReprise = null;
+
+  function actifValide(a) {
+    const m = a?.mission, p = a?.progression;
+    return typeof a?.id === 'string' && a.id && !/^gona/i.test(a.id) &&
+      (a.source === 'worker' || a.source === 'cli') &&
+      typeof a.nom === 'string' && a.nom && typeof a.modele_observe === 'boolean' &&
+      (m === null || (typeof m?.ref === 'string' && m.ref && typeof m.titre === 'string')) &&
+      (a.poste === null || Object.hasOwn(postes, a.poste)) &&
+      typeof a.activite?.at === 'string' && Object.hasOwn(GENRES, a.activite.genre) &&
+      (a.blocage === null || typeof a.blocage?.cause === 'string') &&
+      (a.etat === null || typeof a.etat === 'string') &&
+      (p === null || (Number.isInteger(p?.faites) && Number.isInteger(p?.total) && Number.isInteger(p?.pct) &&
+        p.total > 0 && p.faites >= 0 && p.faites <= p.total));
+  }
+  async function chargerActifs() {
+    const fictif = !reel;
+    const arret = new AbortController();
+    const minuteur = setTimeout(()=>arret.abort(), 8000);
+    try {
+      const res = await fetch('/api/atelier/sunset3d/agents?'+(fictif ? 'monde=demo' : 'monde=reel&board='+board),
+        {signal:arret.signal});
+      if (res.status !== 200) throw Error();
+      const d = await res.json();
+      if (d?.ok !== true || d.fictif !== fictif || d.monde !== (fictif ? 'demo' : 'reel') ||
+          !Number.isInteger(d.total) || d.total < 0 || !Number.isInteger(d.tronque) || d.tronque < 0 ||
+          (!fictif && typeof d.temps !== 'string') ||
+          !Array.isArray(d.agents) || d.agents.length > 8 || !d.agents.every(actifValide) ||
+          new Set(d.agents.map(a=>a.id)).size !== d.agents.length) throw Error();
+      return d;
+    } finally { clearTimeout(minuteur); }
+  }
+  function retirerTerminal(cle) {
+    const t = terminaux.get(cle);
+    if (!t) return;
+    scene.remove(t.parent);
+    const dedans = new Set();
+    t.parent.traverse(o=>{ if (o.isMesh) dedans.add(o); });
+    for (const liste of [opaques, cibles]) {
+      for (let i=liste.length-1; i>=0; i--) if (dedans.has(liste[i])) liste.splice(i,1);
+    }
+    terminaux.delete(cle);
+  }
+  function placerTerminaux() {
+    // Poste lié par identité de mission vérifiée, sinon file centrale « sans attribution ».
+    const parPoste = new Map(), libres = [];
+    for (const a of actifs) {
+      if (a.poste && Object.hasOwn(postes, a.poste)) {
+        if (!parPoste.has(a.poste)) parPoste.set(a.poste, []);
+        parPoste.get(a.poste).push(a);
+      } else libres.push(a);
+    }
+    for (const [id, groupe] of parPoste) {
+      const [x,z] = postes[id], n = groupe.length;
+      groupe.forEach((a,i)=>{
+        const t = terminaux.get(a.id);
+        if (!t) return;
+        const dx = (i-(n-1)/2)*.78;
+        const base = id==='reception' ? [x+1.9, z+.95] : id==='technique' ? [x, z+1.5] : [x, z+1.15];
+        t.parent.position.set(base[0]+dx, 0, base[1]);
+        t.parent.rotation.y = id==='reception' ? -.5 : 0;
+      });
+    }
+    libres.forEach((a,i)=>{
+      const t = terminaux.get(a.id);
+      if (!t) return;
+      const [x,z] = SLOTS_LIBRES[Math.min(i, SLOTS_LIBRES.length-1)];
+      t.parent.position.set(x, 0, z);
+      t.parent.rotation.y = 0;
+    });
+  }
+  function appliquerActifs(liste) {
+    actifs = liste;
+    const vus = new Set(liste.map(a=>a.id));
+    for (const cle of [...terminaux.keys()]) if (!vus.has(cle)) retirerTerminal(cle);
+    for (const a of liste) if (!terminaux.has(a.id)) terminaux.set(a.id, terminal('actif:'+a.id));
+    placerTerminaux();
+    majBulles();
+  }
+  function titreCourt(t, n=34) {
+    const plat = String(t || '').replace(/\s+/g,' ').trim();
+    if (plat.length <= n) return plat;
+    const coupe = plat.slice(0, n-1);
+    const espace = coupe.lastIndexOf(' ');
+    return (espace > n*.55 ? coupe.slice(0, espace) : coupe).trimEnd()+'…';
+  }
+  function texteBulle(a) {
+    if (a.progression) return a.progression.pct+' %';
+    if (a.blocage) return 'Bloqué';
+    return a.etat || '—';
+  }
+  function majBulles() {
+    for (const cle of [...bulles.keys()]) {
+      if (!terminaux.has(cle)) { bulles.get(cle).remove(); bulles.delete(cle); }
+    }
+    const r = canvas.getBoundingClientRect(), zone = bullesZone.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const obstacles = opaques.filter(visibles);
+    const candidates = [];
+    for (const a of actifs) {
+      let b = bulles.get(a.id);
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'bulle';
+        b.dataset.actif = a.id;
+        const pct = document.createElement('span');
+        pct.className = 'pct';
+        const titre = document.createElement('span');
+        titre.className = 'titre';
+        b.append(pct, titre);
+        b.onclick = ()=>selectionner('actif:'+a.id);
+        bullesZone.append(b);
+        bulles.set(a.id, b);
+      }
+      const pct = b.querySelector('.pct'), titre = b.querySelector('.titre');
+      const libelle = texteBulle(a);
+      const court = a.mission ? titreCourt(a.mission.titre) : 'Sans attribution';
+      if (pct.textContent !== libelle) pct.textContent = libelle;
+      if (titre.textContent !== court) titre.textContent = court;
+      b.title = (a.mission ? a.mission.titre : 'Sans attribution')+' · '+a.nom;
+      b.dataset.sans = a.mission ? '0' : '1';
+      const t = terminaux.get(a.id);
+      if (!t) { b.hidden = true; continue; }
+      ancreBulles.set(t.parent.position.x, 1.5, t.parent.position.z);
+      const p = ancreBulles.clone().project(camera);
+      if (p.z > 1 || p.z < -1 || Math.abs(p.x) > 1.08 || Math.abs(p.y) > 1.08) { b.hidden = true; continue; }
+      // Occlusion : un mur ou un meuble opaque devant l'ancre masque la bulle.
+      const direction = ancreBulles.clone().sub(camera.position);
+      viseurBulles.far = Math.max(.1, direction.length()-.3);
+      viseurBulles.set(camera.position, direction.normalize());
+      if (viseurBulles.intersectObjects(obstacles, false)[0]) { b.hidden = true; continue; }
+      b.hidden = false;
+      // Coordonnées relatives à la couche des bulles (superposée au canvas), pas au viewport.
+      candidates.push({b, x:r.left-zone.left+(p.x+1)*r.width/2, y:r.top-zone.top+(1-p.y)*r.height/2});
+    }
+    // Points à ne pas recouvrir : les postes cliquables et GONA. Une bulle les évite,
+    // sinon un clic sur le bureau ouvrirait l'agent au lieu de la mission.
+    const proteges = [];
+    for (const id of [...Object.keys(postes), 'gona']) {
+      // Point où un clic sélectionnerait le poste ou GONA (même règle que le clic, bulles ignorées).
+      const points = cibles.filter(m=>m.visible && m.userData.id===id).map(m=>{
+        const v = m.getWorldPosition(pointProtege).project(camera);
+        return {vx:r.left+(v.x+1)*r.width/2, vy:r.top+(1-v.y)*r.height/2,
+          x:r.left-zone.left+(v.x+1)*r.width/2, y:r.top-zone.top+(1-v.y)*r.height/2};
+      }).filter(p=>p.vx>=r.left && p.vx<=r.right && p.vy>=r.top && p.vy<=r.bottom);
+      if (!points.length) continue;
+      const q = points.find(p=>pointer({clientX:p.vx, clientY:p.vy})===id) || points[0];
+      proteges.push({x:q.x, y:q.y});
+    }
+    // Placement : chaque bulle part de son ancre et monte par pas de 12 px tant
+    // qu'elle recouvre un point protégé (poste, GONA) ou une autre bulle. Détente
+    // itérative : on répète tant qu'une bulle bouge.
+    const largeur = canvas.clientWidth, hauteur = canvas.clientHeight;
+    candidates.sort((u,v)=>v.y-u.y || u.x-v.x);     // ancres les plus basses d'abord
+    for (const o of candidates) {
+      o.l = o.b.offsetWidth || 150; o.h = o.b.offsetHeight || 26;
+      o.plancher = o.h + 6;
+      o.x = borne(o.x, o.l/2+4, Math.max(o.l/2+4, largeur-o.l/2-4));
+      o.y = borne(o.y, o.plancher, Math.max(o.plancher, hauteur-4));
+    }
+    const chevauche = (o, p) => Math.abs(p.x-o.x) < (p.l+o.l)/2+4 && Math.abs(p.y-o.y) < (p.h+o.h)/2+2;
+    const genePoint = (o, p) => Math.abs(p.x-o.x) <= o.l/2+6 && p.y <= o.y+6 && p.y >= o.y-o.h-6;
+    // Placement séquentiel : chaque bulle monte au-dessus des précédentes et des points
+    // protégés (jamais toutes ensemble, sinon elles montent en bloc et restent jointives).
+    const degage = o => !proteges.some(p=>genePoint(o,p)) &&
+      !candidates.some(q=>q!==o && chevauche(o,q));
+    for (let tour=0; tour<3; tour++) {
+      for (let i=0; i<candidates.length; i++) {
+        const o = candidates[i];
+        for (let pas=0; pas<60; pas++) {
+          if (degage(o) || o.y - 12 < o.plancher) break;
+          o.y -= 12;
+        }
+      }
+    }
+    // Écran étroit ou pile dense : si le plafond est atteint, décalage latéral par pas.
+    for (const o of candidates) {
+      if (degage(o)) continue;
+      const x0 = o.x, y0 = o.y;
+      let placé = false;
+      for (let k=1; k<=8 && !placé; k++) {
+        for (const signe of [1, -1]) {
+          const x = borne(x0 + signe*k*(o.l/2+10), o.l/2+4, Math.max(o.l/2+4, largeur-o.l/2-4));
+          if (Math.abs(x - x0) < k*(o.l/2+10) - 2) continue;      // bord atteint
+          for (let essai=0; essai<40 && !placé; essai++) {
+            o.x = x; o.y = Math.max(o.plancher, y0 - essai*12);
+            if (degage(o)) placé = true;
+            if (o.y <= o.plancher) break;
+          }
+          if (!placé) { o.x = x0; o.y = y0; }
+        }
+      }
+    }
+    for (const o of candidates) {
+      o.b.style.left = o.x+'px';
+      o.b.style.top = o.y+'px';
+      Object.assign(o.b.dataset, {x:Math.round(o.x), y:Math.round(o.y)});
+    }
+  }
+  const ancreBulles = vec(), pointProtege = vec(), viseurBulles = new T.Raycaster();
+  function provenanceActifs() {
+    if (actifsErreur) return 'Activité non vérifiée · dernière lecture '+
+      (actifsDernierSucces ? new Date(actifsDernierSucces).toTimeString().slice(0,8) : 'inconnue');
+    return 'Télémétrie Atelier · lecture seule'+(actifsInfo.temps ? ' · relevé '+heure(actifsInfo.temps) : '');
+  }
+  function listerActifs() {
+    // Rien à dire (source vide ou panne silencieuse) : pas de section, la liste reste lisible.
+    if (!actifs.length && !actifsErreur) return;
+    ajouter('h3','Agents réellement actifs · '+actifs.length,'',contenu);
+    if (!reel) ajouter('p','Démo fictive : agents d’exemple, aucune activité réelle.','explication');
+    if (!actifs.length) {
+      ajouter('p', !reel ? 'Aucun agent actif.'
+        : actifsErreur ? 'Activité des agents non vérifiée pour le moment.'
+        : 'Aucune exécution active vérifiée : une carte en cours est assignée, sans agent actif confirmé.','explication');
+      return;
+    }
+    for (const a of actifs) {
+      const ligne=ajouter('button', a.nom+' · '+(a.mission ? a.mission.titre : 'Sans attribution'));
+      ligne.dataset.actif=a.id;
+      ajouter('small',[
+        a.progression ? a.progression.pct+' % des étapes validées' : (a.etat || 'progression non déclarée'),
+        'activité vérifiée '+heure(a.activite.at), GENRES[a.activite.genre],
+        a.poste ? parId[a.poste].nom : 'sans poste attribué'].join(' · '),'',ligne);
+      ligne.onclick=()=>selectionner('actif:'+a.id);
+    }
+  }
+  function resumeActifs() {
+    const el = $('actifs');
+    if (!reel || !actifsPret) { el.hidden = true; return; }
+    el.hidden = false;
+    el.dataset.etat = actifsErreur ? 'panne' : 'ok';
+    if (actifsErreur) {
+      el.textContent = 'Activité non vérifiée'+(actifsDernierSucces ? ' · dernière lecture '+
+        new Date(actifsDernierSucces).toTimeString().slice(0,8) : '');
+      return;
+    }
+    const n = actifs.length;
+    el.textContent = (n ? n+(n===1 ? ' agent actif' : ' agents actifs') : 'Aucun agent actif vérifié')+
+      (actifsInfo.temps ? ' · '+heure(actifsInfo.temps) : '')+
+      (actifsInfo.tronque ? ' · +'+actifsInfo.tronque : '');
+  }
+  async function actualiserActifs() {
+    if (!reel || indisponible || actifsChargement || perime) return false;
+    actifsChargement = true;
+    let d;
+    try { d = await chargerActifs(); }
+    catch { actifsChargement = false; actifsErreur = true; resumeActifs(); return false; }
+    actifsChargement = false;
+    actifsErreur = false;
+    actifsPret = true;
+    actifsDernierSucces = Date.now();
+    actifsInfo = {total:d.total, tronque:d.tronque, temps:d.temps || null, seuil:d.seuil};
+    if (Number.isInteger(d.curseur)) actifsCurseur = d.curseur;
+    const cle = JSON.stringify(d.agents);
+    const change = cle !== actifsCle;
+    actifsCle = cle;
+    if (change || terminaux.size !== d.agents.length) {
+      appliquerActifs(d.agents);
+      if (panneau==='actif' || panneau==='liste' || panneau==='active') redessinerPanneau();
+      dessiner();
+    }
+    resumeActifs();
+    return true;
+  }
+  function horlogeActifs() {
+    // Péremption : sans lecture réussie depuis PEREMPTION_MS, plus aucun agent montré comme actif.
+    if (!reel || !actifs.length || !actifsDernierSucces) return;
+    if (Date.now() - actifsDernierSucces > PEREMPTION_MS) {
+      actifsCle = '';
+      appliquerActifs([]);
+      resumeActifs();
+      if (panneau==='actif') redessinerPanneau();
+      dessiner();
+    }
+  }
+  function planifierRepli(delai) {
+    clearInterval(actifPoll);
+    actifPoll = setInterval(()=>{ if (!document.hidden) actualiserActifs(); }, delai);
+  }
+  function ouvrirFluxActifs(curseur=0) {
+    if (!reel) return;
+    if (typeof EventSource === 'undefined') { actifsVoie = 'repli'; planifierRepli(REPLI_MS); return; }
+    try {
+      actifEvts = new EventSource('/api/atelier/events?monde=reel&board='+board+'&apres='+curseur);
+    } catch { actifsVoie = 'repli'; planifierRepli(REPLI_MS); return; }
+    actifEvts.addEventListener('open', ()=>{ actifsVoie = 'evenements'; planifierRepli(REPLI_SEREIN_MS); });
+    const surSignal = ()=>{
+      clearTimeout(actifRebond);
+      actifRebond = setTimeout(()=>{ if (!document.hidden) actualiserActifs(); }, 250);
+    };
+    actifEvts.addEventListener('change', surSignal);
+    actifEvts.addEventListener('resync', surSignal);
+    actifEvts.addEventListener('error', ()=>{
+      if (actifEvts) { actifEvts.close(); actifEvts = null; }
+      actifsVoie = 'repli';
+      planifierRepli(REPLI_MS);
+      clearTimeout(actifReprise);
+      actifReprise = setTimeout(()=>{ if (!document.hidden) ouvrirFluxActifs(actifsCurseur); }, SSE_REPRISE_MS);
+    });
+  }
+  let actifsCurseur = 0;
+  function demarrerActifs() {
+    resumeActifs();
+    if (reel) {
+      actualiserActifs().then(()=>{ ouvrirFluxActifs(actifsCurseur); });
+      setInterval(horlogeActifs, 1000);
+    } else {
+      chargerActifs().then(d=>{
+        if (indisponible) return;
+        actifsPret = true;
+        actifsInfo = {total:d.total, tronque:d.tronque, temps:d.temps || null, seuil:d.seuil};
+        actifsCle = JSON.stringify(d.agents);
+        appliquerActifs(d.agents);
+        dessiner();
+      }).catch(()=>{});
+    }
+  }
   window.__sunset3d={
     pret:true, ecran, visible:id=>!!atteint(ecran(id),id), collision, detail, allerA, rejouer, selectionner, fermer,
     actualiser, reessayer,
@@ -1132,7 +1513,14 @@
       masque:bandeau.filter(m=>!m.visible).map(m=>m.name),traverseVisible:traverses.every(m=>m.visible),
       suivi,suiviTitre,visite,mode,monde:source.monde,fictif:source.fictif,indisponible,perime,
       dernierSucces:source.temps,survol,collision,postes:Object.keys(postes),
-      temps:source.temps,horsScene:source.hors_scene.length})
+      temps:source.temps,horsScene:source.hors_scene.length,
+      actifs:actifs.map(a=>({id:a.id,nom:a.nom,poste:a.poste,mission:a.mission ? a.mission.ref : null,
+        progression:a.progression ? a.progression.pct : null,etat:a.etat,observe:a.modele_observe,
+        genre:a.activite.genre,at:a.activite.at,blocage:a.blocage ? a.blocage.cause : null})),
+      actifsInfo,actifsVoie,actifsErreur,actifsPret,actifsDernierSucces,
+      bulles:Array.from(bulles.entries()).map(([id,b])=>({id,texte:b.textContent,
+        masquee:b.hidden,x:+b.dataset.x||null,y:+b.dataset.y||null,
+        l:b.offsetWidth,h:b.offsetHeight}))})
   };
   personnages(0);
   placer(innerWidth<=660 ? vue(vec(-2.6,10,11),vec(-2.6,1,1.5)) : ensemble());
@@ -1146,4 +1534,5 @@
       document.addEventListener('visibilitychange',()=>{ if(!document.hidden) dessiner(); });
     } else panorama.animer(()=>{ if(mode==='manuel' && !document.hidden) dessiner(); });
   }
+  demarrerActifs();
 })();

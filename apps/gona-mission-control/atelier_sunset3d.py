@@ -56,6 +56,37 @@ def demo():
     }
 
 
+def demo_agents():
+    """Scénario synthétique d'agents actifs (démo uniquement). Aucune base lue."""
+    return {
+        'ok': True, 'monde': 'demo', 'fictif': True, 'board': 'demo', 'seuil': 180,
+        'temps': '2027-01-01T17:42:00+01:00', 'total': 3, 'tronque': 0,
+        'agents': [
+            {'id': 'demo:1', 'source': 'worker', 'run': 1, 'nom': 'DeepSeek',
+             'modele_observe': True, 'modele_source': 'session', 'modele_id': 'deepseek-v4.1-flash',
+             'modele_demande': 'DeepSeek', 'poste': 'poste-2',
+             'mission': {'ref': 'démo/FICT-04', 'carte': 'demo-4', 'titre': 'Vérifier la liste des livrables'},
+             'activite': {'at': '2027-01-01T17:41:58+01:00', 'genre': 'appel_modele', 'age_s': 2},
+             'debut': '2027-01-01T17:20:00+01:00', 'blocage': None,
+             'progression': {'faites': 14, 'total': 21, 'pct': 67, 'unite': 'étapes'}, 'etat': 'En cours'},
+            {'id': 'demo:3', 'source': 'worker', 'run': 2, 'nom': 'Modèle non observé',
+             'modele_observe': False, 'modele_source': None, 'modele_id': None,
+             'modele_demande': 'DeepSeek', 'poste': 'poste-1',
+             'mission': {'ref': 'démo/FICT-02', 'carte': 'demo-2', 'titre': 'Préparer la démonstration Sunset'},
+             'activite': {'at': '2027-01-01T17:41:40+01:00', 'genre': 'battement', 'age_s': 20},
+             'debut': '2027-01-01T17:10:00+01:00',
+             'blocage': {'cause': 'Pièce jointe absente', 'categorie': 'technique'},
+             'progression': None, 'etat': 'Bloqué'},
+            {'id': 'demo:2', 'source': 'cli', 'run': None, 'nom': 'Astra',
+             'modele_observe': True, 'modele_source': 'ligne_de_commande', 'modele_id': 'gpt-6.3-astra',
+             'modele_demande': 'Astra', 'poste': None,
+             'mission': None,
+             'activite': {'at': '2027-01-01T17:42:00+01:00', 'genre': 'processus', 'age_s': 0},
+             'debut': None, 'blocage': None, 'progression': None, 'etat': None},
+        ],
+    }
+
+
 _ETATS = {
     'reception': ('recu', 'Reçu'), 'atoi': ('a_toi', 'À toi'),
     'production': ('en_cours', 'En cours'), 'termine': ('termine', 'Terminé'),
