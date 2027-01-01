@@ -72,7 +72,9 @@ async function panorama(port, mobile) {
     assert.match(await page.eval("document.querySelector('#fiche').innerText"), /Pièce jointe absente/);
     await clic('#fermer');
     await clic('#liste');
-    assert.equal(await page.eval("document.querySelectorAll('#contenu button').length"), 8, 'liste des postes et personnages');
+    // Six postes + l’agent rétro + GONA + un bouton par agent actif de la démo (trois).
+    const actifsDemo = (await scene()).actifs.length;
+    assert.equal(await page.eval("document.querySelectorAll('#contenu button').length"), 8 + actifsDemo, 'liste des postes, personnages et agents actifs');
     await clic('#fermer');
     assert(await page.eval("window.__sunset3d.visible('agent')"), 'agent visible');
     assert(await page.eval("window.__sunset3d.visible('gona')"), 'GONA visible');

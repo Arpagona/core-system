@@ -104,6 +104,20 @@ class Routes(unittest.TestCase):
         for palette in (b'#593f76', b'#e76a82', b'#ffc079', b'#ffe395', b'#070c22', b'#874c84'):
             self.assertIn(palette, script)
 
+    def test_identite_espace(self):
+        # Identité de l’espace (REVUE-02 §3) servie dans la scène : accueil ambre courbe, îlots cyan,
+        # bureau panoramique de la mezzanine, ombres de palmes, reflets, soleil rasant, éclat d’un résultat.
+        code, _, script = self.requete('/sunset3d.js')
+        self.assertEqual(code, 200)
+        for marque in (b'arcAccueil', b'arcBureau', b"name='accueil-courbe'", b'ilot-lisere-',
+                       b'mezzanine-bureau', b'peindreOmbresPalmes', b'peindreReflets', b'soleilRasant',
+                       b'allumerPoste', b'SunsetPanorama?.atmosphere', b"etat_code==='termine'"):
+            self.assertIn(marque, script)
+        # Aucun asset externe ajouté : pas d’URL distante dans la scène ni de nouveau script dans la page.
+        self.assertNotRegex(script, rb'https?://')
+        _, _, page = self.requete('/atelier?vue=sunset3d&monde=demo')
+        self.assertEqual(page.count(b'<script'), 2)
+
     def test_session_sans_base(self):
         chemin = '/api/atelier/sunset3d/demo'
         with patch.object(banc.server, 'atelier_banc') as acces:

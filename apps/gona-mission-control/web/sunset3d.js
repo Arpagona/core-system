@@ -200,14 +200,20 @@
   bloc(1,etage+.45,-3.85,8,.9,.05,pierre,{verre:.22});
   for (const x of [-2.96,1,4.96]) bloc(x,etage+.45,-3.85,.08,.9,.08,metal);
   bloc(1,etage+.92,-3.85,8,.05,.07,metal);
-  bloc(0,etage+.82,-4.8,3,.14,.95,pierre);
+  // Secteurs arrondis (rayon 0,5 sur une base unitaire) : comptoir d’accueil et bureau de la mezzanine.
+  // L’arc est centré sur +Z (l’entrée) : la courbe regarde le visiteur et la salle.
+  const arcAccueil = new T.CylinderGeometry(.5,.5,1,28,1,false,-1.05,2.1);
+  const arcBureau = new T.CylinderGeometry(.5,.5,1,26,1,false,-1,2);
+  // Bureau panoramique de la mezzanine : console courbe tournée vers la salle, GONA derrière.
+  bloc(0,etage+.82,-5.25,3.6,.12,1.1,pierre,{solide:false,geo:arcBureau}).name='mezzanine-bureau';
   for (const x of [-1.25,1.25]) bloc(x,etage+.38,-4.8,.16,.76,.85,encre);
 
   const ecrans=new Map();
   for (const [id,[x,z]] of Object.entries(postes)) {
     if (id === 'reception') {
-      bloc(x,.48,z,3.5,.96,1.2,pierre,{id});
-      bloc(x,1,z,3.7,.09,1.35,metal,{id});
+      // Comptoir courbe : corps et plateau en arc, retour droit à l’ouest (identique à la V1).
+      bloc(x,.48,z-.55,3.9,.96,2.7,pierre,{id,geo:arcAccueil}).name='accueil-courbe';
+      bloc(x,1,z-.55,4.05,.09,2.85,metal,{id,geo:arcAccueil}).name='accueil-plateau';
       bloc(x-1.25,.48,z-1.4,1,.96,1.6,pierre,{id});
       bloc(x-1.25,1,z-1.5,1.2,.09,1.65,metal,{id});
       continue;
@@ -225,12 +231,210 @@
     bloc(x,1.44,z-.22,1.18,.86,.63,metal,{id});
     const dalle=bloc(x,1.45,z+.105,1.04,.71,.035,encre,{id});
     ecrans.set(id,dalle);
-    dalle.userData.emissive=new T.Color(0x244456);
+    // Écran cyan : la production se lit à sa couleur (l’état réel passe par la fiche et le contour).
+    dalle.userData.emissive=new T.Color(0x1c9bbd);
     bloc(x,.85,z+.46,.86,.06,.28,encre,{id});
     for (const dz of [-.08,0,.08]) bloc(x,.886,z+.46+dz,.76,.018,.05,sol,{id});
     bloc(x-.74,.34,z,.49,.68,1,metal,{id});
     for (const y of [.23,.54]) bloc(x-.74,y,z+.51,.44,.27,.04,sol,{id});
   }
+
+  // ----- Identité de l’espace (revue REVUE-02, §3) -----
+  // Trajet entrée → production → mezzanine : accueil ambre, îlots cyan, bureau panoramique de GONA,
+  // ombres de palmes et reflets sur les vitres au soleil rasant. Repères fixes, peints par code,
+  // sans image ni asset tiers. Aucun mouvement décoratif : rien ne mime un travail réel.
+  function graine(fixe) {
+    let s = (fixe >>> 0) || 1;
+    return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+  }
+  function toile(largeur, hauteur) {
+    const c = document.createElement('canvas');
+    c.width = largeur; c.height = hauteur;
+    return c;
+  }
+  // Ombres de palmes : trois couronnes projetées, frondes écrasées par la projection rasante.
+  function peindreOmbresPalmes() {
+    const c = toile(1024, 512), g = c.getContext('2d'), rnd = graine(73);
+    g.clearRect(0, 0, 1024, 512);
+    g.fillStyle = '#ffffff';
+    const couronne = (cx, cy, echelle, inclinaison) => {
+      g.save();
+      g.translate(cx, cy);
+      g.rotate(inclinaison);
+      g.scale(echelle, echelle * .5);
+      for (let i = 0; i < 16; i++) {
+        g.save();
+        g.rotate((i / 16) * Math.PI * 2 + rnd() * .22);
+        const longueur = 120 + rnd() * 150;
+        for (let j = 0; j < 26; j++) {
+          const u = j / 26, px = u * longueur, py = longueur * (.85 * u * u - .5 * u);
+          const f = longueur * .2 * Math.sin(Math.PI * u) + 5;
+          g.beginPath();
+          g.moveTo(px, py - 3); g.lineTo(px + 10, py + 6 * u);
+          g.quadraticCurveTo(px + 16, py + f * .4, px + f * .5, py + f);
+          g.fill();
+        }
+        g.restore();
+      }
+      g.restore();
+    };
+    couronne(206, 220, 1.25, -.35);
+    couronne(520, 170, 1.55, -.18);
+    couronne(838, 244, 1.15, .12);
+    return c;
+  }
+  // Reflets sur les vitres : bandes obliques chaudes, horizon et halo du couchant, palmes très douces.
+  function peindreReflets() {
+    const c = toile(512, 256), g = c.getContext('2d'), rnd = graine(131);
+    g.clearRect(0, 0, 512, 256);
+    for (let i = 0; i < 9; i++) {
+      const x = 20 + rnd() * 470, w = 6 + rnd() * 30;
+      const d = g.createLinearGradient(x, 0, x + 120, 256);
+      d.addColorStop(0, 'rgba(255,255,255,0)');
+      d.addColorStop(.48, 'rgba(255,255,255,' + (.16 + .3 * rnd()).toFixed(2) + ')');
+      d.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = d;
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x + w, 0); g.lineTo(x + w - 96, 256); g.lineTo(x - 96, 256);
+      g.closePath(); g.fill();
+    }
+    const h = g.createLinearGradient(0, 196, 0, 256);
+    h.addColorStop(0, 'rgba(255,255,255,0)'); h.addColorStop(.55, 'rgba(255,255,255,.35)');
+    h.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = h; g.fillRect(0, 196, 512, 60);
+    const halo = g.createRadialGradient(150, 226, 0, 150, 226, 120);
+    halo.addColorStop(0, 'rgba(255,255,255,.8)'); halo.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = halo; g.beginPath(); g.arc(150, 226, 120, 0, Math.PI * 2); g.fill();
+    return c;
+  }
+  const identite = (() => {
+    const groupe = new T.Group();
+    groupe.name = 'identite';
+    scene.add(groupe);
+    const decor = (mat, geo, x, y, z, w, h, d, ry = 0) => {
+      const m = new T.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.scale.set(w, h, d);
+      m.rotation.y = ry;
+      groupe.add(m);
+      return m;
+    };
+    const plat = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const face = new T.PlaneGeometry(1, 1);
+
+    // 1 · Accueil : comptoir courbe, rampe ambre sous le plateau et lampe chaude.
+    const matAmbre = new T.MeshStandardMaterial({color: 0x3a2412, emissive: 0xffa63d, emissiveIntensity: 1.15, roughness: .5});
+    const rampeAccueil = decor(matAmbre, arcAccueil, postes.reception[0], .93, postes.reception[1] - .55, 3.96, .035, 2.76);
+    rampeAccueil.name = 'accueil-rampe-ambre';
+    const socleAccueil = decor(matAmbre, arcAccueil, postes.reception[0], .045, postes.reception[1] - .55, 3.94, .03, 2.74);
+    socleAccueil.name = 'accueil-socle-ambre';
+    const lumiereAmbre = new T.PointLight(0xffb45a, 12, 11, 1.4);
+    lumiereAmbre.position.set(-7.1, 1.8, 5.1);
+    lumiereAmbre.name = 'accueil-lampe-ambre';
+    groupe.add(lumiereAmbre);
+
+    // 2 · Production : liseré cyan autour de chaque plateau, deux lampes cyan (une par îlot), LED des armoires.
+    const matCyan = new T.MeshStandardMaterial({color: 0x08222b, emissive: 0x1fd8f2, emissiveIntensity: 1.1, roughness: .5});
+    const liseres = [];
+    for (const id of ['poste-1', 'poste-2', 'poste-3', 'poste-4']) {
+      const [x, z] = postes[id];
+      const m = decor(matCyan, cube, x, .705, z, 2.61, .035, 1.31);
+      m.name = 'ilot-lisere-' + id;
+      liseres.push(m);
+    }
+    const lampesCyan = [[-3.7, 2.5, -1.2], [3.7, 2.5, -.1]].map(([x, y, z], i) => {
+      const l = new T.PointLight(0x3fe7ff, 5, 8, 1.7);
+      l.position.set(x, y, z);
+      l.name = 'ilot-lampe-cyan-' + (i + 1);
+      groupe.add(l);
+      return l;
+    });
+    for (const dx of [-.65, .65]) for (const y of [1.78, 1.56]) {
+      decor(matCyan, cube, postes.technique[0] + dx, y, postes.technique[1] + .67, .72, .028, .02).name = 'technique-led';
+    }
+
+    // 3 · Mezzanine : bureau panoramique courbe, rampe ambre du bureau et du garde-corps, lampe dorée
+    //     qui détache la silhouette de GONA en volume devant la mer.
+    decor(matAmbre, arcBureau, 0, etage + .75, -5.25, 3.66, .03, 1.16).name = 'mezzanine-rampe-bureau';
+    decor(matAmbre, cube, 1, etage + .022, -3.9, 7.8, .028, .04).name = 'mezzanine-rampe-garde-corps';
+    const lumiereMezzanine = new T.PointLight(0xffc074, 7, 9, 1.6);
+    lumiereMezzanine.position.set(.4, 4.9, -5.2);
+    lumiereMezzanine.name = 'mezzanine-lampe-doree';
+    groupe.add(lumiereMezzanine);
+
+    // 4 · Soleil rasant : lumière chaude rasante venant du patio, sans ombre portée (carte d’ombres stable).
+    const soleilRasant = new T.DirectionalLight(0xffd2a0, 0);
+    soleilRasant.position.set(-13, 2.2, 12);
+    soleilRasant.target.position.set(1, 1.2, -2);
+    soleilRasant.name = 'soleil-rasant';
+    groupe.add(soleilRasant, soleilRasant.target);
+
+    // 5 · Ombres de palmes : deux nappes au sol (patio et salle) et deux voiles sur les vitres fixes.
+    const texOmbres = new T.CanvasTexture(peindreOmbresPalmes());
+    texOmbres.colorSpace = T.NoColorSpace;
+    const matOmbres = new T.MeshBasicMaterial({map: texOmbres, transparent: true, depthWrite: false,
+      color: new T.Color(0x2a1436), opacity: .3});
+    const matOmbresVerre = matOmbres.clone();
+    matOmbresVerre.opacity = .12;
+    const planOmbres = (mat, geo, x, y, z, w, d, ry = 0) => {
+      const m = decor(mat, geo, x, y, z, w, 1, d, ry);
+      m.renderOrder = 1;
+      return m;
+    };
+    const ombres = [
+      planOmbres(matOmbres, plat, -3, .045, 4.6, 11.6, 4.4, -.32),
+      planOmbres(matOmbres, plat, -4, .04, -.6, 9, 3.4, -.2)
+    ];
+    const l = demiLargeur - passage;
+    for (const signe of [-1, 1]) {
+      planOmbres(matOmbresVerre, face, signe * (passage + l / 2), 1.12, seuil + .02, l, 2.15);
+    }
+
+    // 6 · Reflets sur les vitres : six panneaux fixes et le bassin du patio (additif, piloté par la palette).
+    const texReflets = new T.CanvasTexture(peindreReflets());
+    texReflets.colorSpace = T.SRGBColorSpace;
+    const matReflets = new T.MeshBasicMaterial({map: texReflets, transparent: true, depthWrite: false,
+      blending: T.AdditiveBlending, color: new T.Color(0xffb98a), opacity: .3});
+    const reflets = [];
+    for (const signe of [-1, 1]) for (let i = 0; i < 3; i++) {
+      const m = decor(matReflets, face, signe * (passage + l * (i + .5) / 3), 1.12, seuil + .085, l / 3 - .1, 2.15, 1);
+      m.renderOrder = 2;
+      reflets.push(m);
+    }
+    const bassin = decor(matReflets, plat, 6.6, .262, 4.6, 6.9, 1, 3.1);
+    bassin.renderOrder = 2;
+    reflets.push(bassin);
+
+    // La palette du panorama pilote la rasance : soleil bas et non lunaire = lumière et ombres fortes.
+    let derniere = null;
+    function rafraichir(A) {
+      if (!A) return;
+      const lune = A.lune ?? 0, hauteur = A.hauteur ?? 30;
+      const rasance = Math.min(1, Math.max(.12, (38 - hauteur) / 28));
+      const jour = 1 - lune;
+      const s = A.soleil || [1, .87, .75, 2];
+      soleilRasant.color.setRGB(s[0], s[1], s[2], T.SRGBColorSpace);
+      soleilRasant.intensity = Number((.9 * rasance * jour * (s[3] / 2.2)).toFixed(3));
+      const o = Number((.06 + .44 * rasance * jour).toFixed(3));
+      matOmbres.opacity = o;
+      matOmbresVerre.opacity = Number((o * .45).toFixed(3));
+      matReflets.opacity = Number((.2 + .3 * rasance * jour + .06 * (1 - jour)).toFixed(3));
+      derniere = A;
+    }
+    function etat() {
+      return {
+        accueil: {courbe: true, rampe: true, lampe: Number(lumiereAmbre.intensity.toFixed(1))},
+        ilots: {liseres: liseres.length, lampes: lampesCyan.length,
+          cyan: Number(lampesCyan[0].intensity.toFixed(1))},
+        mezzanine: {bureau: 'courbe', silhouette: true, lampe: Number(lumiereMezzanine.intensity.toFixed(1))},
+        soleilRasant: {intensite: Number(soleilRasant.intensity.toFixed(3)),
+          couleur: '#' + soleilRasant.color.getHexString()},
+        ombres: {plans: ombres.length, opacite: matOmbres.opacity, verre: matOmbresVerre.opacity},
+        reflets: {plans: reflets.length, opacite: matReflets.opacity},
+        palette: derniere ? {hauteur: derniere.hauteur, lune: derniere.lune} : null
+      };
+    }
+    return {groupe, rafraichir, etat};
+  })();
 
   const rayonRoue=.085;
   function terminal(ident='agent') {
@@ -451,6 +655,9 @@
     majEntete();
   }
   preparer();
+  // Références déjà terminées au premier instantané : aucun éclat au chargement (pas de mouvement décoratif).
+  let etatsTermines = new Set(source.postes
+    .filter(p=>p.mission.ref && p.mission.etat_code==='termine').map(p=>p.mission.ref));
   function ajouter(tag,texte,classe='',parent=contenu) {
     const e=document.createElement(tag);
     e.textContent=texte;
@@ -786,6 +993,36 @@
     if (bandeau.includes(premier)) premier.visible=false;
   }
 
+  let pulse = null, animationPulse = 0, minuteurPulse = 0, heureIdentite = -1;
+  const teintePulse = new T.Color();
+  // Résultat confirmé : le terminal du poste concerné s’allume brièvement (jamais pour décorer).
+  // En mouvement réduit, éclat fixe sans animation puis extinction au bout de 2,5 s.
+  function allumerPoste(id) {
+    if (!ecrans.has(id)) return false;
+    cancelAnimationFrame(animationPulse);
+    clearTimeout(minuteurPulse);
+    pulse = {id, debut: performance.now(), duree: reduit.matches ? 0 : 2100, fixe: reduit.matches};
+    if (reduit.matches) {
+      dessiner();
+      minuteurPulse = setTimeout(() => { pulse = null; dessiner(); }, 2500);
+    } else {
+      const battre = () => {
+        if (!pulse) return;
+        dessiner();
+        if (performance.now() - pulse.debut < pulse.duree) animationPulse = requestAnimationFrame(battre);
+        else { pulse = null; dessiner(); }
+      };
+      animationPulse = requestAnimationFrame(battre);
+    }
+    return true;
+  }
+  function rafraichirIdentite() {
+    if (!panorama || !window.SunsetPanorama?.atmosphere) return;
+    const h = panorama.heure();
+    if (Math.abs(h - heureIdentite) < 1/600) return;
+    heureIdentite = h;
+    identite.rafraichir(window.SunsetPanorama.atmosphere(h));
+  }
   function dessiner() {
     degagerPoste();
     // Conserver la villa entière sur les écrans étroits, sans éloigner les gros plans.
@@ -797,12 +1034,16 @@
     camera.setViewOffset(w,h,portrait ? 0 : Math.min(w*.2,205)*decalage,
       portrait ? h*.215*decalage : 0,w,h);
     camera.lookAt(cible);
+    const reste = pulse ? (pulse.fixe ? 1 : Math.max(0, 1 - (performance.now() - pulse.debut) / pulse.duree)) : 0;
     for (const mesh of cibles.filter(visibles)) {
       const id=mesh.userData.id;
       mesh.material.emissive.setHex(id===survol ? 0x996332 : id===selection ? 0x703423 : 0);
       if (mesh.userData.emissive) mesh.material.emissive.add(mesh.userData.emissive);
+      if (reste > 0 && id === pulse.id && ecrans.get(id) === mesh)
+        mesh.material.emissive.add(teintePulse.setHex(0x49e9ff).multiplyScalar(.5 + 1.6 * reste));
     }
     if (panorama) panorama.rafraichir(camera);
+    rafraichirIdentite();
     renderer.render(scene,camera);
     majBulles();
     Object.assign(document.body.dataset,{etape,selection,panneau,pret:'1'});
@@ -1067,6 +1308,14 @@
     perime = false;
     source = d;
     preparer();
+    // Résultat confirmé : une mission passée à « terminé » depuis le dernier instantané allume son terminal.
+    const confirmes = new Set(d.postes
+      .filter(p=>p.mission.ref && p.mission.etat_code==='termine').map(p=>p.mission.ref));
+    for (const ref of confirmes) if (!etatsTermines.has(ref)) {
+      const hote = posteDeRef(ref);
+      if (hote) allumerPoste(hote);
+    }
+    etatsTermines = confirmes;
     if (panneau === 'fiche') {
       // La fiche suit la référence : nouveau poste, hors scène, ou absence explicite.
       if (!suivi && selection && parId[selection]?.mission.ref) suivre(parId[selection].mission.ref);
@@ -1509,11 +1758,13 @@
     pret:true, ecran, visible:id=>!!atteint(ecran(id),id), collision, detail, allerA, rejouer, selectionner, fermer,
     actualiser, reessayer,
     panorama: panorama ? {figer:panorama.figer, heure:panorama.heure, etat:panorama.etat, projeter:panorama.projeter} : null,
+    identite: {etat: identite.etat, allumer: allumerPoste},
     etat:()=>({t,etape,selection,panneau,camera:xyz(camera.position),cible:xyz(cible),
       masque:bandeau.filter(m=>!m.visible).map(m=>m.name),traverseVisible:traverses.every(m=>m.visible),
       suivi,suiviTitre,visite,mode,monde:source.monde,fictif:source.fictif,indisponible,perime,
       dernierSucces:source.temps,survol,collision,postes:Object.keys(postes),
       temps:source.temps,horsScene:source.hors_scene.length,
+      allumage:pulse ? {poste:pulse.id, fixe:!!pulse.fixe} : null,
       actifs:actifs.map(a=>({id:a.id,nom:a.nom,poste:a.poste,mission:a.mission ? a.mission.ref : null,
         progression:a.progression ? a.progression.pct : null,etat:a.etat,observe:a.modele_observe,
         genre:a.activite.genre,at:a.activite.at,blocage:a.blocage ? a.blocage.cause : null})),
