@@ -1,7 +1,8 @@
 # Preuves — Sunset V1 3D : finitions (GONA final, chemin Réel, suite [REVUE-02])
 
 Preuves du commentaire **[GONA-FINITIONS-01]** de l'issue #328, sur la branche `feat/atelier-sunset3d-v1`
-(PR **brouillon** #329, head `f5b6156`). Point de départ : `ba9f8a9` (revues [REVUE-01] + [REVUE-02]).
+(PR **brouillon** #329 ; code `f5b6156`, preuves `2bbb76b` et suivants). Point de départ : `ba9f8a9`
+(revues [REVUE-01] + [REVUE-02]).
 
 ## Données
 
