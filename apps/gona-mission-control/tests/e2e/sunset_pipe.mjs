@@ -78,6 +78,7 @@ export async function browser(snapshot) {
     resize:(width,height)=>send('Emulation.setDeviceMetricsOverride',{width,height,mobile:!process.env.PRINT_CDP&&width<800,deviceScaleFactor:1}),
     goto:query=>send('Page.navigate',{url:'https://atelier.test/atelier?'+query}),
     async click(selector){
+      if(process.env.PRINT_CDP)return evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
       const xy=await evaluate(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
       for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,...xy,button:'left',clickCount:1});
     },
@@ -90,7 +91,7 @@ export async function browser(snapshot) {
         const {data}=await send('Page.printToPDF',{paperWidth:w/96,paperHeight:h/96,printBackground:true,marginTop:0,marginRight:0,marginBottom:0,marginLeft:0,pageRanges:'1'});
         writeFileSync(path+'.pdf',Buffer.from(data,'base64'));return;
       }
-      const {data}=await send('Page.captureScreenshot',{format:'png',fromSurface:!process.env.VIEW});
+      const {data}=await send('Page.captureScreenshot',{format:'png'});
       writeFileSync(path,Buffer.from(data,'base64'));
     },
     async perf(selector){
@@ -106,7 +107,7 @@ export async function browser(snapshot) {
         requestAnimationFrame(frame)
       })`);
     },
-    close(){proc.once('exit',()=>rmSync(dir,{recursive:true,force:true,maxRetries:3}));proc.kill('SIGKILL')}
+    close(){proc.once('exit',()=>rmSync(dir,{recursive:true,force:true,maxRetries:3}));proc.stdio[3].destroy();proc.stdio[4].destroy();proc.kill('SIGKILL')}
   };
 }
 export const sizes=[['bureau',1440,900],['pliable',760,780],['mobile',390,844]];

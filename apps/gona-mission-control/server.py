@@ -1326,10 +1326,10 @@ class Handler(BaseHTTPRequestHandler):
         return None if self.ryzen_owner() else set(notifs.VIEWS) - NOTIFS_OWNER_VIEWS
 
     # -- L'Atelier : page de la scène + API (même session, même Kanban) ---------------------------------
-    def send_atelier_page(self):
+    def send_atelier_page(self, sunset=False):
         """Scène L'Atelier : page isolée, chargée dans l'onglet par iframe (CSP frame-ancestors 'self')."""
         try:
-            body = (ROOT / 'web' / 'atelier.html').read_bytes()
+            body = (ROOT / 'web' / ('sunset.html' if sunset else 'atelier.html')).read_bytes()
         except OSError:
             return self.send(404, {'error': 'L’Atelier est absent de cette installation.'})
         self.send_response(200)
@@ -1371,6 +1371,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/atelier/snapshot':
                 mon, board = arg('monde', 'reel'), arg('board', 'gona')
                 try:
+                    if arg('vue') == 'sunset':
+                        from atelier_sunset import instantane
+                        return self.send(200, instantane(banc, mon, board, self.notif_user(),
+                                                        arg('tenant'), arg('responsable')))
                     snap = banc.instantane(mon, board, tenant=arg('tenant'), responsable=arg('responsable'))
                 except _atelier_proj.AtelierError as e:
                     return self.send(409, {'ok': False, 'erreur': str(e)})
@@ -1932,13 +1936,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(303, b'', 'text/plain', COOKIE, '/')
             return self.send(401, {'error':'Jeton invalide'})
         if u.path in ('/atelier', '/atelier.html'):   # scène L'Atelier : page isolée (iframe de l'onglet, CSP frame-ancestors 'self')
-            return self.send_atelier_page()
-        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css', '/navigateur-ui.js', '/navigateur.css', '/gona-source.svg', '/atelier.js', '/atelier.css', '/atelier-b70.js', '/atelier-logo.png', '/vendor/pixi.min.js', '/atelier_terminal.js', '/atelier_terminal.css', '/telephone-ui.js'):
+            return self.send_atelier_page(parse_qs(u.query).get('vue') == ['sunset'])
+        if u.path in ('/', '/index.html', '/app.js', '/markdown.js', '/style.css', '/alpha.css', '/pdca.css', '/logo.png', '/voice.js', '/live.js', '/live-rt.js', '/composer-menu.js', '/kiosk.js', '/navigation.js', '/relances.js', '/memoire-view.js', '/memoire-ui.js', '/pilotage-ui.js', '/pdca-ui.js', '/compta-ui.js', '/task-tracking.js', '/task-tracking.css', '/spirit.css', '/candidatures-ui.js', '/candidatures.css', '/freelance-ui.js', '/marche-ui.js', '/ryzen-audio.js', '/quotas-ui.js', '/report-decisions.js', '/proto.js', '/proto.css', '/notifs.js', '/formation.js', '/formation.css', '/navigateur-ui.js', '/navigateur.css', '/gona-source.svg', '/sunset.js', '/sunset.css', '/sunset-scene.js', '/sunset.webp', '/sunset-gona.svg', '/atelier.js', '/atelier.css', '/atelier-b70.js', '/atelier-logo.png', '/vendor/pixi.min.js', '/atelier_terminal.js', '/atelier_terminal.css', '/telephone-ui.js'):
             f = ROOT / 'web' / ('index.html' if u.path == '/' else u.path[1:])
             return self.send(200, f.read_bytes(), mimetypes.guess_type(f)[0] or 'text/plain')
         if u.path == '/api/version':   # empreinte de l'interface : les écrans ouverts se rechargent seuls après un déploiement
             h = hashlib.sha256()
-            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css', 'navigateur-ui.js', 'navigateur.css', 'atelier.html', 'gona-source.svg', 'atelier.js', 'atelier.css', 'atelier-b70.js', 'atelier_terminal.js', 'atelier_terminal.css', 'telephone.html', 'telephone-ui.js'):
+            for name in ('index.html', 'app.js', 'voice.js', 'live.js', 'live-rt.js', 'composer-menu.js', 'markdown.js', 'style.css', 'alpha.css', 'pdca.css', 'kiosk.js', 'navigation.js', 'relances.js', 'memoire-view.js', 'memoire-ui.js', 'pilotage-ui.js', 'pdca-ui.js', 'compta-ui.js', 'task-tracking.js', 'task-tracking.css', 'spirit.css', 'candidatures-ui.js', 'candidatures.css', 'freelance-ui.js', 'marche-ui.js', 'ryzen-audio.js', 'quotas-ui.js', 'report-decisions.js', 'proto.js', 'proto.css', 'notifs.js', 'formation.js', 'formation.css', 'navigateur-ui.js', 'navigateur.css', 'atelier.html', 'sunset.html', 'sunset.js', 'sunset.css', 'sunset-scene.js', 'sunset.webp', 'sunset-gona.svg', 'gona-source.svg', 'atelier.js', 'atelier.css', 'atelier-b70.js', 'atelier_terminal.js', 'atelier_terminal.css', 'telephone.html', 'telephone-ui.js'):
                 try: h.update((ROOT / 'web' / name).read_bytes())
                 except OSError: pass
             return self.send(200, {'version': h.hexdigest()[:16]})

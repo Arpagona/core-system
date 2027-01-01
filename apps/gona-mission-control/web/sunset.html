@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>L’Atelier · Production · ARPAGONA</title>
+<link rel="stylesheet" href="sunset.css">
+<body>
+<header>
+  <button id="menu" aria-label="Menu de l’Atelier">☰</button>
+  <img src="atelier-logo.png" width="38" height="38" alt="ARPAGONA">
+  <strong>L’Atelier</strong>
+  <select id="board" aria-label="Board Kanban"><option>gona</option></select>
+  <select id="mode" aria-label="Mode"><option value="reel">Réel</option><option value="demo">Démo</option></select>
+  <button id="flux" aria-label="Diagnostic de connexion">Lecture</button>
+  <a id="ancien" href="/atelier?monde=reel">Ancienne vue</a>
+</header>
+<main>
+  <section id="scene" aria-label="Production, glisser pour déplacer" tabindex="0">
+    <canvas id="baie" aria-hidden="true"></canvas>
+    <div id="villa">
+      <img id="decor" src="sunset.webp" alt="Salle Production, ses postes, sa bibliothèque et le bassin" draggable="false">
+      <button id="gona" aria-label="Parler à GONA"><img src="sunset-gona.svg" alt="" draggable="false"><span>GONA</span></button>
+      <button id="poste" aria-label="Ouvrir la mission au poste principal"><span></span></button>
+    </div>
+    <button id="focus" hidden>
+      <span class="kicker">Production <b id="nombre"></b><i>↗</i></span>
+      <strong id="titre"></strong>
+      <span id="agent"></span>
+      <span id="avance"></span>
+      <span id="signal"></span>
+    </button>
+    <nav aria-label="Cadrage">
+      <button id="liste">☷ Liste</button>
+      <button id="centre">◎ Recentrer</button>
+      <button id="moins" aria-label="Zoom arrière">−</button>
+      <button id="plus" aria-label="Zoom sur le poste">+</button>
+    </nav>
+    <div id="message" role="status" hidden></div>
+  </section>
+  <aside hidden aria-labelledby="rubrique">
+    <div class="top"><strong id="rubrique"></strong><button id="fermer" aria-label="Fermer">×</button></div>
+    <div id="fiche"></div>
+  </aside>
+</main>
+<footer>
+  <button id="bilan" aria-expanded="true">Depuis ta dernière visite <span id="periode"></span></button>
+  <div id="compteurs">
+    <button data-filtre="decision"><b>–</b>À toi</button>
+    <button data-filtre="blocage"><b>–</b>Blocages</button>
+    <button data-filtre="resultat"><b>–</b>Résultats</button>
+    <button data-filtre="active"><b>–</b>En prod.</button>
+  </div>
+</footer>
+<script src="vendor/pixi.min.js"></script>
+<script src="sunset-scene.js"></script>
+<script src="sunset.js"></script>
+</body>
+</html>

@@ -68,7 +68,7 @@ def reel(registre, now, tenant=None, responsable=None):
                 (kind!='heartbeat' or payload like '%MC_PLAN_V1%') order by created_at,id"""):
             tid = e['task_id']
             run = tries.get(tid)
-            if not run or e['run_id'] != run['id'] or e['created_at'] > now:
+            if not run or e['run_id'] != run['id'] or not e['created_at'] or e['created_at'] > now:
                 continue
             if run['started_at'] and e['created_at'] < run['started_at']:
                 continue
@@ -110,6 +110,7 @@ def reel(registre, now, tenant=None, responsable=None):
                 p = plans[tid]
                 d.update(faites=sum(step['done'] for step in p['steps']), total=len(p['steps']),
                          unite='étapes du plan', suite=texte(p['next']),
+                         objectif=texte(p['steps'][-1]['label']),
                          etapes=[texte(step['label']) for step in p['steps'] if step['done']])
 
     # Ne pas remettre en cache la fraîcheur d'un signal sous une génération de pagination.
@@ -123,12 +124,13 @@ def reel(registre, now, tenant=None, responsable=None):
         d = details[c['id']]
         status = c['raw']['status']
         if status != 'running' or c['zone'] != 'production':
-            d.update(confirme=False, suite='')
+            d.update(confirme=False, suite='', objectif='')
         if not d.get('agent'):
             d['agent'] = texte(c['agent']['profil'])
         # Un résultat réel reste une référence Kanban. Jamais de texte libre de tasks.result.
         d.update(key=c['key'], titre=texte(c['titre']), zone=c['zone'], statut=status,
-                 modele=texte(c['agent']['modele_libelle']), resultat=c['resultat']['present'],
+                 modele=texte(c['agent']['modele_libelle']), defaut=c['agent']['modele_source'] == 'defaut',
+                 resultat=c['resultat']['present'],
                  bloque=status == 'blocked', motif=texte(c['qualifier']) if status != 'running' else '',
                  preuves=c['preuves'], reprise=c['echeance'])
         items.append(d)

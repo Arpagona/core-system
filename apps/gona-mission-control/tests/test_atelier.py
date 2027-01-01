@@ -136,6 +136,24 @@ class AtelierDansMissionControl(unittest.TestCase):
             self.assertEqual(s, 200, ressource)
             self.assertIn(type_, t.get('Content-Type', ''), ressource)
 
+    def test_sunset_optionnel_et_authentifie(self):
+        status, headers, page = self.requete('/atelier?vue=sunset')
+        self.assertEqual(status, 200)
+        self.assertIn(b'sunset.js', page)
+        self.assertIn("frame-ancestors 'self'", headers['Content-Security-Policy'])
+        for suffix in ('.js', '.css', '-scene.js', '-gona.svg', '.webp'):
+            self.assertEqual(self.requete('/sunset' + suffix)[0], 200)
+        self.assertNotIn(b'sunset.js', self.requete('/atelier?monde=reel')[2])
+        url = '/api/atelier/snapshot?vue=sunset&monde=reel&board=gona'
+        self.assertEqual(self.requete(url)[0], 401)
+        code, _, snap = self.requete(url, entetes=self.session())
+        self.assertEqual(code, 200)
+        self.assertEqual(len(snap['taches']), 3)
+        self.assertNotIn('actions', str(snap))
+        self.assertNotIn('chats', snap)
+        self.assertNotIn('owner', str(snap))
+        self.assertNotIn('worker_pid', str(snap))
+
     def test_me_publie_l_atelier_quand_le_kanban_est_lisible(self):
         statut, _, me = self.requete('/api/me', entetes=self.session())
         self.assertEqual(statut, 200)
