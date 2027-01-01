@@ -1,4 +1,4 @@
-"""Instantané autonome de la villa, sans source externe."""
+"""Instantanés de la villa : démo autonome et projection du Kanban expurgé."""
 
 
 def demo():
@@ -53,3 +53,75 @@ def demo():
         },
         'compteurs': {'atoi': 1, 'blocages': 1, 'resultats': 1, 'production': 2},
     }
+
+
+_ETATS = {
+    'reception': ('recu', 'Reçu'), 'atoi': ('a_toi', 'À toi'),
+    'production': ('en_cours', 'En cours'), 'termine': ('termine', 'Terminé'),
+    'reporte': ('reporte', 'Reporté'), 'exception': ('exception', 'À contrôler'),
+}
+
+
+def _mission(t):
+    if t is None:
+        return dict(ref=None, titre='Aucune mission dans cette zone', responsable='Non renseigné',
+                    etat='Libre', etat_code='libre', maj=None, blocage=None, resultat=None,
+                    avancement=None, echange=[])
+
+    code, etat = _ETATS.get(t['zone'], ('inconnu', 'Inconnu'))
+    blocage = None
+    if t['bloque']:
+        if t['zone'] in ('production', 'reporte'):
+            code, etat = 'bloque', 'Bloqué'
+        blocage = dict(categorie=t.get('categorie') or 'autre', cause=t.get('motif') or '')
+
+    avancement = None
+    faites, total = t.get('faites'), t.get('total')
+    if type(faites) is int and faites >= 0:
+        avancement = dict(faites=faites, total=total if type(total) is int and total >= faites else None,
+                          unite=t.get('unite') or 'étapes')
+
+    return dict(ref=t['key'], titre=t['titre'], responsable=t.get('agent') or 'Non renseigné',
+                etat=etat, etat_code=code, maj=t.get('signal') or t.get('fin_run') or t.get('debut') or None,
+                blocage=blocage, resultat='Résultat disponible' if t['resultat'] else None,
+                avancement=avancement, echange=[
+                    dict(auteur=t.get('agent') or 'Kanban', at=j['at'], texte=j['texte'])
+                    for j in (t.get('journal') or [])[-4:]])
+
+
+def depuis_reel(snap):
+    """Réserver les postes par priorité sans modifier l'instantané ni exposer ses champs internes."""
+    taches = snap['taches']
+    restantes = list(taches)
+    affectations = {}
+    for poste, critere in (
+        ('reception', lambda t: t['zone'] == 'reception'),
+        ('poste-1', lambda t: t['bloque']),
+        ('poste-3', lambda t: t['resultat']),
+        ('poste-2', lambda t: t['zone'] == 'production'),
+        ('technique', lambda t: t['zone'] in ('exception', 'reporte')),
+        ('poste-4', lambda t: t['zone'] not in ('termine', 'archive')),
+    ):
+        for i, t in enumerate(restantes):
+            if critere(t):
+                affectations[poste] = restantes.pop(i)
+                break
+
+    postes = []
+    for ident, nom in (('reception', 'Réception'), ('poste-1', 'Poste 1 · Production'),
+                       ('poste-2', 'Poste 2 · Production'), ('poste-3', 'Poste 3 · Production'),
+                       ('poste-4', 'Poste 4 · Production'), ('technique', 'Local technique')):
+        t = affectations.get(ident)
+        postes.append(dict(id=ident, nom=nom, zone=t['zone'] if t else 'libre', mission=_mission(t)))
+
+    return dict(
+        ok=True, fictif=False, monde='reel', board=snap['board'], temps=snap['temps'], seuil=snap['seuil'],
+        titre='Sunset Headquarters — source réelle',
+        avertissement='Lecture Kanban réelle en lecture seule. Aucune donnée publiée par cette vue.',
+        postes=postes,
+        gona=dict(nom='GONA', role='Direction · lecture Kanban', envoi=False, fil=[],
+                  note='Source réelle : le fil de conversation n’est pas connecté à cette vue.'),
+        compteurs=dict(atoi=sum(t['zone'] == 'atoi' for t in taches),
+                       blocages=sum(bool(t['bloque']) for t in taches),
+                       resultats=sum(bool(t['resultat']) for t in taches),
+                       production=sum(t['zone'] == 'production' for t in taches)))

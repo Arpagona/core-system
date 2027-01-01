@@ -6,7 +6,7 @@ Brouillon de travail de la PR liée à l'issue publique #328. Aucune production 
 
 - `GET /atelier?vue=sunset3d` : page expérimentale `web/sunset3d.html` (Three.js, volumes gris, démo fictive).
 - `GET /atelier` (ancienne vue) et `GET /atelier?vue=sunset` (vue légère Sunset) : **inchangés**, toujours servis comme avant.
-- Repli : si WebGL est absent (ou si le module Three.js ne se charge pas), la page redirige vers la vue légère `/atelier?vue=sunset&monde=demo`.
+- Repli : si WebGL est absent (ou si le module Three.js ne se charge pas), la page redirige vers la vue légère en conservant le mode demandé et le tableau en réel.
 
 ## Périmètre V1
 
@@ -14,15 +14,25 @@ Brouillon de travail de la PR liée à l'issue publique #328. Aucune production 
 2. Démarrage manuel stable, en vue d’ensemble sur bureau et près de l’entrée jusqu’à 660 px. Le bouton Ensemble réinitialise la scène. Rejouer lance le parcours déterministe en une prise (~20 s), étiquettes masquées :
    vue d'ensemble → orbite partielle → entrée dans la salle → un agent rétro traverse la porte vitrée sans traverser le mobilier → la caméra le suit jusqu'à son poste → sélection du poste → la fiche montre la mission, le responsable, l'état, la dernière mise à jour, le blocage et sa cause, l'échange associé → GONA sur la mezzanine se tourne et ouvre sa conversation (lecture seule, aucun envoi) → retour au cadrage précédent sans perdre la mission.
 3. Boutons : `Rejouer`, `Liste` (six postes, Agent et GONA, accessibles aussi par Entrée ou Espace), `Vue légère` (repli), `Retour` / `Échap` (remonter d'un niveau).
-4. À toi, Blocages et Résultats cadrent la réception, le poste 1 et le poste 3. Production liste les deux missions en cours. Le résumé ouvre la même fiche que Blocages ou le poste 1 dans la salle.
+4. En démo, À toi, Blocages et Résultats cadrent la réception, le poste 1 et le poste 3. Production liste les deux missions en cours. Le résumé ouvre la même fiche que Blocages ou le poste 1 dans la salle.
 5. Glisser pour tourner et changer de hauteur, pincer ou utiliser la molette pour zoomer. Le premier volume opaque rencontré intercepte le survol et la sélection. Les vitrages laissent passer le rayon. Un clic ou un toucher sur l’agent lance le suivi jusqu’au poste 1. GONA ouvre son fil à la demande.
 
 ## Critère métier non négociable
 
-- Hermès/Kanban reste la référence. La V1 **ne lit aucune donnée réelle** : l'API de démo `/api/atelier/sunset3d/demo` renvoie un jeu **fictif, déterministe**, marqué `fictif: true`.
-- Chaque poste expose : mission (référence fictive + titre), responsable, état, dernière mise à jour, blocage (cause) et échange associé.
+- Hermès/Kanban reste la référence. La démo par défaut ne lit aucune donnée réelle : l'API de démo `/api/atelier/sunset3d/demo` renvoie un jeu **fictif, déterministe**, marqué `fictif: true`.
+- Chaque poste expose : mission (référence et titre), responsable, état, dernière mise à jour, blocage (cause) et échange associé.
 - Une donnée absente ou périmée est **affichée comme telle** (« non renseignée », « aucun échange associé », « horodatage fictif ») : aucune activité n'est inventée.
 - Aucun envoi : le fil de GONA est en lecture seule et le dit.
+
+## Chemin Réel
+
+Pour l’essai privé, ouvrir `/atelier?vue=sunset3d&monde=reel&board=gona` ou choisir **Réel** dans la démo. La page accepte `gona` par défaut et `default`. **Démo** revient aux données fictives. Sans session Mission Control, l’API refuse la lecture.
+
+`GET /api/atelier/sunset3d/reel?board=gona` traduit à l’ouverture le même instantané expurgé que la vue légère. La réponse indique `monde: "reel"` et `fictif: false`. Elle exclut l’identité du lecteur, les pièces jointes et le journal brut. Seuls les quatre derniers libellés du journal apparaissent dans l’échange associé. Aucune commande, écriture Kanban ou publication de données réelles. Le fil GONA reste déconnecté. La source ne fournit ni détail ni action de blocage.
+
+Les compteurs portent sur toutes les tâches de l’instantané. Chaque carte apparaît au plus une fois. La réception, le blocage (poste 1), le résultat (poste 3), la production (poste 2) et le local technique (exception ou report) prennent chacun la première carte disponible correspondante, dans cet ordre. Le poste 4 accueille la première autre carte ouverte. Les postes vides indiquent « Libre ». Production liste les postes en cours. Les autres filtres ouvrent le premier poste correspondant ou expliquent son absence dans la liste.
+
+Si la lecture échoue ou si la réponse est invalide, l’en-tête, le statut et les fiches signalent le retour à la démo fictive. Dans `etat()`, `monde` et `fictif` décrivent les données affichées, tandis que `mode` conserve le mode d’interaction.
 
 ## Données fictives (`atelier_sunset3d.py`)
 
@@ -34,7 +44,7 @@ Brouillon de travail de la PR liée à l'issue publique #328. Aucune production 
 
 ## Repli et compatibilité
 
-- WebGL absent ou module Three.js en échec → redirection vers `/atelier?vue=sunset&monde=demo` (vue légère actuelle).
+- WebGL absent ou module Three.js en échec → redirection vers `/atelier?vue=sunset&monde=demo` ou `/atelier?vue=sunset&monde=reel&board=…`.
 - `server.py` : `send_atelier_page` accepte `vue=sunset3d` ; liste blanche statique : `/sunset3d.js`, `/sunset3d.css`, `/vendor/three.module.min.js` ; `/api/version` inclut `sunset3d.html`, `sunset3d.js`, `sunset3d.css`.
 - Fichiers de la vue actuelle (`sunset.*`, `atelier.*`, `app.js`) non modifiés.
 
@@ -45,14 +55,15 @@ Brouillon de travail de la PR liée à l'issue publique #328. Aucune production 
 ## Limites connues de la V1
 
 - Volumes gris uniquement : aucun habillage, texture ni GLB.
-- Données fictives uniquement : aucune connexion Hermès/Kanban réelle.
+- Instantané sans actualisation automatique. Recharger la page pour relire le Kanban.
 - GONA = mannequin provisoire explicitement signalé, pas le personnage final.
 - Rendu logiciel sous Chrome headless avec SwiftShader.
 - Pas de test sur appareil pliable physique ; émulation de fenêtre.
 
 ## Tests
 
-- `python3 -m unittest tests.test_atelier_sunset3d` : contrat de la démo fictive, routes, repli de routage, vue par défaut inchangée.
+- `node tests/e2e/sunset3d_reel.mjs` lance un banc synthétique jetable sur le port 18746 et Chrome sur 19456 (bureau et mobile, bascule et erreur 503).
+- `python3 -m unittest tests.test_atelier_sunset3d tests.test_atelier_sunset` : contrats réel et fictif, routes, repli de routage, vue par défaut inchangée.
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_parcours.mjs captures --temps-reel` (banc synthétique démarré comme dans `tests/e2e/atelier_sunset_defaut.mjs`, port 18745) : parcours complet bureau 1440×900 et pliable 390×844 et 717×512, sélection, retour, fil GONA sans envoi, API indisponible et repli sans WebGL. Sans l’option `--temps-reel`, la recette avance uniquement par positions déterministes.
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_manuel.mjs captures` utilise le même banc et pilote la souris, le clavier et le tactile émulé par CDP. La variante sans détail ni action est interceptée dans le navigateur.
 - `node --check` sur les nouveaux scripts, `git diff --check`.

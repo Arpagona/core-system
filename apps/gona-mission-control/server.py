@@ -1405,6 +1405,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(404, {'ok': False, 'erreur': 'Fichier absent ou accès refusé.'})
                 fichier, _ = piece
                 return self.send_file(fichier.read_bytes(), 'application/octet-stream', 'livrable' + fichier.suffix)
+            if path == '/api/atelier/sunset3d/reel':
+                from atelier_sunset import instantane
+                from atelier_sunset3d import depuis_reel
+                snap = instantane(banc, 'reel', arg('board', 'gona'), self.notif_user())
+                return self.send(200, depuis_reel(snap))
             if path == '/api/atelier/snapshot':
                 mon, board = arg('monde', 'reel'), arg('board', 'gona')
                 try:

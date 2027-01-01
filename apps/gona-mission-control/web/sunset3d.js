@@ -10,27 +10,58 @@
   const $ = id => document.getElementById(id);
   const canvas = $('scene3d'), status = document.querySelector('[role=status]');
   const reduit = matchMedia('(prefers-reduced-motion: reduce)');
-  let T, renderer, demo;
+  const params = new URLSearchParams(location.search);
+  const reel = params.get('monde') === 'reel';
+  const board = params.get('board') === 'default' ? 'default' : 'gona';
+  if (reel) {
+    $('origine').textContent = 'Chargement du Kanban…';
+    $('legere').href = '/atelier?vue=sunset&monde=reel&board='+board;
+    $('bascule').href = '?vue=sunset3d&monde=demo';
+    $('bascule').textContent = 'Démo';
+  }
+  let T, renderer, source;
   try {
     const test = document.createElement('canvas');
     if (!(test.getContext('webgl2') || test.getContext('webgl'))) throw Error();
     T = await import('./vendor/three.module.min.js');
     renderer = new T.WebGLRenderer({canvas, alpha:true, antialias:true});
   } catch {
-    location.replace('/atelier?vue=sunset&monde=demo');
+    location.replace($('legere').href);
     return;
   }
-  try {
-    const res = await fetch('/api/atelier/sunset3d/demo');
+  const compteurs = ['atoi','blocages','resultats','production'];
+  async function charger(monde) {
+    const fictif = monde === 'demo';
+    const res = await fetch('/api/atelier/sunset3d/'+(fictif ? 'demo' : 'reel?board='+board));
     if (res.status !== 200) throw Error();
-    demo = await res.json();
-    if (demo?.fictif!==true || !demo.ok || demo.gona?.envoi!==false ||
-        !demo.compteurs || !Array.isArray(demo.postes) || demo.postes.length!==6 ||
-        !Object.keys(postes).every(id=>demo.postes.some(p=>p.id===id && p.mission))) throw Error();
-  } catch {
-    status.textContent = 'Démo fictive indisponible · utilisez le lien Vue légère';
-    return;
+    const d = await res.json();
+    if (d?.ok !== true || d.fictif !== fictif || d.monde !== monde || d.gona?.envoi !== false ||
+        (!fictif && d.board !== board) ||
+        !compteurs.every(k=>Number.isInteger(d.compteurs?.[k]) && d.compteurs[k]>=0) ||
+        !Array.isArray(d.postes) || d.postes.length !== 6 ||
+        !Object.keys(postes).every(id=>d.postes.some(p=>p?.id===id && p.mission?.etat_code))) throw Error();
+    return d;
   }
+  if (reel) {
+    try {
+      source = await charger('reel');
+      $('origine').textContent = 'Source réelle · lecture seule';
+    } catch {
+      $('origine').textContent = 'Source réelle indisponible';
+    }
+  }
+  if (!source) {
+    try {
+      source = await charger('demo');
+    } catch {
+      status.textContent = 'Démo fictive indisponible · utilisez le lien Vue légère';
+      return;
+    }
+  }
+  const repli = reel && source.fictif;
+  if (repli) $('origine').textContent = 'Source réelle indisponible · démo fictive';
+  const provenance = repli ? 'Démo fictive affichée · source réelle indisponible' :
+    source.fictif ? 'Données fictives · aucune donnée réelle' : 'Source réelle · Kanban '+board+' · lecture seule';
 
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(46, 1, .04, 150);
   const vec = (...args) => new T.Vector3(...args);
@@ -196,8 +227,8 @@
   }
   const detail = verifier(), collision = !!detail;
 
-  const parId = Object.fromEntries(demo.postes.map(p=>[p.id,p]));
-  for (const [id,n] of Object.entries(demo.compteurs)) $(id).textContent=n;
+  const parId = Object.fromEntries(source.postes.map(p=>[p.id,p]));
+  for (const id of compteurs) $(id).textContent=source.compteurs[id];
   const contenu = $('contenu'), fiche = $('fiche');
   const heure = at => at ? at.slice(11,19) : 'non renseignée';
   function ajouter(tag,texte,classe='',parent=contenu) {
@@ -216,11 +247,11 @@
   }
   const principale=parId['poste-1'].mission;
   const resume=$('focus');
-  ajouter('small',demo.compteurs.production+' en production · '+principale.responsable,'',resume);
+  ajouter('small',source.compteurs.production+' en production · '+principale.responsable,'',resume);
   ajouter('strong',principale.titre,'',resume);
-  ajouter('span',principale.etat+' · '+principale.blocage.cause,'',resume);
+  ajouter('span',principale.etat+(principale.blocage?.cause ? ' · '+principale.blocage.cause : ''),'',resume);
   resume.hidden=false;
-  const noms={agent:'Agent rétro',gona:demo.gona.nom};
+  const noms={agent:'Agent rétro',gona:source.gona.nom};
   let selection='', panneau='', suivi='', survol='', etape='ensemble', t=0, animation, mode='manuel';
   function afficher(type,id,mission=parId[id] ? id : suivi) {
     if (type===panneau && id===selection && mission===suivi) return;
@@ -239,7 +270,7 @@
         ligne.dataset.personnage=cle;
         ligne.onclick=()=>selectionner(cle);
       }
-      for (const p of demo.postes) {
+      for (const p of source.postes) {
         if (type==='active' && p.mission.etat_code!=='en_cours') continue;
         const m=p.mission, ligne=ajouter('button',p.nom);
         ligne.dataset.poste=p.id;
@@ -253,18 +284,18 @@
     } else if (type==='fil') {
       $('titre').textContent='GONA · conversation (lecture seule)';
       ajouter('b','Lecture seule · aucun envoi');
-      ajouter('p',demo.gona.role);
-      messages(demo.gona.fil);
-      ajouter('p',demo.gona.note);
+      ajouter('p',source.gona.role);
+      messages(source.gona.fil ?? []);
+      ajouter('p',source.gona.note);
     } else if (type==='fiche') {
       const {nom,zone,mission:m}=parId[id];
       $('titre').textContent=nom;
-      ajouter('small','Zone '+zone+' · '+m.ref);
+      ajouter('small','Zone '+zone+' · '+(m.ref ?? 'Référence non renseignée'));
       ajouter('h3',m.titre);
       ajouter('div','Responsable · '+m.responsable);
       ajouter('div','État · '+m.etat);
       ajouter('div','Dernière mise à jour · '+heure(m.maj));
-      ajouter('p',m.blocage ? '⚠ Blocage · '+m.blocage.cause : 'Aucun blocage',m.blocage?'alerte':'');
+      ajouter('p',m.blocage ? '⚠ Blocage'+(m.blocage.cause ? ' · '+m.blocage.cause : '') : 'Aucun blocage',m.blocage?'alerte':'');
       if (m.blocage) {
         const {categorie,detail,action}=m.blocage;
         if (categorie) ajouter('small',categorie[0].toUpperCase()+categorie.slice(1));
@@ -272,13 +303,13 @@
         if (action) ajouter('p','Action utile · '+action);
       }
       const a=m.avancement;
-      if (a) ajouter('p','Avancement déclaré · '+a.faites+'/'+a.total+' '+a.unite);
+      if (a) ajouter('p','Avancement déclaré · '+a.faites+(a.total == null ? '' : '/'+a.total)+' '+a.unite);
       if (m.resultat) ajouter('p',m.resultat);
-      if (m.echange.length) {
+      if (m.echange?.length) {
         ajouter('h3','Échange associé');
         messages(m.echange);
       } else ajouter('p','Aucun échange associé');
-      ajouter('small','Données fictives · référence Hermès/Kanban non connectée en V1');
+      ajouter('small',provenance);
     }
   }
 
@@ -346,7 +377,7 @@
   }
   function identifier(id) {
     survol=id;
-    status.textContent=id ? noms[id] || parId[id].nom : '';
+    status.textContent=repli ? 'Source réelle indisponible · démo fictive affichée' : id ? noms[id] || parId[id].nom : '';
   }
   const historique=[];
   function personnages(t) {
@@ -456,9 +487,11 @@
     dessiner();
     (avant?.focus?.isConnected && avant.focus!==document.body ? avant.focus : $('retour')).focus();
   }
-  function liste(type) {
+  function liste(type,explication='') {
     if (panneau!=='liste' && panneau!=='active') memoriser();
     afficher(type,selection);
+    contenu.querySelector('.explication')?.remove();
+    if (explication) contenu.prepend(ajouter('p',explication,'explication'));
     dessiner();
     $('fermer').focus();
   }
@@ -467,8 +500,14 @@
   const codes={decision:'a_toi',blocage:'bloque',resultat:'termine'};
   for (const bouton of document.querySelectorAll('[data-filtre]')) {
     const filtre=bouton.dataset.filtre;
-    bouton.onclick=()=>filtre==='active' ? liste('active') :
-      selectionner(demo.postes.find(p=>p.mission.etat_code===codes[filtre]).id);
+    bouton.onclick=()=>{
+      if (filtre==='active') return liste('active');
+      const poste=source.postes.find(p=>p.mission.etat_code===codes[filtre]);
+      if (poste) return selectionner(poste.id);
+      const vide={decision:'Aucune décision',blocage:'Aucun blocage',resultat:'Aucun résultat'};
+      const total=source.compteurs[bouton.querySelector('strong').id];
+      liste('liste',vide[filtre]+(total ? ' parmi les postes affichés' : ' dans la source'));
+    };
   }
   $('ensemble').onclick=()=>allerA(0);
   $('retour').onclick=$('fermer').onclick=fermer;
@@ -555,7 +594,7 @@
   window.__sunset3d={
     pret:true, ecran, visible:id=>!!atteint(ecran(id),id), collision, detail, allerA, rejouer, selectionner, fermer,
     etat:()=>({t,etape,selection,panneau,camera:xyz(camera.position),cible:xyz(cible),
-      suivi,mode,survol,collision,postes:Object.keys(postes)})
+      suivi,mode,monde:source.monde,fictif:source.fictif,survol,collision,postes:Object.keys(postes)})
   };
   personnages(0);
   placer(innerWidth<=660 ? vue(vec(-2.6,10,11),vec(-2.6,1,1.5)) : ensemble());
