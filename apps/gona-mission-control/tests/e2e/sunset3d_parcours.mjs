@@ -61,7 +61,7 @@ async function parcours(port,nom,width,height,repli=false) {
         } else if (t===15.5) {
           assert.equal(s.panneau,'fil');
           assert.match(texte,/Lecture seule · aucun envoi/);
-          assert.match(texte,/mannequin provisoire/);
+          assert.match(texte,/Direction · directrice 3D originale/);
           assert(await page.eval(`!document.querySelector('input,textarea,[contenteditable],form') &&
             !Array.from(document.querySelectorAll('button')).some(b=>/envoi|envoyer/i.test(b.innerText))`));
         } else assert.equal(s.panneau,'');

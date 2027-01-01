@@ -56,7 +56,7 @@ async function parcours(port,cookie,width,height) {
     await clic('[data-filtre=decision]');
     assert.match(await texte('#fiche'),/Aucune décision dans la source/);
     await clic('[data-personnage=gona]');
-    assert.match(await texte('#fiche'),/Direction · lecture Kanban.*fil de conversation n’est pas connecté/s);
+    assert.match(await texte('#fiche'),/Direction · directrice 3D originale.*fil de conversation n’est pas connecté/s);
     assert.equal(await page.eval("document.querySelectorAll('.message').length"),0);
     await clic('#bascule');
     await pret('demo');

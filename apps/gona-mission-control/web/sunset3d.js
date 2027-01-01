@@ -77,8 +77,8 @@
   const pierre = 0xe6e5e3, sol = 0x99999e, metal = 0x56565e, encre = 0x34343b;
   const vitrage = 0x8794a0;
   const cube = new T.BoxGeometry(), obstacles = [], cibles = [], opaques = [];
-  function bloc(x,y,z,w,h,d,c, {id, verre=0, parent=scene, solide=true} = {}) {
-    const mesh = new T.Mesh(cube, new T.MeshStandardMaterial({
+  function bloc(x,y,z,w,h,d,c, {id, verre=0, parent=scene, solide=true, geo=cube} = {}) {
+    const mesh = new T.Mesh(geo, new T.MeshStandardMaterial({
       color:c, transparent:!!verre, opacity:verre || 1, depthWrite:!verre
     }));
     mesh.position.set(x,y,z);
@@ -176,13 +176,12 @@
   }
 
   function mannequin(id) {
-    const direction=id==='gona';
-    const parent = new T.Group(), c = direction ? pierre : encre;
+    const parent = new T.Group(), c = encre;
     scene.add(parent);
     const piece = (...args) => bloc(...args,{parent,id});
     piece(0,.73,0,.56,.72,.4,c);
     piece(0,1.38,0,.68,.54,.54,c);
-    piece(0,1.39,.28,.54,.28,.04,direction ? encre : metal);
+    piece(0,1.39,.28,.54,.28,.04,metal);
     const pieds = [];
     for (const s of [-1,1]) {
       piece(s*.13,1.42,.31,.06,.1,.02,pierre);
@@ -191,7 +190,114 @@
     }
     return {parent,pieds};
   }
-  const agent = mannequin('agent'), gona = mannequin('gona').parent;
+
+  function directrice() {
+    const gris=0x6e727d, peau=0xf3efe9, noir=0x0b0c11, cuir=0x26262c, blanc=0xffffff;
+    const rond=new T.SphereGeometry(.5,10,7);
+    const fuseau=(haut,bas)=>new T.CylinderGeometry(haut/2,bas/2,1,10);
+    const droit=fuseau(1,1), manche=fuseau(1,.8);
+    function pivot(parent,nom,x=0,y=0,z=0) {
+      const joint=new T.Group();
+      joint.name=nom;
+      joint.position.set(x,y,z);
+      parent.add(joint);
+      return joint;
+    }
+    function forme(parent,geo,c,x,y,z,w,h,d,angle=0) {
+      const mesh=bloc(x,y,z,w,h,d,c,{parent,id:'gona',solide:false,geo});
+      mesh.rotation.z=angle;
+      return mesh;
+    }
+    // Deux segments pour interpoler les trois teintes sans texture.
+    const ruban=new T.BoxGeometry(1,1,1,2);
+    const teintes=[0xff796f,0xffca59,0x48daf2].map(c=>new T.Color(c));
+    const sommets=ruban.attributes.position, couleurs=[];
+    for (let i=0;i<sommets.count;i++) {
+      teintes[1+2*sommets.getX(i)].toArray(couleurs,3*i);
+    }
+    ruban.setAttribute('color',new T.Float32BufferAttribute(couleurs,3));
+    function prisme(parent,x,y,z,largeur,hauteur,angle) {
+      const mesh=forme(parent,ruban,blanc,x,y,z,largeur,hauteur,.009,angle);
+      mesh.material.vertexColors=true;
+      mesh.userData.emissive=new T.Color(0x43332a);
+    }
+
+    const racine=pivot(scene,'racine'), bassin=pivot(racine,'bassin',0,.88);
+    const torse=pivot(bassin,'torse',0,.095);
+    forme(torse,fuseau(1,.68),gris,0,.19,0,.39,.38,.225);
+    forme(bassin,fuseau(.68,1),gris,0,.01,0,.39,.2,.225);
+    forme(torse,droit,cuir,0,.014,0,.28,.036,.164);
+    forme(torse,rond,blanc,0,.014,.086,.036,.036,.018);
+    const cou=pivot(torse,'cou',0,.38);
+    forme(cou,droit,peau,0,.036,0,.095,.105,.095);
+    const tete=pivot(cou,'tete',0,.195);
+    forme(tete,new T.SphereGeometry(.5,16,12),peau,0,0,.025,.253,.316,.25);
+    // Carré court à gauche, longue mèche et barrette à droite.
+    forme(tete,fuseau(.85,1),gris,0,-.021,-.054,.318,.316,.223);
+    forme(tete,rond,gris,0,.107,-.015,.316,.205,.29);
+    forme(tete,rond,gris,-.118,-.036,.058,.081,.397,.108,.075);
+    forme(tete,rond,gris,.127,.013,.046,.062,.242,.112,.12);
+    forme(tete,rond,gris,-.055,.111,.102,.231,.094,.1,.49);
+    forme(tete,rond,gris,.088,.103,.091,.156,.085,.097,-.81);
+    prisme(tete,-.126,.065,.129,.099,.026,1.08);
+    for (const s of [-1,1]) {
+      const oeil=pivot(tete,'oeil',s*.051,.002,.138);
+      oeil.rotation.y=s*.38;
+      forme(oeil,rond,noir,0,0,0,.066,.049,.024);
+      prisme(oeil,0,0,.014,.046,.032,s*.08);
+      forme(oeil,cube,noir,0,.042,-.004,.056,.009,.009,-s*.12);
+      forme(torse,manche,blanc,s*.071,.212,.096,.073,.293,.036,-s*.43);
+      forme(torse,cube,blanc,s*.089,.345,.098,.12,.064,.039,-s*.56);
+    }
+    forme(tete,rond,0xd4afa0,0,-.036,.149,.019,.042,.026,-.14);
+    forme(tete,rond,noir,0,-.077,.135,.064,.013,.011,.09);
+
+    for (const s of [-1,1]) {
+      const droite=s<0, cote=droite?'Droite':'Gauche', brasCote=droite?'Droit':'Gauche';
+      const hanche=pivot(bassin,'hanche'+cote,s*.084);
+      hanche.rotation.z=droite?-.16:.035;
+      const cuisse=pivot(hanche,'jambe'+cote);
+      forme(cuisse,manche,gris,0,-.195,0,.165,.413,.18);
+      const tibia=pivot(cuisse,'tibia'+brasCote,0,-.395);
+      forme(tibia,droit,gris,0,-.165,0,.131,.35,.146);
+      const pied=pivot(tibia,'bottine'+cote,0,.395-.88/Math.cos(hanche.rotation.z));
+      pied.rotation.z=-hanche.rotation.z;
+      pied.rotation.y=s*.17;
+      forme(pied,droit,cuir,0,.119,0,.146,.169,.16);
+      forme(pied,rond,cuir,0,.062,.048,.155,.118,.273);
+      forme(pied,droit,noir,0,.017,.048,.16,.034,.274);
+
+      const epaule=pivot(torse,'epaule'+cote,s*.184,.326);
+      forme(epaule,rond,gris,0,0,0,.124,.121,.149);
+      const bras=pivot(epaule,'bras'+brasCote);
+      bras.rotation.z=droite?-.65:.16;
+      forme(bras,manche,gris,0,-.144,0,.12,.293,.132);
+      const avantBras=pivot(bras,'avantBras'+brasCote,0,-.29);
+      forme(avantBras,rond,gris,0,0,0,.098,.098,.108);
+      forme(avantBras,manche,gris,0,-.117,0,.103,.242,.115);
+      forme(avantBras,droit,blanc,0,-.244,0,.085,.024,.094);
+      const main=pivot(avantBras,'main'+cote,0,-.25);
+      forme(main,rond,peau,0,-.055,0,.075,.133,.067);
+      forme(main,rond,peau,-s*.033,-.043,.021,.036,.071,.04,-s*.38);
+      if (droite) {
+        avantBras.rotation.set(-.59,0,1.37,'ZXY');
+        main.rotation.z=.42;
+      }
+    }
+    const brasGauche=racine.getObjectByName('brasGauche');
+    const avantBrasGauche=racine.getObjectByName('avantBrasGauche');
+    function poser(temps,salut) {
+      const souffle=reduit.matches ? 0 : .018*Math.sin(temps*1.7);
+      torse.rotation.z=.029+souffle;
+      tete.rotation.z=-.055-souffle*.6-.13*salut;
+      tete.rotation.x=-.19*salut;
+      brasGauche.rotation.z=.16+.55*salut;
+      avantBrasGauche.rotation.set(-Math.PI*salut,0,-.16-.87*salut,'ZXY');
+    }
+    return {racine,poser};
+  }
+  const agent = mannequin('agent');
+  const direction=directrice(), gona=direction.racine;
   gona.scale.setScalar(1.2);
   gona.position.set(-2.15,etage,-5.85);
   const cameraGona=vec(-5.7,6.7,.1);
@@ -255,6 +361,7 @@
   let selection='', panneau='', suivi='', survol='', etape='ensemble', t=0, animation, mode='manuel';
   function afficher(type,id,mission=parId[id] ? id : suivi) {
     if (type===panneau && id===selection && mission===suivi) return;
+    if (panneau==='fil' && type!=='fil' && mode==='manuel') direction.poser(t,0);
     selection=id;
     panneau=type;
     suivi=mission;
@@ -365,6 +472,7 @@
     for (const mesh of cibles) {
       const id=mesh.userData.id;
       mesh.material.emissive.setHex(id===survol ? 0x996332 : id===selection ? 0x703423 : 0);
+      if (mesh.userData.emissive) mesh.material.emissive.add(mesh.userData.emissive);
     }
     renderer.render(scene,camera);
     Object.assign(document.body.dataset,{etape,selection,panneau,pret:'1'});
@@ -387,21 +495,24 @@
       const pas=t>2 && t<8 && !reduit.matches ? Math.sin((t-2)*Math.PI*3+i*Math.PI) : 0;
       p.position.set(p.position.x,.18+.12*Math.max(0,pas),.04+.18*pas);
     });
-    gona.rotation.y=Math.PI-(Math.PI-faceCamera)*doux(t,14,15.4);
+    const tour=reduit.matches ? Number(t>=14) : doux(t,14,15.4);
+    gona.rotation.y=Math.PI-(Math.PI-faceCamera)*tour;
+    direction.poser(t,reduit.matches ? Number(t>=14 && t<17) : doux(t,14.7,15.5)*(1-doux(t,17,17.7)));
   }
   function prise(secondes) {
     t=borne(secondes,0,20);
     const index=debut.findLastIndex(d=>d<=t);
     etape=etapes[index];
-    personnages(t);
     placer(cadrage(reduit.matches ? [0,3.8,5.45,7,8,11,8,15.5,19][index] : t));
     const fil=t>=15.25 && t<17;
     afficher(etape==='mission' ? 'fiche' : fil ? 'fil' : '',fil ? 'gona' : t>=8?'poste-1':'',t>=8?'poste-1':'');
+    personnages(t);
     if (t===20) mode='manuel';
     dessiner();
   }
   function pause() {
     cancelAnimationFrame(animation);
+    if (panneau==='fil') direction.poser(t,1);
     mode='manuel';
     identifier('');
   }
@@ -464,9 +575,16 @@
     if (id==='agent') accompagner();
     else if (id==='gona') {
       placer(cadrage(15.5));
-      gona.rotation.y=faceCamera;
       afficher('fil',id);
-      dessiner();
+      gona.rotation.y=faceCamera;
+      const depart=performance.now();
+      function saluer() {
+        const u=reduit.matches ? 1 : doux(performance.now()-depart,0,640);
+        direction.poser(t,u);
+        dessiner();
+        if (u<1) animation=requestAnimationFrame(saluer);
+      }
+      saluer();
     } else localiser(id);
     $('fermer').focus();
   }
@@ -476,7 +594,10 @@
     if (avant) {
       t=avant.t;
       personnages(t);
-      if (avant.panneau==='fil') gona.rotation.y=faceCamera;
+      if (avant.panneau==='fil') {
+        gona.rotation.y=faceCamera;
+        direction.poser(t,1);
+      }
       placer(avant.vue);
       afficher(avant.panneau,avant.selection,avant.suivi);
       fiche.scrollTop=avant.scroll;

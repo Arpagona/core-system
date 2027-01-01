@@ -6,6 +6,7 @@ Brouillon de travail de la PR liée à l'issue publique #328. Aucune production 
 
 - `GET /atelier?vue=sunset3d` : page expérimentale `web/sunset3d.html` (Three.js, volumes gris, démo fictive).
 - `GET /atelier` (ancienne vue) et `GET /atelier?vue=sunset` (vue légère Sunset) : **inchangés**, toujours servis comme avant.
+- Sur la mezzanine, sélectionner GONA dans la scène ou via `Liste` ouvre son fil en lecture seule. La directrice se tourne vers la caméra et salue de la main gauche. En mouvement réduit, elle prend directement la pose.
 - Repli : si WebGL est absent (ou si le module Three.js ne se charge pas), la page redirige vers la vue légère en conservant le mode demandé et le tableau en réel.
 
 ## Périmètre V1
@@ -48,15 +49,20 @@ Si la lecture échoue ou si la réponse est invalide, l’en-tête, le statut et
 - `server.py` : `send_atelier_page` accepte `vue=sunset3d` ; liste blanche statique : `/sunset3d.js`, `/sunset3d.css`, `/vendor/three.module.min.js` ; `/api/version` inclut `sunset3d.html`, `sunset3d.js`, `sunset3d.css`.
 - Fichiers de la vue actuelle (`sunset.*`, `atelier.*`, `app.js`) non modifiés.
 
+## GONA 3D
+
+GONA porte une veste grise à revers blancs et des bottines sombres. Son carré asymétrique, sa barrette et ses yeux prisme corail, or et cyan la distinguent des agents CRT sur roulettes. Le bassin, le torse, le cou, la tête et les membres sont articulés. La main droite reste sur la hanche et les pieds restent fixes pendant le salut. En démo et en réel, `gona.role` vaut `Direction · directrice 3D originale`.
+
+**Licence** — GONA 3D : création originale ARPAGONA (dérivée du SVG interne `web/sunset-gona.svg`), géométrie et matériaux écrits dans `web/sunset3d.js`, aucune licence tierce, aucun asset externe ; Three.js reste vendorisé 0.170.0 (MIT, `web/vendor/three.LICENSE.txt`).
+
 ## Three.js
 
 - Vendorisé : `web/vendor/three.module.min.js` (three 0.170.0, licence MIT, `web/vendor/three.LICENSE.txt`), servi en local par le serveur, aucune ressource externe (CSP `'self'`).
 
 ## Limites connues de la V1
 
-- Volumes gris uniquement : aucun habillage, texture ni GLB.
+- Villa en volumes gris, sans texture ni GLB.
 - Instantané sans actualisation automatique. Recharger la page pour relire le Kanban.
-- GONA = mannequin provisoire explicitement signalé, pas le personnage final.
 - Rendu logiciel sous Chrome headless avec SwiftShader.
 - Pas de test sur appareil pliable physique ; émulation de fenêtre.
 

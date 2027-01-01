@@ -20,6 +20,7 @@ class Demo(unittest.TestCase):
         self.assertEqual(d, demo())
         self.assertIs(d['fictif'], True)
         self.assertIs(d['gona']['envoi'], False)
+        self.assertEqual(d['gona']['role'], 'Direction · directrice 3D originale')
         texte = json.dumps(d, ensure_ascii=False)
         self.assertNotRegex(texte, r'(?i)/home|~|http|@|[<>]|[a-z]:\\\\')
         sans_refs = texte.replace('Hermès/Kanban', '').replace('démo/FICT-', '')
@@ -119,6 +120,7 @@ class DepuisReel(unittest.TestCase):
         self.assertEqual(d['compteurs'], dict(atoi=0, blocages=1, resultats=1, production=1))
         self.assertEqual(d['gona']['fil'], [])
         self.assertIs(d['gona']['envoi'], False)
+        self.assertEqual(d['gona']['role'], 'Direction · directrice 3D originale')
         self.assertNotRegex(json.dumps(d, ensure_ascii=False).replace('gona/', ''),
                             r'(?i)/|~|http|@|[<>]|privé|lecteur|pieces|journal')
 

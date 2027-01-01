@@ -46,7 +46,7 @@ def demo():
         'avertissement': "Données fictives. Hermès/Kanban reste la référence ; aucune donnée réelle n'est lue en V1.",
         'temps': '2027-01-01T17:42:00+01:00', 'seuil': 180, 'postes': postes,
         'gona': {
-            'nom': 'GONA', 'role': 'Direction · mannequin provisoire', 'envoi': False,
+            'nom': 'GONA', 'role': 'Direction · directrice 3D originale', 'envoi': False,
             'note': 'Lecture seule : aucun envoi possible depuis cette vue (V1).',
             'fil': [{'de': 'Thibaud', 'at': heure(40), 'texte': 'Que manque-t-il pour la démonstration ?'},
                     {'de': 'GONA', 'at': heure(41), 'texte': 'Le poste 1 attend encore la pièce jointe.'}],
@@ -119,7 +119,7 @@ def depuis_reel(snap):
         titre='Sunset Headquarters — source réelle',
         avertissement='Lecture Kanban réelle en lecture seule. Aucune donnée publiée par cette vue.',
         postes=postes,
-        gona=dict(nom='GONA', role='Direction · lecture Kanban', envoi=False, fil=[],
+        gona=dict(nom='GONA', role='Direction · directrice 3D originale', envoi=False, fil=[],
                   note='Source réelle : le fil de conversation n’est pas connecté à cette vue.'),
         compteurs=dict(atoi=sum(t['zone'] == 'atoi' for t in taches),
                        blocages=sum(bool(t['bloque']) for t in taches),
