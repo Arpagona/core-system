@@ -1412,7 +1412,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, depuis_reel(snap))
             if path == '/api/atelier/sunset3d/agents':
                 # Agents réellement actifs : télémétrie Atelier (workers vérifiés + Codex CLI vivants).
-                from atelier_actifs import MAX_ACTIFS, actifs, lier_postes, tronquer
+                from atelier_actifs import MAX_ACTIFS, actifs, lier_postes, racine_proc, tronquer
                 from atelier_sunset import instantane
                 from atelier_sunset3d import depuis_reel
                 mon, board = arg('monde', 'reel'), arg('board', 'gona')
@@ -1421,7 +1421,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, demo_agents())
                 if mon != 'reel':
                     return self.send(409, {'ok': False, 'erreur': 'Monde inconnu.'})
-                res = actifs(atelier_config(), board, limite=64)
+                res = actifs(atelier_config(), board, proc_root=racine_proc(), limite=64)
                 if res is None:
                     return self.send(503, {'ok': False, 'erreur': 'Lecture du Kanban indisponible.'})
                 snap = instantane(banc, 'reel', board, self.notif_user())

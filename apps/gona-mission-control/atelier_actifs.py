@@ -120,6 +120,11 @@ def _titre(cfg, board, carte):
     return ap.expurger(ligne[0], 200) if ligne and ligne[0] else None
 
 
+def racine_proc():
+    """Racine /proc pour repérer les Codex CLI vivants (surcharge de banc seulement)."""
+    return os.environ.get('ATELIER_PROC_ROOT') or '/proc'
+
+
 def candidats(cfg, board='gona', now=None, proc_root='/proc'):
     """Exécutions candidates (vivantes ou non) : runs en cours + groupes Codex CLI."""
     now = time.time() if now is None else now

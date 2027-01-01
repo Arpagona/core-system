@@ -1285,7 +1285,7 @@
     const r = canvas.getBoundingClientRect(), zone = bullesZone.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const obstacles = opaques.filter(visibles);
-    const placees = [], candidates = [];
+    const candidates = [];
     for (const a of actifs) {
       let b = bulles.get(a.id);
       if (!b) {
@@ -1311,7 +1311,7 @@
       b.dataset.sans = a.mission ? '0' : '1';
       const t = terminaux.get(a.id);
       if (!t) { b.hidden = true; continue; }
-      ancreBulles.set(t.parent.position.x, 1.42, t.parent.position.z);
+      ancreBulles.set(t.parent.position.x, 1.5, t.parent.position.z);
       const p = ancreBulles.clone().project(camera);
       if (p.z > 1 || p.z < -1 || Math.abs(p.x) > 1.08 || Math.abs(p.y) > 1.08) { b.hidden = true; continue; }
       // Occlusion : un mur ou un meuble opaque devant l'ancre masque la bulle.
@@ -1323,35 +1323,79 @@
       // Coordonnées relatives à la couche des bulles (superposée au canvas), pas au viewport.
       candidates.push({b, x:r.left-zone.left+(p.x+1)*r.width/2, y:r.top-zone.top+(1-p.y)*r.height/2});
     }
-    // Anti-chevauchement : de haut en bas, décalage vertical puis latéral borné.
-    candidates.sort((u,v)=>u.y-v.y || u.x-v.x);
+    // Points à ne pas recouvrir : les postes cliquables et GONA. Une bulle les évite,
+    // sinon un clic sur le bureau ouvrirait l'agent au lieu de la mission.
+    const proteges = [];
+    for (const id of [...Object.keys(postes), 'gona']) {
+      // Point où un clic sélectionnerait le poste ou GONA (même règle que le clic, bulles ignorées).
+      const points = cibles.filter(m=>m.visible && m.userData.id===id).map(m=>{
+        const v = m.getWorldPosition(pointProtege).project(camera);
+        return {vx:r.left+(v.x+1)*r.width/2, vy:r.top+(1-v.y)*r.height/2,
+          x:r.left-zone.left+(v.x+1)*r.width/2, y:r.top-zone.top+(1-v.y)*r.height/2};
+      }).filter(p=>p.vx>=r.left && p.vx<=r.right && p.vy>=r.top && p.vy<=r.bottom);
+      if (!points.length) continue;
+      const q = points.find(p=>pointer({clientX:p.vx, clientY:p.vy})===id) || points[0];
+      proteges.push({x:q.x, y:q.y});
+    }
+    // Placement : chaque bulle part de son ancre et monte par pas de 12 px tant
+    // qu'elle recouvre un point protégé (poste, GONA) ou une autre bulle. Détente
+    // itérative : on répète tant qu'une bulle bouge.
     const largeur = canvas.clientWidth, hauteur = canvas.clientHeight;
+    candidates.sort((u,v)=>v.y-u.y || u.x-v.x);     // ancres les plus basses d'abord
     for (const o of candidates) {
-      const l = o.b.offsetWidth || 150, h = o.b.offsetHeight || 26;
-      let x = borne(o.x, l/2+4, Math.max(l/2+4, largeur-l/2-4));
-      let y = borne(o.y, 24, Math.max(24, hauteur-4));
-      for (let essai=0; essai<12; essai++) {
-        const choc = placees.find(q=>Math.abs(q.x-x) < (q.l+l)/2+4 && Math.abs(q.y-y) < (q.h+h)/2+2);
-        if (!choc) break;
-        y = choc.y + (choc.h+h)/2 + 4;
-        if (y > hauteur-4) {
-          y = borne(choc.y - (choc.h+h)/2 - 4, 24, hauteur-4);
-          x = borne(choc.x + (choc.l+l)/2 + 6, l/2+4, Math.max(l/2+4, largeur-l/2-4));
+      o.l = o.b.offsetWidth || 150; o.h = o.b.offsetHeight || 26;
+      o.plancher = o.h + 6;
+      o.x = borne(o.x, o.l/2+4, Math.max(o.l/2+4, largeur-o.l/2-4));
+      o.y = borne(o.y, o.plancher, Math.max(o.plancher, hauteur-4));
+    }
+    const chevauche = (o, p) => Math.abs(p.x-o.x) < (p.l+o.l)/2+4 && Math.abs(p.y-o.y) < (p.h+o.h)/2+2;
+    const genePoint = (o, p) => Math.abs(p.x-o.x) <= o.l/2+6 && p.y <= o.y+6 && p.y >= o.y-o.h-6;
+    // Placement séquentiel : chaque bulle monte au-dessus des précédentes et des points
+    // protégés (jamais toutes ensemble, sinon elles montent en bloc et restent jointives).
+    const degage = o => !proteges.some(p=>genePoint(o,p)) &&
+      !candidates.some(q=>q!==o && chevauche(o,q));
+    for (let tour=0; tour<3; tour++) {
+      for (let i=0; i<candidates.length; i++) {
+        const o = candidates[i];
+        for (let pas=0; pas<60; pas++) {
+          if (degage(o) || o.y - 12 < o.plancher) break;
+          o.y -= 12;
         }
       }
-      placees.push({x, y, l, h});
-      o.b.style.left = x+'px';
-      o.b.style.top = y+'px';
-      Object.assign(o.b.dataset, {x:Math.round(x), y:Math.round(y)});
+    }
+    // Écran étroit ou pile dense : si le plafond est atteint, décalage latéral par pas.
+    for (const o of candidates) {
+      if (degage(o)) continue;
+      const x0 = o.x, y0 = o.y;
+      let placé = false;
+      for (let k=1; k<=8 && !placé; k++) {
+        for (const signe of [1, -1]) {
+          const x = borne(x0 + signe*k*(o.l/2+10), o.l/2+4, Math.max(o.l/2+4, largeur-o.l/2-4));
+          if (Math.abs(x - x0) < k*(o.l/2+10) - 2) continue;      // bord atteint
+          for (let essai=0; essai<40 && !placé; essai++) {
+            o.x = x; o.y = Math.max(o.plancher, y0 - essai*12);
+            if (degage(o)) placé = true;
+            if (o.y <= o.plancher) break;
+          }
+          if (!placé) { o.x = x0; o.y = y0; }
+        }
+      }
+    }
+    for (const o of candidates) {
+      o.b.style.left = o.x+'px';
+      o.b.style.top = o.y+'px';
+      Object.assign(o.b.dataset, {x:Math.round(o.x), y:Math.round(o.y)});
     }
   }
-  const ancreBulles = vec(), viseurBulles = new T.Raycaster();
+  const ancreBulles = vec(), pointProtege = vec(), viseurBulles = new T.Raycaster();
   function provenanceActifs() {
     if (actifsErreur) return 'Activité non vérifiée · dernière lecture '+
       (actifsDernierSucces ? new Date(actifsDernierSucces).toTimeString().slice(0,8) : 'inconnue');
     return 'Télémétrie Atelier · lecture seule'+(actifsInfo.temps ? ' · relevé '+heure(actifsInfo.temps) : '');
   }
   function listerActifs() {
+    // Rien à dire (source vide ou panne silencieuse) : pas de section, la liste reste lisible.
+    if (!actifs.length && !actifsErreur) return;
     ajouter('h3','Agents réellement actifs · '+actifs.length,'',contenu);
     if (!reel) ajouter('p','Démo fictive : agents d’exemple, aucune activité réelle.','explication');
     if (!actifs.length) {
@@ -1452,6 +1496,7 @@
       setInterval(horlogeActifs, 1000);
     } else {
       chargerActifs().then(d=>{
+        if (indisponible) return;
         actifsPret = true;
         actifsInfo = {total:d.total, tronque:d.tronque, temps:d.temps || null, seuil:d.seuil};
         actifsCle = JSON.stringify(d.agents);

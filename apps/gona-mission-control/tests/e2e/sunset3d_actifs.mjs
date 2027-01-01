@@ -3,15 +3,17 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch, newPage, sleep } from './cdp.mjs';
 
 const tmp = mkdtempSync(join(tmpdir(), 'sunset3d-actifs-'));
 const db = join(tmp, 'boards/gona/kanban.db');
+const proc = join(tmp, 'proc');
+mkdirSync(proc, {recursive: true});
 const env = {...process.env, HOME: tmp, TMPDIR: tmp, HERMES_KANBAN_DB: db, ATELIER_GONA_DB: db,
-  ATELIER_QCM_DIR: join(tmp, 'qcm'), GONA_MC_ATELIER: '1', GONA_MC_BRIDGE_KEY_FILE: ''};
+  ATELIER_QCM_DIR: join(tmp, 'qcm'), ATELIER_PROC_ROOT: proc, GONA_MC_ATELIER: '1', GONA_MC_BRIDGE_KEY_FILE: ''};
 const base = 'http://127.0.0.1:18747';
 const url = base + '/atelier?vue=sunset3d';
 const options = ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'];
@@ -28,6 +30,16 @@ function planPayload(labels) {
   const note = 'MC_PLAN_V1 ' + JSON.stringify({steps, next: steps.find(s => !s.done)?.label || 'Fin'});
   return JSON.stringify({note}).replace(/'/g, "''");
 }
+
+// Faux /proc : un Codex CLI Astra vivant, sans carte (donc sans attribution).
+function cliAstra(pid) {
+  const d = join(proc, String(pid));
+  mkdirSync(d, {recursive: true});
+  writeFileSync(join(d, 'cmdline'), Buffer.from('codex\0exec\0-m\0gpt-6.3-astra\0-s\0danger-full-access\0--skip-git-repo-check\0'.replace(/\\0/g, '\0')));
+  writeFileSync(join(d, 'stat'), `${pid} (codex) S 1 ${pid} 0`);
+  writeFileSync(join(d, 'environ'), 'PATH=/usr/bin');
+}
+function retirerCli(pid) { rmSync(join(proc, String(pid)), {recursive: true, force: true}); }
 
 function runActif(id, task, pid, {battement = -3, plan = null} = {}) {
   const t = epoque();
@@ -63,7 +75,8 @@ async function parcours(port, cookie, pidServeur, width, height) {
     for (let i = 0; i < liste.length; i++) for (let j = i + 1; j < liste.length; j++) {
       const a = liste[i].r, b = liste[j].r;
       const choc = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-      assert(!choc, `bulles superposées ${liste[i].id} / ${liste[j].id}`);
+      assert(!choc, `bulles superposées ${liste[i].id} / ${liste[j].id} ` +
+        JSON.stringify(liste.map(b=>[b.id, Math.round(b.r.x), Math.round(b.r.y), Math.round(b.r.w), Math.round(b.r.h)])));
     }
     const cadre = await page.eval(`(()=>{const q=document.querySelector('#scene3d').getBoundingClientRect();
       return {x:q.x,y:q.y,w:q.width,h:q.height}})()`);
@@ -90,6 +103,9 @@ async function parcours(port, cookie, pidServeur, width, height) {
     assert(demo.some(b => b.texte.includes('—') && b.texte.includes('Sans attribution') && b.sans === '1'));
     assert(!demo.some(b => /gona/i.test(b.texte)), 'GONA jamais une bulle d’agent');
     await sansChevauchement();
+    // Les bulles s'écartent des bureaux : un poste reste cliquable sous une bulle voisine.
+    for (const id of ['poste-1', 'poste-2'])
+      assert.equal(await page.eval(`window.__sunset3d.visible('${id}')`), true, id + ' cliquable malgré les bulles');
     // Titre court lisible, titre complet au clic + progression réelle.
     const avant = await etat();
     await clic('.bulle[data-actif="demo:1"]');
@@ -177,7 +193,9 @@ async function parcours(port, cookie, pidServeur, width, height) {
         const e=b.getBoundingClientRect(); return {t:e.top,h:e.height,l:e.left,w:e.width,style:b.style.cssText,y:b.dataset.y,masquee:b.hidden}})()`),
       cam: (await etat()).camera, cible: (await etat()).cible, canvas: await page.eval("JSON.stringify(document.querySelector('#scene3d').getBoundingClientRect())")}));
     assert(proche.bas <= posteProche.y, 'bulle ancrée au-dessus du terminal en vue rapprochée');
-    assert(Math.abs(proche.millieu - posteProche.x) < 120);
+    assert(Math.abs(proche.millieu - posteProche.x) < 220, 'bulle proche de son terminal');
+    // La bulle ne recouvre jamais le poste : un clic sur le bureau ouvre la mission, pas l'agent.
+    assert.equal(await page.eval("window.__sunset3d.visible('poste-2')"), true, 'poste 2 toujours cliquable');
     assert.match(await texte('#fiche'), /Mission active/, 'titre dans la fiche');
     // Occlusion : caméra passée derrière le bureau, la bulle se masque au lieu de flotter sur le décor.
     if (width >= 800) {
@@ -241,6 +259,21 @@ async function parcours(port, cookie, pidServeur, width, height) {
     // Les deux terminaux sont à des places distinctes devant le poste (pas l'un dans l'autre).
     assert.equal(await page.eval(`(()=>{const e=window.__sunset3d.ecran('actif:run:8'),f=window.__sunset3d.ecran('actif:run:9');
       return Math.hypot(e.x-f.x,e.y-f.y)>4})()`), true);
+    // Codex CLI vivant sans carte : affiché comme agent actif, sans attribution.
+    cliAstra(9001);
+    sql(`insert into task_events (task_id,run_id,kind,payload,created_at) values ('t_run',8,'heartbeat','{}',${epoque()});`);
+    assert(await page.waitFor("window.__sunset3d.etat().actifs.some(a=>a.id.startsWith('cli:'))", 8000),
+      'Codex CLI détecté');
+    let cli = (await etat()).actifs.find(a => a.id.startsWith('cli:'));
+    assert.equal(cli.poste, null);
+    assert.equal(cli.mission, null);
+    assert.equal(cli.observe, true);
+    assert.equal(cli.nom, 'Astra');
+    assert.equal(cli.genre, 'processus');
+    assert((await bulles()).some(b => b.texte.includes('Sans attribution')), 'bulle sans attribution');
+    retirerCli(9001);
+    sql(`insert into task_events (task_id,run_id,kind,payload,created_at) values ('t_run',9,'heartbeat','{}',${epoque()});`);
+    assert(await page.waitFor("window.__sunset3d.etat().actifs.length===2", 8000), 'Codex CLI parti');
     // Panne du flux d'agents : dernier état conservé, signalé non vérifié, puis péremption.
     await page.cmd('Fetch.enable', {patterns: [{urlPattern: base + '/api/atelier/sunset3d/agents*'}]});
     page.on(({method, params}) => {

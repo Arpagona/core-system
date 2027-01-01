@@ -114,7 +114,8 @@ async function parcours(port,nom,width,height,repli=false) {
       }
       const requetes=page.events.filter(e=>e.method==='Network.requestWillBeSent').map(e=>e.params.request);
       assert(requetes.every(r=>r.method==='GET' && r.url.startsWith(BASE+'/')));
-      assert.deepEqual(requetes.filter(r=>r.url.includes('/api/')).map(r=>r.url),[BASE+'/api/atelier/sunset3d/demo']);
+      assert.deepEqual(requetes.filter(r=>r.url.includes('/api/')).map(r=>r.url).sort(),
+        [BASE+'/api/atelier/sunset3d/agents?monde=demo',BASE+'/api/atelier/sunset3d/demo']);
     }
     if (nom==='bureau') {
       // Simuler une API inaccessible, sans modifier la session des autres formats.
