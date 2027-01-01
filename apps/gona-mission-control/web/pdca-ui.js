@@ -497,7 +497,7 @@ const PdcaUI = (() => {
   const today = () => new Date().toLocaleDateString('sv-SE');
   const plain = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const keyOf = c => c.set + '/' + c.id;
-  let pending = null, filter = '', later = false, listening = null;
+  let pending = null, filter = '', listening = null;
   const busy = new Set();
   function describe(c) {
     const q = c.question.trim(), a = c.aide || '';
@@ -598,7 +598,7 @@ const PdcaUI = (() => {
       c = {...c, aide:context(c)};
       info = {...info, headline:c.question.split(". J'envoie")[0], why:''};
     }
-    const card = carteQuestion(c, true), key = keyOf(c);
+    const card = carteQuestion(c, true);
     card.classList.add('at-card',info.gesture ? 'iris' : 'cyan'); card.tabIndex = 0;
     const head = el('div', null, 'at-head'), body = el('div',null,'at-copy');
     head.append(el('strong',info.gesture ? 'À faire' : 'À décider'),el('span',info.project.charAt(0).toUpperCase()+info.project.slice(1)));
@@ -626,12 +626,24 @@ const PdcaUI = (() => {
     const tomorrow = () => { const d = new Date(); d.setDate(d.getDate()+1); return d.toLocaleDateString('sv-SE'); };
     const when = el('input'); when.type='date'; when.min=tomorrow(); when.setAttribute('aria-label','Revoir à partir du');
     const picker = el('div',null,'at-picker'); picker.hidden=true;
-    const defer = v => {
-      if (!store(key,v)) { picker.hidden=false; picker.append('Stockage indisponible.'); return; }
-      render();
+    const etat = el('span',null,'at-pick-etat'); etat.setAttribute('role','status');
+    const reporter = btn('Reporter',()=>{
+      when.min=tomorrow(); when.required=true;
+      if (!when.reportValidity()) return;
+      // Report daté côté serveur : la question quitte la liste, la pastille et les alertes jusqu'à cette date.
+      defer(when.value);
+    });
+    const defer = async v => {
+      reporter.disabled = true; etat.textContent='Enregistrement…';
+      try {
+        await api('/api/qcm/report', {set:c.set, item:c.id, date:v});
+        qcm.items = (qcm.items || []).filter(x => !(x.set === c.set && x.id === c.id));
+        if (typeof Notifs !== 'undefined' && Notifs.refresh) Notifs.refresh();
+        render();
+      } catch (e) { etat.textContent = (e.message || 'Report non enregistré.') + ' Réessaie.'; reporter.disabled = false; }
     };
-    picker.append('Sur cet appareil',when,btn('Reporter',()=>{when.min=tomorrow();when.required=true;if(when.reportValidity()) defer(when.value);}));
-    foot.append(later ? btn('Revoir maintenant · '+date(stored(key)),()=>defer('')) : btn('Plus tard',()=>{picker.hidden=!picker.hidden;if(!picker.hidden)when.focus();}),
+    picker.append('Revoir à partir du',when,reporter,etat);
+    foot.append(btn('Plus tard',()=>{picker.hidden=!picker.hidden;if(!picker.hidden)when.focus();}),
       btn('Suivante ↓',()=>step(1)));
     card.prepend(body); card.append(foot,picker); card.dataset.search=plain([c.titre,c.question,c.aide,...c.choices.map(x=>x.label)].join(' '));
     return card;
@@ -639,9 +651,7 @@ const PdcaUI = (() => {
   function inbox(root) {
     const bar=el('div',null,'at-bar'), search=el('input',null,'sv-search');
     search.type='search'; search.placeholder='Rechercher'; search.value=filter; search.setAttribute('aria-label','Rechercher dans les actions');
-    const all=(qcm.items || []).map(c=>({c,info:describe(c),deferred:stored(keyOf(c))>today()}));
-    const n=all.filter(x=>x.deferred).length;
-    if (!n) later=false;
+    const all=(qcm.items || []).map(c=>({c,info:describe(c)}));
     const hist=el('div',null,'at-history'); hist.hidden=true;
     for (const h of qcm.historique || []) hist.append(el('p',date(String(h.ts).slice(0,10))+' · '+h.question),el('strong',h.label));
     const list=el('ul'); for(const d of lancements()) list.append(ligneLancement(d));
@@ -659,10 +669,9 @@ const PdcaUI = (() => {
     if(lancements().some(d=>d.etat==='echec')) main.append(el('p','Un lancement a échoué. Voir l’historique.','error'));
     for(const error of [qcm.erreur,questions.erreur,data.gestes?.erreur,questions.brut]) if(error) main.append(el('p',error,'error'));
     const alerts=aCompleter(true); if(alerts?.childElementCount) main.append(alerts);
-    if(n)main.append(btn(later?'← Maintenant ('+(all.length-n)+')':'Reportées ('+n+')',()=>{later=!later;render();}));
-    const cards=all.filter(x=>x.deferred===later).sort((a,b)=>a.info.rank-b.info.rank || (a.info.dateDue || 'z').localeCompare(b.info.dateDue || 'z')).map(x=>focusCard(x.c,x.info));
+    const cards=all.slice().sort((a,b)=>a.info.rank-b.info.rank || (a.info.dateDue || 'z').localeCompare(b.info.dateDue || 'z')).map(x=>focusCard(x.c,x.info));
     main.append(...cards);
-    if(!later){
+    {
       const ul=el('ul',null,'at-others');
       for(const q of questions.items || []) ul.append(question(q));
       const seen=new Set(all.map(x=>x.c.card));
@@ -679,13 +688,66 @@ const PdcaUI = (() => {
       filter=search.value;
       for(const card of cards)card.hidden=!plain(card.dataset.search || card.textContent).includes(plain(filter.trim()));
       empty.hidden=cards.some(x=>!x.hidden) || !!main.querySelector('.error');
-      empty.textContent=filter?'Aucun résultat':n?'Rien d’autre pour le moment.':'✓  Aucune réponse en attente.';
+      empty.textContent=filter?'Aucun résultat':'✓  Aucune réponse en attente.';
     };
     search.oninput=apply;apply();
   }
+
+  // Anciens reports locaux du navigateur (clés localStorage « atoi.<lot>/<item> » = date) : lus une fois et transmis
+  // au serveur, sans jamais être modifiés ni supprimés. La source de vérité des reports est désormais le serveur
+  // (qcm.py, reports.json) : la question sort de la liste, des compteurs, de la pastille et des alertes jusqu'au jour choisi.
+  const reportsSync = (async () => {
+    try {
+      const envois = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || '';
+        const m = /^atoi\.([a-z0-9][a-z0-9_.-]{0,63})\/([a-z0-9][a-z0-9_.-]{0,63})$/.exec(k);
+        const v = m ? String(localStorage.getItem(k) || '') : '';
+        if (!m || !/^\d{4}-\d\d-\d\d$/.test(v) || v <= today()) continue;
+        envois.push([m[1], m[2], v]);
+      }
+      for (const [set, item, date] of envois) {
+        try {
+          await fetch('/api/qcm/report', {method:'POST', headers:{'X-Gona':'1','Content-Type':'application/json'},
+            body:JSON.stringify({set, item, date, sync:true})});
+        } catch (e) { /* réessayé au prochain chargement ; la clé locale reste intacte */ }
+      }
+    } catch (e) { /* stockage indisponible : rien à transmettre */ }
+  })();
+  if (typeof window !== 'undefined') window.MCReportsSync = reportsSync;
+
+  // Changement de jour : à l'échéance, une question encore en attente revient sans rechargement (liste et pastille).
+  let jourVu = null, minuteurJour = null;
+  const prochaineMinuit = () => {
+    const d = new Date(), n = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 2);
+    return Math.max(1000, n - d);
+  };
+  function verifierJour() {
+    const t = today();
+    if (jourVu === null) { jourVu = t; return false; }
+    if (jourVu === t) return false;
+    jourVu = t;
+    if (typeof Notifs !== 'undefined' && Notifs.refresh) {
+      Notifs.refresh();
+      setTimeout(() => { try { Notifs.refresh(); } catch (e) {} }, 20000);   // après l'expiration du cache serveur (15 s)
+    }
+    const page = $p('view-pdca');
+    if (qcm && page && !page.hidden) {
+      lireQcm().then(() => { if (data) render(); });
+    }
+    return true;
+  }
+  function planifierJour(delai) {
+    if (minuteurJour) clearTimeout(minuteurJour);
+    minuteurJour = setTimeout(() => { verifierJour(); planifierJour(); }, delai == null ? prochaineMinuit() : delai);
+    return minuteurJour;
+  }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange',()=>{if(document.hidden){pending?.cancel();listening?.();}});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)verifierJour();});
+    document.addEventListener('notifs:changed',()=>verifierJour());
     document.addEventListener('DOMContentLoaded',()=>{
+      planifierJour();
       const page = $p('view-pdca');
       if (page) new MutationObserver(()=>{if(page.hidden){pending?.cancel();listening?.();}}).observe(page,{attributes:true,attributeFilter:['hidden']});
     });
@@ -702,6 +764,7 @@ const PdcaUI = (() => {
     });
   }
   function render() {
+    jourVu = today();
     const root=$p('pdca-root'); pending?.cancel(); listening?.();root.replaceChildren();
     const classic=stored('classic')==='1';root.classList.toggle('at',!classic);root.classList.toggle('sv',!classic);
     if(!classic) { inbox(root); return; }
@@ -711,12 +774,15 @@ const PdcaUI = (() => {
   }
 
   async function load() {
+    if (typeof window !== 'undefined' && window.MCReportsSync) await window.MCReportsSync.catch(() => {});
     const res = await fetch('/api/pdca').catch(() => null);
     const s = res?.ok ? await res.json().catch(()=>null) : null;
     data = s?.enabled ? s : {domaines:{},gestes:{erreur:'Suivi des gestes indisponible.'}};
     await Promise.all([lireQuestions(), lireQcm(), lireArgent()]);
     render();
   }
-  return { dirtyMail, load, render, parseQuestions, _set(d, f, q, c, a) { data = d; questions = q === undefined ? questions : q; if (c !== undefined) qcm = c; if (a !== undefined) argent = a; } };
+  return { dirtyMail, load, render, parseQuestions, _verifierJour: verifierJour, _planifierJour: planifierJour,
+    _etatJour() { return {jourVu, minuteur: !!minuteurJour}; },
+    _set(d, f, q, c, a) { data = d; questions = q === undefined ? questions : q; if (c !== undefined) qcm = c; if (a !== undefined) argent = a; } };
 })();
 if (typeof module !== "undefined") module.exports = PdcaUI;

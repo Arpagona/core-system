@@ -35,7 +35,9 @@ import sqlite3
 import subprocess
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import config
 import declencheur
@@ -53,6 +55,8 @@ ATTENTE_PERIMEE_S = HOOK_WAIT_S + 120
 BOARD_RE = re.compile(r'[a-z0-9][a-z0-9_-]{0,40}')
 ID_RE = re.compile(r'[a-z0-9][a-z0-9_.-]{0,63}')
 CARD_RE = re.compile(r't_[0-9a-f]{8}')
+JOUR_RE = re.compile(r'\d{4}-\d{2}-\d{2}')
+FUSEAU = ZoneInfo('Europe/Paris')   # la date d'échéance d'un report est un jour français
 
 
 class QcmError(ValueError):
@@ -253,12 +257,93 @@ def _reprises_recentes(done, limite=86400):
     return out
 
 
+def aujourd_hui():
+    """Jour de référence en France. Les tests d'horloge remplacent `_maintenant`."""
+    return _maintenant().date()
+
+
+def _maintenant():
+    """Point d'entrée unique de l'horloge des reports (jours, fuseau Europe/Paris)."""
+    return datetime.now(FUSEAU)
+
+
+def _reports_path():
+    return QCM_DIR / 'reports.json'
+
+
+def _lire_reports():
+    """Reports connus : {'lot/item': 'AAAA-MM-JJ'} (date de réapparition). Lecture tolérante."""
+    try:
+        d = json.loads(_reports_path().read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    return {k: v for k, v in d.items()
+            if isinstance(k, str) and '/' in k and isinstance(v, str) and JOUR_RE.fullmatch(v)}
+
+
+def _reports_actifs():
+    """Reports encore en cours : la date de réapparition est strictement après aujourd'hui."""
+    jour = _maintenant().date().isoformat()
+    return {k: v for k, v in _lire_reports().items() if v > jour}
+
+
+def _ecrire_reports(d):
+    QCM_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = _reports_path().with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, _reports_path())
+
+
+def report(set_id, item_id, date_iso, sync=False):
+    """Reporte une question jusqu'au jour `date_iso` (futur) : elle disparaît de la liste, des compteurs,
+    de la pastille et des alertes, puis revient le matin de `date_iso` si elle attend encore.
+    `sync=True` : report venu d'un ancien stockage local du navigateur. Il ne remplace jamais un report
+    déjà enregistré (il ne peut que créer l'absence de report)."""
+    if not (isinstance(set_id, str) and ID_RE.fullmatch(set_id) and isinstance(item_id, str) and ID_RE.fullmatch(item_id)):
+        raise QcmError('Report invalide.', 'report_invalide')
+    if not isinstance(date_iso, str) or not JOUR_RE.fullmatch(date_iso):
+        raise QcmError('Date de report invalide.', 'report_invalide')
+    try:
+        jour_voulu = datetime.strptime(date_iso, '%Y-%m-%d').date()
+    except ValueError:
+        raise QcmError('Date de report invalide.', 'report_invalide')
+    if not isinstance(sync, bool):
+        raise QcmError('Report invalide.', 'report_invalide')
+    aujourd = _maintenant().date()
+    if jour_voulu <= aujourd:
+        if sync:
+            return {'ok': True, 'set': set_id, 'item': item_id, 'date': date_iso, 'ignore': True}
+        raise QcmError('Choisis une date après aujourd’hui.', 'report_invalide')
+    cle = '%s/%s' % (set_id, item_id)
+    with _verrou():
+        s = next((x for x in _sets() if x['id'] == set_id), None)
+        item = next((i for i in (s or {}).get('items', []) if isinstance(i, dict) and i.get('id') == item_id), None)
+        if not item:
+            raise QcmError('Cette question n’est plus ouverte.', 'question_inconnue')
+        if (set_id, item_id) in _answers():
+            raise QcmError('Cette question est déjà répondue.', 'question_inconnue')
+        d = {k: v for k, v in _lire_reports().items() if v > aujourd.isoformat()}
+        if sync and cle in d:
+            return {'ok': True, 'set': set_id, 'item': item_id, 'date': d[cle], 'conserve': True}
+        d[cle] = date_iso
+        _ecrire_reports(d)
+    return {'ok': True, 'set': set_id, 'item': item_id, 'date': date_iso}
+
+
 def snapshot():
-    """Questions en attente (ordre du lot, puis `ordre`) et compteurs par lot."""
+    """Questions en attente (ordre du lot, puis `ordre`) et compteurs par lot.
+    Les questions reportées à une date future sont absentes : ni liste, ni compteur, ni pastille, ni alerte."""
     done = _answers()
     anciens = set()
     mails = veille_mail.index(PROFILE, anciens)
     items, lots, historique = [], [], []
+    actifs = _reports_actifs()
     reprises = _reprises_recentes(done)   # y compris les lots déjà rangés (reprise réussie)
     for s in _sets():
         # L’ancienne demande de reformulation est remplacée par l’éditeur, sans répondre ni effacer le lot.
@@ -269,6 +354,7 @@ def snapshot():
                      key=lambda i: (i.get('ordre', 0), i['id']))
         reste = [i for i in its if (s['id'], i['id']) not in done or (
             (s['id'], i['id']) in mails and done[s['id'], i['id']]['choice'] == 'modif')]
+        visibles = [i for i in reste if '%s/%s' % (s['id'], i['id']) not in actifs]
         rep_vue = _vue_reprise(s['id'])
         lots.append({'id': s['id'], 'titre': s.get('titre', s['id']), 'card': s.get('card'),
                      'total': len(its), 'repondues': len(its) - len(reste), 'maj': _etat_hook(s['id']),
@@ -279,7 +365,7 @@ def snapshot():
                 # Jamais de texte libre ni de détail technique dans l’historique.
                 label = next((c['label'] for c in i['choices'] if c['id'] == rep.get('choice')), 'Réponse enregistrée')
                 historique.append({'ts': rep.get('ts', ''), 'question': i['question'], 'label': label})
-        for i in reste:
+        for pos, i in enumerate(visibles, 1):
             items.append({'set': s['id'], 'id': i['id'], 'ordre': i.get('ordre', 0), 'titre': s.get('titre', s['id']),
                           'card': s.get('card'), 'question': i['question'], 'aide': i.get('aide', ''),
                           'genre': s.get('genre', ''), 'origine': s.get('origine', ''),
@@ -288,7 +374,7 @@ def snapshot():
                           'apercu': _apercu(i.get('apercu')),
                           **({'mail': mails[s['id'], i['id']]} if (s['id'], i['id']) in mails else {}),
                           'choices': [_public_choice(c) for c in i['choices']],
-                          'position': its.index(i) + 1, 'total': len(its)})
+                          'position': pos, 'total': len(visibles)})
     try:
         suivi = declencheur.vue(None, 8)
     except Exception:   # noqa: BLE001

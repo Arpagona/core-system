@@ -172,7 +172,9 @@
   }
   function start() {
     if (state.on) return; state.on = true;
-    seed().then(function () { return refresh(); }).then(function () { flush(); openStream(); });
+    // Les anciens reports locaux partent au serveur avant le premier comptage (pdca-ui.js, window.MCReportsSync).
+    Promise.resolve(window.MCReportsSync).catch(function () {}).then(function () { return seed(); })
+      .then(function () { return refresh(); }).then(function () { flush(); openStream(); });
     state.poll = setInterval(function () { if (!state.es || state.es.readyState !== 1) { refresh(); flush(); } }, 45000);   // filet si le flux est coupé (proxy, veille)
   }
   function stop() {

@@ -2580,6 +2580,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Réponse invalide')
                 return self.send(200, qcm.answer(b['set'], b['item'], b['choice'], b.get('other'), humain=self.humain(),
                                                  appareil=self.appareil(), version=b.get('version')))
+            if self.path == '/api/qcm/report':
+                if not set(b) <= {'set', 'item', 'date', 'sync'} or not {'set', 'item', 'date'} <= set(b):
+                    raise ValueError('Report invalide')
+                if not all(isinstance(b[k], str) for k in ('set', 'item', 'date')):
+                    raise ValueError('Report invalide')
+                if 'sync' in b and not isinstance(b['sync'], bool):
+                    raise ValueError('Report invalide')
+                return self.send(200, qcm.report(b['set'], b['item'], b['date'], sync=bool(b.get('sync', False))))
             if self.path == '/api/report/answer':
                 if not self.ryzen_owner():
                     return self.send(403, {'error': 'Réservé au propriétaire'})
