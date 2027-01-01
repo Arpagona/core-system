@@ -256,6 +256,9 @@ async function parcours(port, cookie, pidServeur, width, height) {
     assert.equal(bul.length, 2);
     assert.equal((await etat()).actifs.filter(a => a.poste === 'poste-2').length, 2);
     assert.match(await texte('#actifs'), /^2 agents actifs/);
+    mkdirSync('/home/thibaud/.hermes/profiles/gpt5/reports/2027-01-01-sunset3d-agents-actifs/captures',
+      {recursive: true});
+    await page.shot(`/home/thibaud/.hermes/profiles/gpt5/reports/2027-01-01-sunset3d-agents-actifs/captures/agents-${width}.png`);
     // Les deux terminaux sont à des places distinctes devant le poste (pas l'un dans l'autre).
     assert.equal(await page.eval(`(()=>{const e=window.__sunset3d.ecran('actif:run:8'),f=window.__sunset3d.ecran('actif:run:9');
       return Math.hypot(e.x-f.x,e.y-f.y)>4})()`), true);
@@ -316,7 +319,7 @@ async function parcours(port, cookie, pidServeur, width, height) {
     await sleep(500);
     const dossier = '/home/thibaud/.hermes/profiles/gpt5/reports/2027-01-01-sunset3d-agents-actifs/captures';
     mkdirSync(dossier, {recursive: true});
-    await page.shot(`${dossier}/agents-${width}.png`);
+    await page.shot(`${dossier}/agents-debordement-${width}.png`);
     assert.deepEqual(page.consoleErrors(), []);
     console.log(width + '×' + height, 'OK', JSON.stringify({delaiFin, delaiDebut}));
   } finally { page.close(); }
