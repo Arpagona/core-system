@@ -1,0 +1,127 @@
+"""Instantanés de la villa : démo autonome et projection du Kanban expurgé."""
+
+
+def demo():
+    def heure(minute):
+        return f'2027-01-01T17:{minute}:20+01:00'
+
+    def poste(numero, nom, zone, ref, titre, responsable, etat, code, messages,
+              blocage=None, resultat=None, avancement=None):
+        return {
+            'id': numero, 'nom': nom, 'zone': zone,
+            'mission': {
+                'ref': 'démo/FICT-' + ref, 'titre': titre, 'responsable': responsable,
+                'etat': etat, 'etat_code': code, 'maj': heure(41) if messages else None,
+                'blocage': blocage, 'resultat': resultat, 'avancement': avancement,
+                'echange': [{'auteur': auteur, 'at': heure(minute), 'texte': texte}
+                            for auteur, minute, texte in messages],
+            },
+        }
+
+    postes = [
+        poste('reception', 'Réception', 'reception', '01', "Valider le message d'accueil",
+              'Thibaud', 'À toi', 'a_toi',
+              [('GONA', 38, 'Je propose « Bienvenue au patio ».'), ('Thibaud', 40, 'Je relis la formule.')]),
+        poste('poste-1', 'Poste 1 · Production', 'production', '02', 'Préparer la démonstration Sunset',
+              'Agent rétro · Production', 'Bloqué', 'bloque',
+              [('GONA', 39, 'La preuve est-elle jointe ?'), ('Agent rétro', 41, 'La pièce manque au dossier.')],
+              blocage={'categorie': 'technique', 'cause': 'Pièce jointe absente',
+                       'detail': "La preuve demandée n'est pas rattachée à la mission.",
+                       'action': 'Rattacher la pièce jointe au dossier, puis relancer la vérification.'}),
+        poste('poste-2', 'Poste 2 · Production', 'production', '04', 'Vérifier la liste des livrables',
+              'Agent inventaire', 'En cours', 'en_cours', [('Agent inventaire', 40, 'Sept étapes restent à vérifier.')],
+              avancement={'faites': 14, 'total': 21, 'unite': 'étapes'}),
+        poste('poste-3', 'Poste 3 · Production', 'production', '03', 'Classer les archives du patio',
+              'Agent archives', 'Terminé', 'termine', [('Agent archives', 41, 'Classement terminé.')],
+              resultat='Résultat disponible · référence fictive démo/FICT-03'),
+        poste('poste-4', 'Poste 4 · Production', 'production', '05', 'Relire la fiche de synthèse',
+              'Agent relecture', 'En cours', 'en_cours', [('Agent relecture', 40, 'Je poursuis la relecture.')],
+              avancement={'faites': 5, 'total': 9, 'unite': 'points'}),
+        poste('technique', 'Local technique', 'technique', '06', "Relever l'ambiance du local technique",
+              'Agent technique', 'Inconnu', 'inconnu', []),
+    ]
+    return {
+        'ok': True, 'fictif': True, 'monde': 'demo', 'board': 'demo',
+        'titre': 'Sunset Headquarters — démo fictive',
+        'avertissement': "Données fictives. Hermès/Kanban reste la référence ; aucune donnée réelle n'est lue en V1.",
+        'temps': '2027-01-01T17:42:00+01:00', 'seuil': 180, 'postes': postes,
+        'gona': {
+            'nom': 'GONA', 'role': 'Direction · directrice 3D originale', 'envoi': False,
+            'note': 'Lecture seule : aucun envoi possible depuis cette vue (V1).',
+            'fil': [{'de': 'Thibaud', 'at': heure(40), 'texte': 'Que manque-t-il pour la démonstration ?'},
+                    {'de': 'GONA', 'at': heure(41), 'texte': 'Le poste 1 attend encore la pièce jointe.'}],
+        },
+        'compteurs': {'atoi': 1, 'blocages': 1, 'resultats': 1, 'production': 2},
+    }
+
+
+_ETATS = {
+    'reception': ('recu', 'Reçu'), 'atoi': ('a_toi', 'À toi'),
+    'production': ('en_cours', 'En cours'), 'termine': ('termine', 'Terminé'),
+    'reporte': ('reporte', 'Reporté'), 'exception': ('exception', 'À contrôler'),
+}
+
+
+def _mission(t):
+    if t is None:
+        return dict(ref=None, titre='Aucune mission dans cette zone', responsable='Non renseigné',
+                    etat='Libre', etat_code='libre', maj=None, blocage=None, resultat=None,
+                    avancement=None, echange=[])
+
+    code, etat = _ETATS.get(t['zone'], ('inconnu', 'Inconnu'))
+    blocage = None
+    if t['bloque']:
+        if t['zone'] in ('production', 'reporte'):
+            code, etat = 'bloque', 'Bloqué'
+        blocage = dict(categorie=t.get('categorie') or 'autre', cause=t.get('motif') or '')
+
+    avancement = None
+    faites, total = t.get('faites'), t.get('total')
+    if type(faites) is int and faites >= 0:
+        avancement = dict(faites=faites, total=total if type(total) is int and total >= faites else None,
+                          unite=t.get('unite') or 'étapes')
+
+    return dict(ref=t['key'], titre=t['titre'], responsable=t.get('agent') or 'Non renseigné',
+                etat=etat, etat_code=code, maj=t.get('signal') or t.get('fin_run') or t.get('debut') or None,
+                blocage=blocage, resultat='Résultat disponible' if t['resultat'] else None,
+                avancement=avancement, echange=[
+                    dict(auteur=t.get('agent') or 'Kanban', at=j['at'], texte=j['texte'])
+                    for j in (t.get('journal') or [])[-4:]])
+
+
+def depuis_reel(snap):
+    """Réserver les postes par priorité sans modifier l'instantané ni exposer ses champs internes."""
+    taches = snap['taches']
+    restantes = list(taches)
+    affectations = {}
+    for poste, critere in (
+        ('reception', lambda t: t['zone'] == 'reception'),
+        ('poste-1', lambda t: t['bloque']),
+        ('poste-3', lambda t: t['resultat']),
+        ('poste-2', lambda t: t['zone'] == 'production'),
+        ('technique', lambda t: t['zone'] in ('exception', 'reporte')),
+        ('poste-4', lambda t: t['zone'] not in ('termine', 'archive')),
+    ):
+        for i, t in enumerate(restantes):
+            if critere(t):
+                affectations[poste] = restantes.pop(i)
+                break
+
+    postes = []
+    for ident, nom in (('reception', 'Réception'), ('poste-1', 'Poste 1 · Production'),
+                       ('poste-2', 'Poste 2 · Production'), ('poste-3', 'Poste 3 · Production'),
+                       ('poste-4', 'Poste 4 · Production'), ('technique', 'Local technique')):
+        t = affectations.get(ident)
+        postes.append(dict(id=ident, nom=nom, zone=t['zone'] if t else 'libre', mission=_mission(t)))
+
+    return dict(
+        ok=True, fictif=False, monde='reel', board=snap['board'], temps=snap['temps'], seuil=snap['seuil'],
+        titre='Sunset Headquarters — source réelle',
+        avertissement='Lecture Kanban réelle en lecture seule. Aucune donnée publiée par cette vue.',
+        postes=postes,
+        gona=dict(nom='GONA', role='Direction · directrice 3D originale', envoi=False, fil=[],
+                  note="Source réelle en lecture seule : la conversation s'ouvre dans Mission Control, bouton Parler à GONA."),
+        compteurs=dict(atoi=sum(t['zone'] == 'atoi' for t in taches),
+                       blocages=sum(bool(t['bloque']) for t in taches),
+                       resultats=sum(bool(t['resultat']) for t in taches),
+                       production=sum(t['zone'] == 'production' for t in taches)))

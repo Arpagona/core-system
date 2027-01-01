@@ -36,10 +36,10 @@ async function parcours(p, mobile) {
     for (const type of ["keyDown", "keyUp"])
       await p.cmd("Input.dispatchKeyEvent", { type, key, code:key, windowsVirtualKeyCode:key === "Escape" ? 27 : 13 });
   }
-  async function geste(id) {
+  async function geste(id, parler = false) {
     const {x,y} = await p.eval(`(() => {
       const r = $(${JSON.stringify(id || "atelier-frame")}).getBoundingClientRect();
-      const pt = ${id ? "{x:r.width/2,y:r.height/2}" : 'banc.gona()'};
+      const pt = ${id ? "{x:r.width/2,y:r.height/2}" : parler ? 'banc.boutonGona()' : 'banc.gona()'};
       return {x:r.left+pt.x, y:r.top+pt.y};
     })()`);
     if (mobile) {
@@ -52,19 +52,18 @@ async function parcours(p, mobile) {
   }
   async function ouvrir() {
     // Sunset : le clic sur GONA ouvre sa fiche, d'où « Parler à GONA » demande le fil à Mission Control.
-    await geste();
+    if (await p.eval("banc.doc.querySelector('aside').hidden")) await geste();
     await attendre("Fiche GONA de Sunset", `(() => { const a=banc.doc.querySelector("aside");
       if (!a || a.hidden) return false;
       const b=[...a.querySelectorAll("button")].find(x => x.textContent.trim() === "Parler à GONA");
       return !!(b && b.offsetWidth); })()`);
-    await p.eval(`(() => { const b=[...banc.doc.querySelectorAll("aside button")]
-      .find(x => x.textContent.trim() === "Parler à GONA"); b.click(); return true; })()`);
+    await p.eval(`banc.cam0=banc.cadrage()`);
+    await geste(null, true);
     await attendre("GONA ouvre le fil actif", 'AtelierChat.estOuvert() && $("atelier-chat-slot").contains(banc.log)');
     await sleep(250);
   }
   async function ferme() {
     await attendre("Retour à la scène", '!AtelierChat.estOuvert() && !$("atelier-chat").offsetWidth');
-    await p.eval(`banc.fermerPanneau()`);
     await sleep(400);
     await verifier("Cadrage, fenêtre et source inchangés", `banc.intact() && banc.cadrage() === banc.cam0 &&
       document.activeElement === banc.cadre && document.elementFromPoint(...banc.centre(banc.cadre)) === banc.cadre`);
@@ -81,7 +80,7 @@ async function parcours(p, mobile) {
   await onglet("chat");
   await verifier("Nouvelle session dédiée", '(async () => {const avant=session; await runCommand("/new"); return session && session!==avant})()');
   await p.eval(`window.banc = {
-    log:$("log"), cadre:$("atelier-frame"), session,
+    log:$("log"), suivant:$("view-chat").nextElementSibling, cadre:$("atelier-frame"), session,
     centre(el) { const r=el.getBoundingClientRect(); return [r.left+r.width/2,r.top+r.height/2]; },
     accessible(el) { return el.offsetWidth && el.contains(document.elementFromPoint(...this.centre(el))); },
     unique(texte) {
@@ -90,13 +89,17 @@ async function parcours(p, mobile) {
       return compte("user",texte)===1 && compte("assistant","Réponse à : "+texte)===1 &&
         this.log.textContent.split("Réponse à : "+texte).length===2;
     },
-    gona() { const g=this.doc.querySelector("#gona"), r=g.getBoundingClientRect();
-      return {x:r.left+r.width/2, y:r.top+r.height/2}; },
-    cadrage() { const v=this.doc.querySelector("#villa");
-      return JSON.stringify([v.style.transform, v.style.width, v.style.height]); },
-    fermerPanneau() { const d=this.doc, f=d.querySelector("#fermer");
-      if (!d.querySelector("aside").hidden && f) f.click();
-      return d.querySelector("aside").hidden; },
+    gona() { return this.scene.__sunset3d.ecran("gona"); },
+    boutonGona() {
+      const b=this.doc.querySelector("#parler-gona");
+      b.scrollIntoView({block:"nearest"});
+      const [x,y]=this.centre(b);
+      return {x,y};
+    },
+    cadrage() {
+      const {camera,cible,selection,panneau,suivi}=this.scene.__sunset3d.etat();
+      return JSON.stringify({camera,cible,selection,panneau,suivi});
+    },
     intact() { return this.cadre.src===this.src && this.cadre.contentWindow===this.scene &&
       this.scene.__banc===1 && this.scene.document===this.doc; }
   }; true`);
@@ -111,12 +114,12 @@ async function parcours(p, mobile) {
   await capture("conversation-avant");
   await onglet("atelier");
   await attendre("Scène Sunset réelle prête", `(() => { const w=banc.cadre.contentWindow, d=w && w.document;
-    if (!d || !d.querySelector("#decor")) return false;
-    const i=d.querySelector("#decor"), c=d.querySelector("#compteurs");
-    return !!(i.complete && i.naturalWidth>0 && c && !c.innerText.includes("–")); })()`);
+    const e=w?.__sunset3d?.etat();
+    return d?.body?.dataset.pret==="1" && e?.monde==="reel" && !e.fictif && !e.indisponible &&
+      w.__sunset3d.visible("gona"); })()`);
   await sleep(1200);
   await p.eval(`banc.scene=banc.cadre.contentWindow; banc.scene.__banc=1; banc.doc=banc.scene.document;
-    banc.src=banc.cadre.src; banc.cam0=banc.cadrage(); true`);
+    banc.src=banc.cadre.src; true`);
   await capture("atelier-avant");
 
   // Exécuter postMessage dans la fenêtre émettrice, même sous la CSP sans script inline.
@@ -222,7 +225,7 @@ async function parcours(p, mobile) {
     await sleep(550);
     await verifier("Retour Conversation depuis le calque " + (ouvert ? "ouvert" : "fermé"), `
       !AtelierChat.estOuvert() && !$("atelier-chat-slot").childElementCount &&
-      $("view-chat").parentElement.matches(".workspace") && $("view-chat").nextElementSibling===$("view-atelier") &&
+      $("view-chat").parentElement.matches(".workspace") && $("view-chat").nextElementSibling===banc.suivant &&
       !$("view-chat").classList.contains("superpose") && !("atelierChat" in $("app-view").dataset) &&
       $("log")===banc.log && banc.log.offsetHeight>0 && session===banc.session && $("text").value==="${brouillon}" &&
       ${JSON.stringify([avant,direct,lent])}.every(texte=>banc.unique(texte))`);

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sunset Headquarters · V1 volumes gris · ARPAGONA</title>
+<link rel="stylesheet" href="sunset3d.css">
+<body>
+<header>
+  <h1>Sunset Headquarters</h1><b id="origine">Chargement…</b>
+  <nav>
+    <a id="legere" href="/atelier?vue=sunset&amp;monde=reel">Vue légère</a>
+    <a id="bascule" hidden href="?vue=sunset3d&amp;monde=reel">Réel</a>
+    <button id="rejouer">Rejouer</button><button id="ensemble">Ensemble</button><button id="liste">Liste</button><button id="retour">Retour</button>
+  </nav>
+</header>
+<main>
+  <canvas id="scene3d" aria-label="Villa Sunset en volumes gris. Utilisez Liste pour consulter les postes, l’agent rétro et GONA, directrice 3D."></canvas>
+  <div id="suivi" hidden></div>
+  <div role="status">Chargement de la villa…</div>
+  <aside id="fiche" aria-labelledby="titre" hidden>
+    <button id="fermer" aria-label="Fermer">×</button>
+    <h2 id="titre"></h2><div id="contenu"></div>
+  </aside>
+</main>
+<footer>
+  <button id="focus" hidden></button>
+  <div id="compteurs">
+  <button data-filtre="decision">À toi <strong id="atoi">–</strong></button><button data-filtre="blocage">Blocages <strong id="blocages">–</strong></button>
+  <button data-filtre="resultat">Résultats <strong id="resultats">–</strong></button><button data-filtre="active">Production <strong id="production">–</strong></button>
+  </div>
+</footer>
+<script src="sunset3d.js"></script>
+</body>
+</html>

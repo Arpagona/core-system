@@ -169,9 +169,17 @@ class AtelierDansMissionControl(unittest.TestCase):
         self.assertNotIn('data-atelier-vue', html)
         status, _, app = self.requete('/app.js')
         self.assertEqual(status, 200)
-        self.assertIn(b'&vue=sunset', app)               # Sunset est chargé par défaut
-        self.assertIn(b'VUES: ["sunset", "classique"]', app)
-        self.assertIn(b'get("atelier")', app)            # lien direct ?atelier=classique conservé
+        self.assertIn(b'VUES: ["sunset", "legere", "classique"]', app)
+        self.assertIn(b'get("atelier")', app)
+        self.assertIn(b'this.VUES.includes(p) ? p : "sunset"', app)
+        self.assertIn(b'if (vue === "classique") return "/atelier?monde=reel"', app)
+        self.assertIn(b'if (vue === "legere") return "/atelier?monde=reel&vue=sunset"', app)
+        self.assertIn(b'return "/atelier?monde=reel&vue=sunset3d"', app)
+        for vue in ('classique', 'legere'):
+            self.assertEqual(self.requete('/?atelier=' + vue)[0], 200)
+        code, _, villa = self.requete('/atelier?monde=reel&vue=sunset3d')
+        self.assertEqual(code, 200)
+        self.assertIn(b'id="scene3d"', villa)
         status, _, css = self.requete('/alpha.css')
         self.assertEqual(status, 200)
         self.assertIn(b'#nav .tab.tab-sunset', css)

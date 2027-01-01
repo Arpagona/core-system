@@ -19,7 +19,12 @@ mkdirSync(dossier, { recursive: true });
 const ENTREE = '.tab[data-view="atelier"]';
 const APP_PRET = `!$("app-view").hidden && window.MC_BACKEND === "api" &&
   !document.querySelector('.tab[data-view="atelier"]').hidden`;
-const SUNSET_PRET = `(() => { const f=$("atelier-frame"), w=f&&f.contentWindow, d=w&&w.document;
+const SUNSET_PRET = `(() => {
+  const w=$("atelier-frame")?.contentWindow, e=w?.__sunset3d?.etat();
+  return w?.document.body?.dataset.pret==="1" && e?.monde==="reel" && e.fictif===false &&
+    e.indisponible===false && !w.document.querySelector("#compteurs").innerText.includes("–");
+})()`;
+const LEGERE_PRET = `(() => { const f=$("atelier-frame"), w=f&&f.contentWindow, d=w&&w.document;
   if(!d||!d.querySelector("#decor")) return false;
   const i=d.querySelector("#decor"), c=d.querySelector("#compteurs");
   return !!(i.complete && i.naturalWidth>0 && c && !c.innerText.includes("–")); })()`;
@@ -31,7 +36,7 @@ const ETAT = `(() => {
   const svg=b.querySelector("svg"), q=f.getBoundingClientRect();
   return { vue:$("app-view").dataset.view, param:new URLSearchParams(location.search).get("atelier"),
     src:f.getAttribute("src"), url:w.location.pathname+w.location.search, titre:d.title,
-    sunset:!!d.querySelector("#villa"), classique:!!w.__atelier,
+    sunset:!!w.__sunset3d, classique:!!w.__atelier,
     decor:d.querySelector("#decor")?d.querySelector("#decor").naturalWidth:0,
     compteurs:d.querySelector("#compteurs")?d.querySelector("#compteurs").innerText.replace(/\\s+/g," ").trim():"",
     mode:d.querySelector("#mode")?d.querySelector("#mode").textContent:"",
@@ -133,9 +138,8 @@ async function parcours(mobile) {
     await sleep(1800);
     a = await etat();
     controle("Vue Atelier ouverte", a.vue === "atelier" && a.actif);
-    controle("Iframe en Sunset réel", a.src === "/atelier?monde=reel&vue=sunset" && /\/atelier\?monde=reel&vue=sunset/.test(a.url));
-    controle("Scène Villa et décompte réels", a.sunset && !a.classique && a.titre.includes("Villa") && a.decor > 0 &&
-      /\d/.test(a.compteurs) && a.mode.startsWith("Réel") && a.flux.includes("Connecté"));
+    controle("Iframe en Sunset 3D réel", a.src === "/atelier?monde=reel&vue=sunset3d" && a.url === a.src);
+    controle("Scène et décompte réels", a.sunset && !a.classique && /\d/.test(a.compteurs));
     controle("Aucun paramètre ?atelier dans l'adresse", a.param === null);
     // Sur téléphone le tiroir se referme à l'ouverture : le bouton a déjà été mesuré tiroir ouvert.
     controle("Bouton actif, scène dans l'écran, sans débordement", a.actif && a.debordement <= a.largeur &&
@@ -151,7 +155,7 @@ async function parcours(mobile) {
     controle("Sunset après rechargement", await p.waitFor(SUNSET_PRET, 45000));
     await sleep(1200);
     a = await etat();
-    controle("Rechargement sans paramètre garde Sunset", a.sunset && !a.classique && a.param === null && /vue=sunset/.test(a.src));
+    controle("Rechargement sans paramètre garde Sunset", a.sunset && !a.classique && a.param === null && a.url === "/atelier?monde=reel&vue=sunset3d");
     await capture("2-apres-rechargement");
 
     // 4. Ancienne vue : accès secondaire discret dans Sunset.
@@ -159,6 +163,15 @@ async function parcours(mobile) {
     const dansIframe = expr => p.eval(`(() => { const f=$("atelier-frame"), q=f.getBoundingClientRect(), d=f.contentDocument;
       const el=${expr}; if (!el) return null; const r=el.getBoundingClientRect();
       return { x:q.left+r.left+r.width/2, y:q.top+r.top+r.height/2, ok:r.width>0 && r.height>0, texte:(el.textContent||"").trim() }; })()`);
+    const legere = await dansIframe('d.querySelector("#legere")');
+    controle("Lien Vue légère", legere?.ok && legere.texte === "Vue légère");
+    await clicReel(legere.x, legere.y);
+    controle("Vue légère prête", await p.waitFor(LEGERE_PRET, 30000));
+    a = await etat();
+    controle("Vue légère réelle", a.decor > 0 && a.mode.startsWith("Réel") && a.url.includes("vue=sunset&monde=reel"));
+    await entreeSunset();
+    await sleep(600);
+    controle("Vue légère conservée", (await etat()).url === a.url);
     let lien = await dansIframe('d.querySelector("#ancien")');
     if (mobile) {
       controle("Bandeau téléphone : ancienne vue rangée dans le menu ☰", !lien || !lien.ok);
@@ -184,7 +197,7 @@ async function parcours(mobile) {
     controle("Sunset ramené par l'entrée Sunset", await p.waitFor(SUNSET_PRET, 45000));
     await sleep(1500);
     a = await etat();
-    controle("Retour Sunset confirmé", a.sunset && !a.classique && a.param === null && /vue=sunset/.test(a.src));
+    controle("Retour Sunset confirmé", a.sunset && !a.classique && a.param === null && a.url === "/atelier?monde=reel&vue=sunset3d");
     await capture("4-retour-sunset");
 
     // 6. Liens directs conservés : ?atelier=classique ouvre l'ancienne vue, ?atelier=sunset Sunset.
@@ -193,6 +206,11 @@ async function parcours(mobile) {
     controle("Lien direct ?atelier=classique : application prête", await p.waitFor(APP_PRET, 25000));
     if ((await p.eval(`$("app-view").dataset.view`)) !== "atelier") await entreeSunset();
     controle("Lien direct ?atelier=classique : ancienne vue", await p.waitFor(CLASSIQUE_PRET, 30000));
+    await p.goto(BASE + "/?atelier=legere", 2200);
+    controle("Lien direct ?atelier=legere : application prête", await p.waitFor(APP_PRET, 25000));
+    if ((await p.eval(`$("app-view").dataset.view`)) !== "atelier") await entreeSunset();
+    controle("Lien direct ?atelier=legere : vue légère", await p.waitFor(LEGERE_PRET, 30000));
+    controle("Mode réel demandé", (await etat()).url === "/atelier?monde=reel&vue=sunset");
     await p.goto(BASE + "/?atelier=sunset", 2200);
     controle("Lien direct ?atelier=sunset : application prête", await p.waitFor(APP_PRET, 25000));
     if ((await p.eval(`$("app-view").dataset.view`)) !== "atelier") await entreeSunset();
