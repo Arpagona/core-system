@@ -48,8 +48,9 @@ async function parcours(port,nom,width,height,repli=false) {
         const s=plans[etape]=await lire('etat()');
         assert.equal(s.etape,etape);
         assert.equal(s.collision,false);
-        assert.equal(s.selection,t===15.5?'gona':t>=8?'poste-1':'');
-        assert.equal(s.suivi,t>=8?'poste-1':'');
+        assert.equal(s.selection,t===15.5?'gona':t>=8&&t<15.25?'poste-1':'');
+        // La mission suivie est portée par sa référence, jamais par le numéro de poste.
+        assert.equal(s.suivi,t>=8?'démo/FICT-02':'');
         assert(await page.eval(`document.documentElement.scrollWidth<=innerWidth &&
           document.querySelector('header').scrollWidth<=innerWidth &&
           document.querySelector('#suivi').hidden===${t<8}`));
@@ -89,10 +90,10 @@ async function parcours(port,nom,width,height,repli=false) {
       async function verifierFermeture() {
         const s=await lire('etat()');
         assert.equal(s.panneau,'');
-        assert.equal(s.selection,'poste-1');
+        assert.equal(s.selection,'');
         assert.deepEqual(s.camera,plans.final.camera);
         assert.deepEqual(s.cible,plans.final.cible);
-        assert(await page.eval(`document.body.dataset.selection==='poste-1' &&
+        assert(await page.eval(`document.body.dataset.selection==='' &&
           document.querySelector('#fiche').hidden &&
           document.querySelector('#suivi').innerText.startsWith('Mission suivie') &&
           document.querySelector('#suivi').getClientRects().length>0`));

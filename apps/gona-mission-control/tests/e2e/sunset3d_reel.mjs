@@ -53,7 +53,7 @@ async function parcours(port,cookie,width,height) {
       assert(liste.includes(titre),titre);
     assert.doesNotMatch(liste,/\/home|privé/);
     await clic('[data-poste=poste-4]');
-    assert.match(await texte('#fiche'),/Zone libre · Référence non renseignée/);
+    assert.match(await texte('#fiche'),/Zone libre · aucune mission.*Poste libre.*Aucun agent ne travaille à ce poste/s);
     await clic('[data-filtre=decision]');
     assert.match(await texte('#fiche'),/Aucune décision dans la source/);
     await clic('[data-personnage=gona]');

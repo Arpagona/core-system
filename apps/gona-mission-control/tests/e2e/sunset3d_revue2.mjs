@@ -69,7 +69,7 @@ async function controler(port,cookie) {
     // 3. Filtre Blocages : même critère que le compteur, la mission bloquée est suivie.
     await clic('[data-filtre=blocage]');
     assert.equal(await page.eval('window.__sunset3d.etat().selection'),bloquee.id);
-    assert.equal(await page.eval('window.__sunset3d.etat().suivi'),bloquee.id);
+    assert.equal(await page.eval('window.__sunset3d.etat().suivi'),bloquee.mission.ref);
     assert.match(await texte('#fiche'),/État · Bloqué/);
     assert.match(await texte('#focus'),/^Blocage prioritaire/);
     // 4. Transition vers Terminé : fiche, résumé et compteurs actualisés, mission suivie conservée.
@@ -99,7 +99,7 @@ async function controler(port,cookie) {
     assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
     const suivi=await page.eval('window.__sunset3d.etat()');
     assert.equal(suivi.selection,'poste-3');
-    assert.equal(suivi.suivi,'poste-3');
+    assert.equal(suivi.suivi,bloquee.mission.ref);
     assert.equal(suivi.panneau,'fiche');
     const fiche=await texte('#fiche');
     assert(fiche.includes(bloquee.mission.titre),'même mission suivie');

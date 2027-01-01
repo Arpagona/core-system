@@ -121,7 +121,7 @@ async function manuel(port,mobile,repli=false) {
     await clic('[data-poste=poste-4]');
     const poste4=await etat();
     assert.equal(poste4.selection,'poste-4');
-    assert.equal(poste4.suivi,'poste-4');
+    assert.equal(poste4.suivi,parId['poste-4'].mission.ref);
     assert.equal(poste4.panneau,'fiche');
     await clic('#ensemble');
     const large=await etat();
