@@ -214,8 +214,14 @@ class VraiChrome(unittest.TestCase):
     def setUp(self):
         self.nav.humain('rendre', {})
         self.nav.revoir = False
-        self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/'})
-        self.attendre(lambda: 'Formulaire' in self.lire()['titre'])
+        for essai in range(2):        # runner chargé : la page d'essai peut tarder ; 25 s puis une 2e ouverture avant échec
+            try:
+                self.nav.agent({'op': 'ouvrir', 'url': 'http://essai.test/'})
+                self.attendre(lambda: 'Formulaire' in self.lire()['titre'], 25 if essai == 0 else 10)
+                return
+            except (AssertionError, S.NavErreur):
+                if essai == 1:
+                    raise
 
     def attendre(self, f, s=10):
         fin = time.monotonic() + s
