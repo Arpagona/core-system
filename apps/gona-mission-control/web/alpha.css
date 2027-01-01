@@ -995,6 +995,31 @@ header.bar .nav-toggle .badge[data-kind=unread]{background:#fff;color:#0e7490;bo
   .atelier-chat-x:active {transform:none}
 }
 
+/* Sélecteur de vue de L'Atelier (01/01/2027) : Sunset Headquarters ou vue classique, dans l'application,
+   au-dessus de l'iframe. La vue classique reste le défaut ; le choix reste visible sur ordinateur et téléphone. */
+.atelier-vues {display:flex;align-items:center;gap:8px;flex:0 0 auto;padding:2px 2px 8px}
+.atelier-vue {
+  font:inherit;font-size:14px;font-weight:600;line-height:1.2;min-height:40px;padding:0 16px;
+  color:var(--ink);background:#ffffff0b;border:1px solid var(--line);border-radius:999px;cursor:pointer;
+  transition:background-color 160ms var(--ease-out,cubic-bezier(.23,1,.32,1)),
+    border-color 160ms var(--ease-out,cubic-bezier(.23,1,.32,1)),
+    color 160ms var(--ease-out,cubic-bezier(.23,1,.32,1)),
+    transform 160ms var(--ease-out,cubic-bezier(.23,1,.32,1));
+}
+.atelier-vue[aria-pressed="true"] {background:var(--accent);border-color:var(--accent);color:#06222b}
+.atelier-vue:active {transform:scale(.97)}
+@media (hover:hover) and (pointer:fine) {
+  .atelier-vue:hover {border-color:var(--accent)}
+}
+@media (max-width:760px) {
+  .atelier-vues {gap:6px;padding:0 0 6px}
+  .atelier-vue {flex:1 1 0;min-height:44px;padding:0 10px}
+}
+@media (prefers-reduced-motion:reduce) {
+  .atelier-vue {transition:none}
+  .atelier-vue:active {transform:none}
+}
+
 /* Fiche tâche : état vivant (31/12/2026) — dernier résultat, action en cours, suite, dernière activité */
 .task-live{margin:6px 0 10px;padding:6px 10px;border-left:4px solid #4cd7f6;border-radius:0 10px 10px 0;background:#4cd7f60d;font-size:.95rem}
 .task-live .live-line{margin:2px 0;overflow-wrap:anywhere}

@@ -13,3 +13,9 @@ Les workers sont des ordinateurs rétro affinés à écran CRT (48 × 44). Ils g
 La clé `HERMES_KANBAN_TASK` du processus ou de ses cinq premiers ancêtres permet de rattacher une mission au board consulté. Le panneau ne propose aucune commande. Dès la fin, l’erreur ou l’interruption du dernier processus, le prochain instantané retire le worker. L’onglet réel visible relit cet instantané toutes les 2,5 secondes. Aucun état de présence n’est enregistré.
 
 La démo locale de relais s’active uniquement avec `?monde=demo&relais=1`. Elle affiche une simulation locale sans créer d’activité réelle.
+
+## Sélecteur de vue (01/01/2027)
+
+L'onglet L'Atelier de Mission Control porte, au-dessus de l'iframe, deux boutons : **Vue classique** et **Sunset Headquarters**. La vue classique reste le défaut : sans choix explicite et sans paramètre d'URL, `/atelier?monde=reel` est chargée dans l'iframe. Un clic sur Sunset Headquarters charge `/atelier?monde=reel&vue=sunset` dans la même session, sans changer de page.
+
+Le choix explicite est gardé (`localStorage` `mc.atelier.vue`) et l'adresse de l'onglet porte `?atelier=sunset` ; `?atelier=classique` revient à la vue classique. Un lien direct `/?atelier=sunset` ouvre Sunset à l'ouverture de l'onglet, comme avant. Le sélecteur suit la page réellement affichée : le lien « Ancienne vue » de Sunset et l'historique de l'iframe réactivent « Vue classique ». Le serveur sert toujours `sunset.html` sur `/atelier?vue=sunset` et `atelier.html` sinon.

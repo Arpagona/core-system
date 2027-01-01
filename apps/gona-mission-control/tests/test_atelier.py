@@ -154,6 +154,34 @@ class AtelierDansMissionControl(unittest.TestCase):
         self.assertNotIn('owner', str(snap))
         self.assertNotIn('worker_pid', str(snap))
 
+    def test_selecteur_sunset_dans_application(self):
+        # Sélecteur de vue dans l'onglet L'Atelier (01/01/2027) : Sunset Headquarters visible sans paramètre d'URL.
+        status, _, page = self.requete('/')
+        self.assertEqual(status, 200)
+        html = page.decode('utf-8')
+        self.assertIn('class="atelier-vues"', html)
+        self.assertRegex(html, r'data-atelier-vue="classique" aria-pressed="true">Vue classique<')
+        self.assertRegex(html, r'data-atelier-vue="sunset" aria-pressed="false">Sunset Headquarters<')
+        # Le sélecteur est dans la vue Atelier, avant l'iframe : visible sans ouvrir de scène.
+        bloc = html.split('id="view-atelier"', 1)[1].split('id="atelier-frame"', 1)[0]
+        self.assertIn('data-atelier-vue="sunset"', bloc)
+        self.assertIn('data-atelier-vue="classique"', bloc)
+        # Le défaut reste la vue classique ; l'iframe démarre à blanc et le choix vaut pour tous les accès.
+        detail = page.decode('utf-8')
+        self.assertNotIn('src="/atelier?monde=reel"', detail)
+        status, _, app = self.requete('/app.js')
+        self.assertEqual(status, 200)
+        self.assertIn(b'data-atelier-vue', app)
+        self.assertIn(b'&vue=sunset', app)
+        self.assertIn(b'mc.atelier.vue', app)
+        status, _, css = self.requete('/alpha.css')
+        self.assertEqual(status, 200)
+        self.assertIn(b'.atelier-vue', css)
+        # Les liens directs et le retour Sunset -> vue classique restent en place.
+        status, _, sunset = self.requete('/atelier?vue=sunset')
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="ancien" href="/atelier?monde=reel"', sunset)
+
     def test_retour_historique_sans_migration(self):
         before = self.gona_db.read_bytes()
         page = (server.ROOT / 'web' / 'atelier.html').read_bytes()
