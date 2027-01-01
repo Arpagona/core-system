@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -64,7 +65,7 @@ class Production(unittest.TestCase):
 
     def test_signal_sans_changement_de_colonne(self):
         s = ap.snapshot(self.reg, now=1000)
-        with sqlite3.connect(self.db) as con:
+        with closing(sqlite3.connect(self.db)) as con, con:
             con.execute('update task_runs set last_heartbeat_at=1001 where id=7')
         t = ap.snapshot(self.reg, now=1002, frais=True)
         self.assertEqual(t['generation'], s['generation'])
