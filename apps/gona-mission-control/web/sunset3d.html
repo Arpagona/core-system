@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sunset Headquarters · V1 volumes gris · ARPAGONA</title>
+<link rel="stylesheet" href="sunset3d.css">
+<body>
+<header>
+  <h1>Sunset Headquarters</h1><b>Démo fictive</b>
+  <nav>
+    <a href="/atelier?vue=sunset&amp;monde=demo">Vue légère</a>
+    <button id="rejouer">Rejouer</button><button id="liste">Liste</button><button id="retour">Retour</button>
+  </nav>
+</header>
+<main>
+  <canvas id="scene3d" aria-label="Villa Sunset en volumes gris. Utilisez Liste pour consulter les postes."></canvas>
+  <div id="suivi" hidden></div>
+  <div role="status">Chargement de la villa…</div>
+  <aside id="fiche" aria-labelledby="titre" hidden>
+    <button id="fermer" aria-label="Fermer">×</button>
+    <h2 id="titre"></h2><div id="contenu"></div>
+  </aside>
+</main>
+<footer>
+  <span>À toi <strong id="atoi">–</strong></span><span>Blocages <strong id="blocages">–</strong></span>
+  <span>Résultats <strong id="resultats">–</strong></span><span>Production <strong id="production">–</strong></span>
+</footer>
+<script src="sunset3d.js"></script>
+</body>
+</html>
