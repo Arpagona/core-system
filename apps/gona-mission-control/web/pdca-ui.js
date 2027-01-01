@@ -241,14 +241,15 @@ const PdcaUI = (() => {
         const r = await api("/api/qcm/answer", Object.assign({ set: cur.set, item: cur.id, choice: c.id }, mail && c.id === "oui" ? {version:mail.version()} : {}, autre ? { other: autre } : {}));
         brouillons.delete(cle); edits.delete(cle);
         const rep = r && r.reprise;
-        const sansEffet = !!(rep && rep.etat && rep.etat !== "faite");
         const launch = r?.declenchement;
         const task = describe(cur).project;
         qcmMsg = task + ' · Réponse enregistrée : ' + c.label + '. ' +
           (rep?.msg || (r?.restant ? 'Encore ' + r.restant + ' à traiter.' : '')) +
           (launch?.etat === 'lance' ? ' Tâche lancée.' : launch?.etat === 'planifie' ? ' Lancement prévu.' : launch?.etat === 'echec' ? ' Échec du lancement.' : '');
-        qcmMsgErr = (sansEffet && rep.etat !== 'planifiee') || launch?.etat === 'echec';
-        if (sansEffet && rep.etat !== 'planifiee') qcmMsg += ' La tâche n’a pas repris.';
+        // Message d'état déjà explicite (« carte encore en cours… », « déjà terminée… », « non reprise : … ») :
+        // alerte rouge et « La tâche n’a pas repris. » réservés au vrai échec de reprise.
+        qcmMsgErr = rep?.etat === 'echec' || launch?.etat === 'echec';
+        if (rep?.etat === 'echec') qcmMsg += ' La tâche n’a pas repris.';
         await lireQcm();
         if (data) {
           render();
@@ -299,11 +300,44 @@ const PdcaUI = (() => {
     return carte;
   }
 
+  // Accusé durable (incident Sunset 01/01/2027, t_fadbd0f9) : une réponse récente et ce qu'il en est advenu — état
+  // réel de la carte (en file, en cours, bloquée, terminée), suite annoncée par l'agent, ou échec à relancer.
+  async function relancerReprise(set, bouton) {
+    bouton.disabled = true;
+    try { const r = await api("/api/qcm/reprendre", { set }); qcmMsg = (r && r.reprise && r.reprise.msg) || "Reprise demandée."; qcmMsgErr = !!(r && r.reprise && r.reprise.etat !== "faite"); }
+    catch (e) { qcmMsg = "Reprise refusée : " + e.message; qcmMsgErr = true; }
+    await lireQcm(); if (data) render();
+  }
+
+  function ligneReponse(r) {
+    const c = r.carte || {}, echec = r.etat === "echec";
+    const p = el("p", null, echec ? "error atoi-qerreur" : "hint atoi-qok");
+    const h = r.ts ? new Date(r.ts * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "";
+    let suite;
+    if (echec || r.etat === "planifiee") suite = r.msg || (echec ? "La carte n’a pas repris." : "");
+    else if (r.etat === "ignoree") suite = r.msg || "";
+    else suite = [c.libelle ? "carte " + c.libelle : "", c.suite ? "suite : " + c.suite : ""].filter(Boolean).join(" · ");
+    const lab = r.reponse ? String(r.reponse).slice(0, 80) : "";
+    p.append((echec ? "⚠ " : "✓ ") + "Ta réponse" + (h ? " de " + h : "") + (lab ? " (« " + lab + " »)" : "")
+      + (r.titre ? " · " + String(r.titre).slice(0, 60) : "") + (suite ? " — " + suite : ""));
+    if (r.card) {
+      const b = el("button", "Ouvrir la carte", "atoi-lien"); b.type = "button"; b.title = "Ouvrir la carte " + r.card;
+      b.addEventListener("click", () => ouvrir({ id: r.card })); p.append(" ", b);
+    }
+    if (echec && r.set) {
+      const b = el("button", "Relancer la reprise", "btn ghost atoi-act"); b.type = "button"; b.dataset.reprise = r.set;
+      b.addEventListener("click", () => relancerReprise(r.set, b)); p.append(" ", b);
+    }
+    return p;
+  }
+
   function aCompleter(alertsOnly = false) {
     const items = (qcm && qcm.items) || [];
     const suivis = ((qcm && qcm.lots) || []).filter((l) => l.reprise && (l.reprise.etat === "echec" || l.reprise.etat === "planifiee"));
+    const reponses = (qcm && qcm.reprises) || [];   // 3 dernières réponses, état réel de la carte et suite
+    const vus = new Set(reponses.map((r) => r.set));
     const lances = lancements();
-    if (!items.length && !(qcm && qcm.erreur) && !qcmMsg && !suivis.length && !lances.length) return null;
+    if (!items.length && !(qcm && qcm.erreur) && !qcmMsg && !suivis.length && !lances.length && !reponses.length) return null;
     const sec = el("section", null, "atoi atoi-qcm"); sec.id = "atoi-qcm"; sec.setAttribute("aria-labelledby", "atoi-q");
     if (!alertsOnly) {
     const secs = items.reduce((n, x) => n + (parseInt(x.duree, 10) || 20), 0);
@@ -312,6 +346,7 @@ const PdcaUI = (() => {
     }
     for (const l of (qcm && qcm.lots) || []) if (l.maj && l.maj.ok === false) sec.append(el("p", "Mise à jour des documents en échec (" + l.titre + ") : " + (l.maj.probleme || l.maj.msg || "voir le journal") , "error atoi-qerreur"));
     for (const l of suivis) {
+      if (vus.has(l.id)) continue;   // déjà affiché par la ligne de réponse durable (état + suite)
       const echec = l.reprise.etat === "echec";
       const p = el("p", (echec ? "Reprise de la carte non faite (" + l.titre + ") : " : "En cours (" + l.titre + ") : ") + (l.reprise.msg || ""), echec ? "error atoi-qerreur" : "hint atoi-qok");
       p.setAttribute("role", echec ? "alert" : "status");
@@ -327,6 +362,8 @@ const PdcaUI = (() => {
       }
       sec.append(p);
     }
+    // Accusé durable : les dernières réponses avec l'état réel de la carte et la suite (ou l'échec à relancer).
+    for (const r of reponses) sec.append(ligneReponse(r));
     if (alertsOnly) { sec.removeAttribute("id"); sec.removeAttribute("aria-labelledby"); return sec; }
     if (qcmMsg) { const m = el("p", qcmMsg, qcmMsgErr ? "error atoi-erreur" : "hint atoi-qok"); m.setAttribute("role", qcmMsgErr ? "alert" : "status"); sec.append(m); }
     if (lances.length) { const ul = el("ul", null, "atoi-lances"); ul.setAttribute("aria-label", "Tâches lancées par tes validations"); for (const d of lances) ul.append(ligneLancement(d)); sec.append(ul); }

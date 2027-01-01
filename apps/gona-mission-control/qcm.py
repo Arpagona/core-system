@@ -161,12 +161,60 @@ def _vue_declenche(set_id):
         return []
 
 
+# -- état réel de la carte après une réponse (accusé visible dans « À toi ») ----------------------------------
+LIBELLES_CARTE = {'running': 'en cours', 'ready': 'en file', 'todo': 'en attente', 'blocked': 'bloquée',
+                  'triage': 'à qualifier', 'review': 'en contrôle', 'scheduled': 'reprise programmée',
+                  'done': 'terminée', 'archived': 'arrêtée'}
+
+
+def _etat_carte_suivi(board, card):
+    """Lecture seule de la carte que la réponse devait relancer : {'titre', 'statut', 'libelle', 'suite'}.
+    `suite` = prochaine étape annoncée par le dernier plan de l'agent (vide s'il n'y en a pas).
+    Tolérant : base réduite (banc), absente ou illisible → {}. Jamais de question ni de motif brut ici."""
+    path = _kanban_db(board or 'default')
+    if not card or not Path(path).is_file():
+        return {}
+    c = None
+    try:
+        c = _ro(path)
+        cols = {r[1] for r in c.execute('pragma table_info(tasks)')}
+        if 'status' not in cols:
+            return {}
+        sel = [x for x in ('title', 'status', 'block_kind') if x in cols]
+        row = c.execute('select %s from tasks where id=?' % ','.join(sel), (card,)).fetchone()
+        if not row:
+            return {}
+        row = dict(zip(sel, row))
+        statut = str(row.get('status') or '')
+        titre = ' '.join(str(row.get('title') or '').split())[:90]
+        libelle = LIBELLES_CARTE.get(statut, statut or 'état inconnu')
+        if statut == 'blocked' and row.get('block_kind') == 'needs_input':
+            libelle = 'bloquée · attend une nouvelle décision dans À toi'
+        suite = ''
+        try:
+            ev = c.execute("select payload from task_events where task_id=? and kind='heartbeat' "
+                           "and payload like ? order by id desc limit 1", (card, '%MC_PLAN_V1 %')).fetchone()
+            if ev and ev[0]:
+                note = str(json.loads(ev[0]).get('note') or '')
+                if note.startswith('MC_PLAN_V1 '):
+                    plan = json.loads(note[len('MC_PLAN_V1 '):])
+                    suite = ' '.join(str(plan.get('next') or '').split())[:110]
+        except (ValueError, TypeError, sqlite3.Error, KeyError):
+            suite = ''
+        return {'titre': titre, 'statut': statut, 'libelle': libelle, 'suite': suite}
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+    finally:
+        if c is not None:
+            c.close()
+
+
 def snapshot():
     """Questions en attente (ordre du lot, puis `ordre`) et compteurs par lot."""
     done = _answers()
     anciens = set()
     mails = veille_mail.index(PROFILE, anciens)
-    items, lots, historique = [], [], []
+    items, lots, historique, reprises = [], [], [], []
     for s in _sets():
         # L’ancienne demande de reformulation est remplacée par l’éditeur, sans répondre ni effacer le lot.
         if s.get('card') in anciens and s.get('origine') == 'carte' and len(s['items']) == 1 and (
@@ -176,15 +224,26 @@ def snapshot():
                      key=lambda i: (i.get('ordre', 0), i['id']))
         reste = [i for i in its if (s['id'], i['id']) not in done or (
             (s['id'], i['id']) in mails and done[s['id'], i['id']]['choice'] == 'modif')]
+        rep_vue = _vue_reprise(s['id'])
         lots.append({'id': s['id'], 'titre': s.get('titre', s['id']), 'card': s.get('card'),
                      'total': len(its), 'repondues': len(its) - len(reste), 'maj': _etat_hook(s['id']),
-                     'reprise': _vue_reprise(s['id']), 'declenche': _vue_declenche(s['id'])})
+                     'reprise': rep_vue, 'declenche': _vue_declenche(s['id'])})
+        derniere = None
         for i in its:
             rep = done.get((s['id'], i['id']))
             if rep:
                 # Jamais de texte libre ni de détail technique dans l’historique.
                 label = next((c['label'] for c in i['choices'] if c['id'] == rep.get('choice')), 'Réponse enregistrée')
                 historique.append({'ts': rep.get('ts', ''), 'question': i['question'], 'label': label})
+                if derniere is None or str(rep.get('ts') or '') >= str(derniere[0]):
+                    derniere = (str(rep.get('ts') or ''), label)
+        # Accusé durable : une réponse récente et ce qu'il en est advenu (état réel de la carte lu dans le Kanban,
+        # étape suivante annoncée par l'agent). Une reprise réussie reste ainsi consultable, pas seulement l'échec.
+        if rep_vue and isinstance(rep_vue.get('ts'), (int, float)) and time.time() - float(rep_vue['ts']) <= 86400:
+            reprises.append({'set': s['id'], 'titre': s.get('titre', s['id']), 'card': s.get('card'),
+                             'board': s.get('board') or 'default', 'etat': rep_vue.get('etat') or '',
+                             'msg': rep_vue.get('msg') or '', 'ts': rep_vue.get('ts'),
+                             'reponse': derniere[1] if derniere else '', 'repondu': derniere[0] if derniere else ''})
         for i in reste:
             items.append({'set': s['id'], 'id': i['id'], 'ordre': i.get('ordre', 0), 'titre': s.get('titre', s['id']),
                           'card': s.get('card'), 'question': i['question'], 'aide': i.get('aide', ''),
@@ -199,7 +258,13 @@ def snapshot():
         suivi = declencheur.vue(None, 8)
     except Exception:   # noqa: BLE001
         suivi = []
-    return {'items': items, 'lots': lots, 'declenchements': suivi,
+    reprises.sort(key=lambda x: -(float(x.get('ts') or 0)))
+    for x in reprises[:5]:   # état réel lu seulement pour les dernières réponses (lecture Kanban bornée)
+        b = x.pop('board')
+        carte = _etat_carte_suivi(b, x.get('card')) if x.get('card') else {}
+        x['carte'] = carte or {}
+        x['titre'] = (carte or {}).get('titre') or x.get('titre') or x['set']
+    return {'items': items, 'lots': lots, 'declenchements': suivi, 'reprises': reprises[:5],
             'historique': sorted(historique, key=lambda x: str(x['ts']), reverse=True)[:30]}
 
 
@@ -412,10 +477,24 @@ def _reprendre_verrouille(s):
     if not (CARD_RE.fullmatch(str(card or '')) and BOARD_RE.fullmatch(str(board))):
         return _noter_reprise(sid, 'ignoree', 'Ce lot n’est lié à aucune carte à reprendre.')
     d = _diag(board, card)
+    if d['mode'] is None and _lire_reprise(sid).get('etat') == 'faite' and d['status'] in ('ready', 'running', 'review', 'scheduled'):
+        # Carte déjà repartie après cette réponse (double clic, balayage, bouton resté ouvert) : l'accusé « faite »
+        # reste vrai, on ne le dégrade pas en « pas reprise » (incident Sunset 01/01/2027, t_fadbd0f9).
+        return {'etat': 'faite', 'msg': 'La carte a déjà repris : rien de plus à faire.', 'ts': _lire_reprise(sid).get('ts')}
     if d['mode'] is None:
         g = _reprendre_geste(s, card, board)
         if g is not None:
             return g
+        st = d['status']
+        if st == 'running':
+            return _noter_reprise(sid, 'ignoree', 'Ta réponse est enregistrée. La carte est encore en cours : '
+                                  'la reprise sera vérifiée dès qu’elle se mettra en attente.', card)
+        if st in ('ready', 'todo'):
+            return _noter_reprise(sid, 'ignoree', 'Ta réponse est enregistrée. La carte est en file : '
+                                  'la reprise sera vérifiée dès qu’elle se mettra en attente.', card)
+        if st == 'done':
+            return _noter_reprise(sid, 'ignoree', 'Ta réponse est enregistrée. La carte est déjà terminée : '
+                                  'il n’y a rien à relancer.', card)
         return _noter_reprise(sid, 'ignoree', 'Carte non reprise : %s.' % d['why'], card)
     garde = _garde_geste(board, card)
     if garde:

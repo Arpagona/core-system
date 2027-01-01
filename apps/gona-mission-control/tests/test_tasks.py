@@ -762,6 +762,65 @@ class TasksTests(unittest.TestCase):
         self.assertIn('▶️', ns[1]['text']); self.assertIn('Reprise', ns[1]['text'])
         self.assertEqual(self.tb.tick(now=now + 80), 0); self.assertEqual(len(self.notices(sid)), 2)
 
+    def test_reprise_apres_reponse_a_toi_ne_redit_pas_l_attente(self):
+        # Incident Sunset (01/01/2027, t_fadbd0f9) : le jalon de reprise recopiait la suite du plan écrit AVANT le
+        # blocage (« Reprise : En attente de la réponse de Thibaud dans À toi… ») alors que Thibaud venait de répondre.
+        now = int(time.time()); sid = self.be.active_id()
+        a = self.start('Sunset', 'imac-mc-atoi')
+        self.sql("update tasks set status='running', current_run_id=1, last_heartbeat_at=? where id=?", now, a)
+        self.tb.tick(now=now)                                  # référence : aucun rejeu de l'historique
+        lot = atoi.demander(a, 'Valides-tu le rendu Sunset ?', contexte='Oui = PR et déploiement.', recommandation='oui')['lot']
+        self.plan(a, [('Livrer la recette', True), ('Faire valider', False)],
+                  next='En attente de la réponse de Thibaud dans À toi (lot %s) : validation du rendu' % lot, ts=now + 1)
+        self.sql("update tasks set status='blocked', block_kind='needs_input' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'blocked',
+                 json.dumps({'kind': 'needs_input', 'reason': 'Valides-tu le rendu Sunset ?'}), now + 2)
+        self.assertEqual(self.tb.tick(now=now + 3), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 1)
+        self.assertIn('En attente de ta réponse dans l’onglet À toi.', ns[0]['text'])
+        self.assertNotIn('Suite : En attente de la réponse de Thibaud', ns[0]['text'])
+        # Thibaud répond : la carte est débloquée puis relancée (le plan d'avant le blocage n'a pas changé)
+        self.sql("update tasks set status='ready', block_kind='needs_input' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'unblocked', '{}', now + 40)
+        self.assertEqual(self.tb.tick(now=now + 41), 0)         # la reprise se groupe avec la suite
+        self.assertEqual(self.tb.tick(now=now + 100), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 2)
+        txt = ns[1]['text']
+        self.assertIn('▶️', txt); self.assertIn('Reprise après ta réponse dans À toi.', txt)
+        self.assertNotIn('En attente de', txt); self.assertNotIn('attend', txt.lower()); self.assertNotIn('Suite :', txt)
+        self.assertEqual(ns[1]['ref']['state'], 'running')
+        # le worker relancé réécrit un plan APRÈS la reprise : la vraie suite s'affiche, une seule fois
+        self.sql("update tasks set status='running', current_run_id=2, last_heartbeat_at=? where id=?", now + 110, a)
+        self.plan(a, [('Livrer la recette', True), ('Faire valider', True), ('Pousser la branche', False)],
+                  next='Pousser la branche', ts=now + 112, run=2)
+        self.assertEqual(self.tb.tick(now=now + 115), 0)
+        self.assertEqual(self.tb.tick(now=now + 175), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 3)
+        self.assertIn('Suite : Pousser la branche', ns[2]['text'])
+        self.assertNotIn('En attente de la réponse de Thibaud', ns[2]['text'])
+        self.assertEqual(self.tb.tick(now=now + 185), 0); self.assertEqual(len(self.notices(sid)), 3)
+        # redémarrage du service : rien n'est rejoué
+        self.boot(); self.assertEqual(self.tb.tick(now=now + 195), 0); self.assertEqual(len(self.notices(sid)), 3)
+
+    def test_reprise_d_une_carte_sans_attente_a_toi_garde_sa_suite_fraiche(self):
+        now = int(time.time()); sid = self.be.active_id()
+        a = self.start('Banc', 'imac-mc-suite')
+        self.sql("update tasks set status='running', current_run_id=1, last_heartbeat_at=? where id=?", now, a)
+        self.tb.tick(now=now)
+        self.plan(a, [('Inspecter', True), ('Relancer', False)], next='Relancer le banc', ts=now + 1)
+        self.sql("update tasks set status='blocked', block_kind='transient' where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'blocked',
+                 json.dumps({'kind': 'transient', 'reason': 'Budget de tour épuisé.'}), now + 2)
+        self.assertEqual(self.tb.tick(now=now + 3), 1)
+        # reprise : le plan a été réécrit après le déblocage → sa suite est annoncée
+        self.sql("update tasks set status='ready', block_kind=NULL where id=?", a)
+        self.sql("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)", a, 1, 'unblocked', '{}', now + 20)
+        self.plan(a, [('Inspecter', True), ('Relancer', False)], next='Relancer le banc', ts=now + 25)
+        self.assertEqual(self.tb.tick(now=now + 30), 0)
+        self.assertEqual(self.tb.tick(now=now + 90), 1)
+        ns = self.notices(sid); self.assertEqual(len(ns), 2)
+        self.assertIn('Reprise : Relancer le banc', ns[1]['text'])
+
     def test_base_indisponible_au_posting_aucune_perte_aucun_doublon(self):
         now = int(time.time()); sid = self.be.active_id()
         a = self.start('Banc', 'imac-mc-err')

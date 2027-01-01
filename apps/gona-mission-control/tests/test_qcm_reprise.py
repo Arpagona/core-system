@@ -47,7 +47,7 @@ class FauxKanban:
     def carte(self, status, assignee='gpt5', kind='needs_input', pid=None, events=()):
         c = self.conn()
         c.execute('delete from tasks where id=?', (CARD,)); c.execute('delete from task_events where task_id=?', (CARD,))
-        c.execute('insert into tasks values(?,?,?,?,?)', (CARD, status, assignee, kind, pid))
+        c.execute('insert into tasks(id,status,assignee,block_kind,worker_pid) values(?,?,?,?,?)', (CARD, status, assignee, kind, pid))
         for k, p in events:
             c.execute('insert into task_events(task_id,kind,payload,created_at) values(?,?,?,?)', (CARD, k, json.dumps(p) if p is not None else None, 1))
         c.commit(); c.close()
@@ -353,6 +353,79 @@ class AvecHook(Base):
     def test_lot_sans_hook_reprend_tout_de_suite(self):
         self.pose(); self.k.carte('blocked', events=BLOQUEE)
         self.assertEqual(self.repondre('lot-1', 'q1', 'q2')['reprise']['etat'], 'faite')
+
+
+class AccuseDurable(Base):
+    """Incident Sunset (01/01/2027, t_fadbd0f9) : après la réponse, « À toi » garde l'accusé, l'état réel de la carte
+    et la suite — et la reprise reste unique (réponse pendant la clôture, doublon, redémarrage)."""
+
+    def setUp(self):
+        super().setUp()
+        c = self.k.conn()
+        c.executescript('alter table tasks add column title text; alter table tasks add column current_run_id integer;'
+                        ' alter table tasks add column last_heartbeat_at integer;')
+        c.commit(); c.close()
+
+    def plan(self, next_step, ts=2, done=1, total=3):
+        plan = {'steps': [{'label': 'étape %d' % i, 'done': i <= done} for i in range(1, total + 1)], 'next': next_step}
+        c = self.k.conn()
+        c.execute("insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)",
+                  (CARD, 1, 'heartbeat', json.dumps({'note': 'MC_PLAN_V1 ' + json.dumps(plan)}), ts))
+        c.commit(); c.close()
+
+    def test_accuse_durable_etat_reel_de_la_carte_et_suite(self):
+        self.pose(sid='atoi-sunset', n=1); self.k.carte('blocked', events=BLOQUEE)
+        self.k.set(title='Atelier — Sunset Headquarters')
+        self.plan('En attente de la réponse de Thibaud dans À toi : validation du rendu', ts=2)
+        r = self.repondre('atoi-sunset', 'q1')
+        self.assertEqual((r['reprise']['etat'], self.k.statut()), ('faite', 'ready'))
+        # le worker relancé réécrit son plan : l'accusé montre l'état réel et la suite, sans dépendre de la session
+        self.k.set(status='running', current_run_id=2, last_heartbeat_at=300); self.k.ev('claimed', {'run': 2})
+        self.plan('Pousser la branche et ouvrir la mise en ligne', ts=310, done=2, total=4)
+        rep = qcm.snapshot()['reprises']
+        self.assertEqual(len(rep), 1)
+        x = rep[0]
+        self.assertEqual((x['set'], x['card'], x['etat'], x['reponse']), ('atoi-sunset', CARD, 'faite', 'Oui'))
+        self.assertEqual(x['titre'], 'Atelier — Sunset Headquarters')
+        self.assertEqual((x['carte']['statut'], x['carte']['libelle']), ('running', 'en cours'))
+        self.assertEqual(x['carte']['suite'], 'Pousser la branche et ouvrir la mise en ligne')
+        self.assertEqual(qcm.snapshot()['reprises'][0]['carte'], x['carte'])    # relecture (rechargement) identique
+        self.assertEqual(qcm.snapshot()['lots'][0]['reprise']['etat'], 'faite')
+        # nouvel appel de reprise sur une carte déjà repartie : l'accusé « faite » n'est pas dégradé
+        rr = qcm.reprendre('atoi-sunset')
+        self.assertEqual((rr['reprise']['etat'], self.k.nb('unblock')), ('faite', 1))
+        self.assertEqual(qcm.snapshot()['reprises'][0]['etat'], 'faite')
+        # redémarrage du service (aucun état en mémoire) : l'accusé est relu depuis le disque
+        self.assertEqual(len(qcm.snapshot()['reprises']), 1)
+
+    def test_reponse_pendant_la_cloture_dit_l_etat_puis_reprend_une_seule_fois(self):
+        # Le worker tourne encore (il n'a pas appelé kanban_block) quand Thibaud répond : rien n'est perdu.
+        self.pose(sid='atoi-rare', n=1)
+        self.k.carte('running', events=[('created', None), ('claimed', None)]); self.k.set(title='Sunset')
+        r = self.repondre('atoi-rare', 'q1')
+        self.assertEqual(r['reprise']['etat'], 'ignoree')
+        self.assertIn('encore en cours', r['reprise']['msg'])
+        self.assertEqual(self.k.nb('unblock'), 0)
+        x = qcm.snapshot()['reprises'][0]
+        self.assertEqual((x['etat'], x['carte']['libelle']), ('ignoree', 'en cours'))
+        self.assertEqual(x['reponse'], 'Oui')                    # la réponse est bien enregistrée et affichée
+        # le worker bloque enfin sur cette attente : le balayage reprend la carte, une seule fois
+        self.k.set(status='blocked'); self.k.ev('blocked', {'kind': 'needs_input', 'recurrences': 1})
+        self.assertEqual(qcm.reprendre('atoi-rare')['reprise']['etat'], 'faite')
+        self.assertEqual((self.k.statut(), self.k.nb('unblock')), ('ready', 1))
+        self.assertEqual(qcm.reprendre('atoi-rare')['reprise']['etat'], 'faite')
+        self.assertEqual(self.k.nb('unblock'), 1)                # jamais deux déblocages
+        self.assertEqual(qcm.snapshot()['reprises'][0]['etat'], 'faite')
+
+    def test_carte_deja_terminee_accuse_explicite_sans_relance(self):
+        self.pose(sid='atoi-fin', n=1)
+        self.k.carte('done', kind=None, events=[('created', None)]); self.k.set(title='Autre travail')
+        r = self.repondre('atoi-fin', 'q1')
+        self.assertEqual(r['reprise']['etat'], 'ignoree')
+        self.assertIn('déjà terminée', r['reprise']['msg'])
+        self.assertEqual(self.k.nb('unblock'), 0)
+        x = qcm.snapshot()['reprises'][0]
+        self.assertEqual((x['etat'], x['carte']['libelle']), ('ignoree', 'terminée'))
 
 
 class Statique(unittest.TestCase):
