@@ -95,4 +95,6 @@ Le plan du poste 1 reste fixe de 8 à 10 s. La caméra avance ensuite vers l’�
 
 Retour, × et Échap restaurent le cadrage, le panneau et la sélection précédents. La liste sert de raccourci. Choisir GONA depuis la liste ouverte sur une mission permet de revenir directement à cette mission. Dans le parcours guidé, le fil conserve la mission suivie du poste 1.
 
+`Ensemble` recadre seul : la fiche, la mission suivie et l’historique restent en place ; seul `Rejouer` remet le scénario à zéro. Le résumé du pied de page est nommé : `Blocage prioritaire` s’il existe un poste bloqué (le résumé montre le premier et le clic ouvre sa fiche), sinon `Mission suivie` pour la mission en cours de consultation, sinon `Mission en cours` pour le premier poste en production, et il est masqué si la source ne renvoie aucun poste. Les quatre compteurs ouvrent la Liste filtrée dès que plusieurs postes correspondent (explication « N blocages · choisissez un dossier ») ou quand le compteur de la source dépasse le nombre de postes affichés ; un seul poste correspondant l’ouvre directement, aucun affiche l’explication vide.
+
 Pour les tests, `etat()` distingue le mode (`manuel`, `guide`, `suivi`), la sélection, la mission suivie et le survol. `ecran(id)` projette un point de la cible en coordonnées client et `visible(id)` vérifie si le rayon atteint cette cible à cet endroit.

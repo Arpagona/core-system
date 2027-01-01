@@ -700,13 +700,19 @@
     bouton.onclick=()=>{
       if (filtre==='active') return liste('active');
       const choix=ordonnes.filter(p=>p.mission.etat_code===codes[filtre]);
-      if (choix.length===1) return selectionner(choix[0].id);
-      if (choix.length>1) {
+      const compteur=bouton.querySelector('strong').id;
+      const total=source.compteurs[compteur] ?? choix.length;
+      if (choix.length===1 && total<=1) return selectionner(choix[0].id);
+      if (choix.length>1 || (choix.length===1 && total>1)) {
+        const singulier={decision:'décision',blocage:'blocage',resultat:'résultat'};
         const pluriel={decision:'décisions',blocage:'blocages',resultat:'résultats'};
-        return liste('liste',choix.length+' '+pluriel[filtre]+' · choisissez un dossier',choix);
+        const affiches=choix.length===1 ? '1 '+singulier[filtre] : choix.length+' '+pluriel[filtre];
+        const texte=total>choix.length
+          ? affiches+' parmi les postes affichés · '+total+' dans la source · choisissez un dossier'
+          : affiches+' · choisissez un dossier';
+        return liste('liste',texte,choix);
       }
       const vide={decision:'Aucune décision',blocage:'Aucun blocage',resultat:'Aucun résultat'};
-      const total=source.compteurs[bouton.querySelector('strong').id];
       liste('liste',vide[filtre]+(total ? ' parmi les postes affichés' : ' dans la source'));
     };
   }
