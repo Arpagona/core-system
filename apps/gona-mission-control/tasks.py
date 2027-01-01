@@ -91,6 +91,12 @@ CAUSES = (
     (re.compile(r'rien d[ée]pos[ée]|garde ok', re.I), 'geste non fait, GONA doit le refaire'),
 )
 STOPPED_BY_HUMAN_RE = re.compile(r'arr[êe]t[ée]e?s?\s+par\s+(?:Thibaud|toi)|arr[êe]t[ée]\s+depuis\s+le\s+chat', re.I)
+# Suite d'un plan écrite AVANT une attente « À toi » (ex. « En attente de la réponse de Thibaud dans À toi : … »,
+# « Demander la fenêtre GPU exclusive dans À toi », « Attendre la décision dans À toi pour … ») : jamais annoncée
+# comme suite d'une carte reprise ni comme « Suite : » d'un jalon (incident Sunset 01/01/2027, t_fadbd0f9).
+ATTENTE_SUITE_RE = re.compile(
+    r"(?:dans\s+(?:l[’']onglet\s+)?à\s*toi\b|attente\s+(?:de|d[’'])|\battend(?:s|re|ant)?\s+"
+    r"(?:ta\s+r[ée]ponse|la\s+(?:r[ée]ponse|d[ée]cision))|\br[ée]ponse\s+de\s+thibaud|\bd[ée]cision\s+de\s+thibaud)", re.I)
 
 
 def readable_title(title, limit=90):
@@ -1178,6 +1184,14 @@ class TaskBoard:
                              (task, top if first else st['event_id'], *MILESTONE_EVENTS)).fetchall()
             proofs = c.execute('select id, body, created_at from task_comments where task_id=? and body like ? order by id',
                                (task, PROOF_MARK + '%')).fetchall()
+            # Nature du blocage qui précédait une reprise (utile quand la carte vient d'une attente « À toi »).
+            blocs = {}
+            for b in c.execute("select id, payload from task_events where task_id=? and kind='blocked'", (task,)):
+                try:
+                    bp = json.loads(b['payload'] or '{}')
+                except ValueError:
+                    bp = {}
+                blocs[int(b['id'])] = str((bp or {}).get('kind') or '') if isinstance(bp, dict) else ''
         proof_before = (max([p['id'] for p in proofs]) if proofs else 0) if first else int(st['proof_id'] or 0)
         prog = card.get('progress') or {}
         steps = prog.get('steps') or []
@@ -1259,8 +1273,19 @@ class TaskBoard:
                 items.append({'key': 'pause:%d' % ev['id'], 'icon': '⏸️', 'state': 'waiting', 'phrase': phrase, 'at': ts})
             elif kind in ('unblocked', 'claimed'):
                 if paused:
+                    # La suite n'est annoncée que si le plan a été réécrit APRÈS la reprise et ne décrit pas
+                    # l'attente « À toi » qui vient d'être résolue (sinon : « Reprise : En attente de ta réponse… »).
+                    plan_ts = prog.get('updated_at')
+                    suite = (planned if (planned and not planned.lower().startswith('termin')
+                                         and isinstance(plan_ts, (int, float)) and plan_ts > ts
+                                         and not ATTENTE_SUITE_RE.search(planned)) else '')
+                    avant = [i for i in blocs if i < int(ev['id'])]
+                    if avant and blocs[max(avant)] == 'needs_input':
+                        phrase = 'Reprise après ta réponse dans À toi' + (' : ' + suite if suite else '.')
+                    else:
+                        phrase = 'Reprise' + (' : ' + suite if suite else '.')
                     items.append({'key': 'reprise:%d' % ev['id'], 'icon': '▶️', 'state': 'running', 'at': ts,
-                                  'phrase': 'Reprise' + (' : ' + planned if planned and not planned.lower().startswith('termin') else '.')})
+                                  'phrase': phrase})
                 paused = False
             elif kind == 'completed':
                 flush = True
@@ -1292,6 +1317,7 @@ class TaskBoard:
             text = '%s **%s**\n' % (head['icon'], title) + '\n'.join(lines + ['• ' + it['phrase'] for it in shown])
         planned = plain_sentence(((card or {}).get('progress') or {}).get('next'), 90)
         if (any(it.get('next') for it in items) and planned and not planned.lower().startswith('termin')
+                and not ATTENTE_SUITE_RE.search(planned)
                 and not any(planned.lower() in it['phrase'].lower() for it in items)):
             text += '\nSuite : ' + planned
         last = items[-1]
