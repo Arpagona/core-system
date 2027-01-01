@@ -62,8 +62,21 @@ class Routes(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertIn(texte, body)
             self.assertIn("frame-ancestors 'self'", headers['Content-Security-Policy'])
-        for chemin in ('/sunset3d.js', '/sunset3d.css', '/vendor/three.module.min.js'):
+        for chemin in ('/sunset3d.js', '/sunset3d.css', '/sunset3d-panorama.js',
+                       '/vendor/three.module.min.js'):
             self.assertEqual(self.requete(chemin)[0], 200)
+
+    def test_panorama_charge_avant_la_scene(self):
+        # Le panorama côtier est un script séparé, chargé avant la scène qui l’utilise.
+        _, _, page = self.requete('/atelier?vue=sunset3d&monde=demo')
+        panorama, scene = page.find(b'sunset3d-panorama.js'), page.find(b'sunset3d.js')
+        self.assertGreater(panorama, 0)
+        self.assertLess(panorama, scene)
+        code, _, script = self.requete('/sunset3d-panorama.js')
+        self.assertEqual(code, 200)
+        self.assertIn(b'window.SunsetPanorama', script)
+        for palette in (b'#593f76', b'#e76a82', b'#ffc079', b'#ffe395', b'#070c22', b'#874c84'):
+            self.assertIn(palette, script)
 
     def test_session_sans_base(self):
         chemin = '/api/atelier/sunset3d/demo'

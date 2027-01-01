@@ -56,7 +56,7 @@ En réel, **Parler à GONA** demande au parent de même origine d’ouvrir la co
 ## Repli et compatibilité
 
 - WebGL absent ou module Three.js en échec → redirection vers `/atelier?vue=sunset&monde=demo` ou `/atelier?vue=sunset&monde=reel&board=…`.
-- `server.py` : `send_atelier_page` accepte `vue=sunset3d` ; liste blanche statique : `/sunset3d.js`, `/sunset3d.css`, `/vendor/three.module.min.js` ; `/api/version` inclut `sunset3d.html`, `sunset3d.js`, `sunset3d.css`.
+- `server.py` : `send_atelier_page` accepte `vue=sunset3d` ; liste blanche statique : `/sunset3d.js`, `/sunset3d.css`, `/sunset3d-panorama.js`, `/vendor/three.module.min.js` ; `/api/version` inclut `sunset3d.html`, `sunset3d.js`, `sunset3d.css`, `sunset3d-panorama.js`.
 - Les vues légère et classique conservent leurs fichiers et leurs routes.
 
 ## Atelier et personnages 3D
@@ -70,6 +70,14 @@ Au repos sur la mezzanine, GONA est tournée de trois quarts, à 45° de la dire
 GONA porte une veste grise à revers blancs et des bottines sombres. Son carré asymétrique, sa barrette et ses yeux prisme corail, or et cyan la distinguent des agents CRT sur roulettes. Le bassin, le torse, le cou, la tête et les membres sont articulés. La main droite reste sur la hanche et les pieds restent fixes pendant le salut. En démo et en réel, `gona.role` vaut `Direction · directrice 3D originale`.
 
 **Licence** — GONA 3D (dérivée du SVG interne `web/sunset-gona.svg`) et le terminal CRT sont des créations originales ARPAGONA. La géométrie et les matériaux sont écrits dans `web/sunset3d.js`, sans asset externe. Three.js reste vendorisé 0.170.0 (MIT, `web/vendor/three.LICENSE.txt`).
+
+## Panorama côtier et cycle horaire local
+
+Le fond de la villa est un panorama côtier rétro Miami en Three.js (`web/sunset3d-panorama.js`), repris du panorama peint de la vue légère : mêmes palettes de ciel et de mer pour l’original matin, soir et nuit (`sunset-scene.js`), plus une ambiance « jour » ajoutée pour couvrir les quatre moments (matin 5 h 30–10 h, jour 10 h–17 h, coucher 17 h–21 h, nuit 21 h–5 h 30). Il suit **l’heure locale du navigateur** (`Date`) sans recharger, par interpolation lissée entre repères horaires (fondu sur 1,2 h à 2,4 h). L’heure de l’instantané (`temps`) reste affichée séparément dans l’en-tête ; le panorama ne la lit pas.
+
+Composition visible en orbite, avec parallaxe naturelle : dôme de ciel dégradé (noyau et halo autour de l’astre, étoiles la nuit), disque solaire ou croissant de lune à 88 m devant la caméra, douze nuages dérivants, trois anneaux de skyline à 56, 74 et 90 m percés d’un creux dans l’axe de l’astre pour le laisser paraître, mer à rides horizontales animées et colonne de reflet alignée sur l’astre, dix palmiers en silhouette autour de la villa. L’éclairage de la villa (soleil directionnel et lumière d’appui) suit la palette : les écrans et les volumes restent lisibles de nuit. Aucun objet du panorama n’intercepte le survol ni la sélection. Tout est peint par code (canvas et shaders), sans image ni asset tiers : création originale ARPAGONA, même licence que le reste.
+
+Performance : boucle de rendu à 30 i/s au plus, coupée quand l’onglet est caché ; les ombres ne sont recalculées que lorsqu’un personnage se déplace ; en mouvement réduit, pas de boucle (rafraîchissement toutes les 20 s et au retour sur l’onglet). Contrôle : `window.__sunset3d.panorama.etat()` (heure, période, palettes, plans), `figer(heure)` pour imposer une heure de 0 à 24 (`figer(null)` rend la main à l’heure locale), `projeter(azimut)` pour la parallaxe. Repli sans WebGL inchangé : vue légère.
 
 ## Three.js
 
@@ -91,6 +99,7 @@ GONA porte une veste grise à revers blancs et des bottines sombres. Son carré 
 - Sur le banc synthétique décrit ci-dessous, `atelier_sunset_defaut.mjs` vérifie les trois vues et le rechargement. `atelier_chat_superposition.mjs` vérifie le clic sur GONA, les contrôles d’origine et la conservation de la scène sur bureau et mobile.
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_parcours.mjs captures --temps-reel` (banc synthétique démarré comme dans `tests/e2e/atelier_sunset_defaut.mjs`, port 18745) : parcours complet bureau 1440×900 et pliable 390×844 et 717×512, sélection, retour, fil GONA sans envoi, API indisponible et repli sans WebGL. Sans l’option `--temps-reel`, la recette avance uniquement par positions déterministes.
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_manuel.mjs captures` utilise le même banc et pilote la souris, le clavier et le tactile émulé par CDP. La recette vérifie le geste direct sur GONA et le retour au poste 4 après Ensemble. Le navigateur intercepte les variantes sans détail ni action, sans blocage, avec deux blocages, avec un blocage au poste 2 et sans mission.
+- `BASE=http://127.0.0.1:<port> TOKEN=sandbox-token node tests/e2e/sunset3d_panorama.mjs captures` (banc synthétique, démo explicite) : heure locale réelle, quatre heures simulées, transition continue jour→coucher, animation à heure figée, parallaxe des trois plans, orbite à hauteur d’homme, interactions préservées, bureau 1440×900 et mobile 390×844.
 - `node --check` sur les nouveaux scripts, `git diff --check`.
 
 

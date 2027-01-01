@@ -104,8 +104,14 @@
   const vec = (...args) => new T.Vector3(...args);
   const soleil = new T.DirectionalLight(0xffdfbf, 2.15);
   soleil.position.set(-9, 12, 7);
-  scene.add(soleil, new T.HemisphereLight(0xfffaff, 0xb9aebe, 1.65));
+  const lumiereCiel = new T.HemisphereLight(0xfffaff, 0xb9aebe, 1.65);
+  scene.add(soleil, lumiereCiel);
+  // Panorama côtier (sunset3d-panorama.js) : fond seul, hors villa, hors clics.
+  const panorama = window.SunsetPanorama?.creer(T, scene, {camera, reduit, soleil, lumiere: lumiereCiel}) ?? null;
   renderer.shadowMap.enabled = true;
+  // Ombres recalculées seulement quand un personnage bouge (la boucle du panorama ne les refait pas).
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   soleil.castShadow = true;
   soleil.shadow.mapSize.set(1024, 1024);
   Object.assign(soleil.shadow.camera, {left:-15, right:15, top:15, bottom:-15, near:.1, far:40});
@@ -767,6 +773,7 @@
       mesh.material.emissive.setHex(id===survol ? 0x996332 : id===selection ? 0x703423 : 0);
       if (mesh.userData.emissive) mesh.material.emissive.add(mesh.userData.emissive);
     }
+    if (panorama) panorama.rafraichir(camera);
     renderer.render(scene,camera);
     Object.assign(document.body.dataset,{etape,selection,panneau,pret:'1'});
   }
@@ -784,6 +791,7 @@
   }
   const historique=[];
   function personnages(t) {
+    renderer.shadowMap.needsUpdate = true;
     agent.parent.position.copy(marche(t));
     agent.parent.rotation.y=Math.PI - 1.18*(1-doux(t,4,4.6)) + 1.35*doux(t,6.5,7.1)*(1-doux(t,7.6,8));
     // Distance absolue pour conserver la phase lors des sauts dans la prise.
@@ -1119,6 +1127,7 @@
   window.__sunset3d={
     pret:true, ecran, visible:id=>!!atteint(ecran(id),id), collision, detail, allerA, rejouer, selectionner, fermer,
     actualiser, reessayer,
+    panorama: panorama ? {figer:panorama.figer, heure:panorama.heure, etat:panorama.etat, projeter:panorama.projeter} : null,
     etat:()=>({t,etape,selection,panneau,camera:xyz(camera.position),cible:xyz(cible),
       masque:bandeau.filter(m=>!m.visible).map(m=>m.name),traverseVisible:traverses.every(m=>m.visible),
       suivi,suiviTitre,visite,mode,monde:source.monde,fictif:source.fictif,indisponible,perime,
@@ -1130,4 +1139,11 @@
   identifier('');
   taille();
   new ResizeObserver(taille).observe(canvas);
+  if (panorama) {
+    // Panorama animé (vagues, nuages, cycle horaire) : boucle légère, coupée si mouvement réduit.
+    if (reduit.matches) {
+      setInterval(()=>{ if(!document.hidden) dessiner(); },20000);
+      document.addEventListener('visibilitychange',()=>{ if(!document.hidden) dessiner(); });
+    } else panorama.animer(()=>{ if(mode==='manuel' && !document.hidden) dessiner(); });
+  }
 })();
