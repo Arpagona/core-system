@@ -192,7 +192,7 @@
   }
 
   function directrice() {
-    const gris=0x6e727d, peau=0xf3efe9, noir=0x0b0c11, cuir=0x26262c, blanc=0xffffff;
+    const gris=0x6e727d, peau=0xe6b69e, noir=0x0b0c11, cuir=0x26262c, blanc=0xf5f5fa;
     const rond=new T.SphereGeometry(.5,10,7);
     const fuseau=(haut,bas)=>new T.CylinderGeometry(haut/2,bas/2,1,10);
     const droit=fuseau(1,1), manche=fuseau(1,.8);
@@ -206,20 +206,24 @@
     function forme(parent,geo,c,x,y,z,w,h,d,angle=0) {
       const mesh=bloc(x,y,z,w,h,d,c,{parent,id:'gona',solide:false,geo});
       mesh.rotation.z=angle;
+      if (c===peau || c===blanc || c===noir) {
+        mesh.receiveShadow=false;
+        mesh.material.emissiveIntensity=.25;
+      }
+      if (c===peau) mesh.userData.emissive=new T.Color(0xab7961);
       return mesh;
     }
-    // Deux segments pour interpoler les trois teintes sans texture.
-    const ruban=new T.BoxGeometry(1,1,1,2);
-    const teintes=[0xff796f,0xffca59,0x48daf2].map(c=>new T.Color(c));
-    const sommets=ruban.attributes.position, couleurs=[];
-    for (let i=0;i<sommets.count;i++) {
-      teintes[1+2*sommets.getX(i)].toArray(couleurs,3*i);
-    }
-    ruban.setAttribute('color',new T.Float32BufferAttribute(couleurs,3));
-    function prisme(parent,x,y,z,largeur,hauteur,angle) {
-      const mesh=forme(parent,ruban,blanc,x,y,z,largeur,hauteur,.009,angle);
-      mesh.material.vertexColors=true;
-      mesh.userData.emissive=new T.Color(0x43332a);
+    // Trois facettes franches, lisibles même sur quelques pixels.
+    function prisme(parent,x,y,z,largeur,hauteur,angle,inclinaison=0) {
+      const support=pivot(parent,'prisme',x,y,z);
+      support.rotation.set(0,inclinaison,angle,'ZYX');
+      [0xff5249,0xffc333,0x12dffa].forEach((c,i)=>{
+        const bande=forme(support,cube,c,(i-1)*largeur/3,0,0,largeur/3,hauteur,.008);
+        bande.receiveShadow=false;
+        bande.material.color.multiplyScalar(.55);
+        bande.material.emissiveIntensity=.35;
+        bande.userData.emissive=new T.Color(c);
+      });
     }
 
     const racine=pivot(scene,'racine'), bassin=pivot(racine,'bassin',0,.88);
@@ -239,15 +243,22 @@
     forme(tete,rond,gris,.127,.013,.046,.062,.242,.112,.12);
     forme(tete,rond,gris,-.055,.111,.102,.231,.094,.1,.49);
     forme(tete,rond,gris,.088,.103,.091,.156,.085,.097,-.81);
-    prisme(tete,-.126,.065,.129,.099,.026,1.08);
+    prisme(tete,-.117,.063,.14,.099,.029,1.08,-.42);
+    // Col et revers forment une seule silhouette de chaque côté.
+    const revers=new T.Shape();
+    revers.moveTo(.006,.078);
+    for (const [x,y] of [[.135,.268],[.107,.285],[.151,.321],[.062,.381],[.023,.34],[.083,.283]]) {
+      revers.lineTo(x,y);
+    }
+    revers.closePath();
+    const pan=new T.ExtrudeGeometry(revers,{depth:.012,bevelEnabled:false});
     for (const s of [-1,1]) {
       const oeil=pivot(tete,'oeil',s*.051,.002,.138);
       oeil.rotation.y=s*.38;
       forme(oeil,rond,noir,0,0,0,.066,.049,.024);
-      prisme(oeil,0,0,.014,.046,.032,s*.08);
-      forme(oeil,cube,noir,0,.042,-.004,.056,.009,.009,-s*.12);
-      forme(torse,manche,blanc,s*.071,.212,.096,.073,.293,.036,-s*.43);
-      forme(torse,cube,blanc,s*.089,.345,.098,.12,.064,.039,-s*.56);
+      prisme(oeil,0,0,.014,.042,.03,0,-oeil.rotation.y);
+      forme(oeil,cube,noir,0,.042,.001,.056,.009,.009,-s*.12);
+      forme(torse,pan,blanc,0,0,.113,s,1,1);
     }
     forme(tete,rond,0xd4afa0,0,-.036,.149,.019,.042,.026,-.14);
     forme(tete,rond,noir,0,-.077,.135,.064,.013,.011,.09);
@@ -263,9 +274,9 @@
       const pied=pivot(tibia,'bottine'+cote,0,.395-.88/Math.cos(hanche.rotation.z));
       pied.rotation.z=-hanche.rotation.z;
       pied.rotation.y=s*.17;
-      forme(pied,droit,cuir,0,.119,0,.146,.169,.16);
-      forme(pied,rond,cuir,0,.062,.048,.155,.118,.273);
-      forme(pied,droit,noir,0,.017,.048,.16,.034,.274);
+      forme(tibia,fuseau(1,.87),cuir,0,-.37,0,.14,.169,.155);
+      forme(pied,rond,cuir,0,.062,.037,.13,.118,.226);
+      forme(pied,droit,noir,0,.017,.037,.134,.034,.227);
 
       const epaule=pivot(torse,'epaule'+cote,s*.184,.326);
       forme(epaule,rond,gris,0,0,0,.124,.121,.149);
@@ -277,11 +288,18 @@
       forme(avantBras,manche,gris,0,-.117,0,.103,.242,.115);
       forme(avantBras,droit,blanc,0,-.244,0,.085,.024,.094);
       const main=pivot(avantBras,'main'+cote,0,-.25);
-      forme(main,rond,peau,0,-.055,0,.075,.133,.067);
-      forme(main,rond,peau,-s*.033,-.043,.021,.036,.071,.04,-s*.38);
       if (droite) {
-        avantBras.rotation.set(-.59,0,1.37,'ZXY');
+        avantBras.rotation.set(-.309,0,1.37,'ZXY');
         main.rotation.z=.42;
+        forme(main,rond,peau,0,-.055,0,.075,.133,.067);
+        forme(main,rond,peau,.033,-.043,.021,.036,.071,.04,.38);
+      } else {
+        forme(main,rond,peau,0,-.038,0,.085,.089,.045);
+        forme(main,rond,peau,-.045,-.052,-.009,.028,.072,.031,-.64);
+        const doigt=new T.SphereGeometry(.5,7,5);
+        for (const i of [-1,0,1]) {
+          forme(main,doigt,peau,i*.032,-.092,0,.023,i ? .071 : .09,.026,i*.17);
+        }
       }
     }
     const brasGauche=racine.getObjectByName('brasGauche');
