@@ -102,6 +102,17 @@ Le gel esthétique est levé pour l’identité proposée par la revue (`web/sun
 - Villa en volumes gris, sans texture ni GLB.
 - Actualisation automatique toutes les 20 s au plus (onglet visible) et au retour sur l’onglet ; au-delà, la fraîcheur affichée dit l’âge de l’instantané.
 - Rendu logiciel sous Chrome headless avec SwiftShader.
+
+## Agents réellement actifs
+
+- Source : exécutions `running` dont le worker vit encore et dont le dernier battement a moins de 180 s, plus les Codex CLI vivants. Un tableau par exécution active distincte, jamais par tâche : aucune activité n’est inventée.
+- Le modèle affiché est le modèle court **observé** (`session_model_usage` avec `task` vide et `api_call_count > 0`, hors vision et compression). Le modèle demandé est exposé à part et n’est jamais présenté comme observé ; sans preuve, le terminal affiche « Modèle non observé ».
+- Liaison à un poste uniquement par référence de mission vérifiée dans l’instantané ; sinon le tableau reste au centre, sans attribution, et nomme l’agent (« Astra », « Hermes », ou le modèle observé).
+- Bulle au-dessus de chaque agent : pourcentage des étapes validées du plan publié (`MC_PLAN_V1`) et titre court lisible. Clic sur la bulle ou sur l’agent : fiche complète avec le titre entier, la mission, la dernière activité vérifiée et le blocage éventuel. Progression inconnue : l’état ou « — », jamais 0 %.
+- Placement des bulles : de bas en haut, montée par pas de 12 px pour ne jamais recouvrir un poste, GONA, ni une autre bulle ; si le plafond est atteint, décalage latéral. Une bulle masquée par un meuble n’est pas affichée.
+- Actualisation : flux d’événements du board (`/api/atelier/sunset3d/events`), anti-rebond 250 ms, repli toutes les 3 s, repli serein 15 s, relance du flux 30 s, péremption 30 s. Délais mesurés : apparition 1,2 s, disparition 1,3 s.
+- Débordement : 8 agents affichés au plus, ceux liés à un poste d’abord, puis activité décroissante ; l’interface annonce « + N non affichés ».
+- Route dédiée : `GET /api/atelier/sunset3d/agents?monde=demo|reel`. En démo, trois agents fictifs (`démo/`), dont un sans attribution. `ATELIER_PROC_ROOT` ne sert qu’aux bancs (faux `/proc`).
 - Pas de test sur appareil pliable physique ; émulation de fenêtre.
 
 ## Tests
@@ -115,6 +126,7 @@ Le gel esthétique est levé pour l’identité proposée par la revue (`web/sun
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_manuel.mjs captures` utilise le même banc et pilote la souris, le clavier et le tactile émulé par CDP. La recette vérifie le geste direct sur GONA et le retour au poste 4 après Ensemble. Le navigateur intercepte les variantes sans détail ni action, sans blocage, avec deux blocages, avec un blocage au poste 2 et sans mission.
 - `BASE=http://127.0.0.1:<port> TOKEN=sandbox-token node tests/e2e/sunset3d_panorama.mjs captures` (banc synthétique, démo explicite) : heure locale réelle, quatre heures simulées, transition continue jour→coucher, animation à heure figée, parallaxe des trois plans, orbite à hauteur d’homme, interactions préservées, bureau 1440×900 et mobile 390×844.
 - `node tests/e2e/sunset3d_identite.mjs captures` : banc autonome (base et Chrome jetables) — structure de l’identité, rasance pilotée par la palette (coucher, jour, nuit), agent et GONA toujours cliquables, couleurs d’alerte lisibles (contraste ≥ 4,5), aucun éclat au repos, mouvement réduit (éclat fixe puis extinction), résultat confirmé sur données réelles simulées (le poste 3 s’allume, puis plus aucun éclat sans nouveau résultat), bureau 1440×900 et mobile 390×844, captures.
+- `node tests/e2e/sunset3d_actifs.mjs captures` : banc jetable sur le port 18747 et Chrome 19461 (faux `/proc` pour les Codex CLI). Couvre la démo (3 agents, bulles sans chevauchement, postes toujours cliquables, fiche et retour), le réel (apparition mesurée 1,2 s, changement de titre, occlusion derrière un meuble, fin d’exécution mesurée 1,3 s, panne du flux + péremption 30 s + reprise, deux exécutions simultanées, Codex CLI sans attribution, débordement 10 → 8 + « + 2 »), bureau 1440×900 et mobile 390×844, captures.
 - `node --check` sur les nouveaux scripts, `git diff --check`.
 
 

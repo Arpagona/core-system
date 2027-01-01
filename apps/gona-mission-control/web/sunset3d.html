@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="sunset3d.css">
 <body>
 <header>
-  <h1>Sunset Headquarters</h1><b id="origine">Chargement…</b>
+  <h1>Sunset Headquarters</h1><b id="origine">Chargement…</b><b id="actifs" hidden></b>
   <nav>
     <a id="legere" href="/atelier?vue=sunset&amp;monde=reel">Vue légère</a>
     <button id="reessayer" hidden>Réessayer</button>
@@ -16,6 +16,7 @@
 </header>
 <main>
   <canvas id="scene3d" aria-label="Villa Sunset en 3D : accueil ambre, îlots cyan, mezzanine de GONA. Utilisez Liste pour consulter les postes, l’agent rétro et GONA, directrice 3D."></canvas>
+  <div id="bulles" aria-label="Agents actifs"></div>
   <div id="suivi" hidden></div>
   <div role="status">Chargement de la villa…</div>
   <aside id="fiche" aria-labelledby="titre" hidden>

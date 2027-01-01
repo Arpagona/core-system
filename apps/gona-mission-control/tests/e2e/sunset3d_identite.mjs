@@ -30,7 +30,7 @@ const mission=(o)=>({ref:o.ref,titre:o.titre,responsable:'Non renseigné',etat:o
 function recompter(p) {
   const toutes=[...p.postes.map(x=>x.mission), ...p.hors_scene];
   const n=code=>toutes.filter(m=>m.etat_code===code).length;
-  p.compteurs={atoi:n('a_toi'),blocages:n('bloque'),resultats:n('termine'),production:n('en_cours')};
+  p.compteurs={...(p.compteurs||{}),atoi:n('a_toi'),blocages:n('bloque'),resultats:n('termine'),production:n('en_cours')};
   return p;
 }
 function postesLibres(p) {
@@ -87,8 +87,14 @@ async function demo(port,cookie,width,height,mobile,nom) {
     assert.equal(i0.ombres.plans,2,'deux nappes d’ombres de palmes au sol');
     assert.equal(i0.reflets.plans,7,'six vitres fixes et le bassin');
     // 2 · La palette du panorama pilote la rasance : coucher fort, jour faible, nuit éteinte.
-    await page.eval('window.__sunset3d.panorama.figer(18.8)');
-    await sleep(450);
+    // La scène accuse l’heure figée au rendu suivant : attendre la palette avant de mesurer.
+    const figerAttendre=async h=>{
+      await page.eval(`window.__sunset3d.panorama.figer(${h})`);
+      const hauteur=await page.eval(`window.SunsetPanorama.atmosphere(${h}).hauteur`);
+      assert(await page.waitFor(`(()=>{const p=window.__sunset3d.identite.etat().palette;
+        return !!p && Math.abs(p.hauteur-${hauteur})<.2})()`,6000),'palette '+h+' appliquée à l’identité');
+    };
+    await figerAttendre(18.8);
     const coucher=await identite();
     assert(coucher.soleilRasant.intensite>=.5,'soleil rasant au coucher : '+coucher.soleilRasant.intensite);
     assert(coucher.ombres.opacite>=.35,'ombres de palmes marquées au coucher : '+coucher.ombres.opacite);
@@ -128,14 +134,12 @@ async function demo(port,cookie,width,height,mobile,nom) {
     assert(alerte.contraste>=4.5,'contraste du bandeau périmé : '+alerte.contraste.toFixed(2));
     // Au repos, aucun terminal allumé (la démo contient pourtant un poste terminé au chargement).
     assert.equal((await etat()).allumage,null,'aucun éclat décoratif au repos');
-    await page.eval('window.__sunset3d.panorama.figer(13)');
-    await sleep(420);
+    await figerAttendre(13);
     const jour=await identite();
     assert(jour.soleilRasant.intensite<coucher.soleilRasant.intensite*.5,'soleil rasant plus faible le jour');
     assert(jour.ombres.opacite<coucher.ombres.opacite,'ombres plus faibles le jour');
     await page.shot(join(dossier,nom+'-ensemble-jour.png'));
-    await page.eval('window.__sunset3d.panorama.figer(23)');
-    await sleep(420);
+    await figerAttendre(23);
     const nuit=await identite();
     assert.equal(nuit.soleilRasant.intensite,0,'soleil rasant éteint la nuit');
     assert(nuit.ombres.opacite<=.12,'ombres discrètes la nuit : '+nuit.ombres.opacite);

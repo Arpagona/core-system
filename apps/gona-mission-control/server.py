@@ -1410,6 +1410,25 @@ class Handler(BaseHTTPRequestHandler):
                 from atelier_sunset3d import depuis_reel
                 snap = instantane(banc, 'reel', arg('board', 'gona'), self.notif_user())
                 return self.send(200, depuis_reel(snap))
+            if path == '/api/atelier/sunset3d/agents':
+                # Agents réellement actifs : télémétrie Atelier (workers vérifiés + Codex CLI vivants).
+                from atelier_actifs import MAX_ACTIFS, actifs, lier_postes, racine_proc, tronquer
+                from atelier_sunset import instantane
+                from atelier_sunset3d import depuis_reel
+                mon, board = arg('monde', 'reel'), arg('board', 'gona')
+                if mon == 'demo':
+                    from atelier_sunset3d import demo_agents
+                    return self.send(200, demo_agents())
+                if mon != 'reel':
+                    return self.send(409, {'ok': False, 'erreur': 'Monde inconnu.'})
+                res = actifs(atelier_config(), board, proc_root=racine_proc(), limite=64)
+                if res is None:
+                    return self.send(503, {'ok': False, 'erreur': 'Lecture du Kanban indisponible.'})
+                snap = instantane(banc, 'reel', board, self.notif_user())
+                lier_postes(res, depuis_reel(snap), snap)
+                tronquer(res, MAX_ACTIFS)
+                return self.send(200, dict(ok=True, monde='reel', fictif=False, board=board,
+                                           curseur=int(snap.get('curseur') or 0), **res))
             if path == '/api/atelier/snapshot':
                 mon, board = arg('monde', 'reel'), arg('board', 'gona')
                 try:

@@ -117,7 +117,8 @@ async function manuel(port,mobile,repli=false) {
       await clic('#retour');
     }
     await clic('[data-filtre=active]');
-    assert.deepEqual(await page.eval("[...document.querySelectorAll('#contenu button')].map(b=>b.dataset.poste)"),['poste-2','poste-4']);
+    // Le panneau Production liste aussi les agents réellement actifs : on lit les postes.
+    assert.deepEqual(await page.eval("[...document.querySelectorAll('#contenu button[data-poste]')].map(b=>b.dataset.poste)"),['poste-2','poste-4']);
     await clic('[data-poste=poste-4]');
     const poste4=await etat();
     assert.equal(poste4.selection,'poste-4');
@@ -156,7 +157,10 @@ async function manuel(port,mobile,repli=false) {
     const mission=await etat();
     assert.deepEqual(await dossierBloque(),attendu);
     await clic('#liste');
-    assert.equal(await page.eval("document.querySelectorAll('#contenu button').length"),8);
+    // 2 personnages + 6 postes + 3 agents actifs de la démo (section distincte).
+    assert.deepEqual(await page.eval(`[document.querySelectorAll('#contenu button[data-personnage]').length,
+      document.querySelectorAll('#contenu button[data-poste]').length,
+      document.querySelectorAll('#contenu button[data-actif]').length]`),[2,6,3]);
     if (mobile) await clic('[data-personnage=gona]');
     else {
       await touche('Tab',9);

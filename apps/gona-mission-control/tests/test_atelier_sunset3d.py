@@ -1,5 +1,7 @@
 import json
+import os
 import tempfile
+import time
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -42,6 +44,30 @@ class Demo(unittest.TestCase):
         self.assertEqual(d['compteurs'], dict(atoi=codes.count('a_toi'), blocages=codes.count('bloque'),
                                              resultats=codes.count('termine'), production=codes.count('en_cours')))
         self.assertEqual(d['compteurs'], dict(atoi=1, blocages=1, resultats=1, production=2))
+
+
+class DemoAgents(unittest.TestCase):
+    def test_contrat(self):
+        from atelier_sunset3d import demo_agents
+        d = demo_agents()
+        self.assertEqual(d, demo_agents())
+        self.assertIs(d['fictif'], True)
+        self.assertEqual((d['monde'], d['total'], d['tronque']), ('demo', 3, 0))
+        self.assertEqual(len(d['agents']), 3)
+        self.assertEqual(len({a['id'] for a in d['agents']}), 3)
+        postes = {p['id']: p['mission'] for p in demo()['postes']}
+        for a in d['agents']:
+            self.assertNotRegex(a['id'], r'(?i)gona')
+            self.assertIsInstance(a['modele_observe'], bool)
+            if a['poste']:
+                self.assertEqual(postes[a['poste']]['ref'], a['mission']['ref'])
+        pcts = [a['progression']['pct'] for a in d['agents'] if a['progression']]
+        self.assertEqual(pcts, [67])                     # 14/21 étapes validées, pas un rang
+        self.assertTrue(any(a['progression'] is None and a['etat'] for a in d['agents']))
+        self.assertTrue(any(a['modele_observe'] is False for a in d['agents']))
+        self.assertTrue(any(a['poste'] is None for a in d['agents']))
+        texte = json.dumps(d, ensure_ascii=False)
+        self.assertNotRegex(texte, r'(?i)/home|~|http|@|[<>]')
 
 
 class Routes(unittest.TestCase):
@@ -100,6 +126,35 @@ class Routes(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertEqual(d, demo())
             acces.assert_not_called()
+
+    def test_agents(self):
+        chemin = '/api/atelier/sunset3d/agents'
+        self.assertEqual(self.requete(chemin)[0], 401)
+        code, _, d = self.requete(chemin + '?monde=demo', entetes=self.session())
+        self.assertEqual(code, 200)
+        self.assertIs(d['fictif'], True)
+        self.assertEqual(len(d['agents']), 3)
+        self.assertEqual(self.requete(chemin + '?monde=autre', entetes=self.session())[0], 409)
+        with tempfile.TemporaryDirectory() as tmp:
+            maintenant = time.time()
+            cfg = base(Path(tmp), [dict(id='t_run', title='En cours', status='running',
+                                       assignee='gpt5', tenant='arpagona', created_at=1, current_run_id=7)],
+                       runs=[(7, 't_run', 'gpt5', 'running', os.getpid(), maintenant - 60, maintenant - 2, None)])
+            with patch.object(banc.server, 'atelier_config', return_value=cfg):
+                b = banc.server._atelier_bench.Banc(cfg, token=None, mode_reel=True)
+                with patch.object(banc.server, 'atelier_banc', return_value=b):
+                    code, _, d = self.requete(chemin + '?monde=reel', entetes=self.session())
+                    self.assertEqual(code, 200)
+                    self.assertIs(d['fictif'], False)
+                    self.assertEqual((d['monde'], d['board']), ('reel', 'gona'))
+                    self.assertIsInstance(d['curseur'], int)
+                    self.assertNotIn('gona', [a['id'] for a in d['agents']])
+                    actif = next(a for a in d['agents'] if a['id'] == 'run:7')
+                    self.assertEqual(actif['mission']['ref'], 'gona/t_run')
+                    self.assertEqual(actif['poste'], 'poste-2')      # mission vérifiée affichée au poste 2
+                    self.assertIsNone(actif['progression'])          # aucune étape déclarée : jamais 0 %
+                    b.mode_reel = False
+                    self.assertEqual(self.requete(chemin + '?monde=reel', entetes=self.session())[0], 409)
 
     def test_reel(self):
         chemin = '/api/atelier/sunset3d/reel'
