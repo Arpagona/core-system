@@ -209,12 +209,57 @@ def _etat_carte_suivi(board, card):
             c.close()
 
 
+def _reprises_recentes(done, limite=86400):
+    """Accusés durables : lots dont la reprise a été tentée dans les dernières 24 h, **y compris rangés depuis**.
+    Un lot répondu est fermé par le balayage ~40 s après la réponse (cas normal d'une reprise réussie) : `_sets()`
+    l'exclut, donc on repart des fichiers `resume-<lot>.json` (les plus récents d'abord, lecture bornée)."""
+    out, lus = [], 0
+    try:
+        fichiers = sorted((QCM_DIR).glob('resume-*.json'), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return out
+    for p in fichiers:
+        try:
+            if p.stat().st_mtime < time.time() - limite:
+                break
+        except OSError:
+            continue
+        sid = p.name[len('resume-'):-len('.json')]
+        if not ID_RE.fullmatch(sid) or lus >= 12:
+            continue
+        lus += 1
+        rep_vue = _vue_reprise(sid)
+        if not rep_vue or not isinstance(rep_vue.get('ts'), (int, float)):
+            continue
+        if time.time() - float(rep_vue['ts']) > limite:
+            continue
+        try:
+            s = json.loads((QCM_DIR / 'sets' / (sid + '.json')).read_text(encoding='utf-8'))
+            if not isinstance(s, dict):
+                s = {}
+        except (OSError, ValueError):
+            s = {}
+        derniere = None
+        for i in sorted((x for x in s.get('items') or [] if isinstance(x, dict)), key=lambda x: (x.get('ordre', 0), str(x.get('id')))):
+            rep = done.get((sid, i.get('id')))
+            if rep and (derniere is None or str(rep.get('ts') or '') >= str(derniere[0])):
+                label = next((c.get('label') for c in i.get('choices') or [] if c.get('id') == rep.get('choice')), 'Réponse enregistrée')
+                derniere = (str(rep.get('ts') or ''), label)
+        out.append({'set': sid, 'titre': s.get('titre') or sid, 'card': (_lire_reprise(sid).get('card') or s.get('card')),
+                    'board': s.get('board') or 'default', 'etat': rep_vue.get('etat') or '',
+                    'msg': rep_vue.get('msg') or '', 'ts': rep_vue.get('ts'),
+                    'reponse': derniere[1] if derniere else '', 'repondu': derniere[0] if derniere else ''})
+    out.sort(key=lambda x: -(float(x.get('ts') or 0)))
+    return out
+
+
 def snapshot():
     """Questions en attente (ordre du lot, puis `ordre`) et compteurs par lot."""
     done = _answers()
     anciens = set()
     mails = veille_mail.index(PROFILE, anciens)
-    items, lots, historique, reprises = [], [], [], []
+    items, lots, historique = [], [], []
+    reprises = _reprises_recentes(done)   # y compris les lots déjà rangés (reprise réussie)
     for s in _sets():
         # L’ancienne demande de reformulation est remplacée par l’éditeur, sans répondre ni effacer le lot.
         if s.get('card') in anciens and s.get('origine') == 'carte' and len(s['items']) == 1 and (
@@ -228,22 +273,12 @@ def snapshot():
         lots.append({'id': s['id'], 'titre': s.get('titre', s['id']), 'card': s.get('card'),
                      'total': len(its), 'repondues': len(its) - len(reste), 'maj': _etat_hook(s['id']),
                      'reprise': rep_vue, 'declenche': _vue_declenche(s['id'])})
-        derniere = None
         for i in its:
             rep = done.get((s['id'], i['id']))
             if rep:
                 # Jamais de texte libre ni de détail technique dans l’historique.
                 label = next((c['label'] for c in i['choices'] if c['id'] == rep.get('choice')), 'Réponse enregistrée')
                 historique.append({'ts': rep.get('ts', ''), 'question': i['question'], 'label': label})
-                if derniere is None or str(rep.get('ts') or '') >= str(derniere[0]):
-                    derniere = (str(rep.get('ts') or ''), label)
-        # Accusé durable : une réponse récente et ce qu'il en est advenu (état réel de la carte lu dans le Kanban,
-        # étape suivante annoncée par l'agent). Une reprise réussie reste ainsi consultable, pas seulement l'échec.
-        if rep_vue and isinstance(rep_vue.get('ts'), (int, float)) and time.time() - float(rep_vue['ts']) <= 86400:
-            reprises.append({'set': s['id'], 'titre': s.get('titre', s['id']), 'card': s.get('card'),
-                             'board': s.get('board') or 'default', 'etat': rep_vue.get('etat') or '',
-                             'msg': rep_vue.get('msg') or '', 'ts': rep_vue.get('ts'),
-                             'reponse': derniere[1] if derniere else '', 'repondu': derniere[0] if derniere else ''})
         for i in reste:
             items.append({'set': s['id'], 'id': i['id'], 'ordre': i.get('ordre', 0), 'titre': s.get('titre', s['id']),
                           'card': s.get('card'), 'question': i['question'], 'aide': i.get('aide', ''),

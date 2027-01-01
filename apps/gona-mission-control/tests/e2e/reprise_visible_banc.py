@@ -173,6 +173,14 @@ try:
     check('accusé durable : titre de la carte, état réel et suite', x.get('titre') == 'Atelier — Sunset Headquarters'
           and x.get('carte', {}).get('libelle') == 'en cours'
           and x.get('carte', {}).get('suite') == 'Pousser la branche et ouvrir la mise en ligne', x.get('carte'))
+    # le balayage range le lot ~40 s après la réponse (cas normal d'une reprise réussie) : l'accusé reste
+    f = ROOT / 'qcm' / 'sets' / (L1 + '.json')
+    dd = json.loads(f.read_text(encoding='utf-8'))
+    dd['ferme'] = {'motif': 'réponse dans À toi traitée ; carte plus en attente (running/needs_input)', 'le': '2027-01-01T12:43:53'}
+    f.write_text(json.dumps(dd, ensure_ascii=False), encoding='utf-8')
+    rep2 = get('/api/qcm')['reprises']
+    check('accusé durable : reste visible après le rangement du lot', len(rep2) == 1 and rep2[0].get('set') == L1
+          and rep2[0].get('carte', {}).get('libelle') == 'en cours', rep2)
     # 3. Thibaud répond pendant la clôture : la carte tourne encore
     r2 = post('/api/qcm/answer', {'set': L2, 'item': 'q1', 'choice': 'oui'})
     check('réponse pendant la clôture : état dit clairement, pas d’alerte rouge',
