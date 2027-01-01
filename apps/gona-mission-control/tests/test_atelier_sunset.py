@@ -132,3 +132,40 @@ class Production(unittest.TestCase):
         c = self.items()['gona/c']
         self.assertEqual(c['pieces'], [None])
         self.assertFalse(c['resultat'])
+
+    def test_journal_structure(self):
+        with closing(sqlite3.connect(self.db)) as con, con:
+            for i, kind in enumerate(('file_changed','tool_result','rate_limited','worker_result','timed_out')):
+                payload = json.dumps(dict(path='/private/exemple.py', last_output='exemple',
+                                          error='exemple', modified_files=['exemple'], exit_code=2,
+                                          model='gpt-6.3-astra'))
+                con.execute('insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)',
+                            ('a', 7, kind, payload, 984+i))
+        a = self.items()['gona/a']
+        log = str(a['journal'])
+        for word in ('Fichier modifié · .py','code 2','délai dépassé','1 / 1 étapes','limite de requêtes'):
+            self.assertIn(word, log)
+        self.assertNotIn('exemple', log)
+        self.assertNotIn('/private', log)
+        self.assertEqual(a['agent'], 'Astra')
+        self.assertEqual(a['modele_observe'], 'Astra')
+
+    def test_journal_borne_et_tardif(self):
+        with closing(sqlite3.connect(self.db)) as con, con:
+            for i in list(range(65))+[3,500]:
+                con.execute('insert into task_events(task_id,run_id,kind,payload,created_at) values(?,?,?,?,?)',
+                            ('b', 8, 'tool_error', '[]', 950+i/2))
+        journal = self.items()['gona/b']['journal']
+        self.assertEqual(len(journal), 60)
+        self.assertEqual([e['at'] for e in journal], sorted(e['at'] for e in journal))
+        self.assertEqual(len(set(e['id'] for e in journal)), 60)
+        self.assertLessEqual(journal[-1]['at'], ap._iso(1000))
+
+    def test_blocage_historique(self):
+        with closing(sqlite3.connect(self.db)) as con, con:
+            con.execute("update tasks set status='blocked',current_run_id=null where id='c'")
+            con.execute('update task_runs set ended_at=980 where id=9')
+        c = self.items()['gona/c']
+        self.assertEqual(c['run'], 9)
+        self.assertTrue(c['fin_run'])
+        self.assertFalse(c['confirme'])

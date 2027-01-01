@@ -59,6 +59,7 @@ def technique(r):
     return dict(ok=True, disponible=bool(r.get('disponible')), at=r.get('releve_at'),
                 age=max(r.get('age_s') or 0, delta) if delta >= 0 else -1,
                 temperature=(r.get('temperature') or {}).get('courante_c'),
+                ventilateur=(r.get('ventilateur') or {}).get('rpm'),
                 charge=(r.get('activite') or {}).get('gpu_pct'),
                 utilisee=(r.get('vram') or {}).get('utilisee_mib'),
                 capacite=(r.get('vram') or {}).get('totale_mib'),
@@ -72,6 +73,55 @@ def outil(payload):
                 'web_search': 'loupe', 'terminal': 'terminal'}.get(name)
     except (ValueError, TypeError, AttributeError):
         return None
+
+
+# Aucun champ de texte libre des événements (sortie, commande, erreur, chemin)
+# ne devient une ligne du journal. Les valeurs scalaires sont bornées.
+INCIDENTS = {
+    'crashed': 'Erreur · exécution interrompue', 'gave_up': 'Erreur · tentatives épuisées',
+    'worker_lost': 'Erreur · liaison worker perdue', 'timed_out': 'Erreur · délai dépassé',
+    'rate_limited': 'Erreur · limite de requêtes', 'tool_error': 'Erreur d’outil',
+    'completion_blocked_plan': 'Clôture refusée · plan incomplet',
+    'block_loop_detected': 'Blocage répété', 'dependency_wait': 'Attente de dépendance',
+    'changes_requested': 'Corrections demandées', 'attached': 'Pièce jointe ajoutée',
+}
+
+
+def trace(kind, payload, detail):
+    try:
+        data = json.loads(payload or '{}')
+    except (ValueError, TypeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    label = INCIDENTS.get(kind) or TRAVAIL_VERS.get(kind)
+    if kind == 'tool_call':
+        icon = outil(payload)
+        if icon:
+            detail['outil'] = icon
+            return 'Outil · ' + icon
+        return 'Appel d’outil · type non publié'
+    if kind == 'file_changed':
+        # Même le nom de base peut identifier une personne ou contenir un secret.
+        suffix = str(data.get('path', '')).rpartition('.')[2].lower()
+        return 'Fichier modifié' + (' · .' + suffix if suffix in (
+            'py', 'js', 'mjs', 'html', 'css', 'md', 'json', 'csv', 'pdf', 'png') else '')
+    if kind == 'worker_result':
+        model = data.get('model')
+        if isinstance(model, str) and model in modeles.LIBELLES:
+            detail['modele_observe'] = modeles.nom_worker(model)
+        if data.get('last_output'):
+            label += ' · sortie privée'
+    if kind in ('worker_result', 'rate_limited', 'tool_result'):
+        label = label or 'Sortie d’outil'
+        code = data.get('exit_code')
+        if type(code) is int and -255 <= code <= 255:
+            label += (' · erreur' if code else '') + ' · code ' + str(code)
+    if kind in ('completed', 'worker_result', 'tool_result'):
+        files = data.get('modified_files')
+        if isinstance(files, list) and files:
+            label += ' · fichiers modifiés (noms masqués) · ' + str(len(files))
+    return label
 
 
 def annonces(raw):
@@ -101,6 +151,12 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
         if con.execute("select 1 from sqlite_master where type='table' and name='task_attachments'").fetchone():
             for row in con.execute('select task_id,stored_path from task_attachments order by id'):
                 attachments[row[0]].append(row[1])
+        # Seule une tentative terminée peut servir de référence historique sur un blocage.
+        last = {}
+        for r in runs.values():
+            if r['ended_at'] and r['ended_at'] <= now:
+                key = r['task_id']
+                last[key] = max(last.get(key, (0, 0)), (r['ended_at'], r['id']))
         tries = {}
         for task in tasks:
             tid = task['id']
@@ -108,6 +164,8 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
                 continue
             end = closes.get(tid) if task['status'] == 'done' else None
             rid = end['run_id'] if end else task['current_run_id']
+            if not rid and task['status'] == 'blocked' and tid in last:
+                rid = last[tid][1]
             run = runs.get(rid)
             if run and run['task_id'] == tid:
                 tries[tid] = run
@@ -115,12 +173,12 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
                                  journal=[], run=None, signal=None, debut=None, confirme=False)
             if end:
                 chemins[tid] = list(dict.fromkeys(attachments[tid] + list(annonces(end['payload']))))
-        history = defaultdict(lambda: deque(maxlen=6))
+        history = defaultdict(lambda: deque(maxlen=60))
         plans = {}
         work = set()
         for e in con.execute("""select id,task_id,run_id,kind,created_at,
                 case when kind='heartbeat' and payload like '%MC_PLAN_V1%' then payload end as plan,
-                case when kind='tool_call' then payload end as trace
+                case when kind not in ('heartbeat','claimed','worker_bound') then payload end as trace
                 from task_events where run_id is not null and
                 (kind!='heartbeat' or payload like '%MC_PLAN_V1%') order by created_at,id"""):
             tid = e['task_id']
@@ -129,22 +187,19 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
                 continue
             if run['started_at'] and e['created_at'] < run['started_at']:
                 continue
-            name = TRAVAIL_VERS.get(e['kind'])
-            if e['trace']:
-                icon = outil(e['trace'])
-                if icon:
-                    name = 'Outil · ' + icon
-                    details[tid]['outil'] = icon
+            name = trace(e['kind'], e['trace'], details[tid])
+            info = None
             if e['plan']:
                 value = plan(e['plan'])
                 if value:
                     plans[tid] = value
                     name = 'Plan mis à jour'
+                    info = '%d / %d étapes' % (sum(step['done'] for step in value['steps']), len(value['steps']))
             if not name:
                 continue
             if e['kind'] in ('worker_result', 'tool_call') or tid in plans:
                 work.add(tid)
-            history[tid].append(dict(id=e['id'], at=ap._iso(e['created_at']), texte=name))
+            history[tid].append(dict(id=e['id'], at=ap._iso(e['created_at']), texte=name, info=info))
         # Ces références portent sur la carte. Pas de run_id dans task_comments.
         for r in con.execute("select task_id,id,created_at,body from task_comments "
                              "where body like 'MC_PROOF_V1 %' order by created_at,id"):
@@ -166,7 +221,7 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
             active = (fresh and run['status'] == 'running' and not run['ended_at']
                       and tid in work and ap._pid_vivant(run['worker_pid']))
             d = details[tid]
-            d.update(run=run['id'], debut=ap._iso(run['started_at']),
+            d.update(run=run['id'], fin_run=ap._iso(run['ended_at']), debut=ap._iso(run['started_at']),
                      signal=ap._iso(beat), confirme=bool(active), journal=list(history[tid]))
             if tid in plans:
                 p = plans[tid]
@@ -187,7 +242,7 @@ def reel(registre, now, tenant=None, responsable=None, verifier=None, fichiers=N
         status = c['raw']['status']
         if status != 'running' or c['zone'] != 'production':
             d.update(confirme=False, suite='', objectif='')
-        d['agent'] = texte(modeles.nom_worker(c['agent']['modele_effectif'])) if (
+        d['agent'] = d.get('modele_observe') or texte(modeles.nom_worker(c['agent']['modele_effectif'])) if (
             c['agent']['profil'] or d['run'] or status == 'running') else ''
         d['pieces'] = []
         for raw in chemins.get(c['id'], []):
