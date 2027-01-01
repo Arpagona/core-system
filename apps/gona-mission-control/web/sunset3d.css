@@ -52,6 +52,17 @@ strong { font-size:19px; color:var(--gold) }
 .hors-item { padding:9px 0; border-top:1px solid #ffffff1f }
 .hors-item strong { display:block; font-size:15px; color:#fff5e8; overflow-wrap:anywhere }
 .hors-item small { display:block }
+#actifs { background:#1f0a14ee; color:#fff5e8; border:1px solid var(--gold) }
+#actifs[data-etat=panne] { border-color:var(--rose); color:#ffd9e4 }
+#bulles { position:absolute; inset:0; pointer-events:none; overflow:hidden }
+.bulle { position:absolute; transform:translate(-50%,-100%); max-width:min(34vw,240px); padding:4px 9px;
+  border-radius:9px; background:#1f0a14f2; border:1px solid var(--gold); color:#fff5e8;
+  font:600 12px/1.25 system-ui,sans-serif; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  pointer-events:auto; cursor:pointer; text-align:left; min-height:0; line-height:1.25 }
+.bulle:hover,.bulle:focus-visible { background:#3a1727; color:#fff }
+.bulle .pct { color:var(--gold); font-weight:800; margin-right:6px }
+.bulle[data-sans="1"] { border-style:dashed; border-color:#ffffff7a }
+.bulle[hidden] { display:none }
 @media(max-width:1100px) {
   footer { gap:6px }
   #focus { width:100%; align-items:center }
