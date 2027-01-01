@@ -46,8 +46,11 @@ async function brancher(page) {
     if (method!=='Fetch.requestPaused') return;
     const envoi = reponse.mode==='passe'
       ? page.cmd('Fetch.continueRequest',{requestId:params.requestId})
-      : page.cmd('Fetch.fulfillRequest',{requestId:params.requestId,responseCode:200,
-          body:Buffer.from(JSON.stringify(reponse.corps)).toString('base64')});
+      : reponse.mode==='panne'
+        ? page.cmd('Fetch.fulfillRequest',{requestId:params.requestId,responseCode:503,
+            body:Buffer.from('{}').toString('base64')})
+        : page.cmd('Fetch.fulfillRequest',{requestId:params.requestId,responseCode:200,
+            body:Buffer.from(JSON.stringify(reponse.corps)).toString('base64')});
     envoi.catch(()=>{});
   });
   return reponse;
@@ -217,6 +220,105 @@ async function resultatConfirme(port,cookie,payload) {
   } finally { page.close(); }
 }
 
+// Éclat de résultat (REVUE-02 sur #337 a81aac8) : uniquement sur une transition documentée vers
+// « terminé » d’une même référence, postes et hors scène. Permutation T/D, premier chargement et
+// reprise sans référence antérieure : aucun éclat. A en cours → A terminée : un seul éclat.
+async function eclatTransition(port,cookie,payload) {
+  const T=mission({ref:'gona/t_T',titre:'Dossier T déjà livré',etat:'Terminé',etat_code:'termine',
+    resultat:'Résultat disponible'});
+  const D=mission({ref:'gona/t_D',titre:'Dossier D déjà livré',etat:'Terminé',etat_code:'termine',
+    resultat:'Résultat disponible'});
+  const A=mission({ref:'gona/t_A',titre:'Dossier A suivi',etat:'En cours',etat_code:'en_cours'});
+  const Afini=mission({ref:'gona/t_A',titre:'Dossier A suivi',etat:'Terminé',etat_code:'termine',
+    resultat:'Résultat disponible'});
+  const Bfini=mission({ref:'gona/t_B',titre:'Dossier B livré pendant la panne',etat:'Terminé',
+    etat_code:'termine',resultat:'Résultat disponible'});
+  const hors=m=>({ref:m.ref,titre:m.titre,etat:m.etat,etat_code:m.etat_code,responsable:m.responsable});
+  // D0 : T au poste 3, D hors scène, les deux déjà terminés.
+  const D0=postesLibres(structuredClone(payload));
+  D0.postes.find(p=>p.id==='poste-3').mission=structuredClone(T);
+  D0.hors_scene=[hors(D)];
+  D0.temps='2027-01-02T11:00:00+01:00'; recompter(D0);
+  // D1 : permutation seule — D au poste 3, T hors scène ; aucun travail ne vient de finir.
+  const D1=structuredClone(D0);
+  D1.postes.find(p=>p.id==='poste-3').mission=structuredClone(D);
+  D1.hors_scene=[hors(T)];
+  D1.temps='2027-01-02T11:05:00+01:00'; recompter(D1);
+  // D2 : A arrive en cours au poste 1, puis D3 : A y passe à terminé.
+  const D2=structuredClone(D1);
+  D2.postes.find(p=>p.id==='poste-1').mission=structuredClone(A);
+  D2.temps='2027-01-02T11:10:00+01:00'; recompter(D2);
+  const D3=structuredClone(D2);
+  D3.postes.find(p=>p.id==='poste-1').mission=structuredClone(Afini);
+  D3.temps='2027-01-02T11:15:00+01:00'; recompter(D3);
+  // D4 : rafraîchissement identique (seule l’heure change).
+  const D4=structuredClone(D3);
+  D4.temps='2027-01-02T11:20:00+01:00';
+  // D5 : après une panne, B terminée apparaît : référence jamais vue avant.
+  const D5=structuredClone(D4);
+  D5.postes.find(p=>p.id==='poste-2').mission=structuredClone(Bfini);
+  D5.temps='2027-01-02T11:30:00+01:00'; recompter(D5);
+
+  const page=await newPage(port,{width:1440,height:900});
+  const etat=()=>page.eval('window.__sunset3d.etat()');
+  const compteurs=()=>page.eval("Array.from(document.querySelectorAll('#compteurs strong'),e=>e.textContent)");
+  let reponse;
+  const actualiser=async corps=>{
+    reponse.mode='corps'; reponse.corps=corps;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true,'rafraîchissement réel');
+  };
+  try {
+    reponse=await brancher(page);
+    reponse.mode='corps'; reponse.corps=D0;
+    await page.setCookie('gona_mc',cookie,base);
+    await page.goto(urlReel,300);
+    assert(await page.waitFor("document.body.dataset.pret==='1'",25000),JSON.stringify(page.consoleErrors()));
+    // 1 · Premier chargement avec deux missions déjà terminées : aucun éclat décoratif.
+    assert.equal((await etat()).allumage,null,'aucun éclat au premier chargement');
+    // 2 · Permutation T/D : le poste 3 change d’occupant, aucun travail ne vient de finir.
+    await actualiser(D1);
+    assert.equal((await etat()).allumage,null,'aucun éclat sur permutation T/D');
+    assert.equal((await compteurs())[2],'2','compteur des résultats inchangé après permutation');
+    assert.equal((await etat()).horsScene,1,'un dossier hors scène');
+    // 3 · A en cours → A terminée : un seul éclat, sur son poste.
+    await actualiser(D2);
+    assert.equal((await etat()).allumage,null,'aucun éclat quand A est encore en cours');
+    await actualiser(D3);
+    assert.equal((await etat()).allumage?.poste,'poste-1','un seul éclat : terminal du poste 1');
+    await sleep(2300);
+    assert.equal((await etat()).allumage,null,'extinction après 2,1 s');
+    // 4 · Rafraîchissement identique : aucun nouvel éclat.
+    await actualiser(D4);
+    assert.equal((await etat()).allumage,null,'aucun éclat au rafraîchissement identique');
+    // 5 · Reprise après panne avec une référence jamais vue : neutre.
+    reponse.mode='panne';
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),false,'panne signalée');
+    assert.equal((await etat()).perime,true,'instantané marqué périmé');
+    await actualiser(D5);
+    assert.equal((await etat()).allumage,null,'aucun éclat pour B sans état antérieur');
+    assert.deepEqual(page.consoleErrors(),[]);
+    console.log('éclat sur transition documentée OK');
+  } finally { page.close(); }
+  // 6 · Premier chargement impossible puis reprise : base inconnue, aucun éclat.
+  const page2=await newPage(port,{width:1440,height:900});
+  try {
+    const rep2=await brancher(page2);
+    rep2.mode='panne';
+    await page2.setCookie('gona_mc',cookie,base);
+    await page2.goto(urlReel,300);
+    assert(await page2.waitFor("document.body.dataset.pret==='1'",25000),JSON.stringify(page2.consoleErrors()));
+    const e2=()=>page2.eval('window.__sunset3d.etat()');
+    assert.equal((await e2()).indisponible,true,'source indisponible au chargement');
+    assert.equal((await e2()).allumage,null,'aucun éclat au chargement en panne');
+    rep2.mode='corps'; rep2.corps=D3;
+    assert.equal(await page2.eval('window.__sunset3d.actualiser()'),true,'reprise réelle');
+    assert.equal((await e2()).indisponible,false,'source de nouveau disponible');
+    assert.equal((await e2()).allumage,null,'aucun éclat à la reprise sans référence antérieure');
+    assert.deepEqual(page2.consoleErrors(),[]);
+    console.log('reprise sans référence antérieure OK');
+  } finally { page2.close(); }
+}
+
 let serveur,chrome;
 try {
   execFileSync('python3',['-c',`
@@ -242,6 +344,7 @@ base(Path.home(), [
   await demo(chrome.port,cookie,390,844,true,'mobile');
   await mouvementReduit(chrome.port,cookie);
   await resultatConfirme(chrome.port,cookie,payload);
+  await eclatTransition(chrome.port,cookie,payload);
   chrome.close();
 } finally {
   chrome?.close();

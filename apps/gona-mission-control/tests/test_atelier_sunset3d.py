@@ -111,7 +111,10 @@ class Routes(unittest.TestCase):
         self.assertEqual(code, 200)
         for marque in (b'arcAccueil', b'arcBureau', b"name='accueil-courbe'", b'ilot-lisere-',
                        b'mezzanine-bureau', b'peindreOmbresPalmes', b'peindreReflets', b'soleilRasant',
-                       b'allumerPoste', b'SunsetPanorama?.atmosphere', b"etat_code==='termine'"):
+                       b'allumerPoste', b'SunsetPanorama?.atmosphere',
+                       # Éclat de résultat : état antérieur par référence, postes ET hors scène,
+                       # et transition documentée vers « terminé » seulement.
+                       b'etatsParRef', b'etatsPrecedents', b"code !== 'termine'"):
             self.assertIn(marque, script)
         # Aucun asset externe ajouté : pas d’URL distante dans la scène ni de nouveau script dans la page.
         self.assertNotRegex(script, rb'https?://')
