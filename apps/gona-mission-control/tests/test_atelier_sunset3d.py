@@ -25,7 +25,11 @@ class Demo(unittest.TestCase):
         for m in missions:
             self.assertEqual(set(m), set('ref titre responsable etat etat_code maj blocage echange resultat avancement'.split()))
         self.assertEqual(missions[1]['etat_code'], 'bloque')
-        self.assertIn('Pièce jointe absente', missions[1]['blocage']['cause'])
+        self.assertEqual(missions[1]['blocage'], {
+            'categorie': 'technique', 'cause': 'Pièce jointe absente',
+            'detail': "La preuve demandée n'est pas rattachée à la mission.",
+            'action': 'Rattacher la pièce jointe au dossier, puis relancer la vérification.'
+        })
         self.assertIsNone(missions[-1]['maj'])
         self.assertEqual(missions[-1]['echange'], [])
         codes = [m['etat_code'] for m in missions]

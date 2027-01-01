@@ -9,7 +9,7 @@
   <h1>Sunset Headquarters</h1><b>Démo fictive</b>
   <nav>
     <a href="/atelier?vue=sunset&amp;monde=demo">Vue légère</a>
-    <button id="rejouer">Rejouer</button><button id="liste">Liste</button><button id="retour">Retour</button>
+    <button id="rejouer">Rejouer</button><button id="ensemble">Ensemble</button><button id="liste">Liste</button><button id="retour">Retour</button>
   </nav>
 </header>
 <main>
@@ -22,8 +22,11 @@
   </aside>
 </main>
 <footer>
-  <span>À toi <strong id="atoi">–</strong></span><span>Blocages <strong id="blocages">–</strong></span>
-  <span>Résultats <strong id="resultats">–</strong></span><span>Production <strong id="production">–</strong></span>
+  <button id="focus" hidden></button>
+  <div id="compteurs">
+  <button data-filtre="decision">À toi <strong id="atoi">–</strong></button><button data-filtre="blocage">Blocages <strong id="blocages">–</strong></button>
+  <button data-filtre="resultat">Résultats <strong id="resultats">–</strong></button><button data-filtre="active">Production <strong id="production">–</strong></button>
+  </div>
 </footer>
 <script src="sunset3d.js"></script>
 </body>

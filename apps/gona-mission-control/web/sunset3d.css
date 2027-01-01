@@ -3,7 +3,7 @@
 :root { --ink:#1f0a14; --gold:#ff9f43; --coral:#ff7a59; --rose:#ff5c8a }
 body { margin:0; height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
   background:var(--ink); color:#fff5e8; font:15px/1.4 system-ui,sans-serif }
-header,nav,footer,footer span { display:flex; align-items:center; gap:10px }
+header,nav,footer,footer button,#compteurs { display:flex; align-items:center; gap:10px }
 header,footer { padding:12px 3vw; flex-wrap:wrap }
 h1 { margin:0; font-size:clamp(17px,2vw,24px); letter-spacing:-.04em }
 h1::before { content:""; display:inline-block; width:1.35em; height:.68em; margin-right:.45em;
@@ -35,20 +35,33 @@ small { color:#f6bfaa; font-size:13px }
 .message { background:#ffffff0d; padding:10px; border-radius:10px; margin-bottom:8px }
 #contenu button { display:block; text-align:left; padding:10px; width:100%; margin-top:8px }
 #contenu button small,.message small { display:block }
-footer { justify-content:center; gap:5vw; font-weight:600 }
+footer { justify-content:center; gap:16px; font-weight:600 }
 strong { font-size:19px; color:var(--gold) }
-footer span:nth-child(2) strong { color:var(--rose) }
+[data-filtre=blocage] strong { color:var(--rose) }
+#focus { flex-direction:column; align-items:flex-start; gap:1px; text-align:left; padding:6px 12px;
+  background:#361725; border-left:4px solid var(--rose); font-size:13px }
+#focus:hover { color:inherit; border-color:var(--gold) }
+#focus strong { font-size:16px; color:#fff5e8 }
+#focus small { font-size:12px }
+#compteurs { gap:6px }
+@media(max-width:1100px) {
+  footer { gap:6px }
+  #focus { width:100%; align-items:center }
+  #compteurs { width:100%; display:grid; grid-template-columns:repeat(4,1fr) }
+  [data-filtre] { padding:0 2px; justify-content:center }
+}
 @media(max-width:850px) {
   header,footer { padding:7px 10px; font-size:13px }
   nav,header { gap:5px }
-  button,a { padding:0 9px }
+  button,a { padding:0 6px }
   aside { padding:14px }
 }
 @media(max-width:660px) {
   header,nav,footer { justify-content:space-between }
-  nav { width:100% }
+  nav { width:100%; gap:3px }
+  nav>* { padding:0 4px; font-size:12px }
   footer { gap:3px; font-size:12px }
-  footer span { flex-direction:column-reverse; gap:0 }
+  [data-filtre] { flex-direction:column-reverse; gap:0 }
   aside { inset:auto 0 0; width:100%; max-height:54%; border-radius:16px 16px 0 0 }
   #suivi,[role=status] { max-width:96%; font-size:13px }
 }

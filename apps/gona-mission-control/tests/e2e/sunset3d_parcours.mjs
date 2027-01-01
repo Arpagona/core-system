@@ -37,6 +37,10 @@ async function parcours(port,nom,width,height,repli=false) {
     } else {
       assert(await page.waitFor("document.body.dataset.pret==='1'",20000),
         JSON.stringify([await page.eval('document.title'),page.consoleErrors()]));
+      assert.equal((await lire('etat()')).mode,'manuel');
+      await capture('initial');
+      await clic('#rejouer');
+      assert.equal((await lire('etat()')).mode,'guide');
       const plans={};
       for (const [t,etape] of [[.5,'ensemble'],[2.5,'orbite'],[5.6,'entree'],[6.2,'entree'],[7,'agent'],[7.5,'agent'],[8,'poste'],
                                [11,'mission'],[13,'retour'],[15.5,'gona'],[19,'final']]) {
@@ -44,8 +48,8 @@ async function parcours(port,nom,width,height,repli=false) {
         const s=plans[etape]=await lire('etat()');
         assert.equal(s.etape,etape);
         assert.equal(s.collision,false);
-        assert.equal(s.selection,t>=8?'poste-1':'');
-        assert.equal(s.suivi,s.selection);
+        assert.equal(s.selection,t===15.5?'gona':t>=8?'poste-1':'');
+        assert.equal(s.suivi,t>=8?'poste-1':'');
         assert(await page.eval(`document.documentElement.scrollWidth<=innerWidth &&
           document.querySelector('header').scrollWidth<=innerWidth &&
           document.querySelector('#suivi').hidden===${t<8}`));
@@ -85,10 +89,10 @@ async function parcours(port,nom,width,height,repli=false) {
       async function verifierFermeture() {
         const s=await lire('etat()');
         assert.equal(s.panneau,'');
-        assert.equal(s.selection,'technique');
+        assert.equal(s.selection,'poste-1');
         assert.deepEqual(s.camera,plans.final.camera);
         assert.deepEqual(s.cible,plans.final.cible);
-        assert(await page.eval(`document.body.dataset.selection==='technique' &&
+        assert(await page.eval(`document.body.dataset.selection==='poste-1' &&
           document.querySelector('#fiche').hidden &&
           document.querySelector('#suivi').innerText.startsWith('Mission suivie') &&
           document.querySelector('#suivi').getClientRects().length>0`));
@@ -105,6 +109,7 @@ async function parcours(port,nom,width,height,repli=false) {
       if (nom==='bureau' && process.argv.includes('--temps-reel')) {
         assert(await page.waitFor('window.__sunset3d.etat().t===20',25000));
         assert.deepEqual((await lire('etat()')).camera,plans.ensemble.camera);
+        assert.equal((await lire('etat()')).mode,'manuel');
       }
       const requetes=page.events.filter(e=>e.method==='Network.requestWillBeSent').map(e=>e.params.request);
       assert(requetes.every(r=>r.method==='GET' && r.url.startsWith(BASE+'/')));

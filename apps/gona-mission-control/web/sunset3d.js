@@ -4,8 +4,8 @@
   // Mètres, Y vertical, Z positif vers le patio.
   const demiLargeur = 11, fond = -7, avant = 7, seuil = 2, passage = 1.21, etage = 3;
   const postes = {
-    reception: [-7, 5], 'poste-1': [-2.4, -1.5], 'poste-2': [-5, -1.5],
-    'poste-3': [2.4, -1.5], 'poste-4': [5, -1.5], technique: [8.6, -4]
+    reception: [-7.55, 5], 'poste-1': [-2.4, -1.5], 'poste-2': [-5, -1.5],
+    'poste-3': [2.4, -.35], 'poste-4': [5, -.35], technique: [8.6, -4]
   };
   const $ = id => document.getElementById(id);
   const canvas = $('scene3d'), status = document.querySelector('[role=status]');
@@ -43,9 +43,9 @@
   Object.assign(soleil.shadow.camera, {left:-15, right:15, top:15, bottom:-15, near:.1, far:40});
   soleil.shadow.normalBias = .025;
 
-  const pierre = 0xe6e5e3, sol = 0xc6c5c4, metal = 0x838388, encre = 0x34343b;
-  const vitrage = 0xc3deec;
-  const cube = new T.BoxGeometry(), obstacles = [], cibles = [];
+  const pierre = 0xe6e5e3, sol = 0x99999e, metal = 0x56565e, encre = 0x34343b;
+  const vitrage = 0x8794a0;
+  const cube = new T.BoxGeometry(), obstacles = [], cibles = [], opaques = [];
   function bloc(x,y,z,w,h,d,c, {id, verre=0, parent=scene, solide=true} = {}) {
     const mesh = new T.Mesh(cube, new T.MeshStandardMaterial({
       color:c, transparent:!!verre, opacity:verre || 1, depthWrite:!verre
@@ -54,6 +54,7 @@
     mesh.scale.set(w,h,d);
     mesh.castShadow = mesh.receiveShadow = !verre;
     parent.add(mesh);
+    if (!verre) opaques.push(mesh);
     if (id) {
       mesh.userData.id = id;
       cibles.push(mesh);
@@ -67,9 +68,9 @@
   bloc(-demiLargeur,1.35,0,.18,2.7,avant-fond,pierre);
   bloc(demiLargeur,1.35,(seuil+fond)/2,.18,2.7,seuil-fond,pierre);
   // Le portique prolonge l’aile ouest devant la baie, en retour sur le patio.
-  bloc(-7.3,2.85,avant,7.4,.15,.25,pierre);
-  bloc(-3.6,2.85,(avant+seuil)/2,.25,.15,avant-seuil,pierre);
-  bloc(-3.6,1.4,avant,.18,2.8,.18,metal);
+  bloc(-6.9,2.85,avant,8.2,.15,.25,pierre);
+  bloc(-2.8,2.85,(avant+seuil)/2,.25,.15,avant-seuil,pierre);
+  bloc(-2.8,1.4,avant,.18,2.8,.18,metal);
   // Dalles de circulation et bassin du patio.
   for (let z=avant-1; z>fond; z-=2) bloc(0,.01,z,2.6,.02,1.94,pierre,{solide:false});
   bloc(6.6,.09,4.6,7.6,.18,3.8,pierre);
@@ -107,7 +108,10 @@
   bloc(7,2.8,-4,.14,.1,6,metal);
   for (let i=1; i<=15; i++) {
     const h = etage*i/15;
-    bloc(-9+(i-.5)*.4,h/2,-5.5,.4,h,2,pierre);
+    // Palier libre à gauche de la première marche.
+    const x=-8.4+(i-.5)*.36;
+    bloc(x,h/2,-5.5,.36,h,2,metal);
+    bloc(x,h,-5.5,.36,.04,2,0xbcbcc0);
   }
   bloc(1,etage-.15,-5.4,8,.3,3.2,pierre);
   for (const x of [-2.7,4.7]) bloc(x,1.4,-5.5,.35,2.8,.35,metal);
@@ -121,6 +125,8 @@
     if (id === 'reception') {
       bloc(x,.48,z,3.5,.96,1.2,pierre,{id});
       bloc(x,1,z,3.7,.09,1.35,metal,{id});
+      bloc(x-1.25,.48,z-1.4,1,.96,1.6,pierre,{id});
+      bloc(x-1.25,1,z-1.5,1.2,.09,1.65,metal,{id});
       continue;
     }
     if (id === 'technique') {
@@ -138,10 +144,11 @@
     bloc(x,.85,z+.46,.77,.06,.24,metal,{id});
   }
 
-  function mannequin(direction) {
+  function mannequin(id) {
+    const direction=id==='gona';
     const parent = new T.Group(), c = direction ? pierre : encre;
     scene.add(parent);
-    const piece = (...args) => bloc(...args,{parent});
+    const piece = (...args) => bloc(...args,{parent,id});
     piece(0,.73,0,.56,.72,.4,c);
     piece(0,1.38,0,.68,.54,.54,c);
     piece(0,1.39,.28,.54,.28,.04,direction ? encre : metal);
@@ -153,7 +160,7 @@
     }
     return {parent,pieds};
   }
-  const agent = mannequin(false), gona = mannequin(true).parent;
+  const agent = mannequin('agent'), gona = mannequin('gona').parent;
   gona.scale.setScalar(1.2);
   gona.position.set(-2.15,etage,-5.85);
   const cameraGona=vec(-5.7,6.7,.1);
@@ -165,7 +172,7 @@
     return u*u*(3-2*u);
   }
   const [rx,rz] = postes.reception, [px,pz] = postes['poste-1'];
-  const chemin = [[2,rx+2.6,rz],[4.3,0,seuil+2.25],[5.8,0,seuil],[6.7,0,seuil-1.6],[8,px,pz+1.5]];
+  const chemin = [[2,rx+2.6,rz-1],[4.3,0,seuil+2.25],[5.8,0,seuil],[6.7,0,seuil-1.6],[8,px,pz+1.5]];
   function marche(t) {
     let i=1;
     while (i<chemin.length-1 && t>chemin[i][0]) i++;
@@ -207,24 +214,42 @@
       ligne.append(m.texte);
     }
   }
-  let selection='', panneau='', survol='', etape='', t=0, depart, animation;
-  function afficher(type,id=selection) {
-    if (type===panneau && id===selection) return;
+  const principale=parId['poste-1'].mission;
+  const resume=$('focus');
+  ajouter('small',demo.compteurs.production+' en production · '+principale.responsable,'',resume);
+  ajouter('strong',principale.titre,'',resume);
+  ajouter('span',principale.etat+' · '+principale.blocage.cause,'',resume);
+  resume.hidden=false;
+  const noms={agent:'Agent rétro',gona:demo.gona.nom};
+  let selection='', panneau='', suivi='', survol='', etape='ensemble', t=0, animation, mode='manuel';
+  function afficher(type,id,mission=parId[id] ? id : suivi) {
+    if (type===panneau && id===selection && mission===suivi) return;
     selection=id;
     panneau=type;
-    $('suivi').hidden=!id;
-    $('suivi').textContent=id ? 'Mission suivie · '+parId[id].mission.titre : '';
+    suivi=mission;
+    $('suivi').hidden=!suivi;
+    $('suivi').textContent=suivi ? 'Mission suivie · '+parId[suivi].mission.titre : '';
     fiche.hidden=!type;
     contenu.replaceChildren();
     fiche.scrollTop=0;
-    if (type==='liste') {
-      $('titre').textContent='Liste des postes';
+    if (type==='liste' || type==='active') {
+      $('titre').textContent=type==='active' ? 'Production en cours' : 'Liste des postes et personnages';
+      if (type==='liste') for (const [cle,nom] of Object.entries(noms)) {
+        const ligne=ajouter('button',nom);
+        ligne.dataset.personnage=cle;
+        ligne.onclick=()=>selectionner(cle);
+      }
       for (const p of demo.postes) {
+        if (type==='active' && p.mission.etat_code!=='en_cours') continue;
         const m=p.mission, ligne=ajouter('button',p.nom);
         ligne.dataset.poste=p.id;
         ajouter('small',m.titre+' · '+m.responsable+' · '+m.etat,'',ligne);
         ligne.onclick=()=>selectionner(p.id);
       }
+    } else if (type==='agent') {
+      $('titre').textContent='Agent rétro · Production';
+      ajouter('p',principale.titre);
+      ajouter('button',"Suivre jusqu'au poste").onclick=()=>selectionner('agent');
     } else if (type==='fil') {
       $('titre').textContent='GONA · conversation (lecture seule)';
       ajouter('b','Lecture seule · aucun envoi');
@@ -240,6 +265,12 @@
       ajouter('div','État · '+m.etat);
       ajouter('div','Dernière mise à jour · '+heure(m.maj));
       ajouter('p',m.blocage ? '⚠ Blocage · '+m.blocage.cause : 'Aucun blocage',m.blocage?'alerte':'');
+      if (m.blocage) {
+        const {categorie,detail,action}=m.blocage;
+        if (categorie) ajouter('small',categorie[0].toUpperCase()+categorie.slice(1));
+        ajouter('p',detail ? 'Cause métier · '+detail : 'Cause détaillée indisponible');
+        if (action) ajouter('p','Action utile · '+action);
+      }
       const a=m.avancement;
       if (a) ajouter('p','Avancement déclaré · '+a.faites+'/'+a.total+' '+a.unite);
       if (m.resultat) ajouter('p',m.resultat);
@@ -288,9 +319,8 @@
     camera.position.copy(v.position);
     cible.copy(v.point);
     decalage=v.marge;
-    orbite=0;
   }
-  let orbite=0;
+
   function dessiner() {
     // Conserver la villa entière sur les écrans étroits, sans éloigner les gros plans.
     const distance=camera.position.distanceTo(cible);
@@ -316,13 +346,10 @@
   }
   function identifier(id) {
     survol=id;
-    status.textContent=id ? parId[id].nom : '';
+    status.textContent=id ? noms[id] || parId[id].nom : '';
   }
-  let precedent=null;
-  function prise(secondes) {
-    t=borne(secondes,0,20);
-    const index=debut.findLastIndex(d=>d<=t);
-    etape=etapes[index];
+  const historique=[];
+  function personnages(t) {
     agent.parent.position.copy(marche(t));
     agent.parent.rotation.y=Math.PI - 1.18*(1-doux(t,4,4.6)) + 1.35*doux(t,6.5,7.1)*(1-doux(t,7.6,8));
     agent.pieds.forEach((p,i)=>{
@@ -330,55 +357,120 @@
       p.position.set(p.position.x,.18+.12*Math.max(0,pas),.04+.18*pas);
     });
     gona.rotation.y=Math.PI-(Math.PI-faceCamera)*doux(t,14,15.4);
+  }
+  function prise(secondes) {
+    t=borne(secondes,0,20);
+    const index=debut.findLastIndex(d=>d<=t);
+    etape=etapes[index];
+    personnages(t);
     placer(cadrage(reduit.matches ? [0,3.8,5.45,7,8,11,8,15.5,19][index] : t));
-    precedent=t>=10 && t<17 ? poste() : null;
-    afficher(etape==='mission' ? 'fiche' : t>=15.25 && t<17 ? 'fil' : '',t>=8?'poste-1':'');
+    const fil=t>=15.25 && t<17;
+    afficher(etape==='mission' ? 'fiche' : fil ? 'fil' : '',fil ? 'gona' : t>=8?'poste-1':'',t>=8?'poste-1':'');
+    if (t===20) mode='manuel';
     dessiner();
   }
-  function pause() { cancelAnimationFrame(animation); }
+  function pause() {
+    cancelAnimationFrame(animation);
+    mode='manuel';
+    identifier('');
+  }
   function allerA(s) {
     pause();
-    identifier('');
+    historique.length=0;
     prise(s);
   }
   function rejouer() {
     allerA(0);
-    depart=performance.now();
+    mode='guide';
+    const depart=performance.now();
     function boucle() {
       prise((performance.now()-depart)/1000);
       if (t<20) animation=requestAnimationFrame(boucle);
     }
     animation=requestAnimationFrame(boucle);
   }
-  function selectionner(id) {
-    if (!Object.hasOwn(parId,id)) return;
+  function memoriser() {
     pause();
-    identifier('');
-    precedent=actuel();
+    historique.push({vue:actuel(),selection,panneau,suivi,t,focus:document.activeElement,
+      scroll:fiche.scrollTop});
+  }
+  function localiser(id) {
     const [x,z]=postes[id];
-    placer(vue(vec(x+1.35,2.6,z+3.1),vec(x,1,z),1));
+    placer(id==='poste-1' ? poste() : vue(vec(x+1.35,2.6,z+3.1),vec(x,1,z),1));
     afficher('fiche',id);
     dessiner();
+  }
+  function accompagner() {
+    mode='suivi';
+    afficher('agent','agent');
+    const depart=performance.now();
+    function avancer() {
+      t=reduit.matches ? 8 : Math.min(8,2+(performance.now()-depart)/1000);
+      personnages(t);
+      if (t===8) {
+        mode='manuel';
+        localiser('poste-1');
+        return;
+      }
+      const point=agent.parent.position.clone().add(vec(0,1,0));
+      const fin=poste(), u=doux(t,6.6,8);
+      // Rester sous le linteau, dans l’axe des vantaux pendant le franchissement.
+      const approche=doux(t,3,4.5);
+      const position=point.clone().add(vec(.7,3,4));
+      position.x*=1-approche;
+      position.y-=2.1*approche;
+      placer(vue(position.lerp(fin.position,u),point.lerp(fin.point,u),1));
+      dessiner();
+      animation=requestAnimationFrame(avancer);
+    }
+    avancer();
+  }
+  function selectionner(id) {
+    if (!Object.hasOwn(parId,id) && !Object.hasOwn(noms,id)) return;
+    // La liste sert de raccourci vers la cible depuis le panneau courant.
+    if (panneau!=='liste' && panneau!=='active' && (selection!==id || !panneau)) memoriser();
+    else pause();
+    if (id==='agent') accompagner();
+    else if (id==='gona') {
+      placer(cadrage(15.5));
+      gona.rotation.y=faceCamera;
+      afficher('fil',id);
+      dessiner();
+    } else localiser(id);
     $('fermer').focus();
   }
   function fermer() {
     pause();
-    identifier('');
-    if (panneau!=='liste') {
-      placer(panneau && precedent ? precedent : ensemble());
-      precedent=null;
+    const avant=historique.pop();
+    if (avant) {
+      t=avant.t;
+      personnages(t);
+      if (avant.panneau==='fil') gona.rotation.y=faceCamera;
+      placer(avant.vue);
+      afficher(avant.panneau,avant.selection,avant.suivi);
+      fiche.scrollTop=avant.scroll;
+    } else if (panneau) {
+      placer(poste());
+      afficher('',suivi);
     }
-    afficher('',selection);
     dessiner();
-    $('retour').focus();
+    (avant?.focus?.isConnected && avant.focus!==document.body ? avant.focus : $('retour')).focus();
   }
-  $('liste').onclick=()=>{
-    pause();
-    identifier('');
-    afficher('liste');
+  function liste(type) {
+    if (panneau!=='liste' && panneau!=='active') memoriser();
+    afficher(type,selection);
     dessiner();
     $('fermer').focus();
-  };
+  }
+  $('liste').onclick=()=>liste('liste');
+  resume.onclick=()=>selectionner('poste-1');
+  const codes={decision:'a_toi',blocage:'bloque',resultat:'termine'};
+  for (const bouton of document.querySelectorAll('[data-filtre]')) {
+    const filtre=bouton.dataset.filtre;
+    bouton.onclick=()=>filtre==='active' ? liste('active') :
+      selectionner(demo.postes.find(p=>p.mission.etat_code===codes[filtre]).id);
+  }
+  $('ensemble').onclick=()=>allerA(0);
   $('retour').onclick=$('fermer').onclick=fermer;
   $('rejouer').onclick=rejouer;
   window.addEventListener('keydown',e=>{ if (e.key==='Escape') fermer(); });
@@ -388,7 +480,7 @@
   function pointer(e) {
     const r=canvas.getBoundingClientRect();
     rayon.setFromCamera({x:2*(e.clientX-r.left)/r.width-1,y:1-2*(e.clientY-r.top)/r.height},camera);
-    return rayon.intersectObjects(cibles,false)[0]?.object.userData.id || '';
+    return rayon.intersectObjects(opaques,false)[0]?.object.userData.id || '';
   }
   function zoom(facteur) {
     pause();
@@ -426,9 +518,10 @@
     } else if (glisse || Math.hypot(e.clientX-origine.clientX,e.clientY-origine.clientY)>5) {
       pause();
       glisse=true;
-      const suivant=borne(orbite+(avant.clientX-e.clientX)*.008,-1.15,1.15);
-      camera.position.sub(cible).applyAxisAngle(axe,suivant-orbite).add(cible);
-      orbite=suivant;
+      const angle=new T.Spherical().setFromVector3(camera.position.clone().sub(cible));
+      angle.theta+=(avant.clientX-e.clientX)*.008;
+      angle.phi=borne(angle.phi+(avant.clientY-e.clientY)*.006,.12,Math.PI/2);
+      camera.position.setFromSpherical(angle).add(cible);
       doigts.set(e.pointerId,e);
       dessiner();
     }
@@ -441,17 +534,32 @@
     doigts.delete(e.pointerId);
     if (glisse) return;
     const id=pointer(e);
-    if (id && (e.pointerType==='mouse' || survol===id)) selectionner(id);
+    if (id) selectionner(id);
     else { pause(); identifier(id); dessiner(); }
   };
 
+  function ecran(id) {
+    const r=canvas.getBoundingClientRect();
+    const pieces=cibles.filter(m=>m.userData.id===id);
+    const points=pieces.map(m=>{
+      const v=m.getWorldPosition(vec()).project(camera);
+      return {x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2};
+    });
+    return points.find(p=>atteint(p,id)) || points[0];
+  }
+  function atteint(p,id) {
+    return p && document.elementFromPoint(p.x,p.y)===canvas &&
+      pointer({clientX:p.x,clientY:p.y})===id;
+  }
   const xyz=({x,y,z})=>({x,y,z});
   window.__sunset3d={
-    pret:true, collision, detail, allerA, rejouer, selectionner, fermer,
+    pret:true, ecran, visible:id=>!!atteint(ecran(id),id), collision, detail, allerA, rejouer, selectionner, fermer,
     etat:()=>({t,etape,selection,panneau,camera:xyz(camera.position),cible:xyz(cible),
-      suivi:selection,collision,postes:Object.keys(postes)})
+      suivi,mode,survol,collision,postes:Object.keys(postes)})
   };
+  personnages(0);
+  placer(innerWidth<=660 ? vue(vec(-2.6,10,11),vec(-2.6,1,1.5)) : ensemble());
+  identifier('');
   taille();
   new ResizeObserver(taille).observe(canvas);
-  rejouer();
 })();

@@ -11,10 +11,11 @@ Brouillon de travail de la PR liée à l'issue publique #328. Aucune production 
 ## Périmètre V1
 
 1. Villa en L autour d'un patio (volumes gris, aucune texture) : réception à gauche au premier plan, axe piéton dégagé, quatre postes en deux îlots au centre, local technique vitré en retrait à droite, escalier au fond vers la mezzanine et le bureau de GONA.
-2. Parcours déterministe en une prise (~20 s), étiquettes masquées :
+2. Démarrage manuel stable, en vue d’ensemble sur bureau et près de l’entrée jusqu’à 660 px. Le bouton Ensemble réinitialise la scène. Rejouer lance le parcours déterministe en une prise (~20 s), étiquettes masquées :
    vue d'ensemble → orbite partielle → entrée dans la salle → un agent rétro traverse la porte vitrée sans traverser le mobilier → la caméra le suit jusqu'à son poste → sélection du poste → la fiche montre la mission, le responsable, l'état, la dernière mise à jour, le blocage et sa cause, l'échange associé → GONA sur la mezzanine se tourne et ouvre sa conversation (lecture seule, aucun envoi) → retour au cadrage précédent sans perdre la mission.
-3. Boutons : `Rejouer`, `Liste` (vue liste des postes et missions), `Vue légère` (repli), `Retour` / `Échap` (remonter d'un niveau).
-4. Sulfure Sunset conservé (palette, en-tête, compteurs À toi / Blocages / Résultats / Production), calculés depuis la **démo fictive** uniquement.
+3. Boutons : `Rejouer`, `Liste` (six postes, Agent et GONA, accessibles aussi par Entrée ou Espace), `Vue légère` (repli), `Retour` / `Échap` (remonter d'un niveau).
+4. À toi, Blocages et Résultats cadrent la réception, le poste 1 et le poste 3. Production liste les deux missions en cours. Le résumé ouvre la même fiche que Blocages ou le poste 1 dans la salle.
+5. Glisser pour tourner et changer de hauteur, pincer ou utiliser la molette pour zoomer. Le premier volume opaque rencontré intercepte le survol et la sélection. Les vitrages laissent passer le rayon. Un clic ou un toucher sur l’agent lance le suivi jusqu’au poste 1. GONA ouvre son fil à la demande.
 
 ## Critère métier non négociable
 
@@ -27,6 +28,7 @@ Brouillon de travail de la PR liée à l'issue publique #328. Aucune production 
 
 - `GET /api/atelier/sunset3d/demo` : réponse stable, horloge fictive fixe, sans accès à la base Kanban ni aux processus (route servie avant le contrôle du banc).
 - Postes : réception, poste production (mission bloquée, cause explicite, échange de deux messages), deux postes en cours (avancement déclaré), poste terminé (résultat fictif), local technique (dernière mise à jour inconnue, aucun échange associé).
+- Au poste 1, `mission.blocage` distingue désormais `categorie` (technique), `cause` (Pièce jointe absente), `detail` (explication métier) et `action` (suite proposée). Sans détail, la fiche indique « Cause détaillée indisponible ». Sans action, elle omet cette ligne. Les clés de mission et les compteurs restent identiques.
 - GONA : fil de conversation fictif, `envoi: false`.
 - Aucun chemin, aucune URL, aucun courriel, aucun secret dans la réponse.
 
@@ -52,6 +54,7 @@ Brouillon de travail de la PR liée à l'issue publique #328. Aucune production 
 
 - `python3 -m unittest tests.test_atelier_sunset3d` : contrat de la démo fictive, routes, repli de routage, vue par défaut inchangée.
 - `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_parcours.mjs captures --temps-reel` (banc synthétique démarré comme dans `tests/e2e/atelier_sunset_defaut.mjs`, port 18745) : parcours complet bureau 1440×900 et pliable 390×844 et 717×512, sélection, retour, fil GONA sans envoi, API indisponible et repli sans WebGL. Sans l’option `--temps-reel`, la recette avance uniquement par positions déterministes.
+- `BASE=http://127.0.0.1:18745 TOKEN=sandbox-token node tests/e2e/sunset3d_manuel.mjs captures` utilise le même banc et pilote la souris, le clavier et le tactile émulé par CDP. La variante sans détail ni action est interceptée dans le navigateur.
 - `node --check` sur les nouveaux scripts, `git diff --check`.
 
 
@@ -65,4 +68,6 @@ De 10,8 à 12 s, le gros plan `mission` garde l’agent au bord gauche et dégag
 
 Le plan du poste 1 reste fixe de 8 à 10 s. La caméra avance ensuite vers l’écran, puis revient de 12 à 13 s au cadrage exact du poste, maintenu jusqu’à 14 s. De 15,5 à 17 s, GONA fait face à la caméra près de l’escalier.
 
-Retour, × et Échap ferment le volet en conservant la sélection et le bandeau « Mission suivie ». La fiche et le fil rendent le cadrage précédent. La liste laisse le cadrage inchangé. Rejouer ou revenir avant 8 s efface la sélection.
+Retour, × et Échap restaurent le cadrage, le panneau et la sélection précédents. La liste sert de raccourci. Choisir GONA depuis la liste ouverte sur une mission permet de revenir directement à cette mission. Dans le parcours guidé, le fil conserve la mission suivie du poste 1.
+
+Pour les tests, `etat()` distingue le mode (`manuel`, `guide`, `suivi`), la sélection, la mission suivie et le survol. `ecran(id)` projette un point de la cible en coordonnées client et `visible(id)` vérifie si le rayon atteint cette cible à cet endroit.
