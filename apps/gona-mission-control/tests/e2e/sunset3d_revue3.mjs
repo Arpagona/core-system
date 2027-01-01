@@ -1,0 +1,427 @@
+// Revue 3 Sunset 3D : reprise après panne (données périmées), identité de la mission suivie
+// portée par sa référence (hors scène, absente), visite guidée distincte de l'activité réelle.
+// Banc autonome, base et profil Chrome jetables. Lancer depuis apps/gona-mission-control.
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { launch, newPage, sleep } from './cdp.mjs';
+
+const dossier=process.argv[2] || '.';
+mkdirSync(dossier,{recursive:true});
+const tmp=mkdtempSync(join(tmpdir(),'sunset3d-revue3-'));
+const db=join(tmp,'boards/gona/kanban.db');
+const env={...process.env,HOME:tmp,TMPDIR:tmp,HERMES_KANBAN_DB:db,ATELIER_GONA_DB:db,
+  ATELIER_QCM_DIR:join(tmp,'qcm'),GONA_MC_ATELIER:'1',GONA_MC_BRIDGE_KEY_FILE:''};
+const base='http://127.0.0.1:18751';
+const api=base+'/api/atelier/sunset3d/reel?board=gona';
+const url=base+'/atelier?vue=sunset3d&monde=reel';
+const options=['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'];
+
+const LIBRE={ref:null,titre:'Aucune mission dans cette zone',responsable:'Non renseigné',
+  etat:'Libre',etat_code:'libre',maj:null,blocage:null,resultat:null,avancement:null,echange:[]};
+const ACTIVE={ref:'gona/t_actif',titre:'Dossier actif au poste 2',responsable:'Non renseigné',
+  etat:'En cours',etat_code:'en_cours',maj:'2027-01-02T08:12:00+01:00',blocage:null,resultat:null,
+  avancement:null,echange:[{auteur:'GONA',at:'2027-01-02T08:12:00+01:00',texte:'Reprise en cours.'}]};
+
+function recompter(p) {
+  const toutes=[...p.postes.map(x=>x.mission), ...p.hors_scene];
+  const n=code=>toutes.filter(m=>m.etat_code===code).length;
+  p.compteurs={atoi:n('a_toi'),blocages:n('bloque'),resultats:n('termine'),production:n('en_cours')};
+  return p;
+}
+function postesLibres(p) {
+  for (const poste of p.postes) { poste.zone='libre'; poste.mission=structuredClone(LIBRE); }
+  p.hors_scene=[];
+  return p;
+}
+// Remplacer une interception par une autre : 'passe' relaie, 'panne' répond 503, sinon le corps fourni.
+async function brancher(page) {
+  const reponse={mode:'passe',corps:null};
+  await page.cmd('Fetch.enable',{patterns:[{urlPattern:base+'/api/atelier/sunset3d/reel*'}]});
+  page.on(({method,params})=>{
+    if (method!=='Fetch.requestPaused') return;
+    const envoi = reponse.mode==='passe'
+      ? page.cmd('Fetch.continueRequest',{requestId:params.requestId})
+      : reponse.mode==='panne'
+        ? page.cmd('Fetch.fulfillRequest',{requestId:params.requestId,responseCode:503,
+            body:Buffer.from('{}').toString('base64')})
+        : page.cmd('Fetch.fulfillRequest',{requestId:params.requestId,responseCode:200,
+            body:Buffer.from(JSON.stringify(reponse.corps)).toString('base64')});
+    envoi.catch(()=>{});
+  });
+  return reponse;
+}
+
+async function reprise(port,cookie,width,height,nom) {
+  const mobile=width<800;
+  const page=await newPage(port,{width,height,mobile});
+  const texte=sel=>page.eval(`document.querySelector(${JSON.stringify(sel)}).innerText`);
+  const etat=()=>page.eval('window.__sunset3d.etat()');
+  const compteurs=()=>page.eval("Array.from(document.querySelectorAll('#compteurs strong'),e=>e.textContent)");
+  const statut=()=>page.eval("document.querySelector('[role=status]').textContent");
+  async function clic(sel) {
+    const pos=await page.eval(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});
+      e.scrollIntoView({block:'center'});
+      const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    for (const type of ['mousePressed','mouseReleased'])
+      await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+  }
+  try {
+    const reponse=await brancher(page);
+    await page.setCookie('gona_mc',cookie,base);
+    await page.goto(url,300);
+    assert(await page.waitFor("document.body.dataset.pret==='1'",20000),JSON.stringify(page.consoleErrors()));
+    const avant=await etat();
+    const compteurs0=await compteurs();
+    assert.match(await texte('#origine'),/^Source réelle · lecture seule · instantané \d\d:\d\d:\d\d$/);
+    assert(await page.eval("document.querySelector('#reessayer').hidden"));
+    await page.eval("window.__marque='pas-recharge'");
+    const heure=avant.temps.slice(11,19);
+    const libellePerime='Source réelle · lecture seule · données périmées · dernier succès '+heure;
+    // 1. Panne après chargement réussi : l'instantané reste affiché, signalé périmé.
+    reponse.mode='panne';
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),false);
+    assert(await page.waitFor("window.__sunset3d.etat().perime===true",3000));
+    let s=await etat();
+    assert.equal(s.indisponible,false); assert.equal(s.monde,'reel'); assert.equal(s.fictif,false);
+    assert.equal(s.dernierSucces,avant.temps);
+    assert.equal(await texte('#origine'),libellePerime);
+    assert(await page.eval("document.querySelector('#origine').classList.contains('perime')"));
+    assert(await page.eval("!document.querySelector('#reessayer').hidden && document.querySelector('#reessayer').innerText==='Réessayer'"));
+    assert.equal(await statut(),'Données périmées : dernier succès à '+heure+'. Relance toutes les 20 s, ou bouton Réessayer.');
+    assert(await page.eval("document.querySelector('[role=status]').getClientRects().length>0"));
+    assert.deepEqual(await compteurs(),compteurs0);
+    assert(await page.eval("!document.querySelector('#focus').hidden"));
+    assert(await page.eval('document.documentElement.scrollWidth<=innerWidth'));
+    assert(!(await page.eval('document.body.innerText')).includes('FICT-'));
+    await page.shot(join(dossier,nom+'-perime.png'));
+    // 2. Deuxième 503 : même état, aucun basculement en démo, dernière donnée intacte.
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),false);
+    await sleep(300);
+    s=await etat();
+    assert.equal(s.perime,true); assert.equal(s.dernierSucces,avant.temps);
+    assert.equal(await texte('#origine'),libellePerime);
+    assert(!page.events.some(e=>e.method==='Network.requestWillBeSent' &&
+      e.params.request.url.includes('/sunset3d/demo')),'aucun appel démo');
+    // L'instantané reste consultable pendant la panne.
+    await clic('#liste');
+    assert.equal(await page.eval("document.querySelectorAll('[data-poste]').length"),6);
+    await clic('#fermer');
+    assert(await page.eval("document.querySelector('#fiche').hidden"));
+    assert.equal(await texte('#origine'),libellePerime);
+    // 3. Relance par le bouton Réessayer : alerte retirée, même page (aucun rechargement).
+    reponse.mode='passe';
+    await clic('#reessayer');
+    assert(await page.waitFor("window.__sunset3d.etat().perime===false",5000));
+    assert.equal(await page.eval('window.__marque'),'pas-recharge');
+    assert.match(await texte('#origine'),/^Source réelle · lecture seule · instantané \d\d:\d\d:\d\d$/);
+    assert(await page.eval("!document.querySelector('#origine').classList.contains('perime')"));
+    assert(await page.eval("document.querySelector('#reessayer').hidden"));
+    assert.equal(await statut(),'');
+    assert.deepEqual(await compteurs(),compteurs0);
+    await page.shot(join(dossier,nom+'-reprise.png'));
+    // 4. Reprise au retour sur l'onglet.
+    reponse.mode='panne';
+    await page.eval('window.__sunset3d.actualiser()');
+    assert(await page.waitFor("window.__sunset3d.etat().perime===true",3000));
+    reponse.mode='passe';
+    await page.eval("Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});"+
+      "document.dispatchEvent(new Event('visibilitychange'));true");
+    assert(await page.waitFor("window.__sunset3d.etat().perime===false",5000),'reprise au retour sur l’onglet');
+    assert.match(await texte('#origine'),/instantané/);
+    // 5. Reprise par le minuteur de 20 s (bureau : une seule fois).
+    if (!mobile) {
+      reponse.mode='panne';
+      await page.eval('window.__sunset3d.actualiser()');
+      assert(await page.waitFor("window.__sunset3d.etat().perime===true",3000));
+      reponse.mode='passe';
+      assert(await page.waitFor("window.__sunset3d.etat().perime===false",26000),'reprise automatique 20 s');
+      assert.match(await texte('#origine'),/instantané/);
+      assert.equal(await statut(),'');
+    }
+    assert.deepEqual(page.consoleErrors(),[]);
+    console.log('reprise '+nom+' OK');
+  } finally { page.close(); }
+}
+
+async function identite(port,cookie,payload) {
+  const page=await newPage(port,{width:1440,height:900});
+  const texte=sel=>page.eval(`document.querySelector(${JSON.stringify(sel)}).innerText`);
+  const etat=()=>page.eval('window.__sunset3d.etat()');
+  async function clic(sel) {
+    const pos=await page.eval(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});
+      e.scrollIntoView({block:'center'});
+      const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    for (const type of ['mousePressed','mouseReleased'])
+      await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+  }
+  try {
+    const reponse=await brancher(page);
+    await page.setCookie('gona_mc',cookie,base);
+    // État de départ : A (« Dossier en cours A ») au poste 2, aucun blocage actif.
+    const depart=structuredClone(payload);
+    const p1=depart.postes.find(p=>p.id==='poste-1');
+    if (p1.mission.ref) {
+      depart.hors_scene.push({ref:p1.mission.ref,titre:p1.mission.titre,etat:p1.mission.etat,
+        etat_code:p1.mission.etat_code,responsable:p1.mission.responsable});
+      p1.zone='libre'; p1.mission=structuredClone(LIBRE);
+    }
+    recompter(depart);
+    reponse.mode='corps'; reponse.corps=depart;
+    await page.goto(url,300);
+    assert(await page.waitFor("document.body.dataset.pret==='1'",20000),JSON.stringify(page.consoleErrors()));
+    const A=depart.postes.find(p=>p.id==='poste-2').mission;
+    assert(A.ref && A.titre && A.etat_code==='en_cours','A au poste 2');
+    const B=structuredClone(A);
+    Object.assign(B,{ref:'gona/t_remplacant',titre:'Dossier B arrivé au poste 2',etat:'En cours',
+      etat_code:'en_cours',maj:null,blocage:null,resultat:null,avancement:null,echange:[]});
+    // P1 : A passe hors scène, B occupe le poste 2. P2 : A est retirée du tableau.
+    const P1=structuredClone(depart);
+    P1.postes.find(p=>p.id==='poste-2').mission=structuredClone(B);
+    P1.hors_scene.push({ref:A.ref,titre:A.titre,etat:A.etat,etat_code:A.etat_code,responsable:A.responsable});
+    P1.temps='2027-01-02T09:40:00+01:00';
+    recompter(P1);
+    const P2=structuredClone(P1);
+    P2.hors_scene=P2.hors_scene.filter(h=>h.ref!==A.ref);
+    P2.temps='2027-01-02T09:45:00+01:00';
+    recompter(P2);
+    // A ouverte au poste 2.
+    await clic('#liste');
+    await clic('[data-poste=poste-2]');
+    let s=await etat();
+    assert.equal(s.selection,'poste-2'); assert.equal(s.suivi,A.ref); assert.equal(s.panneau,'fiche');
+    assert((await texte('#fiche')).includes(A.titre));
+    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre);
+    // GONA ouvert : la mission A reste suivie.
+    await clic('#liste');
+    await clic('[data-personnage=gona]');
+    s=await etat();
+    assert.equal(s.panneau,'fil'); assert.equal(s.selection,'gona'); assert.equal(s.suivi,A.ref);
+    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre);
+    // Actualisation : A hors scène, B au même poste.
+    reponse.mode='corps'; reponse.corps=P1;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    s=await etat();
+    assert.equal(s.suivi,A.ref); assert.equal(s.panneau,'fil');
+    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre+' · hors scène');
+    assert.match(await texte('#focus'),/^Mission suivie · hors scène/);
+    assert((await texte('#focus')).includes(A.titre));
+    // Retour : la fiche de A hors scène, jamais celle de B.
+    await clic('#fermer');
+    s=await etat();
+    assert.equal(s.panneau,'fiche'); assert.equal(s.suivi,A.ref); assert.equal(s.selection,'');
+    const ficheHors=await texte('#fiche');
+    assert(ficheHors.includes(A.titre),'titre de A');
+    assert(ficheHors.includes('Hors scène · '+A.ref),'référence de A');
+    assert(ficheHors.includes('n’occupe plus de poste dans la villa'));
+    assert(!ficheHors.includes(B.titre),'jamais la mission qui occupe désormais le poste');
+    assert(!ficheHors.includes(B.ref));
+    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre+' · hors scène');
+    await page.shot(join(dossier,'bureau-hors-scene.png'));
+    // A retirée du tableau : indisponibilité explicite, jamais B.
+    reponse.mode='corps'; reponse.corps=P2;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    s=await etat();
+    assert.equal(s.suivi,A.ref); assert.equal(s.panneau,'fiche'); assert.equal(s.selection,'');
+    const ficheAbsente=await texte('#fiche');
+    assert(ficheAbsente.includes(A.titre),'dernier titre connu de A');
+    assert(ficheAbsente.includes('Mission absente de l’instantané'));
+    assert(ficheAbsente.includes('ne figure plus dans l’instantané actuel'));
+    assert(ficheAbsente.includes('Aucune autre mission n’est affichée à sa place'));
+    assert(!ficheAbsente.includes(B.titre));
+    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre+' · absente de l’instantané');
+    assert.match(await texte('#focus'),/^Mission suivie · absente/);
+    await page.shot(join(dossier,'bureau-absente.png'));
+    // Retour : fermeture propre, aucune mission n'a été suivie par erreur.
+    await clic('#fermer');
+    s=await etat();
+    assert.equal(s.panneau,''); assert.equal(s.suivi,''); assert.equal(s.selection,'');
+    // Le poste 2 montre maintenant B, sans confusion avec A.
+    await clic('#liste');
+    await clic('[data-poste=poste-2]');
+    s=await etat();
+    assert.equal(s.suivi,B.ref); assert.equal(s.selection,'poste-2');
+    assert((await texte('#fiche')).includes(B.titre));
+    await clic('#fermer');
+    // Un dossier hors scène de la liste s'ouvre par sa référence.
+    const hors=P2.hors_scene[0];
+    assert(hors,'un dossier hors scène dans l’instantané');
+    await clic('#liste');
+    await clic(`[data-hors="${hors.ref}"]`);
+    s=await etat();
+    assert.equal(s.suivi,hors.ref); assert.equal(s.panneau,'fiche'); assert.equal(s.selection,'');
+    const ficheH=await texte('#fiche');
+    assert(ficheH.includes(hors.titre)); assert(ficheH.includes('Hors scène · '+hors.ref));
+    assert.deepEqual(page.consoleErrors(),[]);
+    console.log('identité OK');
+  } finally { page.close(); }
+}
+
+async function parcours(port,cookie,V1,V2) {
+  const page=await newPage(port,{width:1440,height:900});
+  const texte=sel=>page.eval(`document.querySelector(${JSON.stringify(sel)}).innerText`);
+  const etat=()=>page.eval('window.__sunset3d.etat()');
+  async function clic(sel) {
+    const pos=await page.eval(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});
+      e.scrollIntoView({block:'center'});
+      const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    for (const type of ['mousePressed','mouseReleased'])
+      await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+  }
+  try {
+    const reponse=await brancher(page);
+    reponse.mode='corps'; reponse.corps=V1;
+    await page.setCookie('gona_mc',cookie,base);
+    await page.goto(url,300);
+    assert(await page.waitFor("document.body.dataset.pret==='1'",20000),JSON.stringify(page.consoleErrors()));
+    assert.equal(V1.postes.find(p=>p.id==='poste-1').mission.ref,null);
+    assert.equal(V1.postes.find(p=>p.id==='poste-2').mission.ref,ACTIVE.ref);
+    let s=await etat();
+    assert.equal(s.suivi,''); assert.equal(s.horsScene,0);
+    assert(await page.eval("document.querySelector('#suivi').hidden"));
+    // Rejouer en réel : visite du Poste 1, libre ; aucune mission inventée.
+    await page.eval('window.__sunset3d.allerA(9)');
+    s=await etat();
+    assert.equal(s.etape,'poste'); assert.equal(s.selection,'poste-1');
+    assert.equal(s.suivi,''); assert.equal(s.visite,'poste-1');
+    assert.equal(await texte('#suivi'),'Visite guidée · Poste 1 · libre');
+    await page.eval('window.__sunset3d.allerA(11)');
+    s=await etat();
+    assert.equal(s.etape,'mission'); assert.equal(s.panneau,'fiche');
+    assert.equal(s.selection,'poste-1'); assert.equal(s.suivi,'');
+    assert.equal(await page.eval("document.querySelector('#titre').innerText"),'Poste 1 · Production');
+    const fiche=await texte('#fiche');
+    assert(fiche.includes('Poste libre'));
+    assert(fiche.includes('Aucun agent ne travaille à ce poste dans cet instantané.'));
+    assert(fiche.includes('Visite guidée : la caméra montre ce poste'));
+    assert(!fiche.includes('Mission suivie'));
+    assert(!fiche.includes(ACTIVE.titre),'la mission du poste 2 reste au poste 2');
+    assert.match(await texte('#focus'),/^Mission en cours/);
+    assert((await texte('#focus')).includes(ACTIVE.titre));
+    await page.shot(join(dossier,'bureau-parcours-poste-libre.png'));
+    await page.eval('window.__sunset3d.allerA(15.6)');
+    s=await etat();
+    assert.equal(s.etape,'gona'); assert.equal(s.panneau,'fil'); assert.equal(s.suivi,'');
+    assert(await page.eval("document.querySelector('#suivi').hidden"));
+    await page.eval('window.__sunset3d.allerA(19)');
+    s=await etat();
+    assert.equal(s.panneau,''); assert.equal(s.selection,''); assert.equal(s.suivi,'');
+    assert(!(await page.eval('document.body.innerText')).includes('Mission suivie'));
+    // Panneau agent : la visite guidée est dite, l'activité réelle est au poste 2.
+    await clic('#liste');
+    await clic('[data-personnage=agent]');
+    const agent=await texte('#fiche');
+    assert(agent.includes('Visite guidée : l’agent rétro traverse la villa jusqu’au Poste 1'));
+    assert(agent.includes('Poste 1 · libre : aucun agent ne travaille à ce poste.'));
+    assert(agent.includes('Activité réelle · Poste 2 · '+ACTIVE.titre+' · En cours'));
+    assert(!agent.includes('Mission suivie'));
+    await page.shot(join(dossier,'bureau-agent-poste-libre.png'));
+    assert(await page.waitFor("window.__sunset3d.etat().panneau==='fiche' && window.__sunset3d.etat().selection==='poste-1' && window.__sunset3d.etat().mode==='manuel'",15000));
+    s=await etat();
+    assert.equal(s.visite,'poste-1'); assert.equal(s.suivi,'');
+    assert.equal(await texte('#suivi'),'Visite guidée · Poste 1 · libre');
+    const apres=await texte('#fiche');
+    assert(apres.includes('Poste libre')); assert(!apres.includes(ACTIVE.titre));
+    // Tableau vide : la visite le dit, sans mission fictive.
+    reponse.corps=V2;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    s=await etat();
+    assert.equal(s.suivi,''); assert.equal(s.horsScene,0);
+    assert(await page.eval("document.querySelector('#focus').hidden"));
+    assert.equal(await texte('#origine'),'Source réelle · aucune tâche · instantané 09:55:00');
+    await page.eval('window.__sunset3d.allerA(11)');
+    s=await etat();
+    assert.equal(s.panneau,'fiche'); assert.equal(s.selection,'poste-1'); assert.equal(s.suivi,'');
+    const vide=await texte('#fiche');
+    assert(vide.includes('Poste libre'));
+    assert(vide.includes('Source réelle vide'));
+    assert.equal(await texte('#suivi'),'Visite guidée · Poste 1 · libre');
+    await page.shot(join(dossier,'bureau-parcours-tableau-vide.png'));
+    await page.eval('window.__sunset3d.allerA(0)');
+    await clic('#liste');
+    await clic('[data-personnage=agent]');
+    const agentVide=await texte('#fiche');
+    assert(agentVide.includes('Poste 1 · libre : aucun agent ne travaille à ce poste.'));
+    assert(agentVide.includes('Tableau vide : aucune mission dans l’instantané.'));
+    assert(await page.waitFor("window.__sunset3d.etat().panneau==='fiche' && window.__sunset3d.etat().mode==='manuel'",15000));
+    assert((await texte('#fiche')).includes('Poste libre'));
+    assert.deepEqual(page.consoleErrors(),[]);
+    console.log('parcours réel OK');
+  } finally { page.close(); }
+}
+
+async function parcoursMobile(port,cookie,V1) {
+  const page=await newPage(port,{width:390,height:844,mobile:true});
+  try {
+    const reponse=await brancher(page);
+    reponse.mode='corps'; reponse.corps=V1;
+    await page.setCookie('gona_mc',cookie,base);
+    await page.goto(url,300);
+    assert(await page.waitFor("document.body.dataset.pret==='1'",20000),JSON.stringify(page.consoleErrors()));
+    await page.eval('window.__sunset3d.allerA(11)');
+    assert.equal(await page.eval("document.querySelector('#suivi').innerText"),'Visite guidée · Poste 1 · libre');
+    assert.equal(await page.eval("document.querySelector('#suivi').hidden"),false);
+    assert(await page.eval('document.documentElement.scrollWidth<=innerWidth'));
+    const fiche=await page.eval("document.querySelector('#fiche').innerText");
+    assert(fiche.includes('Poste libre')); assert(!fiche.includes('Mission suivie'));
+    await page.shot(join(dossier,'mobile-parcours-poste-libre.png'));
+    assert.deepEqual(page.consoleErrors(),[]);
+    console.log('parcours mobile OK');
+  } finally { page.close(); }
+}
+
+let serveur,chrome;
+try {
+  execFileSync('python3',['-c',`
+from pathlib import Path
+from tests.test_atelier_projection import base
+base(Path.home(), [
+    dict(id='a', title='Dossier accueil', status='ready', assignee='gpt5', tenant='arpagona', created_at=1),
+    dict(id='b', title='Dossier bloqué', status='blocked', block_kind='capability', assignee='gpt5', tenant='arpagona', created_at=2),
+    dict(id='c', title='Dossier en cours A', status='running', assignee='gpt5', tenant='arpagona', created_at=3),
+    dict(id='d', title='Dossier livré', status='done', completed_at=980, result='Rapport privé', assignee='gpt5', tenant='arpagona', created_at=4),
+    dict(id='e', title='Dossier reporté', status='scheduled', scheduled_until=2000000000, assignee='gpt5', tenant='arpagona', created_at=5),
+    dict(id='f', title='Dossier parallèle', status='running', assignee='gpt5', tenant='arpagona', created_at=6),
+    dict(id='g', title='Dossier hors scène 1', status='ready', assignee='gpt5', tenant='arpagona', created_at=7),
+    dict(id='h', title='Dossier hors scène 2', status='running', assignee='gpt5', tenant='arpagona', created_at=8),
+], events=[('d', None, 'completed', None, 980)])
+`],{env});
+  serveur=spawn('python3',['tests/e2e/sandbox.py',new URL(base).port],{env,stdio:['ignore','pipe','inherit']});
+  const [sortie]=await once(serveur.stdout,'data',{signal:AbortSignal.timeout(10000)});
+  assert.match(String(sortie),/sandbox prêt/);
+  const login=await fetch(base+'/?t=sandbox-token',{redirect:'manual'});
+  assert.equal(login.status,303);
+  const cookie=login.headers.get('set-cookie').match(/gona_mc=([^;]+)/)[1];
+  const payload=await (await fetch(api,{headers:{cookie:'gona_mc='+cookie}})).json();
+  assert.equal(payload.postes.length,6);
+  assert.equal(payload.hors_scene.length,2);
+  const V1=postesLibres(structuredClone(payload));
+  Object.assign(V1.postes.find(p=>p.id==='poste-2'),{zone:'production'});
+  V1.postes.find(p=>p.id==='poste-2').mission=structuredClone(ACTIVE);
+  V1.temps='2027-01-02T09:50:00+01:00';
+  recompter(V1);
+  const V2=postesLibres(structuredClone(payload));
+  V2.temps='2027-01-02T09:55:00+01:00';
+  recompter(V2);
+  assert.deepEqual(V1.compteurs,{atoi:0,blocages:0,resultats:0,production:1});
+  assert.deepEqual(V2.compteurs,{atoi:0,blocages:0,resultats:0,production:0});
+  assert.equal(payload.postes.find(p=>p.id==='poste-2').mission.etat_code,'en_cours','A active au poste 2');
+  chrome=await launch(19461,options);
+  await reprise(chrome.port,cookie,1440,900,'bureau');
+  await reprise(chrome.port,cookie,390,844,'mobile');
+  await identite(chrome.port,cookie,payload);
+  await parcours(chrome.port,cookie,V1,V2);
+  await parcoursMobile(chrome.port,cookie,V1);
+  chrome.close();
+} finally {
+  chrome?.close();
+  if (serveur && serveur.exitCode===null) {
+    const fin=once(serveur,'exit');
+    serveur.kill();
+    await fin;
+  }
+  rmSync(tmp,{recursive:true,force:true});
+}
