@@ -575,7 +575,14 @@ class ApiBackend:
 
     def reply(self, sid, submission):
         with self._db() as c:
-            r = c.execute('select state from submissions where submission=? and conv=?', (submission, sid)).fetchone()
+            r = c.execute('select state,live from submissions where submission=? and conv=?', (submission, sid)).fetchone()
+            # Rattrapage après coupure SSE : ne jamais relancer le tour ni
+            # prendre la dernière réponse d'une autre demande du même fil.
+            if r and r['live'] and r['state'] == 'done':
+                answer = c.execute("select text from messages where conv=? and submission=? and role='assistant' "
+                                   'order by id desc limit 1', (sid, submission)).fetchone()
+                if answer:
+                    return {'state': 'ready', 'detail': 'done', 'voice_reply': answer['text']}
         if r is None:
             return {'state': 'waiting'}
         return {'state': {'queued': 'working', 'running': 'working', 'steered': 'working', 'done': 'ready'}.get(r['state'], 'ready'),
@@ -891,6 +898,9 @@ class ApiBackend:
             c.execute('insert into submissions(submission,conv,text,created,state,run_id,origin,live,reply_report) values(?,?,?,?,?,?,?,?,?)',
                       (submission, sid, text, now, 'steered' if steered else 'queued', run_id if steered else None, origin, int(bool(live)), rr_store))
             c.execute('insert into messages(conv,role,text,ts,submission) values(?,?,?,?,?)', (sid, 'user', text, now, submission))
+            # Le worker lit sur une autre connexion dès _enqueue. Sous charge,
+            # il pouvait lire avant le commit et perdre le tour avant writing.
+            c.commit()
             if origin != 'mc':   # message venu d'une autre interface (Telegram) : les écrans ouverts relisent le fil
                 self._publish(sid, {'type': 'refresh'})
             if steered:
@@ -953,7 +963,7 @@ class ApiBackend:
             try:
                 if kind == 'resume':
                     self._live[sid] = {'running': True, 'text': '', 'run_id': run_id, 'sub': submission}
-                    self._publish(sid, {'type': 'writing'})
+                    self._publish(sid, {'type': 'writing', 'submission': submission})
                     self._watch(sid, submission, run_id)
                 else:
                     self._run_turn(sid, submission)
@@ -984,7 +994,7 @@ class ApiBackend:
             # Seul un tour réussi et non interrompu alimente le juge d'objectif (même règle que le flux Telegram).
             self._goal_last[sid] = {'status': state, 'output': (text or '') if state == 'done' else '', 'epoch': epoch}
         self._prompt_clear(sid)   # tour fini ou interrompu : plus aucune autorisation en attente pour cette conversation
-        self._publish(sid, {'type': 'complete', 'text': text, 'status': 'error' if state == 'failed' else (
+        self._publish(sid, {'type': 'complete', 'submission': submission, 'text': text, 'status': 'error' if state == 'failed' else (
             'interrupted' if state == 'cancelled' else 'complete')})
         if text:
             self._mirror('assistant', text, 'a:' + submission)
@@ -1034,7 +1044,7 @@ class ApiBackend:
                 prefix = ctx + '\n' + (prefix or "[Message de l'utilisateur]\n")
         self._live[sid] = {'running': True, 'text': '', 'run_id': None, 'sub': submission,
                            'goal_epoch': self._goal_epoch.get(sid, 0)}
-        self._publish(sid, {'type': 'writing'})
+        self._publish(sid, {'type': 'writing', 'submission': submission})
         try:
             cfg = self.settings()
             run_id = self.client.start_run(prefix + text, session, submission, instructions=instructions,
@@ -1082,7 +1092,7 @@ class ApiBackend:
                     if d:
                         acc.append(d); allacc.append(d)
                         self._live[sid]['text'] = ''.join(acc)
-                        self._publish(sid, {'type': 'delta', 'text': d})
+                        self._publish(sid, {'type': 'delta', 'submission': submission, 'text': d})
                 elif kind == 'tool.started':
                     seg = ''.join(acc).strip()
                     if seg:

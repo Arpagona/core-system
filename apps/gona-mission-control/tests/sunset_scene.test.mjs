@@ -438,6 +438,14 @@ test('Hermès · visée sur la face de la dalle, dégagement et retour après co
     }
   }
   faceUtilisateur();
+  b.voix({etat:'reflexion',attente:true});
+  b.avancer(1800);
+  verifierLecture();
+  assert.ok(dossier.parent.rotation.y > .45);
+  assert.ok(buste.getWorldDirection(new T.Vector3()).x > .5);
+  b.voix({etat:'parole',ouverture:.8});b.avancer(900);
+  assert.equal(dossier.parent.rotation.y,0);
+  faceUtilisateur();
   b.voix({etat:'reflexion',consultation:true});
   b.avancer(90);
   assert.ok(iris.x<-.05 && iris.y>.05,'les yeux partent en premier');

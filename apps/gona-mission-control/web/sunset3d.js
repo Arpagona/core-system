@@ -20,8 +20,8 @@
   if (encadre) window.addEventListener('message',e=>{
     if (e.source!==window.parent || e.origin!==location.origin || e.data?.type!=='sunset:voix') return;
     if (prete) return recevoirVoix(e.data);
-    const {appel,ouverture,etat,seq,consultation,tour}=e.data;
-    const paquet={appel,ouverture,etat,seq,consultation,tour};
+    const {appel,ouverture,etat,seq,consultation,tour,attente}=e.data;
+    const paquet={appel,ouverture,etat,seq,consultation,tour,attente};
     if (paquetValide(paquet,voixInitiale || {seq:-1})) voixInitiale=paquet;
   });
   const board = params.get('board') === 'default' ? 'default' : 'gona';
@@ -1033,6 +1033,7 @@
   let entree, installee = false, geste = 0, jeu = {};
   // Une seule horloge d'entrée par page. Ni la visite, ni les instantanés
   // ne remettent le fauteuil en position de départ.
+  let rotationSiege = 0, dernierSiege;
   function jouerDirection(ms) {
     entree ??= ms;
     const age = (ms-entree)/1000;
@@ -1044,7 +1045,15 @@
     fauteuil.position.z = -.57*(1-doux(s,3.24,4.12));
     gona.position.copy(placeGona);
     gona.position.x = -2.15 + .215*pas;
-    gona.rotation.y = Math.PI/2 * pivot;
+    // Le fauteuil et le bassin partagent le même axe. Le cou vise ensuite
+    // la dalle dans ce nouveau repère, sans déplacer la caméra ni le bureau.
+    const cibleSiege = voix.attente ? .48 : 0;
+    const dtSiege = Math.max(0, ms - (dernierSiege ?? ms));
+    dernierSiege = ms;
+    rotationSiege += (cibleSiege - rotationSiege) * (reduit.matches ? 1 : 1 - Math.exp(-dtSiege / 105));
+    if (Math.abs(cibleSiege - rotationSiege) < .001) rotationSiege = cibleSiege;
+    fauteuil.rotation.y = rotationSiege;
+    gona.rotation.y = Math.PI/2 * pivot + rotationSiege;
     if (direction.repli) {
       gona.position.y -= .355*assise;
       gona.rotation.y += geste * faceCamera;
@@ -1059,6 +1068,7 @@
       : geste*faceCamera + .31*(1-doux(s,.38,.91));
     const assisePrecedente=jeu.assise;
     jeu = gona.userData.animer(ms/1000, {...voix, assise, pas, salut:geste, orientation, lectureMonde, utilisateur}) || {};
+    jeu.siege = rotationSiege;
     refletEcran.intensity = .21*(jeu.nuque || 0);
     if (!installee || jeu.assise !== assisePrecedente) renderer.shadowMap.needsUpdate = true;
   }
@@ -2230,7 +2240,8 @@
   }
   // V1 sans les deux champs reste vocale et attentive. Une fois le
   // protocole enrichi reçu, ne jamais accepter un retour sans tour.
-  function paquetValide({appel, ouverture, etat, seq, consultation, tour}, precedent) {
+  function paquetValide({appel, ouverture, etat, seq, consultation, tour, attente}, precedent) {
+    if (attente !== undefined && typeof attente !== 'boolean') return false;
     const enrichi = tour !== undefined || consultation !== undefined;
     if (enrichi && (typeof consultation !== 'boolean' || !Number.isSafeInteger(tour) || tour < 0)) return false;
     if (precedent.tour !== undefined && (!enrichi || tour < precedent.tour ||
@@ -2240,13 +2251,14 @@
   }
   function recevoirVoix(paquet) {
     if (!paquetValide(paquet,voix)) return false;
-    const {appel, ouverture, etat, seq, consultation, tour}=paquet;
+    const {appel, ouverture, etat, seq, consultation, tour, attente}=paquet;
     const debut = appel && !voix.appel;
     if (appel !== voix.appel) {
       if (encadre) appeler.setAttribute('aria-disabled', String(appel));
       else appeler.textContent = appel ? 'Arrêter la démo' : 'Simuler un appel';
     }
-    voix = {appel, etat, seq, tour, consultation:appel && consultation === true && etat !== 'parole',
+    voix = {appel, etat, seq, tour, attente:appel && attente === true && etat === 'reflexion',
+      consultation:appel && consultation === true && etat !== 'parole',
       ouverture:voixAnimee && appel && etat === 'parole' ? borne(ouverture,0,1) : 0};
     if (!appel) {
       if (retourAppel) quitterPlanAppel();
@@ -2989,7 +3001,16 @@
   let arreterRendu;
   function reglerMouvement() {
     arreterRendu?.();
-    const rendre=()=>{ if (mode==='manuel' && !document.hidden) dessiner(); };
+    let dernierRendu = -Infinity;
+    const rendre=()=>{
+      if (mode!=='manuel' || document.hidden) return;
+      // Pendant l’appel, laisser du temps au micro et au flux du parent.
+      // Ne pas suspendre la parole ni attendre une image pour jouer le son.
+      const ms = performance.now();
+      if (voix.appel && ms - dernierRendu < 40) return;
+      dernierRendu = ms;
+      dessiner();
+    };
     if (panorama && !reduit.matches) arreterRendu=panorama.animer(rendre);
     else {
       const minuteur=setInterval(rendre,reduit.matches ? 20000 : 1000/30);
