@@ -1,5 +1,10 @@
 name: Validation produit
 on: [push, pull_request]
+# Un push sur une branche avec PR ouverte déclenche deux exécutions identiques (push + pull_request)
+# sur le même commit ; la seconde annule la première : un seul runner, un seul contrôle « tests » par tête.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
