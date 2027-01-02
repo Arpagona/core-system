@@ -1,0 +1,91 @@
+=== apres · commit b733e28 · scénario synthétique, base jetable ===
+
+## A ouverte au poste 2, lecture 450 px
+{
+ "selection": "poste-2",
+ "panneau": "fiche",
+ "suivi": "gona/t_cont_a",
+ "camera": [
+  -3.65,
+  2.6,
+  1.6
+ ],
+ "defil": 450
+}
+
+## A passe au poste 4 (instantané)
+{
+ "selection": "poste-4",
+ "panneau": "fiche",
+ "suivi": "gona/t_cont_a",
+ "camera": [
+  6.35,
+  2.6,
+  2.75
+ ],
+ "defil": 450,
+ "titreFiche": "Poste 4 · Production"
+}
+
+## A quitte la scène (instantané)
+{
+ "selection": "",
+ "panneau": "fiche",
+ "suivi": "gona/t_cont_a",
+ "camera": [
+  8.004,
+  19,
+  22.626
+ ],
+ "titreFiche": "Dossier A · continuité au poste 4",
+ "extraitFiche": "×\nDossier A · continuité au poste 4\nHors scène · gona/t_cont_a\nÉtat · En cours\nResponsable · Non renseigné\n\nCette mission n’occupe plus de poste dans la villa :"
+}
+
+## Paysage 844 × 390, Ensemble + volet ouvert
+{
+ "visibleTechnique": true,
+ "elementAuPoint": "scene3d",
+ "point": {
+  "x": 309,
+  "y": 166
+ },
+ "voletOuvert": true,
+ "volet": {
+  "x": 478,
+  "y": 100,
+  "w": 354,
+  "h": 143
+ },
+ "points": [
+  {
+   "id": "reception",
+   "x": 195,
+   "visible": true
+  },
+  {
+   "id": "poste-1",
+   "x": 242,
+   "visible": true
+  },
+  {
+   "id": "poste-2",
+   "x": 228,
+   "visible": true
+  },
+  {
+   "id": "poste-3",
+   "x": 269,
+   "visible": true
+  },
+  {
+   "id": "poste-4",
+   "x": 286,
+   "visible": true
+  },
+  {
+   "id": "technique",
+   "x": 309,
+   "visible": true
+  }
+ ]
+}

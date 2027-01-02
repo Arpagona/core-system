@@ -38,6 +38,8 @@ async function parcours(port,nom,width,height,repli=false) {
       assert(await page.waitFor("document.body.dataset.pret==='1'",20000),
         JSON.stringify([await page.eval('document.title'),page.consoleErrors()]));
       assert.equal((await lire('etat()')).mode,'manuel');
+      // Contexte de travail avant la visite : cadrage rendu à la sortie de visite.
+      const depart=await lire('etat()');
       await capture('initial');
       await clic('#rejouer');
       assert.equal((await lire('etat()')).mode,'guide');
@@ -49,11 +51,12 @@ async function parcours(port,nom,width,height,repli=false) {
         assert.equal(s.etape,etape);
         assert.equal(s.collision,false);
         assert.equal(s.selection,t===15.5?'gona':t>=8&&t<15.25?'poste-1':'');
-        // La mission suivie est portée par sa référence, jamais par le numéro de poste.
-        assert.equal(s.suivi,t>=8?'démo/FICT-02':'');
+        // La visite guidée a sa propre cible (refVue) : Rejouer ne change jamais la mission suivie.
+        assert.equal(s.refVue,t>=8&&t<15.25?'démo/FICT-02':'');
+        assert.equal(s.suivi,'');
         assert(await page.eval(`document.documentElement.scrollWidth<=innerWidth &&
           document.querySelector('header').scrollWidth<=innerWidth &&
-          document.querySelector('#suivi').hidden===${t<8}`));
+          document.querySelector('#suivi').hidden===${!(t>=8&&t<15.25)}`));
         const texte=await page.eval("document.querySelector('#fiche').innerText");
         if (t===11) {
           assert.equal(s.panneau,'fiche');
@@ -91,12 +94,11 @@ async function parcours(port,nom,width,height,repli=false) {
         const s=await lire('etat()');
         assert.equal(s.panneau,'');
         assert.equal(s.selection,'');
-        assert.deepEqual(s.camera,plans.final.camera);
-        assert.deepEqual(s.cible,plans.final.cible);
+        assert.deepEqual(s.camera,depart.camera);
+        assert.deepEqual(s.cible,depart.cible);
         assert(await page.eval(`document.body.dataset.selection==='' &&
           document.querySelector('#fiche').hidden &&
-          document.querySelector('#suivi').innerText.startsWith('Mission suivie') &&
-          document.querySelector('#suivi').getClientRects().length>0`));
+          document.querySelector('#suivi').hidden`));
       }
       await verifierFermeture();
       await clic('#liste');

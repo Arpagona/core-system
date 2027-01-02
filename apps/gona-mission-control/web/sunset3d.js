@@ -706,7 +706,7 @@
     return nom.replace(/ · Production$/,'');
   }
   function texteSuivi() {
-    if (visite) return 'Visite guidée · '+etiquettePoste(visite)+' · '+(suivi ? titreDeRef(suivi) : 'libre');
+    if (visite) return 'Visite guidée · '+etiquettePoste(visite)+' · '+(refVue ? titreDeRef(refVue) : 'libre');
     if (!suivi) return '';
     if (posteDeRef(suivi)) return 'Mission suivie · '+titreDeRef(suivi);
     if (horsDeRef(suivi)) return 'Mission suivie · '+titreDeRef(suivi)+' · hors scène';
@@ -754,6 +754,9 @@
   const noms={agent:'Agent rétro',gona:source.gona.nom};
   let selection='', panneau='', suivi='', suiviTitre='', visite='', survol='', etape='ensemble', t=0, animation, mode='manuel';
   let chargement=false;
+  // Trois notions distinctes : suivi = mission de travail (référence suivie) ; refVue = référence
+  // affichée par le volet (cible de visite pendant Rejouer) ; retourVisite = point de retour de la visite.
+  let refVue='', visiteActive=false, retourVisite=null;
   actualiserResume();
   function elementHors(h) {
     const ligne=ajouter('button','','hors-item');
@@ -849,24 +852,24 @@
       if (el.dataset && el.dataset[attr]) return '[data-'+attr+'="'+el.dataset[attr]+'"]';
     return '';
   }
-  function afficher(type,ref=suivi,cible='',filtre=null,force=false) {
+  function afficher(type,ref=refVue,cible='',filtre=null,force=false) {
     if (type==='fiche') cible = cibleFiche(ref, cible);
-    if (!force && type!=='liste' && type===panneau && cible===selection && ref===suivi) { majSuivi(); return; }
+    if (!force && type!=='liste' && type===panneau && cible===selection && ref===refVue) { majSuivi(); return; }
     if (panneau==='fil' && type!=='fil' && mode==='manuel') {
       gona.rotation.y=troisQuarts;
       direction.poser(t,0);
     }
     // Redessin de la même vue (nouvelles données, changement de validité) : garder défilement et focus.
-    const memeVue = type===panneau && cible===selection && ref===suivi &&
+    const memeVue = type===panneau && cible===selection && ref===refVue &&
       (type!=='liste' || (filtre||null)===(panneauFiltre||null));
     const defil = fiche.scrollTop;
     const focus = contenu.contains(document.activeElement) ? cleFocus(document.activeElement) : '';
     selection=cible;
     panneau=type;
-    if (suivi!==ref) {
-      suivre(ref);
-      actualiserResume();
-    } else if (suivi) suiviTitre = titreDeRef(suivi);
+    // Le volet affiche cette référence ; la mission de travail (suivi) n’est changée que par
+    // une action explicite (ouvrir un dossier) ou par une restauration.
+    refVue=ref;
+    if (suivi) suiviTitre = titreDeRef(suivi);
     majSuivi();
     fiche.hidden=!type;
     contenu.replaceChildren();
@@ -1079,7 +1082,10 @@
     camera.fov=2*Math.atan(vertical)*180/Math.PI;
     const w=canvas.width, h=canvas.height;
     const portrait=window.innerWidth<=660;
-    camera.setViewOffset(w,h,portrait ? 0 : Math.min(w*.2,205)*decalage,
+    // Volet ouvert en paysage (ex. 844 × 390) : réserver sa place, y compris sur le plan large,
+    // pour que le local technique reste atteignable au pointeur.
+    const marge = Math.max(decalage, (!portrait && !fiche.hidden) ? 1 : 0);
+    camera.setViewOffset(w,h,portrait ? 0 : Math.min(w*.2,205)*marge,
       portrait ? h*.215*decalage : 0,w,h);
     camera.lookAt(cible);
     const reste = pulse ? (pulse.fixe ? 1 : Math.max(0, 1 - (performance.now() - pulse.debut) / pulse.duree)) : 0;
@@ -1141,9 +1147,10 @@
     visite = auPoste ? 'poste-1' : '';
     const ref1 = parId['poste-1'].mission.ref || '';
     // Visite guidée : elle montre le Poste 1 tel qu’il est, libre ou occupé, sans inventer de mission.
-    if (fil) afficher('fil', suivi, 'gona');
+    // Sa cible (refVue) est distincte de la mission de travail suivie : Rejouer ne change pas suivi.
+    if (fil) afficher('fil', '', 'gona');
     else if (auPoste) afficher(etape==='mission' ? 'fiche' : '', ref1, 'poste-1');
-    else afficher('', suivi, '');
+    else afficher('', '', '');
     personnages(t);
     if (t===20) mode='manuel';
     dessiner();
@@ -1154,18 +1161,58 @@
     mode='manuel';
     identifier('');
   }
+  // Contexte de travail : référence suivie, volet, cadrage, lecture. Une visite guidée le met de côté
+  // (retourVisite) sans toucher suivi ni le point de retour (historique).
+  function contexteTravail() {
+    return {vue:actuel(),selection,panneau,suivi,suiviTitre,refVue,visite,t,mode,
+      scroll:fiche.scrollTop,focus:document.activeElement};
+  }
+  function entrerVisite() {
+    if (!visiteActive) { retourVisite = contexteTravail(); visiteActive = true; }
+  }
+  function oublierVisite() { visiteActive = false; retourVisite = null; }
+  // Sortie de visite (fin des 20 s, Retour, Échap) : restaurer le contexte de travail par référence.
+  function quitterVisite() {
+    if (!visiteActive || !retourVisite) return false;
+    const r = retourVisite;
+    oublierVisite();
+    cancelAnimationFrame(animation);
+    mode = r.mode || 'manuel';
+    t = r.t;
+    personnages(t);
+    if (r.panneau === 'fil') { gona.rotation.y = faceCamera; direction.poser(t,1); }
+    visite = r.visite || '';
+    let cadre = r.vue;
+    if (r.panneau === 'fiche' && r.suivi) {
+      // La mission suivie peut avoir changé de poste pendant la visite : recadrer sur son poste actuel.
+      const hote = posteDeRef(r.suivi);
+      cadre = hote ? cadrePoste(hote) : ensemble();
+    }
+    placer(cadre);
+    if (r.suivi && r.suiviTitre && !titresParRef[r.suivi]) titresParRef[r.suivi] = r.suiviTitre;
+    if (suivi !== r.suivi) { suivre(r.suivi); actualiserResume(); }
+    afficher(r.panneau, r.suivi, r.selection, r.panneau === 'liste' ? panneauFiltre : null, true);
+    fiche.scrollTop = r.scroll;
+    dessiner();
+    (r.focus?.isConnected && r.focus !== document.body ? r.focus : $('retour')).focus();
+    return true;
+  }
   function allerA(s) {
+    entrerVisite();
     pause();
-    historique.length=0;
     prise(s);
   }
   function rejouer() {
-    allerA(0);
+    entrerVisite();
+    pause();
+    prise(0);
     mode='guide';
     const depart=performance.now();
     function boucle() {
-      prise((performance.now()-depart)/1000);
-      if (t<20) animation=requestAnimationFrame(boucle);
+      const ecoule=(performance.now()-depart)/1000;
+      prise(ecoule);
+      if (ecoule<20) animation=requestAnimationFrame(boucle);
+      else quitterVisite();
     }
     animation=requestAnimationFrame(boucle);
   }
@@ -1179,8 +1226,10 @@
     return id==='poste-1' ? poste() : vue(vec(x+1.35,2.6,z+3.1),vec(x,1,z),1);
   }
   function localiser(id) {
+    const ref = parId[id].mission.ref || '';
+    if (suivi !== ref) { suivre(ref); actualiserResume(); }
     placer(cadrePoste(id));
-    afficher('fiche',parId[id].mission.ref || '',id);
+    afficher('fiche',ref,id);
     dessiner();
   }
   function accompagner() {
@@ -1213,7 +1262,9 @@
   function montrerActif(cle) {
     const a = actifs.find(x=>x.id===cle.slice(6));
     if (!a) return;
-    if (panneau!=='liste' && panneau!=='active' && (selection!==cle || !panneau)) memoriser();
+    const enVisite=visiteActive;
+    oublierVisite();
+    if (!enVisite && panneau!=='liste' && panneau!=='active' && (selection!==cle || !panneau)) memoriser();
     else pause();
     visite='';
     const t = terminaux.get(a.id);
@@ -1226,8 +1277,10 @@
   function selectionner(id) {
     if (id.startsWith('actif:')) return montrerActif(id);
     if (!Object.hasOwn(parId,id) && !Object.hasOwn(noms,id)) return;
+    const enVisite=visiteActive;
+    oublierVisite();
     // La liste sert de raccourci vers la cible depuis le panneau courant.
-    if (panneau!=='liste' && panneau!=='active' && (selection!==id || !panneau)) memoriser();
+    if (!enVisite && panneau!=='liste' && panneau!=='active' && (selection!==id || !panneau)) memoriser();
     else pause();
     visite='';
     if (id==='agent') accompagner();
@@ -1251,15 +1304,20 @@
     if (!ref) return;
     const hote=posteDeRef(ref);
     if (hote) return selectionner(hote);
-    if (panneau!=='liste' && panneau!=='active') memoriser();
+    const enVisite=visiteActive;
+    oublierVisite();
+    if (!enVisite && panneau!=='liste' && panneau!=='active') memoriser();
     else pause();
     visite='';
+    if (suivi !== ref) { suivre(ref); actualiserResume(); }
     placer(ensemble());
     afficher('fiche',ref,'',null,true);
     dessiner();
     $('fermer').focus();
   }
   function fermer() {
+    // Sortie de visite (Retour, Échap, croix) : rendre le contexte de travail, pas un arrêt à vide.
+    if (quitterVisite()) return;
     pause();
     const avant=historique.pop();
     if (avant) {
@@ -1281,6 +1339,7 @@
       // Titre mémorisé avec la référence : secours si l’instantané ne la connaît plus.
       if (avant.suivi && avant.suiviTitre && !titresParRef[avant.suivi])
         titresParRef[avant.suivi] = avant.suiviTitre;
+      if (suivi !== avant.suivi) { suivre(avant.suivi); actualiserResume(); }
       afficher(avant.panneau,avant.suivi,avant.selection);
       fiche.scrollTop=avant.scroll;
     } else if (panneau) {
@@ -1293,6 +1352,7 @@
   }
   let explicationListe='';
   function liste(type,filtre=null,explication='') {
+    quitterVisite();
     if (panneau!=='liste' && panneau!=='active') memoriser();
     explicationListe = filtre ? '' : explication;
     afficher(type,suivi,selection,filtre,true);
@@ -1334,7 +1394,7 @@
   let derniereCle = cleSource(source);
   function redessinerPanneau() {
     if (!panneau) return;
-    afficher(panneau,suivi,selection,panneau==='liste' ? panneauFiltre : null,true);
+    afficher(panneau,refVue,selection,panneau==='liste' ? panneauFiltre : null,true);
   }
   function echecChargement() {
     if (indisponible) { identifier(survol); return false; }
@@ -1369,10 +1429,18 @@
       }
     }
     etatsPrecedents = etatsCourants;
-    if (panneau === 'fiche') {
+    // Changement de poste de la mission ouverte : recadrer sur elle (ou plan large si elle quitte
+    // la scène ; recadrer de nouveau si elle y revient). Un autre dossier qui change ne recadre pas.
+    let recadrage = null;
+    if (panneau === 'fiche' && !visiteActive) {
       // La fiche suit la référence : nouveau poste, hors scène, ou absence explicite.
       if (!suivi && selection && parId[selection]?.mission.ref) suivre(parId[selection].mission.ref);
+      const avantSelection = selection;
       selection = cibleFiche(suivi, selection);
+      if (selection !== avantSelection) {
+        const hote = suivi ? posteDeRef(suivi) : '';
+        recadrage = hote ? cadrePoste(hote) : ensemble();
+      }
     }
     suiviTitre = suivi ? titreDeRef(suivi) : '';
     const nouvelleCle = cleSource(d);
@@ -1380,9 +1448,10 @@
     derniereCle = nouvelleCle;
     majSuivi();
     actualiserResume();
-    if (change || reprise) redessinerPanneau();
+    if (recadrage) placer(recadrage);
+    if (change || reprise || recadrage) redessinerPanneau();
     identifier(survol);
-    if (reprise) dessiner();
+    if (reprise || recadrage) dessiner();
     return true;
   }
   async function reessayer() { return actualiser(); }
@@ -1837,9 +1906,11 @@
     actualiser, reessayer,
     panorama: panorama ? {figer:panorama.figer, heure:panorama.heure, etat:panorama.etat, projeter:panorama.projeter} : null,
     identite: {etat: identite.etat, allumer: allumerPoste},
+    surbrillance:id=>cibles.filter(m=>m.userData.id===id).map(m=>m.material.emissive.getHex()),
     etat:()=>({t,etape,selection,panneau,camera:xyz(camera.position),cible:xyz(cible),
       masque:bandeau.filter(m=>!m.visible).map(m=>m.name),traverseVisible:traverses.every(m=>m.visible),
-      suivi,suiviTitre,visite,mode,monde:source.monde,fictif:source.fictif,indisponible,perime,
+      suivi,suiviTitre,visite,refVue,visiteActive,historique:historique.length,mode,
+      monde:source.monde,fictif:source.fictif,indisponible,perime,
       dernierSucces:source.temps,survol,collision,postes:Object.keys(postes),
       temps:source.temps,horsScene:source.hors_scene.length,
       allumage:pulse ? {poste:pulse.id, fixe:!!pulse.fixe} : null,

@@ -499,6 +499,274 @@ async function retourTitre(port,cookie,payload) {
   } finally { page.close(); }
 }
 
+// cdp.mjs ferme le WebSocket mais pas l'onglet : libérer les flux SSE des onglets déjà testés
+// avant d'ouvrir le suivant (six connexions par hôte, sinon la navigation reste suspendue).
+async function libererOnglets(port) {
+  const cibles=await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  for (const c of cibles) if (c.type==='page' && c.url.startsWith(base)) {
+    await fetch(`http://127.0.0.1:${port}/json/close/${c.id}`).catch(()=>{});
+  }
+  await sleep(300);
+}
+
+// Continuité du travail (revue 8292772003) : recadrage au changement de poste, lecture stable,
+// contexte rendu par référence après Rejouer (fin 20 s) / Retour / Échap.
+async function continuite(port,cookie,payload) {
+  await libererOnglets(port);
+  const page=await newPage(port,{width:1440,height:900});
+  const texte=sel=>page.eval(`document.querySelector(${JSON.stringify(sel)}).innerText`);
+  const etat=()=>page.eval('window.__sunset3d.etat()');
+  const defil=()=>page.eval("document.querySelector('#fiche').scrollTop");
+  async function clic(sel) {
+    const pos=await page.eval(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});
+      e.scrollIntoView({block:'center'});
+      const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    for (const type of ['mousePressed','mouseReleased'])
+      await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+  }
+  async function echap() {
+    for (const type of ['keyDown','keyUp'])
+      await page.cmd('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape'});
+  }
+  const proche=(a,b)=>Math.abs(a-b)<1e-6;
+  const auCadre=(s,id)=>{
+    const [x,z]=id==='poste-2'?[-5,-1.5]:[5,-.35];
+    return proche(s.camera.x,x+1.35) && proche(s.camera.y,2.6) && proche(s.camera.z,z+3.1) &&
+      proche(s.cible.x,x) && proche(s.cible.y,1) && proche(s.cible.z,z);
+  };
+  const missionLongue=(ref,titre)=>Object.assign(structuredClone(ACTIVE),{ref,titre,
+    echange:Array.from({length:16},(_,i)=>({auteur:'GONA',
+      at:'2027-01-02T11:'+String(i).padStart(2,'0')+':00+01:00',
+      texte:'Échange '+(i+1)+' · lecture longue pour contrôler la position de défilement du dossier.'}))});
+  const A=missionLongue('gona/t_cont_a','Dossier A · continuité au poste 2');
+  const B=missionLongue('gona/t_cont_b','Dossier B · autre dossier');
+  const C=missionLongue('gona/t_cont_c','Dossier C · visité au poste 1');
+  const H={ref:'gona/t_cont_h',titre:'Dossier H · hors scène',etat:'En cours',etat_code:'en_cours',
+    responsable:'Non renseigné'};
+  const base0=postesLibres(structuredClone(payload));
+  base0.postes.find(p=>p.id==='poste-1').mission=structuredClone(C);
+  base0.postes.find(p=>p.id==='poste-2').mission=structuredClone(A);
+  base0.postes.find(p=>p.id==='poste-3').mission=structuredClone(B);
+  base0.hors_scene=[structuredClone(H)];
+  base0.temps='2027-01-02T11:00:00+01:00';
+  recompter(base0);
+  // A ouverte au poste 2, puis au poste 4, puis hors scène, puis de retour au poste 4.
+  const titreA4='Dossier A · continuité au poste 4';
+  const D1=structuredClone(base0);
+  D1.postes.find(p=>p.id==='poste-2').mission=structuredClone(LIBRE);
+  D1.postes.find(p=>p.id==='poste-4').mission=missionLongue(A.ref,titreA4);
+  D1.temps='2027-01-02T11:05:00+01:00';
+  recompter(D1);
+  const D2=structuredClone(D1);
+  D2.postes.find(p=>p.id==='poste-4').mission=structuredClone(LIBRE);
+  D2.hors_scene.push({ref:A.ref,titre:titreA4,etat:A.etat,etat_code:A.etat_code,responsable:A.responsable});
+  D2.temps='2027-01-02T11:10:00+01:00';
+  recompter(D2);
+  // A quitte le tableau puis revient au poste 4.
+  const D3=structuredClone(D1);
+  D3.hors_scene=[structuredClone(H)];
+  D3.temps='2027-01-02T11:15:00+01:00';
+  recompter(D3);
+  // Seul un autre dossier change (titre de B).
+  const D4=structuredClone(D3);
+  D4.postes.find(p=>p.id==='poste-3').mission=missionLongue(B.ref,'Dossier B · autre dossier renommé');
+  D4.temps='2027-01-02T11:20:00+01:00';
+  recompter(D4);
+  try {
+    const reponse=await brancher(page);
+    reponse.mode='corps'; reponse.corps=base0;
+    await page.setCookie('gona_mc',cookie,base);
+    await page.goto(url,300);
+    assert(await page.waitFor("document.body.dataset.pret==='1'",20000),JSON.stringify(page.consoleErrors()));
+    const initial=await etat();
+    // 1. A ouverte au poste 2, lecture descendue à 450 px.
+    await clic('#liste');
+    await clic('[data-poste=poste-2]');
+    let s=await etat();
+    assert.equal(s.suivi,A.ref); assert.equal(s.selection,'poste-2'); assert.equal(s.panneau,'fiche');
+    assert(auCadre(s,'poste-2'),JSON.stringify(s.camera));
+    await page.eval("document.querySelector('#fiche').scrollTop=450");
+    assert.equal(await defil(),450,'fiche assez longue pour défiler à 450 px');
+    const hexSelection=await page.eval("window.__sunset3d.surbrillance('poste-2')");
+    const hexBase=await page.eval("window.__sunset3d.surbrillance('poste-3')");
+    assert.notDeepEqual(hexSelection,hexBase,'surbrillance du poste sélectionné');
+    // 2. Changement de poste (poste 2 → poste 4) : recadrage, surbrillance et volet suivent sans clic.
+    reponse.corps=D1;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    s=await etat();
+    assert.equal(s.suivi,A.ref); assert.equal(s.panneau,'fiche'); assert.equal(s.selection,'poste-4');
+    assert(auCadre(s,'poste-4'),'caméra recadrée sur le poste 4 : '+JSON.stringify(s.camera));
+    assert.deepEqual(await page.eval("window.__sunset3d.surbrillance('poste-4')"),hexSelection,
+      'surbrillance au poste 4');
+    assert.deepEqual(await page.eval("window.__sunset3d.surbrillance('poste-2')"),hexBase,
+      'plus de surbrillance sur le poste quitté');
+    const fiche4=await texte('#fiche');
+    assert(fiche4.includes(titreA4),'titre de A'); assert(fiche4.includes('Zone'));
+    assert.equal(await defil(),450,'position de lecture conservée au changement de poste');
+    await page.shot(join(dossier,'bureau-continuite-poste-4.png'));
+    // 3. La mission quitte la scène : fiche hors scène + repli sur le plan large.
+    reponse.corps=D2;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    s=await etat();
+    assert.equal(s.suivi,A.ref); assert.equal(s.panneau,'fiche'); assert.equal(s.selection,'');
+    assert.deepEqual(s.camera,initial.camera,'plan large après sortie de scène');
+    const ficheHors=await texte('#fiche');
+    assert(ficheHors.includes('Hors scène · '+A.ref)); assert(ficheHors.includes(titreA4));
+    assert(!ficheHors.includes(B.titre),'jamais un autre dossier');
+    await page.shot(join(dossier,'bureau-continuite-hors-scene.png'));
+    // 4. Elle revient : recadrage sur son poste.
+    reponse.corps=D3;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    s=await etat();
+    assert.equal(s.selection,'poste-4');
+    assert(auCadre(s,'poste-4'),'recadrage au retour : '+JSON.stringify(s.camera));
+    assert((await texte('#fiche')).includes(titreA4));
+    // Lecture remise à 450 px, focus sur une commande du bandeau.
+    await page.eval("document.querySelector('#fiche').scrollTop=450");
+    assert.equal(await defil(),450);
+    await page.eval("document.querySelector('#retour').focus()");
+    const cadreA=await etat();
+    // 5. Seul un autre dossier change : aucun recadrage, défilement et focus intacts.
+    reponse.corps=D4;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    s=await etat();
+    assert.equal(s.suivi,A.ref); assert.equal(s.selection,'poste-4'); assert.equal(s.panneau,'fiche');
+    assert.deepEqual(s.camera,cadreA.camera,'aucun recadrage sur un autre dossier');
+    assert.deepEqual(s.cible,cadreA.cible);
+    assert.equal(await defil(),450,'défilement conservé');
+    assert.equal(await page.eval('document.activeElement.id'),'retour','focus conservé');
+    assert((await texte('#fiche')).includes(titreA4));
+    // Focus et défilement conservés dans la Liste aussi.
+    await clic('#liste');
+    await page.eval("document.querySelector('#fiche').scrollTop=120");
+    await page.eval("document.querySelector('[data-poste=poste-3]').focus()");
+    const D5=structuredClone(D4);
+    D5.postes.find(p=>p.id==='poste-3').mission=missionLongue(B.ref,'Dossier B · encore renommé');
+    D5.temps='2027-01-02T11:25:00+01:00';
+    recompter(D5);
+    reponse.corps=D5;
+    assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
+    s=await etat();
+    assert.equal(s.panneau,'liste');
+    assert.equal(await page.eval('document.activeElement.dataset.poste'),'poste-3','focus conservé dans la Liste');
+    assert.equal(await defil(),120,'défilement conservé dans la Liste');
+    await clic('#fermer');
+    s=await etat();
+    assert.equal(s.panneau,'fiche'); assert.equal(s.selection,'poste-4'); assert.equal(s.suivi,A.ref);
+    assert.equal(await defil(),450,'retour sur la fiche A à sa position de lecture');
+    // 6. Cinq sorties de visite (Retour/Échap à 3 s et 9 s, fin à 20 s) : même contexte de travail.
+    await clic('#liste');
+    await clic('[data-poste=poste-4]');
+    const pointRetour=(await etat()).historique;
+    assert(pointRetour>=1,'un point de retour mémorisé avant la visite');
+    await page.eval("document.querySelector('#fiche').scrollTop=450");
+    assert.equal(await defil(),450);
+    async function verifierRetour(label) {
+      const v=await etat();
+      assert.equal(v.suivi,A.ref,label+' · référence suivie');
+      assert.equal(v.suiviTitre,titreA4,label+' · titre suivi');
+      assert.equal(v.panneau,'fiche',label+' · fiche rouverte');
+      assert.equal(v.selection,'poste-4',label+' · poste courant');
+      assert.equal(v.visite,'',label+' · plus de visite');
+      assert.equal(v.visiteActive,false,label+' · visite terminée');
+      assert.equal(v.mode,'manuel',label+' · mode manuel');
+      assert.equal(v.historique,pointRetour,label+' · point de retour intact');
+      assert.equal(await defil(),450,label+' · position de lecture rendue');
+      const f=await texte('#fiche');
+      assert(f.includes(titreA4),label+' · fiche de A');
+      assert(!f.includes('Visite guidée'),label+' · aucune mention de visite');
+      assert(!f.includes(B.titre) && !f.includes(C.titre),label+' · jamais un autre dossier');
+      assert.deepEqual([v.camera,v.cible],[cadreA.camera,cadreA.cible],label+' · cadrage de A');
+      assert.equal(await texte('#suivi'),'Mission suivie · '+titreA4,label+' · bandeau');
+    }
+    await clic('#rejouer');
+    await sleep(3000);
+    s=await etat();
+    assert.equal(s.mode,'guide'); assert.equal(s.suivi,A.ref,'Rejouer ne change pas la mission suivie');
+    assert.equal(s.historique,pointRetour,'Rejouer ne vide pas le point de retour');
+    await clic('#retour');
+    await verifierRetour('Retour à 3 s');
+    await clic('#rejouer');
+    await sleep(3000);
+    await echap();
+    await verifierRetour('Échap à 3 s');
+    await page.shot(join(dossier,'bureau-continuite-apres-echap.png'));
+    await clic('#rejouer');
+    await sleep(9000);
+    s=await etat();
+    assert.equal(s.etape,'poste'); assert.equal(s.visite,'poste-1');
+    assert.equal(s.suivi,A.ref,'la visite a sa propre cible');
+    assert.equal(s.refVue,C.ref,'cible de visite distincte de la mission suivie');
+    assert.match(await texte('#suivi'),/^Visite guidée · Poste 1 · /);
+    await clic('#retour');
+    await verifierRetour('Retour à 9 s');
+    await clic('#rejouer');
+    await sleep(9000);
+    await echap();
+    await verifierRetour('Échap à 9 s');
+    await clic('#rejouer');
+    assert(await page.waitFor("window.__sunset3d.etat().mode==='manuel' && window.__sunset3d.etat().visiteActive===false",30000),
+      'fin des 20 s sans clic');
+    await verifierRetour('fin à 20 s');
+    // Le point de retour existe encore : Échap le dépile et rend la même fiche.
+    await echap();
+    s=await etat();
+    assert.equal(s.historique,pointRetour-1,'le point de retour d’avant la visite est dépilé');
+    assert.equal(s.panneau,'fiche'); assert.equal(s.suivi,A.ref); assert.equal(await defil(),450);
+    assert.deepEqual(page.consoleErrors(),[]);
+    console.log('continuité OK');
+  } finally { page.close(); }
+}
+
+// Paysage 844 × 390 : volet ouvert et Ensemble, le local technique reste atteignable au pointeur.
+async function paysagePointeur(port,cookie,payload) {
+  await libererOnglets(port);
+  const page=await newPage(port,{width:844,height:390,mobile:true});
+  const etat=()=>page.eval('window.__sunset3d.etat()');
+  async function clic(sel) {
+    const pos=await page.eval(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});
+      e.scrollIntoView({block:'center'});
+      const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    for (const type of ['mousePressed','mouseReleased'])
+      await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+  }
+  try {
+    const reponse=await brancher(page);
+    const corps=postesLibres(structuredClone(payload));
+    corps.postes.find(p=>p.id==='poste-2').mission=structuredClone(ACTIVE);
+    corps.hors_scene=[{ref:'gona/t_cont_h',titre:'Dossier H · hors scène',etat:'En cours',
+      etat_code:'en_cours',responsable:'Non renseigné'}];
+    corps.temps='2027-01-02T11:30:00+01:00';
+    recompter(corps);
+    reponse.mode='corps'; reponse.corps=corps;
+    await page.setCookie('gona_mc',cookie,base);
+    await page.goto(url,300);
+    assert(await page.waitFor("document.body.dataset.pret==='1'",20000),JSON.stringify(page.consoleErrors()));
+    // Volet ouvert sur un dossier hors scène, puis Ensemble : la scène recule sous le volet.
+    await clic('#liste');
+    await clic('[data-hors="gona/t_cont_h"]');
+    let s=await etat();
+    assert.equal(s.panneau,'fiche'); assert.equal(s.selection,'');
+    await clic('#ensemble');
+    s=await etat();
+    assert.equal(s.panneau,'fiche','volet resté ouvert');
+    assert(await page.eval("!document.querySelector('#fiche').hidden"));
+    const pt=await page.eval("window.__sunset3d.ecran('technique')");
+    assert(await page.eval("document.elementFromPoint("+pt.x+","+pt.y+")?.id==='scene3d'"),
+      'le local technique n’est pas recouvert par le volet');
+    assert.equal(await page.eval("window.__sunset3d.visible('technique')"),true,
+      'local technique cliquable, Ensemble + volet ouvert, 844 × 390');
+    await page.shot(join(dossier,'paysage-844x390-ensemble-volet.png'));
+    for (const type of ['mousePressed','mouseReleased'])
+      await page.cmd('Input.dispatchMouseEvent',{type,x:pt.x,y:pt.y,button:'left',clickCount:1});
+    s=await etat();
+    assert.equal(s.selection,'technique','clic réel sur le local technique');
+    assert.equal(s.panneau,'fiche');
+    assert.deepEqual(page.consoleErrors(),[]);
+    console.log('paysage 844 × 390 pointeur OK');
+  } finally { page.close(); }
+}
+
 let serveur,chrome;
 try {
   execFileSync('python3',['-c',`
@@ -542,6 +810,8 @@ base(Path.home(), [
   await retourTitre(chrome.port,cookie,payload);
   await parcours(chrome.port,cookie,V1,V2);
   await parcoursMobile(chrome.port,cookie,V1);
+  await continuite(chrome.port,cookie,payload);
+  await paysagePointeur(chrome.port,cookie,payload);
   chrome.close();
 } finally {
   chrome?.close();
