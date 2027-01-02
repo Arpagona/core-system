@@ -713,7 +713,8 @@ function tailleur({ lot, teinte, pivot }, mm, buste, mats) {
         16*s + 356*assis + 215*avance*(1-assis));
       epaule.rotation.set(.05 - .22*assis + .31*sin(PI*flexion) + .14*marche - .08*levee, 0,
         s*(.04 + .14*levee + .085*vise + .003*souffle));
-      coude.rotation.set(-.37 - 1.33*flexion - .31*sin(PI*flexion) - .92*levee - geste - .06*vise - .055*mainGauche,
+      coude.rotation.set(-.37 - 1.33*flexion - .31*sin(PI*flexion) - .92*levee - geste - .06*vise - .055*mainGauche
+        - .05*sin(PI*vise),
         s*(-.085 + .21*vise), -s*(.13*(1-assis) - .28*levee));
       poignet.rotation.set(.18 + .19*flexion - .35*levee, s*.07, s*(.18*(1-assis) - .13*levee));
     }

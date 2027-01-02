@@ -256,8 +256,8 @@
   poser(moniteur,0,.962,-.017,.544,.312,.004,0x153648).material.emissive.setHex(0x1d5162);
   poser(moniteur,0,.824,.017,.48,.006,.003,laiton);
   // Dalle unie. Aucun contenu de conversation ou d'outil n'est projeté.
-  poser(meuble,.308,.744,.35,.069,.04,.109,encre,ovale).name='Souris';
-  poser(meuble,.308,.762,.373,.007,.008,.024,laiton,ovale);
+  poser(meuble,.308,.739,.35,.069,.03,.109,encre,ovale).name='Souris';
+  poser(meuble,.308,.752,.373,.007,.004,.024,laiton,ovale);
   const refletEcran = new T.PointLight(0x82dfff,0,.78,1.6);
   refletEcran.position.set(.28,1.075,.29);
   const contreJour = new T.PointLight(0xff9a52,.74,1.75,1.6);

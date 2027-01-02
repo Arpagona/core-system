@@ -190,6 +190,14 @@ for(const [w,h] of [[1440,740],[390,496],[844,260]]) {
     assert.equal(b.etat().jeu.torsion,0);
     b.avancer(2810);
     assert.equal(b.etat().jeu.main,1);
+    const souris=b.scene.getObjectByName('Souris');
+    const main=g.getObjectByName('Main · souris'), v=new T.Vector3();
+    let distance=Infinity;
+    for(let i=0;i<main.geometry.attributes.position.count;i++){
+      main.getVertexPosition(i,v).applyMatrix4(main.matrixWorld);
+      distance=Math.min(distance,souris.worldToLocal(v).length());
+    }
+    assert.ok(distance>=.5 && distance<.56,'contact main et souris');
     cadre();
     b.voix({etat:'parole',ouverture:.8});b.avancer(30);
     assert.equal(bouche.morphTargetInfluences[0],.8);
