@@ -11,13 +11,15 @@ Réservé à la session humaine propriétaire (vérifiée par l'appelant, server
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
-import sqlite3
 import stat
 import threading
 import time
+import uuid
+from collections import deque
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +33,7 @@ DERNIER_MAX = 60          # événements renvoyés au plus par réponse
 BACKLOG = 6               # événements déjà produits montrés à la première lecture
 FIN_S = 300               # durée pendant laquelle un run terminé reste « fin »
 RECENT_S = 12 * 3600      # recherche du dernier run
+TAILLE_MAX = 64 * 1024 * 1024
 LONGUEUR_MESSAGE = 150
 LONGUEUR_NOM = 40
 
@@ -181,9 +184,9 @@ def _flux_stdout(dossier):
         st = os.stat(cible)
     except OSError:
         return None
-    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > 64 * 1024 * 1024:
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > TAILLE_MAX:
         return None
-    return os.path.realpath(cible)
+    return cible
 
 
 def _racine(dossier, parent):
@@ -293,10 +296,11 @@ def dernier_fichier(maintenant=None, racines=None):
                 if 'run.jsonl' in fichiers:
                     chemin = Path(dossier) / 'run.jsonl'
                     try:
-                        st = chemin.stat()
+                        st = chemin.lstat()
                     except OSError:
                         continue
-                    if st.st_uid != os.getuid() or maintenant - st.st_mtime > RECENT_S:
+                    if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+                            or st.st_size > TAILLE_MAX or maintenant - st.st_mtime > RECENT_S):
                         continue
                     if meilleur is None or st.st_mtime > meilleur[0]:
                         meilleur = (st.st_mtime, str(chemin))
@@ -332,6 +336,18 @@ def mission(board, carte, cfg=None):
     return {'board': board, 'carte': carte, 'titre': titre}
 
 
+def _reference(board, carte, chemin, fiche):
+    """Le paramètre HTTP board ne prouve pas l'origine du run. Exiger aussi son workspace."""
+    if not fiche or not fiche['titre'] or board not in ('gona', 'default'):
+        return None
+    for parent in Path(chemin).resolve().parents:
+        if parent.parent.name == 'workspaces':
+            if parent.parts[-4:] == ('boards', board, 'workspaces', carte):
+                return board + '/' + carte
+            break
+    return None
+
+
 # ------------------------------------------------------------------ événements
 def resume_evenement(obj):
     """(genre, texte) pour un événement public, ou None s'il n'est pas dans la liste blanche."""
@@ -349,7 +365,8 @@ def resume_evenement(obj):
         erreur = obj.get('error')
         if isinstance(erreur, dict):
             detail = erreur.get('message') or ''
-        detail = expurger(detail or obj.get('message') or '', 80)
+        detail = detail or obj.get('message')
+        detail = expurger(detail, 80) if isinstance(detail, str) else ''
         return ('erreur', 'signalé par Codex' + (' : ' + detail if detail else ''))
     if not isinstance(t, str) or not t.startswith('item.'):
         return None
@@ -361,19 +378,24 @@ def resume_evenement(obj):
     if genre == 'agent_message':
         if etat != 'completed':
             return None
-        texte = expurger(item.get('text'), LONGUEUR_MESSAGE)
+        if not isinstance(item.get('text'), str):
+            return None
+        texte = expurger(item['text'], LONGUEUR_MESSAGE)
         return ('message', texte or 'message')
     if genre == 'command_execution':
         if etat == 'started':
             return ('commande', 'commande en cours…')
         if etat == 'completed':
             code = item.get('exit_code')
-            if code is None:
+            if type(code) is not int:
                 return ('commande', 'commande terminée')
             return ('commande', 'commande terminée (code %s)' % expurger(code, 6))
         return None
     if genre == 'tool_call':
-        outil = expurger(item.get('tool') or 'outil', 24)
+        outil = item.get('tool')
+        if not isinstance(outil, str) or not re.fullmatch(r'[a-zA-Z0-9_.-]{1,64}', outil):
+            return None
+        outil = expurger(outil, 24)
         if outil == 'exec':
             return None  # déjà couvert par command_execution
         if etat == 'started':
@@ -385,8 +407,10 @@ def resume_evenement(obj):
         if etat != 'completed':
             return None
         noms = []
-        for ch in (item.get('changes') or [])[:4]:
-            if isinstance(ch, dict):
+        if not isinstance(item.get('changes'), list):
+            return None
+        for ch in item['changes'][:4]:
+            if isinstance(ch, dict) and isinstance(ch.get('path'), str):
                 nom = expurger(os.path.basename(str(ch.get('path') or '')), LONGUEUR_NOM)
                 if nom:
                     noms.append(nom)
@@ -395,85 +419,87 @@ def resume_evenement(obj):
 
 
 class Suivi:
-    """Mémoire de lecture du flux d'un run : curseur, événements expurgés, horodatage d'observation."""
+    """Un instantané atomique par lecture. La clé opaque identifie une génération
+    du journal, y compris après rotation, troncature ou redémarrage du serveur.
+    Les ids sont strictement croissants dans cette génération, même après éviction.
+    """
 
     def __init__(self):
         self.verrou = threading.Lock()
-        self.cle = None
-        self.ino = None
+        self.source = None
         self.offset = 0
-        self.evts = []
-        self.debut = None
-        self.lu = None
 
-    def _remettre(self, chemin):
-        st = os.stat(chemin)
-        self.cle = chemin
-        self.ino = st.st_ino
-        self.offset = 0
-        self.evts = []
-        self.debut = st.st_ctime
-        self.lu = None
+    def _nouvelle_session(self, debut):
+        self.cle = uuid.uuid4().hex
+        self.debut = debut
+        self.dernier = 0
+        self.evts = deque(maxlen=400)
+        self.fin = False
 
-    def _lire_lignes(self, morceau, horodatage):
-        for brut in morceau.split(b'\n'):
-            brut = brut.strip()
-            if not brut:
-                continue
-            try:
-                obj = json.loads(brut.decode('utf-8', 'replace'))
-            except (ValueError, UnicodeDecodeError):
-                continue
-            r = resume_evenement(obj)
-            if not r:
-                continue
-            genre, texte = r
-            self.evts.append({'id': len(self.evts) + 1, 'ts': horodatage, 'genre': genre, 'texte': texte})
-        if len(self.evts) > 400:
-            self.evts = self.evts[-400:]
+    @staticmethod
+    def _empreinte(f, offset):
+        # Détecte aussi une réécriture en place suivie d’une repousse entre sondages.
+        taille = min(256, offset)
+        f.seek(offset - taille)
+        return hashlib.sha256(f.read(taille)).digest()
 
-    def lire(self, chemin, maintenant=None):
-        """Lit les nouveaux octets du run.jsonl ; premier contact = amorce (ts nul, dernier BACKLOG)."""
-        maintenant = maintenant or time.time()
-        with self.verrou:
-            try:
-                st = os.stat(chemin)
-            except OSError:
-                return []
-            if self.cle != chemin or self.ino != st.st_ino:
-                self._remettre(chemin)
+    def lire(self, chemin, maintenant, pid, curseur):
+        # Une seule ouverture pour le contrôle propriétaire, les octets et les métadonnées.
+        def ouvrir(nom, flags):
+            return os.open(nom, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+        with self.verrou, open(chemin, 'rb', opener=ouvrir) as f:
+            st = os.fstat(f.fileno())
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+                    or st.st_size > TAILLE_MAX):
+                raise PermissionError
+            source = (chemin, st.st_dev, st.st_ino)
+            remplace = (source != self.source or st.st_size < self.offset
+                        or self._empreinte(f, self.offset) != self.empreinte)
+            nouveau = remplace or (pid is not None and pid != self.pid)
+            if nouveau:
+                self.source = source
+                self.pid = pid
+                self._nouvelle_session(st.st_ctime)
+                # Deux processus peuvent écrire successivement dans le même
+                # fichier en ajout. Ne jamais republier le préfixe du premier.
+                if remplace:
+                    self.offset = 0
+                    self.empreinte = self._empreinte(f, 0)
+            f.seek(self.offset)
+            # Une ligne incomplète sera relue au prochain sondage, sans conserver de brut.
+            limite = st.st_size
+            ts = None if nouveau else iso(maintenant)
+            while self.offset < limite:
+                ligne = f.readline(limite - self.offset)
+                if not ligne.endswith(b'\n'):
+                    break
+                self.offset += len(ligne)
+                if not ligne.strip():
+                    continue
+                self.fin = False
                 try:
-                    with open(chemin, 'rb') as f:
-                        brut = f.read()
-                except OSError:
-                    return []
-                self.offset = len(brut)
-                self._lire_lignes(brut, None)
-                self.evts = self.evts[-BACKLOG:]
-                # renumérote pour un curseur croissant continu
-                for i, e in enumerate(self.evts, 1):
-                    e['id'] = i
-                self.lu = maintenant
-                return list(self.evts)
-            if st.st_size < self.offset:
-                self.offset = 0          # fichier tronqué : on relit
-            if st.st_size == self.offset:
-                return []
-            try:
-                with open(chemin, 'rb') as f:
-                    f.seek(self.offset)
-                    brut = f.read()
-            except OSError:
-                return []
-            self.offset += len(brut)
-            avant = len(self.evts)
-            self._lire_lignes(brut, iso(maintenant))
-            self.lu = maintenant
-            return list(self.evts[avant:])
-
-    def evenements(self, depuis=0):
-        with self.verrou:
-            return [dict(e) for e in self.evts if e['id'] > depuis]
+                    obj = json.loads(ligne)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                if obj.get('type') == 'thread.started' and self.dernier:
+                    self._nouvelle_session(maintenant)
+                self.fin = obj.get('type') in ('turn.completed', 'turn.failed')
+                resume = resume_evenement(obj)
+                if resume:
+                    self.dernier += 1
+                    genre, texte = resume
+                    self.evts.append(dict(id=self.dernier, cle=self.cle, ts=ts,
+                                          genre=genre, texte=texte))
+            self.empreinte = self._empreinte(f, self.offset)
+            if nouveau:
+                while len(self.evts) > BACKLOG:
+                    self.evts.popleft()
+            evenements = [dict(e) for e in self.evts if e['id'] > curseur][-DERNIER_MAX:]
+            fin = self.fin and self.offset == limite and 0 <= maintenant - st.st_mtime <= FIN_S
+            return self.cle, self.debut, st.st_mtime, self.dernier, evenements, fin
 
 
 _SUIVI = Suivi()
@@ -490,7 +516,10 @@ def instantane(board='gona', cfg=None, curseur=0, proc_root=None, maintenant=Non
                suivi=None, racines=None):
     """État du terminal : actif / fin / attente + événements nouveaux depuis `curseur`.
 
-    Ne lève pas : une lecture impossible donne un état explicite, jamais une valeur inventée.
+    run.cle et evenements[].cle identifient la même génération. Le client
+    repart à curseur zéro si la clé change. run.ref vaut board/carte uniquement
+    quand la carte existe et que le workspace confirme aussi son tableau.
+    ts sur les événements indique l'observation, null pour l'amorce.
     """
     maintenant = maintenant or time.time()
     suivi = suivi or _SUIVI
@@ -503,57 +532,32 @@ def instantane(board='gona', cfg=None, curseur=0, proc_root=None, maintenant=Non
     except Exception:
         runs = []
     actif = runs[0] if runs else None
-    chemin = None
-    if actif and actif.get('racine'):
-        candidat = os.path.join(actif['racine'], 'run.jsonl')
-        if os.path.isfile(candidat):
-            chemin = candidat
-    if chemin is None and actif and actif.get('flux'):
-        if os.path.isfile(actif['flux']):
-            chemin = actif['flux']
-    if chemin is None and actif is None:
-        try:
-            chemin = dernier_fichier(maintenant, racines)
-        except OSError:
-            chemin = None
-    if chemin is None and actif is None:
-        rep['etat'] = 'attente'
-        return rep
-    if chemin is None:
-        rep['etat'] = 'actif'
-        rep['run'] = {'cle': None, 'carte': actif.get('carte'),
-                      'mission': mission(board, actif.get('carte'), cfg),
-                      'modele': am.libelle(actif.get('modele')) or None,
-                      'debut': None, 'fin': None, 'duree_s': None, 'n': 0, 'flux': False}
+    # Le flux du processus prévaut sur un ancien run.jsonl du même répertoire.
+    chemin = actif.get('flux') if actif else None
+    if actif and not chemin and actif.get('racine'):
+        chemin = os.path.join(actif['racine'], 'run.jsonl')
+    if not actif:
+        chemin = dernier_fichier(maintenant, racines)
+    workspace = _carte_du_chemin(chemin) if chemin else None
+    carte = (actif or {}).get('carte') or workspace
+    modele = (actif or {}).get('modele')
+    run = dict(cle=None, carte=carte, mission=mission(board, carte, cfg), ref=None,
+               modele=am.LIBELLES.get(modele, am.INCONNU), debut=None, fin=None,
+               duree_s=None, n=0, flux=False)
+    if actif:
+        rep.update(etat='actif', run=run)
+    if not chemin or (workspace and workspace != carte):
         return rep
     try:
-        st = os.stat(chemin)
+        cle, debut, modif, dernier, evts, fin = suivi.lire(
+            chemin, maintenant, (actif or {}).get('pid'), curseur)
     except OSError:
-        rep['etat'] = 'actif' if actif else 'attente'
-        if actif:
-            rep['run'] = {'cle': None, 'carte': actif.get('carte'), 'mission': mission(
-                board, actif.get('carte'), cfg), 'modele': am.libelle(actif.get('modele')),
-                'debut': None, 'duree_s': None, 'n': 0, 'flux': False}
         return rep
-    suivi.lire(chemin, maintenant)
-    evts = suivi.evenements(curseur)
-    carte = (actif or {}).get('carte') or _carte_du_chemin(chemin)
-    modele = (actif or {}).get('modele') or ''
-    if actif:
-        etat = 'actif'
-    elif maintenant - st.st_mtime <= FIN_S:
-        etat = 'fin'
-    else:
-        etat = 'attente'
-    debut = suivi.debut or st.st_ctime
-    dernier = suivi.evts[-1]['id'] if suivi.evts else 0
-    rep.update(etat=etat, curseur=dernier, evenements=evts[-DERNIER_MAX:])
-    rep['run'] = {
-        'cle': '%s:%s' % (Path(chemin).parent.name, st.st_ino),
-        'carte': carte, 'mission': mission(board, carte, cfg),
-        'modele': am.libelle(modele) if modele else None,
-        'debut': iso(debut), 'fin': iso(st.st_mtime) if etat == 'fin' else None,
-        'duree_s': int(max(0, (st.st_mtime if etat != 'actif' else maintenant) - debut)),
-        'n': suivi.evts[-1]['id'] if suivi.evts else 0, 'flux': True,
-    }
+    # Une date de modification récente ou une disparition de processus ne suffit pas.
+    etat = 'actif' if actif else ('fin' if fin else 'attente')
+    run.update(cle=cle, debut=iso(debut), fin=iso(modif) if etat == 'fin' else None,
+               duree_s=int(max(0, (maintenant if actif else modif) - debut)),
+               n=dernier, flux=True,
+               ref=_reference(board, carte, chemin, run['mission']))
+    rep.update(etat=etat, run=run, curseur=dernier, evenements=evts)
     return rep

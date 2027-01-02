@@ -11,12 +11,12 @@
     erreur: ['!', 'g-err'], fin: ['■', 'g-tour']
   };
   const MAX_LIGNES = 70;
-  const DELAI_OUVERT = 1500, DELAI_REPLIE = 5000, DELAI_CACHE = 15000;
+  const DELAI_OUVERT = 1500, DELAI_REPLIE = 5000;
 
   const S = {
     root: null, tete: null, corps: null, lignes: null, mission: null, etatTxt: null,
-    ouvert: false, curseur: 0, cle: null, etat: 'chargement', run: null, cleVue: null,
-    minuterie: null, echecs: 0, enVol: false, demarre: false, transition: null, vide: null
+    ouvert: false, curseur: 0, cle: null, etat: 'chargement', run: null,
+    flux: null, demarre: false, transition: null, vide: null
   };
 
   const heure = iso => {
@@ -62,11 +62,13 @@
   }
 
   function texteEtat() {
+    if (S.etat === 'sansFlux') return 'ACTIF · FLUX INDISPONIBLE';
     if (S.etat === 'actif') {
       const r = S.run || {};
       return 'EN DIRECT' + (r.modele ? ' · ' + r.modele : '');
     }
     if (S.etat === 'fin') return 'TERMINÉ';
+    if (S.etat === 'demo') return 'DÉMO · HORS LIGNE';
     if (S.etat === 'attente') return 'EN ATTENTE';
     if (S.etat === 'deconnecte') return 'RECONNEXION…';
     if (S.etat === 'refuse') return 'ACCÈS REFUSÉ';
@@ -74,24 +76,10 @@
   }
 
   function majEtat(etat) {
-    if (etat !== S.etat) {
-      const avant = S.etat;
-      S.etat = etat;
-      if (etat === 'fin' && avant === 'actif' && S.cle === (S.run && S.run.cle)) {
-        const r = S.run || {};
-        ajouter({ genre: 'fin', ts: r.fin || new Date().toISOString(),
-                  texte: 'run terminé' + (r.duree_s != null ? ' — durée ' + duree(r.duree_s) : '') });
-      }
-    }
+    S.etat = etat;
     S.root.dataset.etat = S.etat;
     S.etatTxt.textContent = texteEtat();
     majVide();
-  }
-
-  function duree(s) {
-    s = Math.max(0, Math.round(s || 0));
-    const m = Math.floor(s / 60);
-    return m ? m + ' min ' + (s % 60) + ' s' : s + ' s';
   }
 
   function majMission() {
@@ -105,6 +93,8 @@
   }
 
   function texteVide() {
+    if (S.etat === 'sansFlux') return 'aucun événement accessible';
+    if (S.etat === 'demo') return 'terminal désactivé en démo';
     if (S.etat === 'attente') return 'en attente d’un run Codex CLI…';
     if (S.etat === 'fin') return 'dernier run terminé — aucun run actif';
     if (S.etat === 'deconnecte') return 'serveur injoignable — nouvelle tentative…';
@@ -146,57 +136,124 @@
     S.lignes.scrollTop = S.lignes.scrollHeight;
   }
 
-  function appliquer(d) {
-    if (!d || d.ok !== true) return;
-    const cle = (d.run && d.run.cle) || null;
-    if (S.cle !== null && cle !== S.cle) {
-      // Nouveau run : on repart de zéro au prochain tour.
-      S.cle = cle; S.curseur = 0; S.run = d.run || null;
-      viderLignes();
-    } else {
-      S.cle = cle; S.run = d.run || null;
+  // Contrat commun avec Sunset. Une seule lecture en vol par vue, un seul
+  // instantané pour le mur et le journal agrandi. Aucun stockage persistant.
+  function suivre({board, afficher, delai = () => DELAI_OUVERT}) {
+    let run = null, curseur = 0, lignes = [], echecs = 0;
+    let requete = null, minuterie, arrete = false;
+    const publier = etat => afficher({etat, run, curseur, lignes});
+    function vider() {
+      run = null;
+      curseur = 0;
+      if (lignes.length) lignes = [];
     }
-    if (typeof d.curseur === 'number') {
-      if (d.curseur < S.curseur) {   // serveur redémarré : curseur réinitialisé
-        S.curseur = 0; viderLignes();
-      } else {
-        S.curseur = d.curseur;
+    function appliquer(d) {
+      if (d?.ok !== true || !['attente', 'actif', 'fin'].includes(d.etat) ||
+          !Number.isSafeInteger(d.curseur) || d.curseur < 0 || !Array.isArray(d.evenements)) {
+        throw Error('Instantané invalide');
+      }
+      const cle = d.run?.cle;
+      if (d.etat === 'attente' || !cle || d.run.flux !== true) {
+        vider();
+        publier(d.etat === 'actif' ? 'sansFlux' : 'attente');
+        return false;
+      }
+      if (typeof cle !== 'string' || (d.etat === 'fin' && !Number.isFinite(Date.parse(d.run.fin)))) {
+        throw Error('Exécution invalide');
+      }
+      // Le serveur a filtré avec le curseur de A. Relire le début de B
+      // même si B a déjà plus de lignes que A (curseur non décroissant).
+      const reprendre = curseur > 0 && (cle !== run?.cle || d.curseur < curseur);
+      if (reprendre || cle !== run?.cle) vider();
+      run = d.run;
+      if (reprendre) {
+        publier(d.etat);
+        return true;
+      }
+      const nouvelles = [];
+      let dernier = curseur;
+      for (const e of d.evenements) {
+        if (e?.cle !== cle || !Number.isSafeInteger(e.id) || e.id <= dernier ||
+            e.id > d.curseur || !Object.hasOwn(GENRES, e.genre) || typeof e.texte !== 'string') continue;
+        nouvelles.push({id:e.id, genre:e.genre, texte:e.texte.slice(0, 200), ts:e.ts});
+        dernier = e.id;
+      }
+      if (nouvelles.length) lignes = lignes.concat(nouvelles).slice(-MAX_LIGNES);
+      curseur = d.curseur;
+      publier(d.etat);
+      return false;
+    }
+    function annuler() {
+      clearTimeout(minuterie);
+      requete?.abort();
+      requete = null;
+    }
+    function programmer(ms) {
+      clearTimeout(minuterie);
+      if (!arrete && !document.hidden) minuterie = setTimeout(interroger, ms);
+    }
+    function panne() {
+      echecs++;
+      publier('deconnecte');
+      programmer(Math.min(10000, 1500 * 2 ** echecs));
+    }
+    async function interroger() {
+      if (arrete || requete || document.hidden) return;
+      const courant = requete = new AbortController();
+      // Invalider aussi une réponse dont json() se termine après abandon.
+      clearTimeout(minuterie);
+      minuterie = setTimeout(() => { annuler(); panne(); }, 8000);
+      try {
+        const u = new URL('/api/atelier/terminal', location.origin);
+        u.searchParams.set('board', board);
+        u.searchParams.set('curseur', String(curseur));
+        const r = await fetch(u, {signal:courant.signal, credentials:'same-origin',
+                                  mode:'same-origin', cache:'no-store', redirect:'manual'});
+        if (requete !== courant) return;
+        if ([401, 403].includes(r.status) || r.type === 'opaqueredirect') {
+          vider();
+          publier('refuse');
+          programmer(DELAI_REPLIE);
+          return;
+        }
+        if (!r.ok) throw Error('Terminal indisponible');
+        const d = await r.json();
+        if (requete !== courant) return;
+        const reprise = appliquer(d);
+        echecs = 0;
+        programmer(reprise ? 0 : delai());
+      } catch {
+        if (requete === courant) panne();
+      } finally {
+        if (requete === courant) requete = null;
       }
     }
-    for (const e of (d.evenements || [])) ajouter(e);
-    S.run = d.run || S.run;
-    majMission();
-    majEtat(d.etat || 'attente');
+    function suspendre() { annuler(); vider(); publier('attente'); }
+    function visibilite() { if (document.hidden) suspendre(); else interroger(); }
+    function horsLigne() { annuler(); panne(); }
+    const ecoute = new AbortController();
+    const options = {signal:ecoute.signal};
+    document.addEventListener('visibilitychange', visibilite, options);
+    window.addEventListener('offline', horsLigne, options);
+    window.addEventListener('online', interroger, options);
+    window.addEventListener('pagehide', suspendre, options);
+    window.addEventListener('pageshow', interroger, options);
+    interroger();
+    return {actualiser:interroger, arreter() {
+      arrete = true; ecoute.abort(); suspendre();
+    }};
   }
 
-  function programmer() {
-    if (S.minuterie) clearTimeout(S.minuterie);
-    let delai;
-    if (S.echecs) delai = Math.min(10000, 1500 * Math.pow(2, S.echecs));
-    else if (document.hidden) delai = DELAI_CACHE;
-    else delai = S.ouvert ? DELAI_OUVERT : DELAI_REPLIE;
-    S.minuterie = setTimeout(interroger, delai);
-  }
-
-  async function interroger() {
-    if (S.enVol) return;
-    S.enVol = true;
-    try {
-      const u = new URL('/api/atelier/terminal', location.origin);
-      u.searchParams.set('curseur', String(S.curseur));
-      const r = await fetch(u, { credentials: 'same-origin', cache: 'no-store' });
-      if (r.status === 403) { S.echecs = 0; majEtat('refuse'); return; }
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const d = await r.json();
-      S.echecs = 0;
-      appliquer(d);
-    } catch (e) {
-      S.echecs += 1;
-      majEtat('deconnecte');
-    } finally {
-      S.enVol = false;
-      programmer();
+  function afficher({etat, run, curseur, lignes}) {
+    const changement = S.journal !== lignes || S.etat !== etat;
+    Object.assign(S, {run, curseur, cle:run?.cle || null, journal:lignes});
+    if (changement) {
+      viderLignes();
+      for (const e of lignes) ajouter(e);
+      if (etat === 'fin') ajouter({genre:'fin', ts:run.fin, texte:'run terminé'});
     }
+    majMission();
+    majEtat(etat);
   }
 
   function ouvrir() {
@@ -207,7 +264,7 @@
     requestAnimationFrame(() => { S.root.dataset.ouvert = '1'; });
     S.tete.setAttribute('aria-expanded', 'true');
     if (S.tete.scrollIntoView) S.tete.scrollIntoView({ block: 'nearest' });
-    if (S.demarre) { programmer(); interroger(); }
+    S.flux?.actualiser();
     return true;
   }
 
@@ -217,7 +274,6 @@
     S.tete.setAttribute('aria-expanded', 'false');
     if (S.transition) clearTimeout(S.transition);
     S.transition = setTimeout(() => { if (!S.ouvert) S.corps.hidden = true; }, 220);
-    programmer();
     return false;
   }
 
@@ -225,21 +281,32 @@
 
   function demarrer() {
     if (S.demarre) return;
-    if (!S.root) construire();
     const scene = document.querySelector('#scene');
     if (!scene) return;
+    if (!S.root) construire();
     scene.append(S.root);
     S.demarre = true;
-    majEtat('chargement');
-    interroger();
+    // L’Atelier classique peut changer de monde sans rechargement.
+    const mode = document.getElementById('mode-reel');
+    const tableau = document.getElementById('board');
+    function synchroniser() {
+      S.flux?.arreter();
+      S.flux = null;
+      if (mode?.getAttribute('aria-pressed') !== 'true') { majEtat('demo'); return; }
+      majEtat('chargement');
+      S.flux = suivre({board:tableau?.value || 'gona', afficher,
+                      delai:() => S.ouvert ? DELAI_OUVERT : DELAI_REPLIE});
+    }
+    if (mode) new MutationObserver(synchroniser).observe(mode, {attributeFilter:['aria-pressed']});
+    tableau?.addEventListener('change', synchroniser);
+    synchroniser();
   }
 
-  document.addEventListener('visibilitychange', () => { if (S.demarre) programmer(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', demarrer);
   else demarrer();
 
   window.AtelierTerminal = {
-    ouvrir, fermer, basculer,
+    suivre, ouvrir, fermer, basculer,
     estOuvert: () => !!S.ouvert,
     etat: () => ({ ouvert: S.ouvert, etat: S.etat, curseur: S.curseur, cle: S.cle, run: S.run,
                    lignes: S.lignes ? S.lignes.children.length : 0 })

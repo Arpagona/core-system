@@ -355,7 +355,8 @@ class TerminalDansMissionControl(unittest.TestCase):
         self.assertEqual(d['genre_max'], list(term.GENRES))
         for e in d['evenements']:
             self.assertIn(e['genre'], term.GENRES)
-            self.assertEqual(set(e), {'id', 'ts', 'genre', 'texte'})
+            self.assertEqual(set(e), {'id', 'cle', 'ts', 'genre', 'texte'})
+            self.assertEqual(e['cle'], d['run']['cle'])
 
     def test_instantane_filtre_et_mission(self):
         rep = {'ok': True, 'ts': term.iso(time.time()), 'etat': 'actif',
