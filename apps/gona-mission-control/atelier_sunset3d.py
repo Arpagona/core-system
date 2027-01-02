@@ -6,13 +6,14 @@ def demo():
         return f'2027-01-01T17:{minute}:20+01:00'
 
     def poste(numero, nom, zone, ref, titre, responsable, etat, code, messages,
-              blocage=None, resultat=None, avancement=None):
+              blocage=None, resultat=None, avancement=None, prochaine=None, preuve=None):
         return {
             'id': numero, 'nom': nom, 'zone': zone,
             'mission': {
                 'ref': 'démo/FICT-' + ref, 'titre': titre, 'responsable': responsable,
                 'etat': etat, 'etat_code': code, 'maj': heure(41) if messages else None,
                 'blocage': blocage, 'resultat': resultat, 'avancement': avancement,
+                'prochaine_etape': prochaine, 'preuve': preuve,
                 'echange': [{'auteur': auteur, 'at': heure(minute), 'texte': texte}
                             for auteur, minute, texte in messages],
             },
@@ -30,10 +31,12 @@ def demo():
                        'action': 'Rattacher la pièce jointe au dossier, puis relancer la vérification.'}),
         poste('poste-2', 'Poste 2 · Production', 'production', '04', 'Vérifier la liste des livrables',
               'Agent inventaire', 'En cours', 'en_cours', [('Agent inventaire', 40, 'Sept étapes restent à vérifier.')],
-              avancement={'faites': 14, 'total': 21, 'unite': 'étapes'}),
+              avancement={'faites': 14, 'total': 21, 'unite': 'étapes'},
+              prochaine='Vérifier les 7 fiches restantes', preuve={'at': heure(40), 'etape': 14}),
         poste('poste-3', 'Poste 3 · Production', 'production', '03', 'Classer les archives du patio',
               'Agent archives', 'Terminé', 'termine', [('Agent archives', 41, 'Classement terminé.')],
-              resultat='Résultat disponible · référence fictive démo/FICT-03'),
+              resultat='Résultat disponible · référence fictive démo/FICT-03',
+              preuve={'at': heure(41), 'etape': None}),
         poste('poste-4', 'Poste 4 · Production', 'production', '05', 'Relire la fiche de synthèse',
               'Agent relecture', 'En cours', 'en_cours', [('Agent relecture', 40, 'Je poursuis la relecture.')],
               avancement={'faites': 5, 'total': 9, 'unite': 'points'}),
@@ -94,11 +97,20 @@ _ETATS = {
 }
 
 
+def _preuve(t):
+    """Dernière preuve déposée sur la carte : date et numéro d'étape, jamais le texte libre."""
+    p = t.get('preuve')
+    if not isinstance(p, dict) or not isinstance(p.get('at'), str) or not p['at']:
+        return None
+    etape = p.get('etape')
+    return dict(at=p['at'], etape=etape if type(etape) is int and etape > 0 else None)
+
+
 def _mission(t):
     if t is None:
         return dict(ref=None, titre='Aucune mission dans cette zone', responsable='Non renseigné',
                     etat='Libre', etat_code='libre', maj=None, blocage=None, resultat=None,
-                    avancement=None, echange=[])
+                    avancement=None, echange=[], prochaine_etape=None, preuve=None)
 
     code, etat = _ETATS.get(t['zone'], ('inconnu', 'Inconnu'))
     blocage = None
@@ -113,10 +125,13 @@ def _mission(t):
         avancement = dict(faites=faites, total=total if type(total) is int and total >= faites else None,
                           unite=t.get('unite') or 'étapes')
 
+    suite = t.get('suite')
     return dict(ref=t['key'], titre=t['titre'], responsable=t.get('agent') or 'Non renseigné',
                 etat=etat, etat_code=code, maj=t.get('signal') or t.get('fin_run') or t.get('debut') or None,
                 blocage=blocage, resultat='Résultat disponible' if t['resultat'] else None,
-                avancement=avancement, echange=[
+                avancement=avancement,
+                prochaine_etape=suite.strip()[:180] if isinstance(suite, str) and suite.strip() else None,
+                preuve=_preuve(t), echange=[
                     dict(auteur=t.get('agent') or 'Kanban', at=j['at'], texte=j['texte'])
                     for j in (t.get('journal') or [])[-4:]])
 
@@ -156,9 +171,9 @@ def depuis_reel(snap):
         postes.append(dict(id=ident, nom=nom, zone=t['zone'] if t else 'libre',
                            mission=missions[i] if i is not None else _mission(None)))
 
-    hors_scene = [dict(ref=m['ref'], titre=m['titre'], etat=m['etat'], etat_code=m['etat_code'],
-                       responsable=m['responsable'])
-                  for i, m in enumerate(missions) if i not in pris]
+    # Hors scène : la même fiche que sur un poste (cause, preuve datée, prochaine étape),
+    # sans position dans la villa. La comparaison « depuis la dernière visite » lit la même référence.
+    hors_scene = [dict(missions[i]) for i in range(len(missions)) if i not in pris]
     return dict(
         ok=True, fictif=False, monde='reel', board=snap['board'], temps=snap['temps'], seuil=snap['seuil'],
         titre='Sunset Headquarters — source réelle',

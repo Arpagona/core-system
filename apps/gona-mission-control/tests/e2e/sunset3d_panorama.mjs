@@ -42,7 +42,8 @@ async function panorama(port, mobile) {
     }
     await page.eval('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
   }
-  const clic = async sel => geste(await centre(sel));
+  const clic = async sel => { await geste(await centre(sel));
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000); };
   try {
     await page.setCookie('gona_mc', cookie, BASE);
     if (mobile) await page.cmd('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -80,7 +81,13 @@ async function panorama(port, mobile) {
     assert(await page.eval("window.__sunset3d.visible('gona')"), 'GONA visible');
 
     // 3 · Orbite : glisser vers le haut abaisse la caméra à hauteur d’homme → ciel, horizon, skyline.
-    const c = await centre('#scene3d');
+    // Point libre de la scène : les bulles d'agents actifs sont cliquables et peuvent occuper le centre.
+    const c = await page.eval(`(()=>{const r=document.getElementById('scene3d').getBoundingClientRect();
+      for (const [fx,fy] of [[.5,.8],[.7,.85],[.9,.6],[.5,.9],[.15,.82],[.85,.9],[.05,.55]])
+        { const x=Math.round(r.left+r.width*fx), y=Math.round(r.top+r.height*fy);
+          const e=document.elementFromPoint(x,y);
+          if (e && e.id==='scene3d') return {x,y}; }
+      return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height*.8)};})()`);
     await geste(c, { x: c.x, y: c.y - (mobile ? 220 : 320) });
     const orbite = await scene();
     assert(orbite.camera.y < 2.2, 'caméra abaissée en orbite, y=' + orbite.camera.y);

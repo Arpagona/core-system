@@ -45,7 +45,9 @@ async function manuel(port,mobile,repli=false) {
     }
     await page.eval('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   }
-  const clic=async sel=>geste(await centre(sel));
+  // Toute approche de caméra en cours se termine avant l'assertion suivante.
+  const arriver=()=>page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null",4000);
+  const clic=async sel=>{ await geste(await centre(sel)); await arriver(); };
   async function touche(key,windowsVirtualKeyCode) {
     for (const type of ['keyDown','keyUp']) await page.cmd('Input.dispatchKeyEvent',
       {type,key,code:key,windowsVirtualKeyCode,text:key==='Enter' && type==='keyDown' ? '\r' : ''});
@@ -108,6 +110,7 @@ async function manuel(port,mobile,repli=false) {
     await retour(initial);
     assert(await visible('poste-1'),'poste visible');
     await geste(await viser('poste-1'));
+    await arriver();
     assert.deepEqual(await dossierBloque(),attendu);
     await clic('#retour');
     await retour(initial);
@@ -139,7 +142,12 @@ async function manuel(port,mobile,repli=false) {
     assert((await texte()).includes(ref4));
     await clic('#fermer');
     await retour(initial);
-    const milieu=await centre('canvas');
+    // Point libre de la scène : une bulle d'agent actif peut occuper le centre sur écran étroit.
+    const milieu=await page.eval(`(()=>{const c=document.querySelector('canvas');const r=c.getBoundingClientRect();
+      for (const [fx,fy] of [[.5,.5],[.5,.8],[.7,.85],[.5,.9],[.85,.6],[.15,.8]])
+        { const x=Math.round(r.left+r.width*fx), y=Math.round(r.top+r.height*fy);
+          if (document.elementFromPoint(x,y)===c) return {x,y}; }
+      return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height*.8)};})()`);
     await geste(milieu,{x:milieu.x-28,y:milieu.y});
     const orbite=await etat();
     assert.notDeepEqual(orbite.camera,initial.camera);

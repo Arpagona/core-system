@@ -38,6 +38,8 @@ async function controler(port,cookie) {
       const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+    // Une approche de caméra en cours se termine avant l'assertion suivante.
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000);
   }
   const pret=()=>page.waitFor("document.body.dataset.pret==='1'",20000);
   const recharger=async()=>{ await page.goto(url,200); assert(await pret(),JSON.stringify(page.consoleErrors())); };
@@ -106,7 +108,7 @@ async function controler(port,cookie) {
     assert.match(fiche,/État · Terminé/);
     assert.match(fiche,/Résultat disponible/);
     assert.doesNotMatch(fiche,/Blocage/);
-    assert(await page.eval("!document.querySelector('#suivi').hidden && document.querySelector('#suivi').innerText==='Mission suivie · "+bloquee.mission.titre.replaceAll("'","\\'")+"'"));
+    assert(await page.eval("!document.querySelector('#suivi-ligne').hidden && document.querySelector('#suivi-ligne').innerText==='Mission suivie · "+bloquee.mission.titre.replaceAll("'","\\'")+"'"));
     assert.match(await texte('#focus'),/^Mission suivie · 2 en production/);
     assert((await texte('#focus')).includes(bloquee.mission.titre));
     assert.deepEqual((await compteurs()).map(Number),[0,0,2,2]);

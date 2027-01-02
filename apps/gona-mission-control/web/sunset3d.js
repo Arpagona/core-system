@@ -30,19 +30,30 @@
     return;
   }
   const compteurs = ['atoi','blocages','resultats','production'];
+  // Champs de fiche facultatifs (un dossier hors scène peut ne porter que son identité).
+  // Ce qui est présent doit être valide ; rien n'est inventé pour autant.
+  function ficheValide(m) {
+    return (m.maj===undefined || m.maj===null || typeof m.maj==='string') &&
+      (m.blocage===undefined || m.blocage===null ||
+        typeof m.blocage?.cause==='string' && (!m.blocage.categorie || typeof m.blocage.categorie==='string')) &&
+      (m.resultat===undefined || m.resultat===null || typeof m.resultat==='string') &&
+      (m.avancement===undefined || m.avancement===null || Number.isInteger(m.avancement?.faites)) &&
+      (m.echange===undefined || Array.isArray(m.echange) &&
+        m.echange.every(e=>typeof e?.texte==='string' && (!e.at || typeof e.at==='string'))) &&
+      (m.preuve===undefined || m.preuve===null || typeof m.preuve?.at==='string' &&
+        (m.preuve.etape===null || m.preuve.etape===undefined || Number.isInteger(m.preuve.etape))) &&
+      (m.prochaine_etape===undefined || m.prochaine_etape===null || typeof m.prochaine_etape==='string');
+  }
   function posteValide(p) {
     const m = p?.mission;
     return typeof p?.nom === 'string' && typeof p.zone === 'string' &&
       [m?.etat_code,m?.etat,m?.titre,m?.responsable].every(v=>typeof v==='string' && v) &&
-      (m.ref===null || typeof m.ref==='string') && (m.maj===null || typeof m.maj==='string') &&
-      (m.blocage===null || typeof m.blocage?.cause==='string' && (!m.blocage.categorie || typeof m.blocage.categorie==='string')) &&
-      (m.resultat===null || typeof m.resultat==='string') &&
-      (m.avancement===null || Number.isInteger(m.avancement?.faites)) &&
-      Array.isArray(m.echange) && m.echange.every(e=>typeof e?.texte==='string' && (!e.at || typeof e.at==='string'));
+      (m.ref===null || typeof m.ref==='string') && ficheValide(m);
   }
   // Dossier hors scène : mêmes états que les postes, sans position dans la villa.
   function horsValide(h) {
-    return ['ref','titre','etat','etat_code','responsable'].every(k=>typeof h?.[k]==='string' && h[k]);
+    return ['ref','titre','etat','etat_code','responsable'].every(k=>typeof h?.[k]==='string' && h[k]) &&
+      ficheValide(h);
   }
   async function charger(monde) {
     const fictif = monde === 'demo';
@@ -621,6 +632,12 @@
 
   const contenu = $('contenu'), fiche = $('fiche');
   const heure = at => at ? at.slice(11,19) : 'non renseignée';
+  // Date et heure d'un horodatage ISO, sans conversion ni invention (heure d'origine du serveur).
+  function quand(at, court=false) {
+    if (typeof at !== 'string' || at.length < 16) return 'non renseignée';
+    const jour = at.slice(8,10)+'/'+at.slice(5,7), h = at.slice(11,court ? 16 : 19);
+    return jour+' '+h;
+  }
   let parId, ordonnes, missions, prioritaire, courante, panneauFiltre = null;
   // Dernier titre connu par référence : un titre n’est jamais emprunté à une autre référence.
   const titresParRef = {};
@@ -665,6 +682,33 @@
   }
   // Base fiable d’état antérieur : absente tant qu’aucun instantané réel n’a été lu (premier chargement, reprise).
   let etatsPrecedents = indisponible ? null : etatsParRef(source);
+  // ── « Depuis ma dernière visite » : même mécanique que la Vue légère ──────────────
+  // Mémoire par référence (postes ET hors scène), jamais par numéro de poste ni liste tronquée.
+  // Clé et contrat de la Vue légère (`atelier:visite:<lecteur>:<board>`) : une carte par vue.
+  const CLE_VISITE = 'atelier:visite:sunset3d:'+board;
+  let visitePrecedente = reel ? undefined : null;
+  function lireVisite() {
+    try {
+      const brut = JSON.parse(localStorage.getItem(CLE_VISITE) || 'null');
+      if (!brut || typeof brut.at !== 'string' || !Number.isFinite(Date.parse(brut.at)) ||
+          !brut.refs || typeof brut.refs !== 'object' || Array.isArray(brut.refs)) return null;
+      const refs = {};
+      for (const [ref, code] of Object.entries(brut.refs)) if (typeof code === 'string') refs[ref] = code;
+      return {refs, at: brut.at};
+    } catch { return null; }
+  }
+  // Comme la Vue légère : le point de comparaison est celui de la visite précédant la page,
+  // puis chaque lecture réussie l'écrit pour la prochaine visite. Aucune lecture en échec n'écrit.
+  function remember(s) {
+    if (!reel || s.fictif || indisponible) return;
+    if (visitePrecedente === undefined) visitePrecedente = lireVisite();
+    try {
+      const refs = {};
+      for (const [ref, code] of etatsParRef(s)) refs[ref] = code;
+      localStorage.setItem(CLE_VISITE, JSON.stringify({refs, at: s.temps}));
+    } catch { if (visitePrecedente === undefined) visitePrecedente = null; }
+  }
+  remember(source);
   function ajouter(tag,texte,classe='',parent=contenu) {
     const e=document.createElement(tag);
     e.textContent=texte;
@@ -713,11 +757,121 @@
     return 'Mission suivie · '+titreDeRef(suivi)+' · absente de l’instantané';
   }
   function majSuivi() {
-    const el = $('suivi'), texte = texteSuivi();
-    if (el.dataset.texte === texte) return;
-    el.dataset.texte = texte;
+    const el = $('suivi-ligne'), texte = texteSuivi();
+    if (el.dataset.texte !== texte) { el.dataset.texte = texte; el.textContent = texte; }
     el.hidden = !texte;
-    el.textContent = texte;
+    majReprise();
+    $('suivi').hidden = el.hidden && $('reprise').hidden;
+  }
+  // ── Reprise : ce qui demande l'attention, l'action unique, et ce qui a changé ──────
+  // Une action principale seulement, désignée par sa référence stable (jamais un rang ni un titre).
+  // Sans point de comparaison : « État actuel ». Jamais d'urgence ni de progrès inventés.
+  let annonceRef = '', refAbsente = '', derniereReprise = null, boiteSuivi = '', apresBandeau = null;
+  function missionsToutes() {
+    const liste = [];
+    for (const id of Object.keys(postes)) {
+      const p = parId[id];
+      if (p?.mission?.ref) liste.push({ref: p.mission.ref, m: p.mission, hote: id});
+    }
+    for (const h of source.hors_scene) liste.push({ref: h.ref, m: h, hote: ''});
+    return liste;
+  }
+  function preuveAt(m) {
+    if (m?.preuve && typeof m.preuve.at === 'string' && m.preuve.at) return m.preuve.at;
+    const e = Array.isArray(m?.echange) && m.echange.length ? m.echange[m.echange.length-1] : null;
+    return e && typeof e.at === 'string' ? e.at : '';
+  }
+  function fraicheur(x) { return preuveAt(x.m) || x.m.maj || ''; }
+  function plusRecent(a, b) {
+    const da = Date.parse(fraicheur(a)) || 0, db = Date.parse(fraicheur(b)) || 0;
+    return db - da || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
+  }
+  function resoudreRef(ref) { return !!ref && !!(posteDeRef(ref) || horsDeRef(ref)); }
+  function calculerReprise() {
+    const comparaison = indisponible ? null : (visitePrecedente || null);
+    const liste = indisponible ? [] : missionsToutes();
+    const parCode = c => liste.filter(x=>x.m.etat_code===c).sort(plusRecent);
+    const decisions = parCode('a_toi'), resultats = parCode('termine');
+    // Un blocage sur lequel on peut agir (action déclarée) passe devant les autres.
+    const blocages = parCode('bloque').sort((a,b)=>
+      (b.m.blocage?.action ? 1 : 0) - (a.m.blocage?.action ? 1 : 0) || plusRecent(a,b));
+    const res = resultats[0] || null;
+    const nouveau = !!(res && comparaison && comparaison.refs[res.ref] !== 'termine');
+    const principal = decisions[0] || blocages[0] || res || null;
+    let action = null;
+    if (principal) {
+      const verbe = {a_toi:'Examiner', bloque:'Voir le blocage', termine:'Voir le résultat'}[principal.m.etat_code]
+        || 'Voir le dossier';
+      action = {ref: principal.ref, texte: verbe+' · '+titreCourt(titreDeRef(principal.ref), 44)};
+    }
+    return {comparaison, decisions, blocages, resultats, res, nouveau, action};
+  }
+  function fixeTexte(id, texte) {
+    const e = $(id);
+    if (e.textContent !== texte) e.textContent = texte;
+    e.hidden = !texte;
+    return texte;
+  }
+  function majReprise() {
+    const bloc = $('reprise');
+    if (!bloc) return;
+    const r = calculerReprise();
+    // Référence annoncée disparue : son absence est signalée, jamais remplacée en silence.
+    if (annonceRef && !resoudreRef(annonceRef)) refAbsente = annonceRef;
+    if (refAbsente && resoudreRef(refAbsente)) refAbsente = '';
+    annonceRef = r.action ? r.action.ref : '';
+    const tete = r.comparaison
+      ? 'Depuis ma dernière visite · '+quand(r.comparaison.at, true)
+      : 'État actuel';
+    const perimeNote = perime && !indisponible ? ' · données périmées' : '';
+    let dec, blo, res, abs;
+    if (indisponible) {
+      dec = 'Source réelle indisponible : aucune décision lisible';
+      blo = ''; res = ''; abs = '';
+    } else {
+      if (r.decisions.length) {
+        const d0 = r.decisions[0];
+        dec = (r.decisions.length === 1 ? '1 décision t’attend · '
+          : r.decisions.length+' décisions t’attendent · la plus récente : ')
+          + titreCourt(titreDeRef(d0.ref), 60);
+      } else dec = 'Aucune décision en attente';
+      const b0 = r.blocages[0];
+      if (!b0) blo = 'Aucun blocage';
+      else {
+        const cause = b0.m.blocage?.cause, action = b0.m.blocage?.action;
+        blo = (r.blocages.length > 1 ? r.blocages.length+' blocages · ' : 'Blocage · ')
+          + titreCourt(titreDeRef(b0.ref), 48) + ' · '
+          + (cause ? titreCourt(cause, 60) : 'cause non renseignée')
+          + (action ? ' · à faire : '+titreCourt(action, 60) : '');
+      }
+      if (!r.res) res = 'Aucun résultat';
+      else {
+        const at = preuveAt(r.res.m);
+        res = 'Dernier résultat · '+titreCourt(titreDeRef(r.res.ref), 48)+' · '+
+          (at ? quand(at, true) : 'date non renseignée')+
+          (r.nouveau ? ' · nouveau depuis ta dernière visite' : '');
+      }
+      abs = refAbsente ? 'Référence absente de l’instantané · '+refAbsente : '';
+    }
+    const t = fixeTexte('reprise-tete', tete+perimeNote);
+    const d = fixeTexte('reprise-decision', dec);
+    const b = fixeTexte('reprise-blocage', blo);
+    const s = fixeTexte('reprise-resultat', res);
+    const a = fixeTexte('reprise-absente', abs);
+    const bouton = $('reprise-action');
+    if (r.action) {
+      if (bouton.dataset.ref !== r.action.ref) bouton.dataset.ref = r.action.ref;
+      if (bouton.textContent !== r.action.texte) bouton.textContent = r.action.texte;
+      bouton.hidden = false;
+    } else { bouton.hidden = true; bouton.dataset.ref = ''; }
+    derniereReprise = {tete:t, decision:d, blocage:b, resultat:s, absence:a, annonce:annonceRef,
+      action:r.action, decisions:r.decisions.map(x=>x.ref), blocages:r.blocages.map(x=>x.ref),
+      resultats:r.resultats.map(x=>x.ref), nouveau:r.nouveau,
+      comparaison:r.comparaison ? {at:r.comparaison.at, refs:Object.keys(r.comparaison.refs).length} : null};
+    // Le bandeau grandit ou rétrécit (lignes, bouton) : les bulles d'agents se replacent hors de lui.
+    const q = bloc.getBoundingClientRect();
+    const cle = Math.round(q.width)+'x'+Math.round(q.height)+(bloc.hidden ? 'h' : '');
+    if (cle !== boiteSuivi) { boiteSuivi = cle; if (apresBandeau) apresBandeau(); }
   }
   function cibleFiche(ref, libre='') {
     return ref ? posteDeRef(ref) : libre;
@@ -758,6 +912,15 @@
   // affichée par le volet (cible de visite pendant Rejouer) ; retourVisite = point de retour de la visite.
   let refVue='', visiteActive=false, retourVisite=null;
   actualiserResume();
+  majSuivi();
+  // Action principale du bandeau : un clic, un lieu (approche courte), une mission (fiche).
+  $('reprise-action').onclick=()=>{
+    const ref = $('reprise-action').dataset.ref;
+    if (!ref) return;
+    refAbsente = '';
+    selectionnerRef(ref);
+    majReprise();
+  };
   function elementHors(h) {
     const ligne=ajouter('button','','hors-item');
     ligne.dataset.hors=h.ref;
@@ -771,6 +934,47 @@
     ajouter('h3',(code===null ? 'Hors scène · ' : 'Hors scène correspondants · ')+items.length,'',contenu);
     for (const h of items) elementHors(h);
     return items.length;
+  }
+  // Champs communs d'un dossier (poste, hors scène) : cause, dernière preuve datée, prochaine étape.
+  function prochaineEtape(m) {
+    if (typeof m.prochaine_etape === 'string' && m.prochaine_etape) return m.prochaine_etape;
+    if (m.etat_code === 'a_toi') return 'décision attendue de Thibaud (onglet « À toi » de Mission Control)';
+    if (m.blocage?.action) return m.blocage.action;
+    return '';
+  }
+  function detailsDossier(m) {
+    if (typeof m.etat === 'string') ajouter('div','État · '+m.etat);
+    if (m.preuve && typeof m.preuve.at === 'string' && m.preuve.at)
+      ajouter('div','Dernière preuve · '+quand(m.preuve.at)+
+        (Number.isInteger(m.preuve.etape) ? ' · étape '+m.preuve.etape : ''));
+    else {
+      const e = Array.isArray(m.echange) && m.echange.length ? m.echange[m.echange.length-1] : null;
+      if (e && typeof e.at === 'string' && e.at)
+        ajouter('div','Dernière trace datée · '+quand(e.at)+' · '+e.texte);
+    }
+    if ('maj' in m) ajouter('div','Dernière mise à jour · '+heure(m.maj));
+    if ('blocage' in m) {
+      ajouter('p',m.blocage ? '⚠ Blocage'+(m.blocage.cause ? ' · '+m.blocage.cause : '') : 'Aucun blocage',
+        m.blocage ? 'alerte' : '');
+      if (m.blocage) {
+        const {categorie,detail,action}=m.blocage;
+        if (categorie) ajouter('small',categorie[0].toUpperCase()+categorie.slice(1));
+        ajouter('p',detail ? 'Cause métier · '+detail : 'Cause détaillée indisponible');
+        if (action) ajouter('p','Action utile · '+action);
+      }
+    }
+    const suite = prochaineEtape(m);
+    if (typeof m.etat_code === 'string')
+      ajouter('div','Prochaine étape · '+(suite || 'non annoncée'));
+    const a=m.avancement;
+    if (a) ajouter('p','Avancement déclaré · '+a.faites+(a.total == null ? '' : '/'+a.total)+' '+a.unite);
+    if (m.resultat) ajouter('p',m.resultat);
+    if (Array.isArray(m.echange)) {
+      if (m.echange.length) {
+        ajouter('h3','Échange associé');
+        messages(m.echange);
+      } else ajouter('p','Aucun échange associé');
+    }
   }
   function remplirFiche(id, ref) {
     const p = id ? parId[id] : null;
@@ -810,22 +1014,7 @@
       ajouter('small','Zone '+zone+' · '+m.ref);
       ajouter('h3',m.titre);
       ajouter('div','Responsable · '+m.responsable);
-      ajouter('div','État · '+m.etat);
-      ajouter('div','Dernière mise à jour · '+heure(m.maj));
-      ajouter('p',m.blocage ? '⚠ Blocage'+(m.blocage.cause ? ' · '+m.blocage.cause : '') : 'Aucun blocage',m.blocage?'alerte':'');
-      if (m.blocage) {
-        const {categorie,detail,action}=m.blocage;
-        if (categorie) ajouter('small',categorie[0].toUpperCase()+categorie.slice(1));
-        ajouter('p',detail ? 'Cause métier · '+detail : 'Cause détaillée indisponible');
-        if (action) ajouter('p','Action utile · '+action);
-      }
-      const a=m.avancement;
-      if (a) ajouter('p','Avancement déclaré · '+a.faites+(a.total == null ? '' : '/'+a.total)+' '+a.unite);
-      if (m.resultat) ajouter('p',m.resultat);
-      if (m.echange?.length) {
-        ajouter('h3','Échange associé');
-        messages(m.echange);
-      } else ajouter('p','Aucun échange associé');
+      detailsDossier(m);
       ajouter('small',provenance());
       return;
     }
@@ -833,8 +1022,8 @@
     if (h) {
       $('titre').textContent = h.titre;
       ajouter('small','Hors scène · '+h.ref);
-      ajouter('div','État · '+h.etat);
       ajouter('div','Responsable · '+h.responsable);
+      detailsDossier(h);
       ajouter('p','Cette mission n’occupe plus de poste dans la villa : elle est hors scène. '+
         'Sa fiche complète reste dans Mission Control.','explication');
       ajouter('small',provenance());
@@ -1155,8 +1344,34 @@
     if (t===20) mode='manuel';
     dessiner();
   }
+  // Courte approche de la caméra vers un poste : interrompable (pause, glissement, molette,
+  // Échap, autre clic), saut direct en mouvement réduit. La fiche s'ouvre à l'arrivée.
+  let approche = null;
+  const APPROCHE_MS = 620;
+  function approcher(id, ref, but, fin) {
+    cancelAnimationFrame(animation);
+    const depart = actuel();
+    if (reduit.matches) { approche = null; placer(but); fin(); dessiner(); return; }
+    approche = {id, ref, but, fin, depart, debut: performance.now()};
+    mode = 'approche';
+    function pas() {
+      if (!approche) return;
+      const p = approche;
+      const u = doux(performance.now() - p.debut, 0, APPROCHE_MS);
+      placer(vue(p.depart.position.clone().lerp(p.but.position, u),
+        p.depart.point.clone().lerp(p.but.point, u),
+        p.depart.marge + (p.but.marge - p.depart.marge) * u));
+      dessiner();
+      if (u < 1) { animation = requestAnimationFrame(pas); return; }
+      approche = null;
+      mode = 'manuel';
+      p.fin();
+    }
+    pas();
+  }
   function pause() {
     cancelAnimationFrame(animation);
+    approche = null;
     if (panneau==='fil') direction.poser(t,1);
     mode='manuel';
     identifier('');
@@ -1225,12 +1440,12 @@
     const [x,z]=postes[id];
     return id==='poste-1' ? poste() : vue(vec(x+1.35,2.6,z+3.1),vec(x,1,z),1);
   }
+  // Un clic, un lieu, une mission : courte approche vers le bon terminal, puis la fiche à l'arrivée.
   function localiser(id) {
     const ref = parId[id].mission.ref || '';
     if (suivi !== ref) { suivre(ref); actualiserResume(); }
-    placer(cadrePoste(id));
-    afficher('fiche',ref,id);
-    dessiner();
+    const but = cadrePoste(id);
+    approcher(id, ref, but, ()=>{ placer(but); afficher('fiche',ref,id); dessiner(); });
   }
   function accompagner() {
     mode='suivi';
@@ -1249,10 +1464,10 @@
       const point=agent.parent.position.clone().add(vec(0,1,0));
       const fin=poste(), u=doux(t,6.6,8);
       // Rester sous le linteau, dans l’axe des vantaux pendant le franchissement.
-      const approche=doux(t,3,4.5);
+      const sousLinteau=doux(t,3,4.5);
       const position=point.clone().add(vec(.7,3,4));
-      position.x*=1-approche;
-      position.y-=2.1*approche;
+      position.x*=1-sousLinteau;
+      position.y-=2.1*sousLinteau;
       placer(vue(position.lerp(fin.position,u),point.lerp(fin.point,u),1));
       dessiner();
       animation=requestAnimationFrame(avancer);
@@ -1279,8 +1494,10 @@
     if (!Object.hasOwn(parId,id) && !Object.hasOwn(noms,id)) return;
     const enVisite=visiteActive;
     oublierVisite();
+    // Une approche en cours est remplacée par la nouvelle cible : son point de retour est déjà pris.
+    if (approche) pause();
     // La liste sert de raccourci vers la cible depuis le panneau courant.
-    if (!enVisite && panneau!=='liste' && panneau!=='active' && (selection!==id || !panneau)) memoriser();
+    else if (!enVisite && panneau!=='liste' && panneau!=='active' && (selection!==id || !panneau)) memoriser();
     else pause();
     visite='';
     if (id==='agent') accompagner();
@@ -1299,18 +1516,19 @@
     } else localiser(id);
     $('fermer').focus();
   }
-  // Ouvrir une mission par sa référence : sur un poste, hors scène, ou explicitement absente.
+  // Ouvrir une mission par sa référence : sur un poste (approche), hors scène (direct), ou absente.
   function selectionnerRef(ref) {
     if (!ref) return;
     const hote=posteDeRef(ref);
     if (hote) return selectionner(hote);
     const enVisite=visiteActive;
     oublierVisite();
-    if (!enVisite && panneau!=='liste' && panneau!=='active') memoriser();
+    if (approche) pause();
+    else if (!enVisite && panneau!=='liste' && panneau!=='active') memoriser();
     else pause();
     visite='';
     if (suivi !== ref) { suivre(ref); actualiserResume(); }
-    placer(ensemble());
+    // Hors scène ou absente : aucun trajet de caméra, la fiche s'ouvre directement.
     afficher('fiche',ref,'',null,true);
     dessiner();
     $('fermer').focus();
@@ -1318,6 +1536,17 @@
   function fermer() {
     // Sortie de visite (Retour, Échap, croix) : rendre le contexte de travail, pas un arrêt à vide.
     if (quitterVisite()) return;
+    // Approche en cours : Échap ou Retour l'interrompt et rend le cadrage d'avant l'approche.
+    if (approche) {
+      const point = historique[historique.length-1];
+      const aRendre = point && point.panneau === panneau && point.selection === selection ? point : null;
+      if (aRendre) historique.pop();
+      pause();
+      if (aRendre) { placer(aRendre.vue); fiche.scrollTop = aRendre.scroll; }
+      dessiner();
+      if (panneau) $('fermer').focus();
+      return;
+    }
     pause();
     const avant=historique.pop();
     if (avant) {
@@ -1416,6 +1645,7 @@
     perime = false;
     source = d;
     preparer();
+    remember(d);
     // Résultat confirmé : éclat seulement sur une transition documentée vers « terminé »
     // d’une même référence. Référence sans état antérieur fiable (premier instantané, reprise) : neutre.
     const etatsCourants = etatsParRef(d);
@@ -1657,6 +1887,14 @@
     }
     const r = canvas.getBoundingClientRect(), zone = bullesZone.getBoundingClientRect();
     if (!r.width || !r.height) return;
+    // Le bandeau (reprise et mission suivie) est une zone de lecture : aucune bulle ne s'y pose,
+    // sinon un clic sur la bulle tomberait sur le bandeau ou sur son action principale.
+    const bandeau = $('suivi').hidden ? null : (q=>({left:q.left-zone.left, top:q.top-zone.top,
+      right:q.right-zone.left, bottom:q.bottom-zone.top}))($('suivi').getBoundingClientRect());
+    // Une bulle est ancrée par son bas (transform translate(-50%,-100%) : y = bas, y - h = haut).
+    const geneBandeau = (o, y=o.y) => !!bandeau &&
+      o.x + o.l/2 + 6 > bandeau.left && o.x - o.l/2 - 6 < bandeau.right &&
+      y + 6 > bandeau.top && y - o.h - 6 < bandeau.bottom;
     const obstacles = opaques.filter(visibles);
     const candidates = [];
     for (const a of actifs) {
@@ -1725,23 +1963,23 @@
     const genePoint = (o, p) => Math.abs(p.x-o.x) <= o.l/2+6 && p.y <= o.y+6 && p.y >= o.y-o.h-6;
     // Placement séquentiel : chaque bulle monte au-dessus des précédentes et des points
     // protégés (jamais toutes ensemble, sinon elles montent en bloc et restent jointives).
-    const degage = o => !proteges.some(p=>genePoint(o,p)) &&
+    const degage = o => !geneBandeau(o) && !proteges.some(p=>genePoint(o,p)) &&
       !candidates.some(q=>q!==o && chevauche(o,q));
     for (let tour=0; tour<3; tour++) {
       for (let i=0; i<candidates.length; i++) {
         const o = candidates[i];
         for (let pas=0; pas<60; pas++) {
-          if (degage(o) || o.y - 12 < o.plancher) break;
+          if (degage(o) || o.y - 12 < o.plancher || geneBandeau(o, o.y - 12)) break;
           o.y -= 12;
         }
       }
     }
-    // Écran étroit ou pile dense : si le plafond est atteint, décalage latéral par pas.
+    // Le bandeau ferme la montée : passer à côté par pas latéral, puis monter au-dessus.
     for (const o of candidates) {
       if (degage(o)) continue;
       const x0 = o.x, y0 = o.y;
       let placé = false;
-      for (let k=1; k<=8 && !placé; k++) {
+      for (let k=1; k<=14 && !placé; k++) {
         for (const signe of [1, -1]) {
           const x = borne(x0 + signe*k*(o.l/2+10), o.l/2+4, Math.max(o.l/2+4, largeur-o.l/2-4));
           if (Math.abs(x - x0) < k*(o.l/2+10) - 2) continue;      // bord atteint
@@ -1754,6 +1992,19 @@
         }
       }
     }
+    // Écran étroit : plus de place à côté du bandeau → se poser juste sous lui, puis descendre.
+    for (let tour=0; tour<2; tour++) {
+      for (const o of candidates) {
+        if (degage(o)) continue;
+        const y0 = o.y, bas = Math.max(o.plancher, hauteur - 6);
+        const haut = bandeau ? Math.max(o.plancher, Math.min(y0, bandeau.bottom + o.h + 6)) : o.plancher;
+        for (let pas=0; pas<=30; pas++) {
+          o.y = Math.min(bas, haut + pas*12);
+          if (degage(o) || o.y >= bas) break;
+        }
+        if (!degage(o)) o.y = y0;
+      }
+    }
     for (const o of candidates) {
       o.b.style.left = o.x+'px';
       o.b.style.top = o.y+'px';
@@ -1761,6 +2012,7 @@
     }
   }
   const ancreBulles = vec(), pointProtege = vec(), viseurBulles = new T.Raycaster();
+  apresBandeau = () => { if (document.body.dataset.pret === '1') majBulles(); };
   // États du signal : activité confirmée (lecture valide récente), état inconnu (échec ou
   // péremption, jamais une fin), fin confirmée (lecture valide et exhaustive sans l'agent).
   // « attente » = aucune lecture encore aboutie ni en échec : rien à dire, la vue reste muette.
@@ -1910,6 +2162,9 @@
     etat:()=>({t,etape,selection,panneau,camera:xyz(camera.position),cible:xyz(cible),
       masque:bandeau.filter(m=>!m.visible).map(m=>m.name),traverseVisible:traverses.every(m=>m.visible),
       suivi,suiviTitre,visite,refVue,visiteActive,historique:historique.length,mode,
+      approche:approche ? {id:approche.id, ref:approche.ref} : null,
+      reprise:derniereReprise, annonceRef, refAbsente,
+      visitePrecedente:visitePrecedente ? {at:visitePrecedente.at, refs:Object.keys(visitePrecedente.refs).length} : null,
       monde:source.monde,fictif:source.fictif,indisponible,perime,
       dernierSucces:source.temps,survol,collision,postes:Object.keys(postes),
       temps:source.temps,horsScene:source.hors_scene.length,

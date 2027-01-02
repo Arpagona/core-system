@@ -1,0 +1,53 @@
+=== avant (scénario synthétique, base jetable) ===
+
+## Bandeau à l’ouverture
+{
+ "cache": true,
+ "texte": "",
+ "action": null,
+ "camera": [
+  8.004,
+  19,
+  22.626
+ ],
+ "selection": ""
+}
+
+## 140 ms après le clic sur le terminal
+{
+ "panneau": "fiche",
+ "selection": "poste-1",
+ "mode": "manuel",
+ "camera": [
+  -0.55,
+  2.1,
+  1.72
+ ],
+ "approche": null
+}
+
+## Fiche à l’arrivée
+{
+ "panneau": "fiche",
+ "selection": "poste-1",
+ "mode": "manuel",
+ "camera": [
+  -0.55,
+  2.1,
+  1.72
+ ],
+ "fiche": "×\nPoste 1 · Production\nZone production · gona/t_blo\nRattacher la pièce du dossier\nResponsable · GONA\nÉtat · Bloqué\nDernière mise à jour · 09:05:00\n\n⚠ Blocage · Pièce jointe absente\n\nTechnique\n\nCause métier · La preuve demandée manque.\n\nAction utile · Rattacher la pièce puis relancer\n\nÉchange associé\nGONA · 09:05:00\nPièce attendue pour reprendre le contrôle.\nSource réelle · Kanban gona · lecture seule"
+}
+
+## Action principale du bandeau
+{
+ "action": null,
+ "panneau": "",
+ "selection": "",
+ "suivi": "",
+ "camera": [
+  8.004,
+  19,
+  22.626
+ ]
+}
