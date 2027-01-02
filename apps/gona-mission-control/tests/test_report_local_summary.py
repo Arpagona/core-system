@@ -40,10 +40,7 @@ class SummaryTest(unittest.TestCase):
             reply.status = 200
             reply.read.return_value = b'{"choices":[{"message":{"content":null}}]}'
             self.assertFalse(local.generate('x' * 30000))
-            conn.assert_called_once_with('127.0.0.1', 8080, timeout=30)
-            body = json.loads(conn.return_value.request.call_args.args[2])
-            self.assertFalse(body['chat_template_kwargs']['enable_thinking'])
-            self.assertEqual(len(body['messages'][1]['content']), 20000)
+            conn.assert_not_called()
 
     def test_background_and_cache(self):
         gate = threading.Event()

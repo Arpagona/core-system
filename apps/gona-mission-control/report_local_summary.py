@@ -19,27 +19,9 @@ PROMPT = '''Résume ce rapport pour son lecteur sur téléphone, en français co
 
 
 def generate(source):
-    source = re.sub(r'(?ims)^## (?:retour arrière|rollback)\b.*?(?=^## |\Z)', '', source[:20000])
-    source = re.sub(r'\bgpt5\b', 'personnel', source)
-    source = source.replace('skills.disabled', 'la liste des compétences désactivées')
-    body = json.dumps({'model': 'qwen3.8-27b-exl3', 'temperature': 0.2, 'max_tokens': 520,
-                       'chat_template_kwargs': {'enable_thinking': False},
-                       'messages': [{'role': 'system', 'content': PROMPT},
-                                    {'role': 'user', 'content': source[:20000]}]})
-    # Pas de proxy, de redirection ni de fournisseur de secours.
-    conn = http.client.HTTPConnection('127.0.0.1', 8080, timeout=30)
-    start = time.monotonic()
-    try:
-        conn.request('POST', '/v1/chat/completions', body, {'Content-Type': 'application/json'})
-        response = conn.getresponse()
-        if response.status != 200:
-            return []
-        choice = json.loads(response.read(65536))['choices'][0]
-        if time.monotonic() - start > 30 or choice.get('finish_reason') == 'length':
-            return []
-        return validate(choice['message']['content'], source[:20000])
-    finally:
-        conn.close()
+    # Les anciens rapports privés ne doivent jamais quitter la machine.
+    # Les nouveaux comptes rendus sont rédigés par le worker Astra.
+    return None
 
 
 def validate(text, source):

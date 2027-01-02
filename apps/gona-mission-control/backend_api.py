@@ -625,9 +625,7 @@ class ApiBackend:
         return len(posted)
 
     def start_feed(self, feed, interval=5):
-        report_local_summary.enabled = True
-        threading.Thread(target=report_local_summary.backfill, args=(self,), daemon=True,
-                         name='report-backfill').start()
+        report_local_summary.enabled = False  # pas de réécriture des archives privées
         def loop():
             while True:
                 try:
@@ -1583,6 +1581,8 @@ class ApiBackend:
                 provider = parts[parts.index('--provider') + 1]
             if provider and not re.fullmatch(r'[A-Za-z0-9_.-]{2,64}', provider):
                 return {'ok': False, 'error': 'Fournisseur invalide.'}
+            if arg.lower() == 'reset' and self.resolver:
+                arg = 'astra'
             if arg.lower() == 'reset':
                 self._set('model', ''); self._set('provider', '')
                 return {'ok': True, 'kind': 'info', 'text': 'Modèle : par défaut du profil (dès le prochain message).'}

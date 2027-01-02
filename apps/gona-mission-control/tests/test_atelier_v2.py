@@ -344,7 +344,7 @@ def test_reel_chat_pont_de_conversation():
                            'agent': 'reel-t_aaaaaaa1', 'agent_nom': 'gpt5 · t_aaaaaaa1'})  # client ancien : nommé par le profil
     assert r['ok'] and r['etat'] == 'deposee', r
     # le serveur recalcule le nom : libellé court du modèle, jamais le profil envoyé par un vieux client
-    assert cmds.chats[-1]['agent_nom'] == 'DeepSeek', cmds.chats[-1]['agent_nom']
+    assert cmds.chats[-1]['agent_nom'] == 'Astra', cmds.chats[-1]['agent_nom']
     assert re.fullmatch(r'imac-mc-atelier-[0-9a-f]{12}', r['submission']), r['submission']
     assert pont.appels[0][0] == '/api/channels' and pont.appels[1][0] == '/api/chat'
     corps = pont.appels[1][1]
@@ -457,9 +457,9 @@ def test_nom_worker_defaut_politique_sans_override():
     s = reel.snapshot_reel(reg, reel.ReelCommandes(cfg), 'gona', now=maintenant)
     par_tache = {a['tache']: a for a in s['agents']}
     defaut = par_tache['gona/t_def0017']
-    assert defaut['nom'] == 'DeepSeek', defaut['nom']
+    assert defaut['nom'] == 'Astra', defaut['nom']
     assert defaut['role'] == 'worker Hermes', defaut['role']
-    assert defaut['modele'] == 'DeepSeek' and defaut['modele_id'] == 'deepseek-v4.1-flash', defaut
+    assert defaut['modele'] == 'Astra' and defaut['modele_id'] == 'gpt-6.3-astra', defaut
     assert defaut['modele_source'] == 'defaut'
     astra = par_tache['gona/t_astra09']
     assert astra['nom'] == 'Astra', astra['nom']
@@ -514,7 +514,7 @@ def test_libelles_modeles_table_et_repli():
         assert not any(c.isdigit() for c in court), 'aucun numéro de version dans le libellé : %r' % court
     assert am.libelle('modele-bidon-42') == 'modele-bidon-42', 'id inconnu = id brut'
     assert am.libelle(None) == 'modèle inconnu' and am.libelle('') == 'modèle inconnu'
-    assert am.effectif(None) == ('deepseek-v4.1-flash', 'opencode-go', 'defaut')
+    assert am.effectif(None) == ('gpt-6.3-astra', 'openai-codex', 'defaut')
     assert am.effectif('claude-opus-5-6', 'claude-subscription-directsdk-experimental') == (
         'claude-opus-5-6', 'claude-subscription-directsdk-experimental', 'epingle')
     assert am.nom_worker('qwen3.8-27b-exl3', 't_b7b07b5e') == 'Qwen', 'nom = libellé court seul, sans id de carte'
