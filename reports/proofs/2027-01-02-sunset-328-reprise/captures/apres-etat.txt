@@ -1,0 +1,59 @@
+=== apres (scénario synthétique, base jetable) ===
+
+## Bandeau à l’ouverture
+{
+ "cache": false,
+ "texte": "État actuel\n1 décision t’attend · Valider le devis du hall\nBlocage · Rattacher la pièce du dossier · Pièce jointe absente · à faire : Rattacher la pièce puis relancer\nDernier résultat · Classer les plans du patio · 02/01 09:01\nExaminer · Valider le devis du hall",
+ "action": "Examiner · Valider le devis du hall",
+ "camera": [
+  8.004,
+  19,
+  22.626
+ ],
+ "selection": ""
+}
+
+## 140 ms après le clic sur le terminal
+{
+ "panneau": "",
+ "selection": "",
+ "mode": "approche",
+ "camera": [
+  5.457,
+  13.969,
+  16.402
+ ],
+ "approche": {
+  "id": "poste-1",
+  "ref": "gona/t_blo"
+ }
+}
+
+## Fiche à l’arrivée
+{
+ "panneau": "fiche",
+ "selection": "poste-1",
+ "mode": "manuel",
+ "camera": [
+  -0.55,
+  2.1,
+  1.72
+ ],
+ "fiche": "×\nPoste 1 · Production\nZone production · gona/t_blo\nRattacher la pièce du dossier\nResponsable · GONA\nÉtat · Bloqué\nDernière preuve · 02/01 09:04:00 · étape 2\nDernière mise à jour · 09:05:00\n\n⚠ Blocage · Pièce jointe absente\n\nTechnique\n\nCause métier · La preuve demandée manque.\n\nAction utile · Rattacher la pièce puis relancer\n\nProchaine étape · Rattacher la pièce puis relancer\nÉchange associé\nGONA · 09:05:00\nPièce attendue pour reprendre le contrôle.\nSource réelle · Kanban gona · lecture seule"
+}
+
+## Action principale du bandeau
+{
+ "action": {
+  "ref": "gona/t_dec",
+  "texte": "Examiner · Valider le devis du hall"
+ },
+ "panneau": "fiche",
+ "selection": "poste-2",
+ "suivi": "gona/t_dec",
+ "camera": [
+  -3.65,
+  2.6,
+  1.6
+ ]
+}

@@ -717,3 +717,6 @@ input[type=radio] {
 /* Prise à modules : l'écran d'un module remplit sa page, dans un cadre (même origine, mêmes droits que la personne connectée : un module est du code de confiance). */
 .module-view {padding:0;overflow:hidden}
 .module-frame {display:block;width:100%;height:100%;min-height:420px;border:0;background:transparent}
+
+/* Bouton Envoyer rond ; conserver les commandes et la dictée de la base actuelle. */
+.composer .send-round { width:56px; height:56px; padding:0; border-radius:50%; flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; margin-left:auto; }

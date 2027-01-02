@@ -1,0 +1,84 @@
+/* L'Atelier — terminal rétro « Codex CLI — Direct » (coin libre, repliable au clic).
+   Style CRT discret : vert phosphore sur fond sombre, trame fine, aucune animation coûteuse.
+   N'anime que opacity et transform (règle emil-design-eng) ; mouvement retiré si réduction demandée. */
+
+#codex-terminal {
+  position: absolute; right: 14px; bottom: 30px; z-index: 4;
+  width: 344px; max-width: calc(100% - 28px);
+  color: #86f5b6; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #04120c;
+  border: 1px solid #1e5a41; border-radius: 8px;
+  box-shadow: 0 8px 20px #0009, inset 0 0 0 1px #0a2a1c, inset 0 0 18px #0b3b26;
+  overflow: hidden;
+}
+#codex-terminal .ct-trame {
+  position: absolute; inset: 0; pointer-events: none; opacity: .35;
+  background: repeating-linear-gradient(to bottom, #0000 0 2px, #0006 2px 3px);
+}
+#codex-terminal .ct-tete {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 7px 9px; margin: 0; border: 0; cursor: pointer;
+  background: linear-gradient(#0a2418, #061a11); color: #9dffc8;
+  font: inherit; text-align: left; position: relative;
+}
+#codex-terminal .ct-tete:active { transform: scale(.985); }
+#codex-terminal .ct-tete:focus-visible { outline: 2px solid #7dffb0; outline-offset: -2px; }
+#codex-terminal .ct-led {
+  width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+  background: #5a6a63; box-shadow: 0 0 6px #0000;
+}
+#codex-terminal[data-etat="actif"] .ct-led { background: #62ffa6; box-shadow: 0 0 7px #62ffa6cc; animation: ct-pouls 2.4s ease-in-out infinite; }
+#codex-terminal[data-etat="attente"] .ct-led { background: #ffc256; box-shadow: 0 0 6px #ffc25699; }
+#codex-terminal[data-etat="fin"] .ct-led { background: #79c6ff; box-shadow: 0 0 6px #79c6ff99; }
+#codex-terminal[data-etat="deconnecte"] .ct-led,
+#codex-terminal[data-etat="refuse"] .ct-led { background: #ff8a6a; box-shadow: 0 0 6px #ff8a6a99; }
+@keyframes ct-pouls { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+#codex-terminal .ct-titre { font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
+#codex-terminal .ct-etat {
+  margin-left: auto; font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
+  color: #7fe3ae; white-space: nowrap;
+}
+#codex-terminal[data-etat="attente"] .ct-etat { color: #ffd08a; }
+#codex-terminal[data-etat="fin"] .ct-etat { color: #a8dcff; }
+#codex-terminal[data-etat="deconnecte"] .ct-etat,
+#codex-terminal[data-etat="refuse"] .ct-etat { color: #ffb59e; }
+#codex-terminal .ct-chev { color: #5fae8a; transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+#codex-terminal[data-ouvert="1"] .ct-chev { transform: rotate(180deg); }
+
+#codex-terminal .ct-corps {
+  position: relative; padding: 6px 9px 7px; border-top: 1px solid #14432f;
+  opacity: 0; transform: translateY(-4px);
+  transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+#codex-terminal[data-ouvert="1"] .ct-corps { opacity: 1; transform: none; }
+#codex-terminal .ct-corps[hidden] { display: none; }
+#codex-terminal .ct-mission { color: #5fae8a; font-size: 11px; min-height: 15px; margin-bottom: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#codex-terminal .ct-lignes {
+  list-style: none; margin: 0; padding: 0; height: 132px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: #1e5a41 transparent;
+}
+#codex-terminal .ct-lignes li { display: grid; grid-template-columns: 58px 12px 1fr; gap: 4px;
+  padding: 1px 0; color: #4fbd88; }
+#codex-terminal .ct-lignes .ct-h { color: #3f8d69; }
+#codex-terminal .ct-lignes .ct-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#codex-terminal .ct-lignes li.g-msg .ct-t { color: #c9ffdd; white-space: normal; overflow-wrap: anywhere; }
+#codex-terminal .ct-lignes li.g-tour .ct-t { color: #79e0f5; }
+#codex-terminal .ct-lignes li.g-err .ct-t { color: #ff9d7a; }
+#codex-terminal .ct-lignes li.ct-vide { display: block; color: #3f8d69; }
+#codex-terminal .ct-pied { margin-top: 5px; color: #3f8d69; font-size: 10px; letter-spacing: .04em; }
+
+@media (hover: hover) and (pointer: fine) {
+  #codex-terminal .ct-tete:hover { background: linear-gradient(#0d2c1e, #082014); }
+}
+@media (max-width: 760px) {
+  #codex-terminal { right: 8px; left: 8px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); width: auto; max-width: none; }
+  #codex-terminal .ct-tete { padding: 9px 10px; }
+  #codex-terminal .ct-lignes { height: 128px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #codex-terminal .ct-led { animation: none !important; }
+  #codex-terminal .ct-chev, #codex-terminal .ct-corps { transition: opacity 120ms linear; }
+  #codex-terminal .ct-corps { transform: none; }
+  #codex-terminal .ct-tete:active { transform: none; }
+}

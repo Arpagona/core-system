@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GONA Phone · GONA</title>
+<style>
+  :root { --fond:#0f1216; --carte:#171c22; --bord:#2a323c; --texte:#e8edf2; --doux:#9aa7b4; --accent:#d9a441; --ok:#3ea36f; --ko:#c8563c;
+          --ease-out: cubic-bezier(0.23, 1, 0.32, 1); }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--fond); color:var(--texte); font:16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding:10px 12px 14px; }
+  main { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 1.25rem; margin: 4px 0 2px; }
+  .eyebrow { color: var(--doux); font-size: .76rem; text-transform: uppercase; letter-spacing: .06em; margin: 0; }
+  .hint { color: var(--doux); font-size: .82rem; margin: 8px 0 0; }
+  a { color: var(--accent); }
+  .etat { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:6px 0 2px; }
+  .puce { display:inline-block; font-size:.78rem; padding:2px 8px; border-radius:999px; background:#232c36; color:var(--doux); }
+  .puce.on { background:#1d3a2c; color:#9be0bb; } .puce.off { background:#3a2220; color:#f0b3a6; }
+  #msg { min-height:1.15em; font-size:.86rem; margin:2px 0 6px; }
+  #msg.ok { color: var(--ok); } #msg.erreur { color: var(--ko); }
+
+  .grille { display:grid; grid-template-columns: minmax(0,1fr) 196px; gap:14px; align-items:start; }
+  .cadre { position:relative; justify-self:center; background:#000; border:1px solid var(--bord); border-radius:14px; overflow:hidden; touch-action:none;
+           user-select:none; -webkit-user-select:none; display:flex; align-items:center; justify-content:center; }
+  #ecran { display:block; max-width:100%; width:auto; height:auto; max-height:calc(100dvh - 205px); }
+  #voile { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:18px;
+           background:rgba(6,8,11,.86); color:var(--texte); font-size:.9rem; }
+  #voile[hidden] { display:none; }
+
+  .commandes { display:flex; flex-direction:column; gap:8px; }
+  .commandes .btn { width:100%; }
+  .touches { display:grid; grid-template-columns: 1fr; gap:8px; }
+  .btn { border:1px solid var(--bord); background:#202832; color:var(--texte); border-radius:10px; padding:10px 12px; font:inherit; cursor:pointer; min-height:44px;
+         transition: transform 140ms var(--ease-out), background-color 140ms ease; }
+  .btn:active { transform: scale(0.97); background:#27313d; }
+  .btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .btn.principal { background: var(--accent); color:#1b1508; border-color: var(--accent); font-weight:600; }
+  .btn.ghost { background: transparent; }
+  .btn[disabled] { opacity:.45; cursor:not-allowed; }
+  .btn[disabled]:active { transform:none; }
+  @media (prefers-reduced-motion: reduce) { .btn { transition: background-color 140ms ease; } .btn:active { transform:none; } }
+
+  @media (max-width: 620px) {
+    .grille { grid-template-columns: 1fr; gap:10px; }
+    #ecran { max-height:calc(100dvh - 380px); }
+    .commandes { display:grid; grid-template-columns: 1fr 1fr; }
+    .touches { grid-column: 1 / -1; grid-template-columns: repeat(3, 1fr); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">Espace privé · réservé à Thibaud</p>
+  <h1>GONA Phone</h1>
+  <div class="etat">
+    <span id="p-appareil" class="puce">Appareil…</span>
+    <span id="p-main" class="puce">Prise en main…</span>
+    <span class="puce">Le téléphone Android dédié, sur ton Ryzen</span>
+  </div>
+  <p id="msg" role="status"></p>
+
+  <div class="grille">
+    <div class="cadre" id="cadre">
+      <img id="ecran" alt="Écran du téléphone GONA Phone" draggable="false">
+      <div id="voile">Chargement de l'écran…</div>
+    </div>
+    <div class="commandes">
+      <button id="b-prendre" class="btn principal" type="button">Prendre en main</button>
+      <button id="b-liberer" class="btn ghost" type="button">Libérer</button>
+      <div class="touches">
+        <button id="b-retour" class="btn" type="button">← Retour</button>
+        <button id="b-accueil" class="btn" type="button">Accueil</button>
+        <button id="b-recentes" class="btn" type="button">Récentes</button>
+      </div>
+    </div>
+  </div>
+  <p class="hint">Touche l'écran pour appuyer, glisse pour défiler. Le clavier n'est pas transmis ici : pour taper un mot de passe, un code ou une recherche, utilise la fenêtre <strong>GONA Phone</strong> ouverte sur le bureau du Ryzen. Rien n'est enregistré ni capturé pour l'agent. <a href="/">Retour à GONA</a></p>
+</main>
+<script src="/gonaphone-ui.js"></script>
+</body>
+</html>

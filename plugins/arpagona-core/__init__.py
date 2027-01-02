@@ -215,8 +215,8 @@ TACHE_QUESTION_SCHEMA = {
     "name": "arpagona_tache_question",
     "description": (
         "À utiliser DEPUIS UNE TÂCHE DE FOND seulement : pose une question à l'utilisateur quand sa décision est "
-        "indispensable. La tâche passe en « t'attend » ; termine ensuite ton tour sans attendre. Sa réponse "
-        "reprendra cette session."
+        "indispensable. La décision doit vivre dans l'onglet « À toi » (lot ouvert, carte bloquée kind='needs_input') ; "
+        "termine ensuite ton tour sans attendre. Sa réponse reprendra cette session."
     ),
     "parameters": {"type": "object", "properties": {
         "question": {"type": "string", "description": "Question courte, avec réponse simple possible"},

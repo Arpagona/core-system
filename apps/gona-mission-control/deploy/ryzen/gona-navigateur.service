@@ -1,0 +1,24 @@
+# Navigateur partagé Thibaud + GONA (onglet « Navigateur »). Chrome démarre à la demande, s'arrête après 30 min sans usage.
+# Installer : copier dans ~/.config/systemd/user/, puis systemctl --user enable --now gona-navigateur
+# Interrupteur de l'onglet : GONA_MC_NAVIGATEUR=1 dans arpagona-mission-control-alpha.service.d/navigateur.conf
+[Unit]
+Description=Navigateur partagé de Mission Control
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/thibaud/projects/gona-mission-control
+ExecStart=/usr/bin/python3 /home/thibaud/projects/gona-mission-control/navigateur_service.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+MemoryMax=5G
+TasksMax=1500
+LimitCORE=0
+TimeoutStopSec=25
+KillMode=mixed
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=default.target

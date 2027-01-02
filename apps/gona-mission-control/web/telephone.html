@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Espace privé — Téléphone · GONA</title>
+<style>
+  :root { --fond:#0f1216; --carte:#171c22; --bord:#2a323c; --texte:#e8edf2; --doux:#9aa7b4; --accent:#d9a441; --ok:#3ea36f; --ko:#c8563c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--fond); color:var(--texte); font:16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding:16px 14px 48px; }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; margin: 6px 0 2px; }
+  h2 { font-size: 1.05rem; margin: 22px 0 8px; color: var(--accent); }
+  .eyebrow { color: var(--doux); font-size: .82rem; text-transform: uppercase; letter-spacing: .06em; margin: 0; }
+  .hint { color: var(--doux); font-size: .88rem; }
+  a { color: var(--accent); }
+  .carte { background: var(--carte); border: 1px solid var(--bord); border-radius: 10px; padding: 12px; margin: 8px 0; }
+  .ligne { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; }
+  .resume { font-weight: 600; overflow-wrap: anywhere; }
+  .meta { color: var(--doux); font-size: .86rem; overflow-wrap: anywhere; }
+  .btn { border:1px solid var(--bord); background:#202832; color:var(--texte); border-radius:8px; padding:8px 12px; font:inherit; cursor:pointer; min-height:40px; }
+  .btn.principal { background: var(--accent); color:#1b1508; border-color: var(--accent); font-weight:600; }
+  .btn.danger { border-color: var(--ko); color:#f2b3a4; }
+  .vide { color: var(--doux); font-style: italic; }
+  form { display:flex; flex-direction:column; gap:8px; }
+  input, select { font:inherit; padding:9px 10px; border-radius:8px; border:1px solid var(--bord); background:#10151a; color:var(--texte); min-height:40px; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:.9rem; color:var(--doux); }
+  .grille { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  #msg { min-height: 1.2em; font-size:.9rem; }
+  #msg.ok { color: var(--ok); } #msg.erreur { color: var(--ko); }
+  .puce { display:inline-block; font-size:.78rem; padding:2px 8px; border-radius:999px; background:#232c36; color:var(--doux); margin-right:6px; }
+  .puce.on { background:#1d3a2c; color:#9be0bb; } .puce.off { background:#3a2220; color:#f0b3a6; }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">Espace privé · rien n'est envoyé à un modèle ni à l'équipe</p>
+  <h1>Téléphone — propositions et rappels</h1>
+  <p class="hint">Ce que ton téléphone envoie est court et structuré : un extrait utile, une date, une zone choisie, un prénom de contact. Jamais le message, jamais un numéro, jamais une position. <a href="/">Retour à GONA</a></p>
+  <p id="msg" role="status"></p>
+
+  <h2>Propositions à décider</h2>
+  <div id="propositions"></div>
+
+  <h2>Rappels actifs</h2>
+  <div id="rappels"></div>
+
+  <h2>Ajouter un rappel ici</h2>
+  <form id="form-rappel" class="carte">
+    <label>Résumé court (140 caractères max)
+      <input id="r-resume" name="resume" maxlength="140" required autocomplete="off">
+    </label>
+    <div class="grille">
+      <label>Date et heure (facultatif)
+        <input id="r-quand" name="quand" type="datetime-local">
+      </label>
+      <label>Zone choisie (facultatif)
+        <input id="r-zone" name="zone" maxlength="30" placeholder="LAB3D" autocomplete="off">
+      </label>
+    </div>
+    <button class="btn principal" type="submit">Créer le rappel</button>
+    <span class="hint">Un rappel sans date s'affiche quand ton téléphone signale une arrivée dans la zone.</span>
+  </form>
+
+  <h2>Contexte de lieux choisis</h2>
+  <p class="hint">Dernier passage par zone, jamais un trajet ni une position.</p>
+  <div id="lieux"></div>
+
+  <h2>Appareils et consentements</h2>
+  <div id="appareils"></div>
+  <p>
+    <button id="reglages" class="btn" type="button" hidden>Réglages sur le téléphone</button>
+    <button id="rafraichir" class="btn" type="button">Actualiser</button>
+    <button id="purger" class="btn danger" type="button">Tout supprimer</button>
+  </p>
+  <p class="hint" id="pied"></p>
+</main>
+<script src="/telephone-ui.js"></script>
+</body>
+</html>
