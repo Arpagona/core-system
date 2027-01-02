@@ -26,7 +26,7 @@ const lots=(agents,tronque=0)=>({...source,agents,total:agents.length+tronque,tr
 const tick=()=>new Promise(r=>setImmediate(r));
 const arr=v=>[v.x,v.y,v.z];
 
-async function banc(w,h,reduit=false,liste=[A,B]) {
+async function banc(w,h,reduit=false,liste=[A,B],init=[]) {
   let ms=0, seq=0, scene, camera, donnees=lots(liste), timer=0;
   const elements=new Map(), ecouteurs={}, frames=new Map(), intervalles=new Map();
   class Element {
@@ -92,7 +92,14 @@ async function banc(w,h,reduit=false,liste=[A,B]) {
   contexte.window=contexte;
   const avant=globalThis.matchMedia;
   globalThis.matchMedia=()=>pref;
-  try {await runInNewContext(script,contexte);await tick()}
+  try {
+    const chargement=runInNewContext(script,contexte);
+    for(const paquet of init) {
+      ecouteurs.message({source:contexte.parent,origin:origine,data:{type:'sunset:voix',seq:++seq,...paquet}});
+    }
+    await chargement;
+    await tick();
+  }
   finally {if (avant) globalThis.matchMedia=avant;else delete globalThis.matchMedia}
   const api=contexte.__sunset3d;
   assert.equal(api.etat().directrice,true);
@@ -142,7 +149,12 @@ for(const [w,h] of [[1440,740],[390,496],[844,260]]) {
     assert.equal(b.etat().jeu.assise,0);
     b.avancer(2000);
     assert.ok(g.position.x<0 && g.position.x>-2.15);
-    b.avancer(3000);
+    b.avancer(1970);
+    const pieds=[];
+    g.traverse(o=>{if(o.name==='Appui') pieds.push(o)});
+    assert.ok(b.etat().jeu.assise>0 && b.etat().jeu.assise<1);
+    assert.ok(pieds.every(p=>p.position.y<.001));
+    b.avancer(1030);
     assert.equal(b.etat().jeu.assise,1);
     b.api.selectionner('poste-1');b.avancer(800);
     b.$('fiche').scrollTop=114;
@@ -337,6 +349,36 @@ test('Silhouette · tête V1, mains au-dessus du chant et pieds fixes en convers
   for(const [t,etat] of [[1,'écoute'],[2,'reflexion'],[3,'reflexion'],[4,'parole']]){
     g.userData.animer(t,{appel:true,tour:1,assise:1,etat,consultation:etat==='reflexion',ouverture:.8});
     assert.deepEqual(appuis(),avant);
-    assert.equal(g.getObjectByName('Lèvres · arc de Cupidon').morphTargetInfluences[0],etat==='parole'?.8:0);
+    assert.equal(g.getObjectByName('Lèvres · arc de Cupidon').morphTargetInfluences[0],etat==='parole' ? .8 : 0);
   }
+});
+
+test('Chargement · écoute immédiate, seul le dernier état valide du tour est retenu',async()=>{
+  const question={appel:true,ouverture:0,etat:'écoute',tour:3,consultation:false};
+  const b=await banc(390,496,false,[],[
+    {...question,tour:2,etat:'reflexion',consultation:true},
+    question,
+    {...question,tour:2,etat:'parole',ouverture:.8},
+    {...question,consultation:1}
+  ]);
+  assert.equal(b.etat().voix.tour,3);
+  assert.equal(b.etat().voix.etat,'écoute');
+  assert.equal(b.etat().jeu.assise,1);
+  assert.equal(b.etat().jeu.lecture,false);
+  b.avancer(2000);
+  assert.equal(b.etat().planAppel,true);
+  assert.equal(b.scene.getObjectByName('Lèvres · arc de Cupidon').morphTargetInfluences[0],0);
+});
+
+test('V1 · sans signal enrichi, une pause ne déclenche jamais une consultation',async()=>{
+  const b=await banc(1440,740);
+  const ancien={consultation:undefined,tour:undefined};
+  b.voix({...ancien,etat:'reflexion'});
+  b.avancer(3000);
+  assert.equal(b.etat().jeu.lecture,false);
+  assert.equal(b.etat().jeu.nuque,0);
+  b.voix({...ancien,etat:'parole',ouverture:.5});
+  assert.equal(b.scene.getObjectByName('Lèvres · arc de Cupidon').morphTargetInfluences[0],.5);
+  b.voix({...ancien,appel:false});
+  assert.equal(b.etat().planAppel,false);
 });

@@ -525,7 +525,9 @@ export function directrice(T) {
     sourcils[1].position.y = 18 + 1.3 * ecoute - reflexion + accent * 1.5;
     const assis = borne(assise);
     const signe = appel ? 0 : borne(salut);
-    const foulee = (1 - assis) * pas;
+    // Le compteur de pas s'immobilise au pivot. Le multiplier par
+    // l'assise rejouerait la marche à l'envers pendant la descente.
+    const foulee = pas;
     buste.position.set(17 * (1 - assis) + 7 * sin(PI * foulee),
       1050 - 355 * assis + 9 * sin(PI * foulee) ** 2, 0);
     buste.rotation.x = .003 * souffle + .008 * ecoute + .046 * torsion + .12 * sin(PI * assis);
@@ -572,7 +574,7 @@ function tailleur({ lot, teinte, pivot }, mm, buste, mats) {
     const y = melange(-220, 369, v), [rx, rz, z] = profil(veste, y);
     const a = u * tour, x = rx * sin(a);
     const pli = doux((-65 - y) / 155) * doux((cos(a) + .36) / .95);
-    return [x, y + pli * (assis * 139 + -5 * cos(2 * a)), coupe(x, y, z + rz * cos(a), cos(a) > 0) + assis * pli * 24,
+    return [x, y + pli * (assis * 139 - 5 * cos(2 * a)), coupe(x, y, z + rz * cos(a), cos(a) > 0) + assis * pli * 24,
       nuit.clone().lerp(encre, .68 * sin(a) ** 2)];
   }, true);
   // Face antérieure du cou continue jusqu'à l'encolure. La nuque
