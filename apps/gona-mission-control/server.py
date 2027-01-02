@@ -927,6 +927,9 @@ def command(sid, text):
         return API.command(sid, text)
     parts = text.strip().split()
     name = parts[0].lstrip('/').lower()
+    if name == 'model' and config.PROFILE_NAME == 'gpt5':
+        return {'ok': len(parts) == 1, 'kind': 'info', 'text': 'Astra 6.3 uniquement.',
+                'error': 'Changement de modèle désactivé.' if len(parts) > 1 else ''}
     if name == 'stop':
         try:
             live_op({'id': sid, 'op': 'interrupt'}, timeout=30)

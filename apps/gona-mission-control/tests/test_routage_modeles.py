@@ -40,7 +40,10 @@ class RoutageModelesTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.resoudre_alias('astra', 'opencode-go')
             self.assertTrue(be.command('conv-test', '/model astra')['ok'])
+            self.assertTrue(be.command('conv-test', '/model reset')['ok'])
             self.assertEqual(be.settings()['model'], wp.choose()[0])
+        with patch.object(server, 'API', None), patch.object(server.config, 'PROFILE_NAME', 'gpt5'):
+            self.assertFalse(server.command('test', '/model qwen')['ok'])
 
     def test_creation_native_astra(self):
         event = dict(assignee='gpt5', model_override=None, provider_override=None)

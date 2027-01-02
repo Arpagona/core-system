@@ -80,7 +80,7 @@ class AgentsActifs(unittest.TestCase):
         a, = res['agents']
         self.assertEqual((a['id'], a['source'], a['nom']), ('run:7', 'worker', aa.NON_OBSERVE))
         self.assertEqual((a['modele_observe'], a['modele_source'], a['modele_id']), (False, None, None))
-        self.assertEqual(a['modele_demande'], 'DeepSeek')
+        self.assertEqual(a['modele_demande'], 'Astra')
         self.assertEqual(a['activite']['genre'], aa.GENRE_BATTEMENT)
         self.assertEqual(a['activite']['age_s'], 5)
         self.assertEqual(a['mission'], {'ref': 'gona/t_run', 'carte': 't_run', 'titre': 'Mission t_run'})
@@ -99,7 +99,7 @@ class AgentsActifs(unittest.TestCase):
         self.assertEqual((a['nom'], a['modele_observe'], a['modele_source']), ('DeepSeek', True, 'session'))
         self.assertEqual(a['activite']['genre'], aa.GENRE_MODELE)
         self.assertEqual(a['activite']['age_s'], 1)
-        self.assertEqual(a['modele_demande'], 'DeepSeek')
+        self.assertEqual(a['modele_demande'], 'Astra')
 
     def test_lignes_vision_et_compression_ignorees(self):
         chemin = etat_db(self.root, 'sess-1', task='compression', appels=9, vu=self.now - 3)
