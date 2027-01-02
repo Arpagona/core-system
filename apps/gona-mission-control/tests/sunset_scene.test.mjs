@@ -390,3 +390,81 @@ test('V1 · sans signal enrichi, une pause ne déclenche jamais une consultation
   b.voix({...ancien,appel:false});
   assert.equal(b.etat().planAppel,false);
 });
+
+test('Hermès · visée sur la face de la dalle, dégagement et retour après consultation',async()=>{
+  const b=await banc(1440,740);
+  b.voix({});
+  b.avancer(1300);
+  const objet=nom=>b.scene.getObjectByName(nom);
+  const tete=objet('Tête'), buste=objet('Buste'), dalle=objet('Hermès · dalle');
+  const iris=objet('Yeux · gris-vert').material.map.offset;
+  const epaules=buste.children.filter(o=>o.name==='Épaule');
+  const position=o=>o.getWorldPosition(new T.Vector3());
+  const axe=()=>tete.getWorldDirection(new T.Vector3());
+  const faceUtilisateur=()=>assert.ok(axe().angleTo(position(b.camera).sub(position(tete)))<.01);
+  const plan=b.camera.matrixWorld.clone();
+  function verifierLecture(){
+    const rayon=new T.Raycaster(tete.localToWorld(new T.Vector3(0,0,80)),axe());
+    const [impact]=rayon.intersectObject(dalle);
+    assert.ok(impact,'le visage vise la dalle');
+    const p=dalle.worldToLocal(impact.point);
+    assert.ok(p.distanceTo(new T.Vector3(0,0,-.5))<.01,'centre de la face côté fauteuil');
+    assert.ok(iris.length()<.001,'iris recentrés après le balayage');
+    assert.ok(b.camera.matrixWorld.equals(plan));
+  }
+  const blazer=objet('Blazer · coupe croisée'), dossier=objet('Dossier · fauteuil');
+  const centreBureau=position(objet('mezzanine-bureau'));
+  const moniteur=objet('Moniteur · bureau');
+  const mains=[];
+  b.scene.traverse(o=>{if(/Main ·|Poignet de veste/.test(o.name)) mains.push(o)});
+  function verifierDegagement(){
+    const p=new T.Vector3();
+    const inverse=dossier.matrixWorld.clone().invert().multiply(blazer.matrixWorld);
+    for(let i=0;i<blazer.geometry.attributes.position.count;i++){
+      blazer.getVertexPosition(i,p).applyMatrix4(inverse);
+      assert.ok(p.lengthSq()>.25,'blazer hors du dossier');
+    }
+    const versEcran=moniteur.matrixWorld.clone().invert();
+    const q=new T.Vector3();
+    for(const m of mains){
+      for(let i=0;i<m.geometry.attributes.position.count;i++){
+        m.getVertexPosition(i,p).applyMatrix4(m.matrixWorld);
+        q.copy(p).applyMatrix4(versEcran);
+        // Le verre dépasse de 3 mm la face avant du boîtier de 32 mm.
+        assert.ok(q.z<-.6 || Math.abs(q.x)>.5 || Math.abs(q.y)>.5,'main hors du moniteur');
+        p.sub(centreBureau);
+        if(p.z>.193*Math.abs(p.x)) assert.ok(p.y>.034,'main au-dessus du plateau');
+      }
+    }
+  }
+  faceUtilisateur();
+  b.voix({etat:'reflexion',consultation:true});
+  b.avancer(90);
+  assert.ok(iris.x<-.05 && iris.y>.05,'les yeux partent en premier');
+  for(let i=0;i<16;i++){b.avancer(50);verifierDegagement()}
+  b.avancer(1000);
+  verifierLecture();
+  assert.ok(position(epaules[0]).z-position(epaules[1]).z>.08);
+  const cap=buste.rotation.y;
+  // Changer le parent de la dalle dans les trois axes démasque une pose figée.
+  dalle.parent.position.add(new T.Vector3(-.15,.095,.08));
+  dalle.parent.rotation.y-=.24;
+  b.avancer(50);
+  verifierLecture();
+  assert.ok(buste.rotation.y<cap-.05);
+  b.voix({etat:'parole',ouverture:.7});
+  for(let i=0;i<14;i++){b.avancer(50);verifierDegagement()}
+  faceUtilisateur();
+  assert.ok(Math.abs(buste.rotation.y)<.015);
+  b.voix({etat:'reflexion',consultation:true});
+  b.avancer(800);
+  b.voix({tour:2});
+  b.avancer(700);
+  faceUtilisateur();
+  b.voix({tour:2,etat:'reflexion',consultation:true});
+  b.avancer(800);
+  b.voix({tour:2,appel:false});
+  b.avancer(700);
+  assert.ok(Math.abs(buste.rotation.y)<.015);
+  faceUtilisateur();
+});

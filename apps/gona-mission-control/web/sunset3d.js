@@ -246,14 +246,20 @@
   poser(fauteuil,0,.05,0,.56,.05,.56,encre,rond);
   poser(fauteuil,0,.23,0,.092,.35,.092,laiton,rond);
   poser(fauteuil,0,.4,.046,.53,.115,.49,cuir,ovale);
-  poser(fauteuil,0,.71,-.201,.508,.72,.125,cuir,ovale).rotation.x=-.13;
-  poser(fauteuil,0,.72,-.246,.065,.66,.076,laiton).rotation.x=-.13;
+  // Laisser passer le dos du blazer quand l’épaule droite recule.
+  const dossierFauteuil = poser(fauteuil,0,.71,-.236,.508,.72,.125,cuir,ovale);
+  dossierFauteuil.name = 'Dossier · fauteuil';
+  dossierFauteuil.rotation.x=-.13;
+  poser(fauteuil,0,.72,-.281,.065,.66,.076,laiton).rotation.x=-.13;
   moniteur.position.set(.526,0,.51);
   moniteur.rotation.y=.62;
   poser(moniteur,0,.737,0,.235,.026,.13,encre,rond);
   poser(moniteur,0,.816,0,.042,.16,.031,laiton);
   poser(moniteur,0,.962,0,.568,.336,.032,0x1d2634).name='Moniteur · bureau';
-  poser(moniteur,0,.962,-.017,.544,.312,.004,0x153648).material.emissive.setHex(0x1d5162);
+  const dalleHermes = poser(moniteur,0,.962,-.017,.544,.312,.004,0x153648);
+  dalleHermes.name = 'Hermès · dalle';
+  dalleHermes.material.emissive.setHex(0x1d5162);
+  const lectureMonde = vec(), utilisateurMonde = vec();
   poser(moniteur,0,.824,.017,.48,.006,.003,laiton);
   // Dalle unie. Aucun contenu de conversation ou d'outil n'est projeté.
   poser(meuble,.308,.739,.35,.069,.03,.109,encre,ovale).name='Souris';
@@ -730,10 +736,16 @@
       gona.position.y -= .355*assise;
       gona.rotation.y += geste * faceCamera;
     }
-    const orientation = voix.appel ? (profilDemo ? angleProfilDemo : .16)
+    // Face -Z de la boîte unité, côté fauteuil. La pose ne modifie jamais la caméra.
+    dalleHermes.localToWorld(lectureMonde.set(0,0,-.5));
+    // Après raccrochage, retrouver le visiteur dans le cadrage restauré.
+    // Ne pas suivre une visite qui contourne le fauteuil.
+    const faceVisiteur = installee && voix.seq >= 0 && !profilDemo && camera.position.z > placeGona.z;
+    const utilisateur = faceVisiteur ? camera.getWorldPosition(utilisateurMonde) : null;
+    const orientation = profilDemo ? angleProfilDemo
       : geste*faceCamera + .31*(1-doux(s,.38,.91));
     const assisePrecedente=jeu.assise;
-    jeu = gona.userData.animer(ms/1000, {...voix, assise, pas, salut:geste, orientation}) || {};
+    jeu = gona.userData.animer(ms/1000, {...voix, assise, pas, salut:geste, orientation, lectureMonde, utilisateur}) || {};
     refletEcran.intensity = .21*(jeu.nuque || 0);
     if (!installee || jeu.assise !== assisePrecedente) renderer.shadowMap.needsUpdate = true;
   }

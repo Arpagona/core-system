@@ -455,7 +455,7 @@ function clignement(t) {
 
 /**
  * Personnage seul en mètres. L'appelant garde le contrôle de la racine.
- * userData.animer(secondes, {appel, ouverture, etat, consultation, tour, assise, pas, salut, orientation}) ne lance aucune boucle.
+ * userData.animer(secondes, {appel, ouverture, etat, consultation, tour, assise, pas, salut, orientation, lectureMonde, utilisateur}) ne lance aucune boucle.
  * ouverture = enveloppe de sortie [0,1], absente ou hors appel = repos immédiat.
  * etat = 'écoute', 'reflexion' ou 'parole'. Sans visèmes, aucun
  * phonème n'est déduit du temps, du mode de conversation ou du microphone.
@@ -468,6 +468,9 @@ export function directrice(T) {
   mm.scale.setScalar(.001);
   const buste = outils.pivot(mm, 'Buste', 0, 1050, 0);
   const tete = outils.pivot(buste, 'Tête', 0, 500, 0);
+  tete.rotation.order = 'YXZ';
+  const cible = new T.Vector3(), local = new T.Vector3();
+  const limite = (angle, max) => Math.max(-max, Math.min(max, angle));
   const mandibule = visage(outils, tete, mats);
   const parole = [mandibule, ...bouche(outils, tete, mats)];
   const { paupieres, sourcils } = regard(outils, tete, mats);
@@ -480,7 +483,7 @@ export function directrice(T) {
   // ne constituent une preuve de consultation.
   racine.userData.animer = (secondes, {
     appel = false, ouverture = 0, etat, consultation = false, tour,
-    assise = 0, pas = 0, salut = 0, orientation = 0
+    assise = 0, pas = 0, salut = 0, orientation = 0, lectureMonde, utilisateur
   } = {}) => {
     const fixe = reduit?.matches;
     const t = !fixe && Number.isFinite(secondes) ? Math.max(0, secondes) : 0;
@@ -516,10 +519,6 @@ export function directrice(T) {
     const baisse = .24 * (1 - attention) + .15 * reflexion;
     for (const piece of parole) piece.morphTargetInfluences[0] = voix;
     for (const piece of paupieres) piece.morphTargetInfluences[0] = melange(baisse, 1, pause);
-    const regardX = 1.6 * attention * (1 - yeux) - 3.8 * nuque * (1 - yeux)
-      + (5.8 - 3.2 * nuque + 1.2 * parcours) * yeux + .43 * Math.tanh(5 * sin(t * 1.77)) + .2 * sin(t * 3);
-    const regardY = (-3.5 + 2 * nuque - .65 * parcours) * yeux - 2.6 * (1 - attention) + .23 * sin(2.42 * t);
-    mats.oeil.map.offset.set(-regardX / 48, -regardY / 24);
     const accent = fixe ? 0 : voix;
     sourcils[0].position.y = 18 + 2.5 * reflexion + .6 * souffle + accent;
     sourcils[1].position.y = 18 + 1.3 * ecoute - reflexion + accent * 1.5;
@@ -531,12 +530,41 @@ export function directrice(T) {
     buste.position.set(17 * (1 - assis) + 7 * sin(PI * foulee),
       1050 - 355 * assis + 9 * sin(PI * foulee) ** 2, 0);
     buste.rotation.x = .003 * souffle + .008 * ecoute + .046 * torsion + .12 * sin(PI * assis);
-    buste.rotation.y = .008 * sin(t * .81) + .155 * torsion - .035 * signe;
+    // Les épaules suivent le buste. Mesurer le cap dans le repère du bassin
+    // avant de résoudre le mouvement restant dans celui du cou (en mm).
+    let cap = 0;
+    if (lectureMonde && torsion) {
+      mm.worldToLocal(local.copy(lectureMonde)).sub(buste.position);
+      cap = limite(Math.atan2(local.x, local.z) * .38, .34) * torsion;
+    }
+    buste.rotation.y = .008 * sin(t * .81) + cap - .035 * signe;
     buste.rotation.z = .024 * (1 - assis) + .004 * souffle;
-    tete.rotation.x = .092 * (1 - attention) + .012 * sin(t * 1.9) + .018 * accent + .19 * nuque;
-    tete.rotation.y = orientation + (.51 - orientation) * nuque + .016 * sin(t * 1.04) + .022 * parcours;
-    tete.rotation.z = .021 * ecoute + .013 * sin(t * .88) - .055 * signe;
-    habiller(assis, foulee, signe, main, accent, souffle);
+    let lacet = orientation + .016 * sin(t * 1.04);
+    let pente = .092 * (1 - attention) + .012 * sin(t * 1.9) + .018 * accent;
+    function viser(point, poids) {
+      buste.worldToLocal(local.copy(point)).sub(tete.position);
+      lacet = melange(lacet, limite(Math.atan2(local.x, local.z), .85), poids);
+      pente = melange(pente, limite(-Math.atan2(local.y, Math.hypot(local.x, local.z)), .48), poids);
+    }
+    if (utilisateur) viser(utilisateur, 1);
+    if (lectureMonde && nuque) viser(lectureMonde, nuque);
+    tete.rotation.set(pente, lacet, .021 * ecoute + .013 * sin(t * .88) - .055 * signe);
+
+    // Les iris précèdent le cou et compensent sa rotation pendant le retour.
+    let regardX = .43 * Math.tanh(5 * sin(t * 1.77)) + .2 * sin(t * 3);
+    let regardY = -2.6 * (1 - attention) + .23 * sin(2.42 * t);
+    if (utilisateur || (lectureMonde && yeux)) {
+      if (utilisateur) cible.copy(utilisateur);
+      else tete.localToWorld(cible.set(0, 0, 1000));
+      if (lectureMonde) cible.lerp(lectureMonde, yeux);
+      tete.worldToLocal(local.copy(cible));
+      local.z -= 80; // plans des cornées
+      local.normalize();
+      regardX = limite(12 * local.x + 1.2 * parcours, 5.8);
+      regardY = limite(12 * local.y - .65 * parcours, 3.5);
+    }
+    mats.oeil.map.offset.set(-regardX / 48, -regardY / 24);
+    habiller(assis, foulee, signe, main, accent, souffle, cap);
     return {lecture: lit, yeux, nuque, torsion, main, assise: assis};
   };
   return racine;
@@ -697,7 +725,7 @@ function tailleur({ lot, teinte, pivot }, mm, buste, mats) {
   }
   for (const piece of [peau, revers, or, broche]) piece.terminer();
   const drapes = [tissu.terminer(), bas.terminer()];
-  return (assis, pas, salut, souris, voix, souffle) => {
+  return (assis, pas, salut, souris, voix, souffle, cap) => {
     for (const piece of drapes) piece.morphTargetInfluences[0] = assis;
     for (const {s, epaule, coude, poignet, pied} of membres) {
       const levee = s < 0 ? salut : 0, vise = s > 0 ? souris : 0;
@@ -711,9 +739,12 @@ function tailleur({ lot, teinte, pivot }, mm, buste, mats) {
       const marche = sin(PI * pas) * s;
       pied.position.set(84*s, phase < 1 ? 46*sin(PI*phase)**2 : 0,
         16*s + 356*assis + 215*avance*(1-assis));
-      epaule.rotation.set(.05 - .22*assis + .31*sin(PI*flexion) + .14*marche - .08*levee, 0,
-        s*(.04 + .14*levee + .085*vise + .003*souffle));
-      coude.rotation.set(-.37 - 1.33*flexion - .31*sin(PI*flexion) - .92*levee - geste - .06*vise - .055*mainGauche
+      // Compenser le recul de l’épaule côté souris sans entraîner le poignet.
+      const correction = cap - .15 * vise;
+      const avanceBras = s * .48 * sin(cap);
+      epaule.rotation.set(-avanceBras + .05 - .22*assis + .31*sin(PI*flexion) + .14*marche - .08*levee, -correction,
+        s*(.04 + .14*levee + .085*vise + .003*souffle), 'YXZ');
+      coude.rotation.set(avanceBras - .37 - 1.33*flexion - .31*sin(PI*flexion) - .92*levee - geste - .0345*vise - .055*mainGauche
         - .05*sin(PI*vise),
         s*(-.085 + .21*vise), -s*(.13*(1-assis) - .28*levee));
       poignet.rotation.set(.18 + .19*flexion - .35*levee, s*.07, s*(.18*(1-assis) - .13*levee));
