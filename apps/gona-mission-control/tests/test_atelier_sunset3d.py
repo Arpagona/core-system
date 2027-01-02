@@ -31,7 +31,8 @@ class Demo(unittest.TestCase):
                          ['reception', 'poste-1', 'poste-2', 'poste-3', 'poste-4', 'technique'])
         missions = [p['mission'] for p in d['postes']]
         for m in missions:
-            self.assertEqual(set(m), set('ref titre responsable etat etat_code maj blocage echange resultat avancement'.split()))
+            self.assertEqual(set(m), set('ref titre responsable etat etat_code maj blocage echange '
+                                         'resultat avancement prochaine_etape preuve'.split()))
         self.assertEqual(missions[1]['etat_code'], 'bloque')
         self.assertEqual(missions[1]['blocage'], {
             'categorie': 'technique', 'cause': 'Pièce jointe absente',
@@ -40,6 +41,12 @@ class Demo(unittest.TestCase):
         })
         self.assertIsNone(missions[-1]['maj'])
         self.assertEqual(missions[-1]['echange'], [])
+        # Prochaine étape et preuve datée : deux champs de la fiche de reprise.
+        self.assertEqual(missions[2]['prochaine_etape'], 'Vérifier les 7 fiches restantes')
+        self.assertEqual(missions[2]['preuve'], {'at': '2027-01-01T17:40:20+01:00', 'etape': 14})
+        self.assertEqual(missions[3]['preuve'], {'at': '2027-01-01T17:41:20+01:00', 'etape': None})
+        self.assertIsNone(missions[0]['prochaine_etape'])
+        self.assertIsNone(missions[0]['preuve'])
         codes = [m['etat_code'] for m in missions]
         self.assertEqual(d['compteurs'], dict(atoi=codes.count('a_toi'), blocages=codes.count('bloque'),
                                              resultats=codes.count('termine'), production=codes.count('en_cours')))
@@ -223,7 +230,8 @@ class DepuisReel(unittest.TestCase):
         for p in d['postes']:
             self.assertEqual(p['mission'], dict(ref=None, titre='Aucune mission dans cette zone',
                              responsable='Non renseigné', etat='Libre', etat_code='libre', maj=None,
-                             blocage=None, resultat=None, avancement=None, echange=[]))
+                             blocage=None, resultat=None, avancement=None, echange=[],
+                             prochaine_etape=None, preuve=None))
 
     def test_motif_absent_et_journal(self):
         snap = self.instantane([dict(id='b', title='Vérifier', status='blocked')])
@@ -238,6 +246,25 @@ class DepuisReel(unittest.TestCase):
         for invalide in (-1, True, 1.5):
             t['faites'] = invalide
             self.assertIsNone(depuis_reel(snap)['postes'][1]['mission']['avancement'])
+
+    def test_prochaine_etape_et_preuve_datee(self):
+        snap = self.instantane([dict(id='a', title='Dossier', status='running')])
+        t = snap['taches'][0]
+        t.update(suite='Vérifier les 7 fiches restantes',
+                 preuve=dict(id=3, at='2027-01-02T09:15:30+01:00', etape=3))
+        m = depuis_reel(snap)['postes'][2]['mission']
+        self.assertEqual(m['prochaine_etape'], 'Vérifier les 7 fiches restantes')
+        self.assertEqual(m['preuve'], dict(at='2027-01-02T09:15:30+01:00', etape=3))
+        # Une étape absente ou invalide n'est jamais inventée.
+        for invalide in (None, 0, -2, True, '3'):
+            t['preuve'] = dict(at='2027-01-02T09:15:30+01:00', etape=invalide)
+            self.assertEqual(depuis_reel(snap)['postes'][2]['mission']['preuve'],
+                             dict(at='2027-01-02T09:15:30+01:00', etape=None))
+        t['preuve'] = dict(at='', etape=3)
+        t['suite'] = '   '
+        m = depuis_reel(snap)['postes'][2]['mission']
+        self.assertIsNone(m['preuve'])
+        self.assertIsNone(m['prochaine_etape'])
 
     def test_deux_blocages_reels(self):
         snap = self.instantane([])
@@ -297,7 +324,8 @@ class DepuisReel(unittest.TestCase):
         self.assertEqual(d['compteurs'], dict(atoi=1, blocages=1, resultats=1, production=2))
         self.assertEqual([(h['ref'], h['etat_code'], h['etat']) for h in d['hors_scene']],
                          [('hors-encours', 'en_cours', 'En cours'), ('hors-recu', 'recu', 'Reçu')])
-        self.assertEqual(set(d['hors_scene'][0]), set('ref titre etat etat_code responsable'.split()))
+        # Un dossier hors scène porte la même fiche que sur un poste (cause, preuve datée, suite).
+        self.assertEqual(set(d['hors_scene'][0]), set(d['postes'][0]['mission']))
 
     def test_revue2_transition_termine(self):
         snap = self.instantane([])

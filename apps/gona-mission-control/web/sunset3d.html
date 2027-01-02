@@ -17,7 +17,17 @@
 <main>
   <canvas id="scene3d" aria-label="Villa Sunset en 3D : accueil ambre, îlots cyan, mezzanine de GONA. Utilisez Liste pour consulter les postes, l’agent rétro et GONA, directrice 3D."></canvas>
   <div id="bulles" aria-label="Agents actifs"></div>
-  <div id="suivi" hidden></div>
+  <div id="suivi" hidden>
+    <div id="reprise" aria-label="Depuis ma dernière visite">
+      <small id="reprise-tete"></small>
+      <span id="reprise-decision"></span>
+      <span id="reprise-blocage"></span>
+      <span id="reprise-resultat"></span>
+      <small id="reprise-absente" hidden></small>
+      <button id="reprise-action" type="button" hidden></button>
+    </div>
+    <div id="suivi-ligne" hidden></div>
+  </div>
   <div role="status">Chargement de la villa…</div>
   <aside id="fiche" aria-labelledby="titre" hidden>
     <button id="fermer" aria-label="Fermer">×</button>

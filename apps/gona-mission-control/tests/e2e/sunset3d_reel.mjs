@@ -25,6 +25,8 @@ async function parcours(port,cookie,width,height) {
       const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+    // Une approche de caméra en cours se termine avant l'assertion suivante.
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000);
   }
   async function pret(monde) {
     assert(await page.waitFor(`document.body.dataset.pret==='1' &&

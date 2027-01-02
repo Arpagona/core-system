@@ -26,6 +26,8 @@ async function parcours(port,nom,width,height,repli=false) {
       const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+    // Une approche de caméra en cours se termine avant l'assertion suivante.
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000);
   }
   try {
     await page.setCookie('gona_mc',cookie,BASE);
@@ -56,7 +58,7 @@ async function parcours(port,nom,width,height,repli=false) {
         assert.equal(s.suivi,'');
         assert(await page.eval(`document.documentElement.scrollWidth<=innerWidth &&
           document.querySelector('header').scrollWidth<=innerWidth &&
-          document.querySelector('#suivi').hidden===${!(t>=8&&t<15.25)}`));
+          document.querySelector('#suivi-ligne').hidden===${!(t>=8&&t<15.25)}`));
         const texte=await page.eval("document.querySelector('#fiche').innerText");
         if (t===11) {
           assert.equal(s.panneau,'fiche');
@@ -98,7 +100,7 @@ async function parcours(port,nom,width,height,repli=false) {
         assert.deepEqual(s.cible,depart.cible);
         assert(await page.eval(`document.body.dataset.selection==='' &&
           document.querySelector('#fiche').hidden &&
-          document.querySelector('#suivi').hidden`));
+          document.querySelector('#suivi-ligne').hidden`));
       }
       await verifierFermeture();
       await clic('#liste');

@@ -68,6 +68,8 @@ async function reprise(port,cookie,width,height,nom) {
       const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+    // Une approche de caméra en cours se termine avant l'assertion suivante.
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000);
   }
   try {
     const reponse=await brancher(page);
@@ -157,6 +159,8 @@ async function identite(port,cookie,payload) {
       const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+    // Une approche de caméra en cours se termine avant l'assertion suivante.
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000);
   }
   try {
     const reponse=await brancher(page);
@@ -194,19 +198,19 @@ async function identite(port,cookie,payload) {
     let s=await etat();
     assert.equal(s.selection,'poste-2'); assert.equal(s.suivi,A.ref); assert.equal(s.panneau,'fiche');
     assert((await texte('#fiche')).includes(A.titre));
-    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre);
+    assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+A.titre);
     // GONA ouvert : la mission A reste suivie.
     await clic('#liste');
     await clic('[data-personnage=gona]');
     s=await etat();
     assert.equal(s.panneau,'fil'); assert.equal(s.selection,'gona'); assert.equal(s.suivi,A.ref);
-    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre);
+    assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+A.titre);
     // Actualisation : A hors scène, B au même poste.
     reponse.mode='corps'; reponse.corps=P1;
     assert.equal(await page.eval('window.__sunset3d.actualiser()'),true);
     s=await etat();
     assert.equal(s.suivi,A.ref); assert.equal(s.panneau,'fil');
-    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre+' · hors scène');
+    assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+A.titre+' · hors scène');
     assert.match(await texte('#focus'),/^Mission suivie · hors scène/);
     assert((await texte('#focus')).includes(A.titre));
     // Retour : la fiche de A hors scène, jamais celle de B.
@@ -219,7 +223,7 @@ async function identite(port,cookie,payload) {
     assert(ficheHors.includes('n’occupe plus de poste dans la villa'));
     assert(!ficheHors.includes(B.titre),'jamais la mission qui occupe désormais le poste');
     assert(!ficheHors.includes(B.ref));
-    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre+' · hors scène');
+    assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+A.titre+' · hors scène');
     await page.shot(join(dossier,'bureau-hors-scene.png'));
     // A retirée du tableau : indisponibilité explicite, jamais B.
     reponse.mode='corps'; reponse.corps=P2;
@@ -232,7 +236,7 @@ async function identite(port,cookie,payload) {
     assert(ficheAbsente.includes('ne figure plus dans l’instantané actuel'));
     assert(ficheAbsente.includes('Aucune autre mission n’est affichée à sa place'));
     assert(!ficheAbsente.includes(B.titre));
-    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre+' · absente de l’instantané');
+    assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+A.titre+' · absente de l’instantané');
     assert.match(await texte('#focus'),/^Mission suivie · absente/);
     await page.shot(join(dossier,'bureau-absente.png'));
     // Retour : fermeture propre, aucune mission n'a été suivie par erreur.
@@ -270,6 +274,8 @@ async function parcours(port,cookie,V1,V2) {
       const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+    // Une approche de caméra en cours se termine avant l'assertion suivante.
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000);
   }
   try {
     const reponse=await brancher(page);
@@ -281,13 +287,13 @@ async function parcours(port,cookie,V1,V2) {
     assert.equal(V1.postes.find(p=>p.id==='poste-2').mission.ref,ACTIVE.ref);
     let s=await etat();
     assert.equal(s.suivi,''); assert.equal(s.horsScene,0);
-    assert(await page.eval("document.querySelector('#suivi').hidden"));
+    assert(await page.eval("document.querySelector('#suivi-ligne').hidden"));
     // Rejouer en réel : visite du Poste 1, libre ; aucune mission inventée.
     await page.eval('window.__sunset3d.allerA(9)');
     s=await etat();
     assert.equal(s.etape,'poste'); assert.equal(s.selection,'poste-1');
     assert.equal(s.suivi,''); assert.equal(s.visite,'poste-1');
-    assert.equal(await texte('#suivi'),'Visite guidée · Poste 1 · libre');
+    assert.equal(await texte('#suivi-ligne'),'Visite guidée · Poste 1 · libre');
     await page.eval('window.__sunset3d.allerA(11)');
     s=await etat();
     assert.equal(s.etape,'mission'); assert.equal(s.panneau,'fiche');
@@ -305,7 +311,7 @@ async function parcours(port,cookie,V1,V2) {
     await page.eval('window.__sunset3d.allerA(15.6)');
     s=await etat();
     assert.equal(s.etape,'gona'); assert.equal(s.panneau,'fil'); assert.equal(s.suivi,'');
-    assert(await page.eval("document.querySelector('#suivi').hidden"));
+    assert(await page.eval("document.querySelector('#suivi-ligne').hidden"));
     await page.eval('window.__sunset3d.allerA(19)');
     s=await etat();
     assert.equal(s.panneau,''); assert.equal(s.selection,''); assert.equal(s.suivi,'');
@@ -322,7 +328,7 @@ async function parcours(port,cookie,V1,V2) {
     assert(await page.waitFor("window.__sunset3d.etat().panneau==='fiche' && window.__sunset3d.etat().selection==='poste-1' && window.__sunset3d.etat().mode==='manuel'",15000));
     s=await etat();
     assert.equal(s.visite,'poste-1'); assert.equal(s.suivi,'');
-    assert.equal(await texte('#suivi'),'Visite guidée · Poste 1 · libre');
+    assert.equal(await texte('#suivi-ligne'),'Visite guidée · Poste 1 · libre');
     const apres=await texte('#fiche');
     assert(apres.includes('Poste libre')); assert(!apres.includes(ACTIVE.titre));
     // Tableau vide : la visite le dit, sans mission fictive.
@@ -338,7 +344,7 @@ async function parcours(port,cookie,V1,V2) {
     const vide=await texte('#fiche');
     assert(vide.includes('Poste libre'));
     assert(vide.includes('Source réelle vide'));
-    assert.equal(await texte('#suivi'),'Visite guidée · Poste 1 · libre');
+    assert.equal(await texte('#suivi-ligne'),'Visite guidée · Poste 1 · libre');
     await page.shot(join(dossier,'bureau-parcours-tableau-vide.png'));
     await page.eval('window.__sunset3d.allerA(0)');
     await clic('#liste');
@@ -362,8 +368,8 @@ async function parcoursMobile(port,cookie,V1) {
     await page.goto(url,300);
     assert(await page.waitFor("document.body.dataset.pret==='1'",20000),JSON.stringify(page.consoleErrors()));
     await page.eval('window.__sunset3d.allerA(11)');
-    assert.equal(await page.eval("document.querySelector('#suivi').innerText"),'Visite guidée · Poste 1 · libre');
-    assert.equal(await page.eval("document.querySelector('#suivi').hidden"),false);
+    assert.equal(await page.eval("document.querySelector('#suivi-ligne').innerText"),'Visite guidée · Poste 1 · libre');
+    assert.equal(await page.eval("document.querySelector('#suivi-ligne').hidden"),false);
     assert(await page.eval('document.documentElement.scrollWidth<=innerWidth'));
     const fiche=await page.eval("document.querySelector('#fiche').innerText");
     assert(fiche.includes('Poste libre')); assert(!fiche.includes('Mission suivie'));
@@ -385,6 +391,8 @@ async function retourTitre(port,cookie,payload) {
       const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+    // Une approche de caméra en cours se termine avant l'assertion suivante.
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000);
   }
   const mission=({ref,titre})=>({ref,titre,responsable:'Non renseigné',etat:'En cours',etat_code:'en_cours',
     maj:'2027-01-02T09:00:00+01:00',blocage:null,resultat:null,avancement:null,echange:[]});
@@ -413,14 +421,14 @@ async function retourTitre(port,cookie,payload) {
     let s=await etat();
     assert.equal(s.suivi,A.ref); assert.equal(s.suiviTitre,A.titre);
     assert((await texte('#fiche')).includes(A.titre));
-    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre);
+    assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+A.titre);
     // Détour par la Liste : B, au poste 4, devient la mission suivie.
     await clic('#liste');
     await clic('[data-poste=poste-4]');
     s=await etat();
     assert.equal(s.suivi,B.ref); assert.equal(s.suiviTitre,B.titre);
     assert((await texte('#fiche')).includes(B.titre));
-    assert.equal(await texte('#suivi'),'Mission suivie · '+B.titre);
+    assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+B.titre);
   }
   try {
     const reponse=await brancher(page);
@@ -449,7 +457,7 @@ async function retourTitre(port,cookie,payload) {
     assert(!fiche.includes(B.titre),'jamais le titre de B dans la fiche');
     assert(!fiche.includes(X.titre),'jamais le titre de X dans la fiche');
     assert(!fiche.includes(B.ref)); assert(!fiche.includes(X.ref));
-    const bandeau=await texte('#suivi');
+    const bandeau=await texte('#suivi-ligne');
     assert.equal(bandeau,'Mission suivie · '+A.titre+' · absente de l’instantané');
     assert(!bandeau.includes(B.titre)); assert(!bandeau.includes(X.titre));
     const resume=await texte('#focus');
@@ -468,7 +476,7 @@ async function retourTitre(port,cookie,payload) {
     s=await etat();
     assert.equal(s.suivi,B.ref); assert.equal(s.suiviTitre,B.titre); assert.equal(s.selection,'poste-4');
     assert((await texte('#fiche')).includes(B.titre));
-    assert.equal(await texte('#suivi'),'Mission suivie · '+B.titre);
+    assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+B.titre);
     // 5. Variante : au rafraîchissement A passe seulement hors scène.
     reponse.corps=D0;
     await page.goto(url,300);
@@ -488,7 +496,7 @@ async function retourTitre(port,cookie,payload) {
     assert(ficheH.includes('Hors scène · '+A.ref));
     assert(ficheH.includes('n’occupe plus de poste dans la villa'));
     assert(!ficheH.includes(B.titre)); assert(!ficheH.includes(X.titre));
-    assert.equal(await texte('#suivi'),'Mission suivie · '+A.titre+' · hors scène');
+    assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+A.titre+' · hors scène');
     const resumeH=await texte('#focus');
     assert.match(resumeH,/^Mission suivie · hors scène/);
     assert(resumeH.includes(A.titre));
@@ -523,6 +531,8 @@ async function continuite(port,cookie,payload) {
       const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+    // Une approche de caméra en cours se termine avant l'assertion suivante.
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000);
   }
   async function echap() {
     for (const type of ['keyDown','keyUp'])
@@ -677,7 +687,7 @@ async function continuite(port,cookie,payload) {
       assert(!f.includes('Visite guidée'),label+' · aucune mention de visite');
       assert(!f.includes(B.titre) && !f.includes(C.titre),label+' · jamais un autre dossier');
       assert.deepEqual([v.camera,v.cible],[cadreA.camera,cadreA.cible],label+' · cadrage de A');
-      assert.equal(await texte('#suivi'),'Mission suivie · '+titreA4,label+' · bandeau');
+      assert.equal(await texte('#suivi-ligne'),'Mission suivie · '+titreA4,label+' · bandeau');
     }
     await clic('#rejouer');
     await sleep(3000);
@@ -697,7 +707,7 @@ async function continuite(port,cookie,payload) {
     assert.equal(s.etape,'poste'); assert.equal(s.visite,'poste-1');
     assert.equal(s.suivi,A.ref,'la visite a sa propre cible');
     assert.equal(s.refVue,C.ref,'cible de visite distincte de la mission suivie');
-    assert.match(await texte('#suivi'),/^Visite guidée · Poste 1 · /);
+    assert.match(await texte('#suivi-ligne'),/^Visite guidée · Poste 1 · /);
     await clic('#retour');
     await verifierRetour('Retour à 9 s');
     await clic('#rejouer');
@@ -729,6 +739,8 @@ async function paysagePointeur(port,cookie,payload) {
       const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,...pos,button:'left',clickCount:1});
+    // Une approche de caméra en cours se termine avant l'assertion suivante.
+    await page.waitFor("!window.__sunset3d || window.__sunset3d.etat().approche === null", 4000);
   }
   try {
     const reponse=await brancher(page);
@@ -759,6 +771,7 @@ async function paysagePointeur(port,cookie,payload) {
     await page.shot(join(dossier,'paysage-844x390-ensemble-volet.png'));
     for (const type of ['mousePressed','mouseReleased'])
       await page.cmd('Input.dispatchMouseEvent',{type,x:pt.x,y:pt.y,button:'left',clickCount:1});
+    await page.waitFor("window.__sunset3d && window.__sunset3d.etat().approche === null",4000);
     s=await etat();
     assert.equal(s.selection,'technique','clic réel sur le local technique');
     assert.equal(s.panneau,'fiche');
