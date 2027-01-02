@@ -136,6 +136,7 @@
   // Panorama côtier (sunset3d-panorama.js) : fond seul, hors villa, hors clics.
   const panorama = window.SunsetPanorama?.creer(T, scene, {camera, reduit, soleil, lumiere: lumiereCiel}) ?? null;
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFSoftShadowMap;
   // Ombres recalculées seulement quand un personnage bouge (la boucle du panorama ne les refait pas).
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
@@ -144,15 +145,215 @@
   Object.assign(soleil.shadow.camera, {left:-15, right:15, top:15, bottom:-15, near:.1, far:40});
   soleil.shadow.normalBias = .025;
 
+  // Une sonde panoramique commune à la villa et aux personnages. Three préfiltre
+  // la texture équirectangulaire par rugosité (PMREM) à sa première utilisation.
+  // Le verre lit directement la version nette, sans capture de scène supplémentaire.
+  function environnement() {
+    const c = toile(512,256), g = c.getContext('2d'), rnd = graine(492);
+    const ciel = g.createLinearGradient(0,0,0,256);
+    for (const [t,couleur] of [[0,'#527aa8'],[.32,'#aad5ec'],[.47,'#fff2d6'],
+      [.5,'#ffcb94'],[.502,'#77acc0'],[.56,'#406479'],[.58,'#bda997'],[1,'#64514a']])
+      ciel.addColorStop(t,couleur);
+    g.fillStyle=ciel;
+    g.fillRect(0,0,512,256);
+    // Ligne de côte et reflets du portique dans les ouvrants.
+    for (let x=0; x<512; x+=9) {
+      const h=3+Math.floor(rnd()*18);
+      g.fillStyle=rnd()>.5 ? '#556778' : '#8296a3';
+      g.fillRect(x,128-h,8,h);
+      g.fillStyle='#ffecbf';
+      for (let y=131-h;y<128;y+=3) if (rnd()>.5) g.fillRect(x+1,y,4,1);
+    }
+    for (const x of [18,210,310,452]) {
+      g.fillStyle='#353034';
+      g.fillRect(x,69,34,91);
+      g.fillStyle='#edb577';
+      g.fillRect(x+2,71,2,82);
+      g.fillStyle='#fff5df';
+      g.fillRect(x+7,74,20,69);
+    }
+    g.fillStyle='#423b3a';
+    for (let x=0;x<512;x+=32) g.fillRect(x,81,2,68);
+    g.fillRect(0,79,512,4);
+    g.fillStyle='#fff0c8';
+    g.fillRect(0,83,512,2);
+    const carte=new T.CanvasTexture(c);
+    carte.colorSpace=T.SRGBColorSpace;
+    carte.mapping=T.EquirectangularReflectionMapping;
+    carte.wrapS=T.RepeatWrapping;
+    return carte;
+  }
+  const sonde=environnement();
+  // Le verre garde la sonde brute même si le moteur ne permet pas le préfiltrage.
+  if (renderer.extensions?.has?.('EXT_color_buffer_float') || renderer.extensions?.has?.('EXT_color_buffer_half_float'))
+    scene.environment=sonde;
+  scene.environmentIntensity=.46;
+  const teinteReflet = new T.Color(0xffefdd);
+
+  // Bruit périodique interpolé, y compris au raccord des plaquages.
+  function bruit(nx,ny,rnd) {
+    const valeurs = Float32Array.from({length:nx*ny},()=>rnd()-.5);
+    const lisser = t=>t*t*(3-2*t);
+    return (u,v)=>{
+      const x=u*nx, y=v*ny, i=Math.floor(x), j=Math.floor(y);
+      const a=(i+nx)%nx, b=(a+1)%nx, c=((j+ny)%ny)*nx, d=(c+nx)%(ny*nx);
+      const f=lisser(x-i), h=lisser(y-j);
+      return (valeurs[c+a]*(1-f)+valeurs[c+b]*f)*(1-h)+(valeurs[d+a]*(1-f)+valeurs[d+b]*f)*h;
+    };
+  }
+
+  // Coordonnées en mètres. Le canal vert de l'albédo module aussi la
+  // rugosité. Dérivées du relief précalculées une fois, normales tangentes.
+  function surface(longueur,largeur,taille,relief,roughness,metalness,echantillon) {
+    const n=taille, m=n/2, couleur=new Uint8ClampedArray(n*m*4);
+    const normales=new Uint8ClampedArray(n*m*4), hauteurs=new Float32Array(n*m);
+    for (let y=0;y<m;y++) for (let x=0;x<n;x++) {
+      const i=y*n+x, u=(x+.5)/n, v=(y+.5)/m;
+      const gris=echantillon(u,v);
+      couleur[4*i]=couleur[4*i+1]=couleur[4*i+2]=gris;
+      couleur[4*i+3]=255;
+      hauteurs[i]=gris/255*relief;
+    }
+    for (let y=0;y<m;y++) for (let x=0;x<n;x++) {
+      const i=y*n+x;
+      const dx=(hauteurs[y*n+(x+n-1)%n]-hauteurs[y*n+(x+1)%n])*n/(2*longueur);
+      const dy=(hauteurs[((y+m-1)%m)*n+x]-hauteurs[((y+1)%m)*n+x])*m/(2*largeur);
+      const k=127/Math.sqrt(1+dx*dx+dy*dy);
+      normales[4*i]=128+k*dx;
+      normales[4*i+1]=128+k*dy;
+      normales[4*i+2]=128+k;
+      normales[4*i+3]=255;
+    }
+    function carte(pixels) {
+      const t=new T.DataTexture(new Uint8Array(pixels.buffer),n,m);
+      t.wrapS=t.wrapT=T.RepeatWrapping;
+      t.magFilter=T.LinearFilter;
+      t.minFilter=T.LinearMipmapLinearFilter;
+      t.generateMipmaps=true;
+      t.anisotropy=2;
+      t.needsUpdate=true;
+      return t;
+    }
+    const map=carte(couleur);
+    map.colorSpace=T.SRGBColorSpace;
+    return {longueur,largeur,options:{map,normalMap:carte(normales),roughnessMap:map,roughness,metalness}};
+  }
+  function finitionsVilla() {
+    const rnd=graine(381), large=bruit(5,4,rnd), fin=bruit(32,25,rnd);
+    const veine=bruit(7,94,rnd), fibre=bruit(18,127,rnd);
+    const travertin=surface(2.4,1.2,512,.003,.78,0,(u,v)=>{
+      const nuage=large(u,v), grain=fin(u,v);
+      const fil=v+.095*nuage+.012*grain;
+      const pore=veine(u+.08*nuage,fil);
+      return 227+25*nuage+15*grain+(15+14*nuage)*pore+9*rnd()-(pore<-.23 && rnd()<.23 ? 38 : 0);
+    });
+    // Un seul débit de pierre sur l'arc et son retour. Les pores restent mats.
+    const comptoir={longueur:4.8,largeur:3.6,options:{...travertin.options,
+      roughnessMap:null,roughness:.74,normalScale:new T.Vector2(.5,.4)}};
+    const dallage=surface(2.4,1.2,512,.006,.56,0,(u,v)=>{
+      const joint=Math.min(Math.abs(u*2-Math.round(2*u))*256,Math.abs(v*2-Math.round(2*v))*128);
+      const dalle=(u<.5 ? 7 : 0)+(v<.5 ? 4 : -3);
+      return 222+dalle+24*large(u,v)+14*fin(u,v)+15*rnd()-(joint<1 ? 76 : joint<2 ? 13 : 0);
+    });
+    const noyer=surface(1.8,.9,512,.0016,.61,0,(u,v)=>{
+      const ondulation=large(u,v), fil=v+.055*ondulation+.004*fin(u,v);
+      return 211+33*ondulation+37*veine(u,fil)+34*fibre(u,fil+.011*ondulation)+11*rnd();
+    });
+    const brosse=surface(.48,.24,256,.00042,.39,scene.environment ? .72 : .38,(u,v)=>224+27*veine(u,v)+16*rnd());
+    const cuir=surface(.24,.12,128,.0011,.64,.02,(u,v)=>212+30*fin(u,v)+29*rnd());
+    const vague=bruit(9,24,rnd);
+    const rides=surface(2.4,1.2,256,.012,0,0,(u,v)=>128+116*vague(u,v+.08*large(u,v))+24*fin(u,v));
+    return {travertin,comptoir,dallage,noyer,brosse,cuir,ondes:rides.options.normalMap};
+  }
+  const matieres=finitionsVilla();
+
+  // Congé optique sur deux bandes de largeur métrique. Les faces restent
+  // dans les plans des boîtes d'origine, y compris pour les rayons de sélection.
+  function finition(mesh,matiere,r=0) {
+    const {x:w,y:h,z:d}=mesh.scale, origine=mesh.position;
+    const geo=mesh.geometry===cube ? new T.BoxGeometry(1,1,1,3,3,3) : mesh.geometry.clone();
+    const {position,normal,uv}=geo.attributes;
+    const p=vec(), n=vec(), bord=vec();
+    for (let i=0;i<position.count;i++) {
+      p.fromBufferAttribute(position,i);
+      n.fromBufferAttribute(normal,i);
+      if (mesh.geometry===cube) {
+        bord.set(0,0,0);
+        for (const axe of ['x','y','z']) {
+          if (Math.abs(p[axe])>.49) bord[axe]=Math.sign(p[axe])*mesh.scale[axe];
+          else p[axe]=Math.sign(p[axe])*(.5-Math.min(.28,r/mesh.scale[axe]));
+        }
+        position.setXYZ(i,p.x,p.y,p.z);
+        bord.normalize();
+        normal.setXYZ(i,bord.x,bord.y,bord.z);
+      }
+      if (matiere && geo instanceof T.SphereGeometry) {
+        uv.setXY(i,uv.getX(i)*Math.PI*w/matiere.longueur,uv.getY(i)*Math.PI*h*.5/matiere.largeur);
+      } else if (matiere && geo instanceof T.CylinderGeometry && !n.y && geo.parameters.thetaLength===2*Math.PI) {
+        uv.setXY(i,uv.getX(i)*Math.PI*w/matiere.longueur,p.y*h/matiere.largeur);
+      } else if (matiere) {
+        const x=p.x*w+origine.x, y=p.y*h+origine.y, z=p.z*d+origine.z;
+        const lateral=Math.abs(n.x)>.9 && mesh.geometry===cube;
+        uv.setXY(i,(lateral ? -z : x)/matiere.longueur,(Math.abs(n.y)>.9 ? -z : y)/matiere.largeur);
+      }
+    }
+    mesh.geometry=geo;
+    if (matiere) Object.assign(mesh.material,matiere.options);
+    return mesh;
+  }
+
   const pierre = 0xe6e5e3, sol = 0x99999e, metal = 0x56565e, encre = 0x34343b;
-  const vitrage = 0x8794a0;
+  const laiton = 0xd8aa72;
   const cube = new T.BoxGeometry(), obstacles = [], cibles = [], opaques = [];
-  function bloc(x,y,z,w,h,d,c, {id, verre=0, parent=scene, solide=true, geo=cube} = {}) {
-    const mesh = new T.Mesh(geo, new T.MeshStandardMaterial({
-      color:c, transparent:!!verre, opacity:verre || 1, depthWrite:!verre
-    }));
+
+  // Réflexion de Fresnel sur la face extérieure, sans passe de transmission.
+  // Une seule lecture de la sonde, en coordonnées monde même sur les vantaux.
+  function verreClair(densite,eau) {
+    return new T.ShaderMaterial({
+      transparent:true, depthWrite:false,
+      uniforms:{sonde:{value:sonde}, teinte:{value:teinteReflet}, densite:{value:densite},
+        eau:{value:eau ? 1 : 0}, ondes:{value:matieres.ondes}},
+      vertexShader:`
+        varying vec3 vNormale, vVue;
+        varying vec2 vSurface;
+        void main() {
+          vec4 p = modelViewMatrix * vec4(position,1.);
+          vNormale = normalMatrix * normal;
+          vVue = -p.xyz;
+          vSurface = uv * vec2(7.1/2.4,3.3/1.2);
+          gl_Position = projectionMatrix * p;
+        }`,
+      fragmentShader:`
+        #include <common>
+        uniform sampler2D sonde, ondes;
+        uniform vec3 teinte;
+        uniform float densite, eau;
+        varying vec3 vNormale, vVue;
+        varying vec2 vSurface;
+        void main() {
+          vec3 n = normalize(vNormale), v = normalize(vVue);
+          if (eau > .5) {
+            vec2 pente = texture2D(ondes,vSurface).xy * 2. - 1.;
+            n = normalize(n + mat3(viewMatrix) * vec3(pente.x,0.,-pente.y));
+          }
+          float f = F_Schlick(.04,1.,saturate(dot(n,v)));
+          vec3 r = inverseTransformDirection(reflect(-v,n),viewMatrix);
+          vec3 ciel = texture2D(sonde,equirectUv(r)).rgb * teinte;
+          vec3 absorption = mix(vec3(.032,.105,.129),vec3(.014,.23,.27),eau);
+          float alpha = densite * .26 + .07 + f * .56 + eau * .23;
+          gl_FragColor = vec4(mix(absorption,ciel,min(1.,.46+f)),alpha);
+          #include <colorspace_fragment>
+        }`
+    });
+  }
+  const vitrage=verreClair(.42,false), cloison=verreClair(.22,false), eau=verreClair(.22,true);
+  function bloc(x,y,z,w,h,d,c, {id, parent=scene, solide=true, geo=cube, surface, bord=0} = {}) {
+    const mat = c instanceof T.Material ? c : new T.MeshStandardMaterial({color:c});
+    const verre=mat.transparent;
+    const mesh = new T.Mesh(geo, mat);
     mesh.position.set(x,y,z);
     mesh.scale.set(w,h,d);
+    if (surface || bord) finition(mesh,surface,bord);
     mesh.castShadow = mesh.receiveShadow = !verre;
     parent.add(mesh);
     if (!verre) opaques.push(mesh);
@@ -163,70 +364,121 @@
     if (parent === scene && solide) obstacles.push({x,y,z,w,h,d});
     return mesh;
   }
+  // Occlusion indirecte des appuis fixes. Une carte à un canal par niveau,
+  // partagée entre les dalles via un second jeu d'UV, indépendant de leur grain.
+  function contacts(x0,z0,w,d,resolution,appuis) {
+    const pas=w/resolution, lignes=Math.ceil(d/pas);
+    const pixels=new Uint8Array(resolution*lignes).fill(255);
+    for (const [x,z,l,p,rayon,force] of appuis) {
+      const u=x-x0, v=z-z0;
+      const gauche=Math.max(0,Math.floor((u-l/2-rayon)/pas));
+      const haut=Math.max(0,Math.floor((v-p/2-rayon)/pas));
+      const droite=Math.min(resolution,(u+l/2+rayon)/pas);
+      const bas=Math.min(lignes,(v+p/2+rayon)/pas);
+      for (let j=haut;j<bas;j++) for (let i=gauche;i<droite;i++) {
+        const dx=Math.max(0,Math.abs((i+.5)*pas-u)-l/2);
+        const dz=Math.max(0,Math.abs((j+.5)*pas-v)-p/2);
+        const t=Math.max(0,1-Math.sqrt(dx*dx+dz*dz)/rayon);
+        pixels[j*resolution+i]*=1-force*t*t;
+      }
+    }
+    const carte=new T.DataTexture(pixels,resolution,lignes,T.RedFormat);
+    carte.channel=1;
+    carte.minFilter=carte.magFilter=T.LinearFilter;
+    carte.needsUpdate=true;
+    return mesh=>{
+      const {position}=mesh.geometry.attributes;
+      const uv=new T.BufferAttribute(new Float32Array(position.count*2),2);
+      for (let i=0;i<position.count;i++) {
+        uv.setXY(i,(mesh.position.x+position.getX(i)*mesh.scale.x-x0)/w,
+          (mesh.position.z+position.getZ(i)*mesh.scale.z-z0)/(lignes*pas));
+      }
+      mesh.geometry.setAttribute('uv1',uv);
+      mesh.material.aoMap=carte;
+      return mesh;
+    };
+  }
   const largeur = demiLargeur*2;
-  bloc(0,-.2,0,largeur,.4,avant-fond,sol,{solide:false});
-  bloc(0,1.35,fond,largeur,2.7,.18,pierre);
-  bloc(-demiLargeur,1.35,0,.18,2.7,avant-fond,pierre);
-  bloc(demiLargeur,1.35,(seuil+fond)/2,.18,2.7,seuil-fond,pierre);
+  const calcaire=0xf2e5cf, bronze=0x796455;
+  const pierreClaire={surface:matieres.travertin,bord:.009};
+  const cadre={surface:matieres.brosse,bord:.005};
+  const bois={surface:matieres.noyer,bord:.006};
+  const solVilla=contacts(-demiLargeur,fond,largeur,avant-fond,1024,[
+    [0,fond,largeur,.18,.65,.82],[-11,0,.18,14,.62,.8],[11,-2.5,.18,9,.62,.8],
+    [1,-5.5,7.8,2.9,1.75,.53],[-5.7,-5.5,5.4,2,.47,.86],
+    [-2.7,-5.5,.35,.35,.44,.88],[4.7,-5.5,.35,.35,.44,.88],
+    [6.6,4.6,7.6,3.8,.4,.76],[8.6,-4,2.5,1.3,.57,.88],
+    [-7.55,5.14,2.3,.73,.6,.78],[-8.8,3.6,1,1.6,.46,.85],
+    ...[-1,1].map(s=>[s*(demiLargeur+passage)/2,seuil,demiLargeur-passage,.11,.24,.68]),
+    ...Object.entries(postes).filter(([id])=>id.startsWith('poste-')).map(([, [x,z]])=>[x,z,2.44,1.08,.32,.88])
+  ]);
+  solVilla(bloc(0,-.2,0,largeur,.4,avant-fond,0xc0b6aa,{solide:false,surface:matieres.dallage,bord:.012}));
+  bloc(0,1.35,fond,largeur,2.7,.18,calcaire,pierreClaire);
+  bloc(-demiLargeur,1.35,0,.18,2.7,avant-fond,calcaire,pierreClaire);
+  bloc(demiLargeur,1.35,(seuil+fond)/2,.18,2.7,seuil-fond,calcaire,pierreClaire);
   // Le portique prolonge l’aile ouest devant la baie, en retour sur le patio.
-  bloc(-6.9,2.85,avant,8.2,.15,.25,pierre);
-  bloc(-2.8,2.85,(avant+seuil)/2,.25,.15,avant-seuil,pierre);
-  bloc(-2.8,1.4,avant,.18,2.8,.18,metal);
+  bloc(-6.9,2.85,avant,8.2,.15,.25,calcaire,pierreClaire);
+  bloc(-2.8,2.85,(avant+seuil)/2,.25,.15,avant-seuil,calcaire,pierreClaire);
+  bloc(-2.8,1.4,avant,.18,2.8,.18,bronze,cadre);
   // Dalles de circulation et bassin du patio.
-  for (let z=avant-1; z>fond; z-=2) bloc(0,.01,z,2.6,.02,1.94,pierre,{solide:false});
-  bloc(6.6,.09,4.6,7.6,.18,3.8,pierre);
-  bloc(6.6,.19,4.6,7.1,.04,3.3,metal);
-  bloc(6.6,.23,4.6,7.1,.04,3.3,pierre,{verre:.22});
+  for (let z=avant-1; z>fond; z-=2) solVilla(bloc(0,.01,z,2.6,.02,1.94,calcaire,{...pierreClaire,solide:false}));
+  bloc(6.6,.09,4.6,7.6,.18,3.8,calcaire,pierreClaire);
+  bloc(6.6,.19,4.6,7.1,.04,3.3,0x21788a,{surface:matieres.dallage,bord:.005});
+  bloc(6.6,.23,4.6,7.1,.04,3.3,eau);
   const vantaux = [];
   bloc(0,.022,seuil,2*passage,.004,.30,metal,{solide:false});
   bloc(0,.028,seuil,2*passage,.012,.25,0xffffff,{solide:false});
-  bloc(0,2.525,seuil,2*passage,.55,.07,vitrage,{verre:.42});
+  bloc(0,2.525,seuil,2*passage,.55,.07,vitrage);
   // Traverses de baie : une par vitrage fixe, la porte centrale reste libre.
   const traverses=[-1,1].map(signe=>{
     const l = demiLargeur-passage;
-    const t=bloc(signe*(passage+l/2),2.25,seuil,l,.1,.12,metal);
+    const t=bloc(signe*(passage+l/2),2.25,seuil,l,.1,.12,bronze,cadre);
     t.name='traverse';
     return t;
   });
   for (const signe of [-1,1]) {
     const l = demiLargeur-passage;
-    bloc(signe*(passage+l/2),1.4,seuil,l,2.8,.07,vitrage,{verre:.42});
-    for (let i=0; i<=3; i++) bloc(signe*(passage+l*i/3),1.4,seuil,.12,2.8,.12,metal);
+    bloc(signe*(passage+l/2),1.4,seuil,l,2.8,.07,vitrage);
+    for (let i=0; i<=3; i++) bloc(signe*(passage+l*i/3),1.4,seuil,.12,2.8,.12,bronze,cadre);
 
     const parent = new T.Group(), w = passage-.06;
     parent.position.set(signe*w,0,seuil);
     parent.rotation.y = signe*T.MathUtils.degToRad(83);
     scene.add(parent);
     const milieu = -signe*w/2;
-    bloc(milieu,1.12,0,w-.1,2.06,.035,vitrage,{parent,verre:.42});
-    for (const y of [.065,2.175]) bloc(milieu,y,0,w,.05,.06,metal,{parent});
-    for (const x of [.025,w-.025]) bloc(-signe*x,1.12,0,.05,2.06,.06,metal,{parent});
+    bloc(milieu,1.12,0,w-.1,2.06,.035,vitrage,{parent});
+    for (const y of [.065,2.175]) bloc(milieu,y,0,w,.05,.06,bronze,{parent,...cadre});
+    for (const x of [.025,w-.025]) bloc(-signe*x,1.12,0,.05,2.06,.06,bronze,{parent,...cadre});
     const poignee = -signe*(w-.14);
-    for (const y of [.82,1.32]) bloc(poignee,y,.06,.035,.035,.1,encre,{parent});
-    bloc(poignee,1.07,.11,.045,.56,.045,encre,{parent});
+    for (const y of [.82,1.32]) bloc(poignee,y,.06,.035,.035,.1,bronze,{parent,...cadre});
+    bloc(poignee,1.07,.11,.045,.56,.045,laiton,{parent,...cadre});
     // Enveloppe conservatrice après rotation, poignée comprise.
     vantaux.push(new T.Box3().setFromObject(parent));
   }
-  const linteau=bloc(0,2.85,seuil,largeur,.15,.25,pierre);
+  const linteau=bloc(0,2.85,seuil,largeur,.15,.25,calcaire,pierreClaire);
   linteau.name='linteau';
   const bandeau=[...traverses,linteau];
-  bloc(7,1.4,-4,.09,2.8,6,pierre,{verre:.22});
-  bloc(9,1.4,-1,4,2.8,.08,pierre,{verre:.22});
-  bloc(7,1.4,-1,.12,2.8,.12,metal);
-  bloc(9,2.8,-1,4,.1,.14,metal);
-  bloc(7,2.8,-4,.14,.1,6,metal);
+  bloc(7,1.4,-4,.09,2.8,6,cloison);
+  bloc(9,1.4,-1,4,2.8,.08,cloison);
+  bloc(7,1.4,-1,.12,2.8,.12,bronze,cadre);
+  bloc(9,2.8,-1,4,.1,.14,bronze,cadre);
+  bloc(7,2.8,-4,.14,.1,6,bronze,cadre);
   for (let i=1; i<=15; i++) {
     const h = etage*i/15;
     // Palier libre à gauche de la première marche.
     const x=-8.4+(i-.5)*.36;
-    bloc(x,h/2,-5.5,.36,h,2,metal);
-    bloc(x,h,-5.5,.36,.04,2,0xbcbcc0);
+    bloc(x,h/2,-5.5,.36,h,2,0x684132,bois);
+    bloc(x,h,-5.5,.36,.04,2,calcaire,pierreClaire);
   }
-  bloc(1,etage-.15,-5.4,8,.3,3.2,pierre);
-  for (const x of [-2.7,4.7]) bloc(x,1.4,-5.5,.35,2.8,.35,metal);
-  bloc(1,etage+.45,-3.85,8,.9,.05,pierre,{verre:.22});
-  for (const x of [-2.96,1,4.96]) bloc(x,etage+.45,-3.85,.08,.9,.08,metal);
-  bloc(1,etage+.92,-3.85,8,.05,.07,metal);
+  const parquet=contacts(-3,-7,8,3.2,512,[
+    [0,-5.43,2.45,.4,.7,.56],[-1.12,-5.34,.12,.42,.23,.9],[1.12,-5.34,.12,.42,.23,.9],
+    [1,-3.85,8,.05,.24,.68]
+  ]);
+  parquet(bloc(1,etage-.15,-5.4,8,.3,3.2,0xc28b62,bois));
+  for (const x of [-2.7,4.7]) bloc(x,1.4,-5.5,.35,2.8,.35,bronze,cadre);
+  bloc(1,etage+.45,-3.85,8,.9,.05,cloison);
+  for (const x of [-2.96,1,4.96]) bloc(x,etage+.45,-3.85,.08,.9,.08,bronze,cadre);
+  bloc(1,etage+.92,-3.85,8,.05,.07,laiton,cadre);
   // Secteurs arrondis (rayon 0,5 sur une base unitaire) : comptoir d’accueil et bureau de la mezzanine.
   // L’arc est centré sur +Z (l’entrée) : la courbe regarde le visiteur et la salle.
   const arcAccueil = new T.CylinderGeometry(.5,.5,1,28,1,false,-1.05,2.1);
@@ -237,25 +489,28 @@
   meuble.position.copy(placeGona);
   scene.add(meuble);
   meuble.add(fauteuil, moniteur);
-  const poser = (parent, x,y,z,w,h,d,c,geo) => bloc(x,y,z,w,h,d,c,{parent,geo,id:'gona'});
+  const poser = (parent, x,y,z,w,h,d,c,geo,finition) => bloc(x,y,z,w,h,d,c,{parent,geo,id:'gona',...finition});
   const ovale = new T.SphereGeometry(.5,32,20);
   const rond = new T.CylinderGeometry(.5,.5,1,24);
-  const cuir = 0x482437, laiton = 0xb27a48;
-  poser(meuble,0,.69,.27,3.6,.068,1.08,0xe3c4ab,arcBureau).name='mezzanine-bureau';
-  for (const x of [-1.12,1.12]) poser(meuble,x,.33,.51,.12,.66,.42,encre);
+  const cuir = 0x602f35;
+  const plateau=contacts(-1.8,.27,3.6,.54,512,[
+    [.526,.51,.18,.1,.076,.95],[.308,.35,.052,.082,.034,.88]
+  ]);
+  plateau(poser(meuble,0,.69,.27,3.6,.068,1.08,0xbd8054,arcBureau,bois)).name='mezzanine-bureau';
+  for (const x of [-1.12,1.12]) poser(meuble,x,.33,.51,.12,.66,.42,bronze,cube,cadre);
   poser(fauteuil,0,.05,0,.56,.05,.56,encre,rond);
-  poser(fauteuil,0,.23,0,.092,.35,.092,laiton,rond);
-  poser(fauteuil,0,.4,.046,.53,.115,.49,cuir,ovale);
+  poser(fauteuil,0,.23,0,.092,.35,.092,laiton,rond,cadre);
+  poser(fauteuil,0,.4,.046,.53,.115,.49,cuir,ovale,{surface:matieres.cuir});
   // Laisser passer le dos du blazer quand l’épaule droite recule.
-  const dossierFauteuil = poser(fauteuil,0,.71,-.236,.508,.72,.125,cuir,ovale);
+  const dossierFauteuil = poser(fauteuil,0,.71,-.236,.508,.72,.125,cuir,ovale,{surface:matieres.cuir});
   dossierFauteuil.name = 'Dossier · fauteuil';
   dossierFauteuil.rotation.x=-.13;
-  poser(fauteuil,0,.72,-.281,.065,.66,.076,laiton).rotation.x=-.13;
+  poser(fauteuil,0,.72,-.281,.065,.66,.076,laiton,cube,cadre).rotation.x=-.13;
   moniteur.position.set(.526,0,.51);
   moniteur.rotation.y=.62;
   poser(moniteur,0,.737,0,.235,.026,.13,encre,rond);
-  poser(moniteur,0,.816,0,.042,.16,.031,laiton);
-  poser(moniteur,0,.962,0,.568,.336,.032,0x1d2634).name='Moniteur · bureau';
+  poser(moniteur,0,.816,0,.042,.16,.031,laiton,cube,cadre);
+  poser(moniteur,0,.962,0,.568,.336,.032,0x495362,cube,cadre).name='Moniteur · bureau';
   const dalleHermes = poser(moniteur,0,.962,-.017,.544,.312,.004,0x153648);
   dalleHermes.name = 'Hermès · dalle';
   dalleHermes.material.emissive.setHex(0x1d5162);
@@ -266,7 +521,7 @@
   poser(meuble,.308,.752,.373,.007,.004,.024,laiton,ovale);
   const refletEcran = new T.PointLight(0x82dfff,0,.78,1.6);
   refletEcran.position.set(.28,1.075,.29);
-  const contreJour = new T.PointLight(0xff9a52,.74,1.75,1.6);
+  const contreJour = new T.PointLight(0xffdfbb,.52,1.75,1.6);
   contreJour.position.set(-.37,1.55,-.39);
   meuble.add(refletEcran,contreJour);
 
@@ -291,16 +546,17 @@
   for (const [id,[x,z]] of Object.entries(postes)) {
     if (id === 'reception') {
       // Comptoir courbe : corps et plateau en arc, retour droit à l’ouest (identique à la V1).
-      bloc(x,.48,z-.55,3.9,.96,2.7,pierre,{id,geo:arcAccueil}).name='accueil-courbe';
-      bloc(x,1,z-.55,4.05,.09,2.85,metal,{id,geo:arcAccueil}).name='accueil-plateau';
-      bloc(x-1.25,.48,z-1.4,1,.96,1.6,pierre,{id});
-      bloc(x-1.25,1,z-1.5,1.2,.09,1.65,metal,{id});
+      bloc(x,.48,z-.55,3.9,.96,2.7,0x996342,{id,geo:arcAccueil,...bois}).name='accueil-courbe';
+      const pierreAccueil=0xd4c7b3;
+      bloc(x,1,z-.55,4.05,.09,2.85,pierreAccueil,{id,geo:arcAccueil,surface:matieres.comptoir}).name='accueil-plateau';
+      bloc(x-1.25,.48,z-1.4,1,.96,1.6,0x996342,{id,...bois});
+      bloc(x-1.25,1,z-1.5,1.2,.09,1.65,pierreAccueil,{id,surface:matieres.comptoir,bord:.009});
       continue;
     }
     if (id === 'technique') {
       for (const dx of [-.65,.65]) {
-        bloc(x+dx,1.1,z,1.12,2.2,1.3,metal,{id});
-        for (let i=0; i<6; i++) bloc(x+dx,.4+i*.29,z+.66,.91,.18,.04,encre,{id});
+        bloc(x+dx,1.1,z,1.12,2.2,1.3,0x54606b,{id,...cadre});
+        for (let i=0; i<6; i++) bloc(x+dx,.4+i*.29,z+.66,.91,.18,.04,encre,{id,bord:.004});
       }
       continue;
     }
@@ -371,33 +627,86 @@
     couronne(838, 244, 1.15, .12);
     return c;
   }
-  // Reflets sur les vitres : bandes obliques chaudes, horizon et halo du couchant, palmes très douces.
+  // Léger retour de lumière au bord des parcloses. L'horizon et la côte
+  // réfléchis sont fournis par la sonde, jamais imprimés sur les vitres.
   function peindreReflets() {
-    const c = toile(512, 256), g = c.getContext('2d'), rnd = graine(131);
-    g.clearRect(0, 0, 512, 256);
-    for (let i = 0; i < 9; i++) {
-      const x = 20 + rnd() * 470, w = 6 + rnd() * 30;
-      const d = g.createLinearGradient(x, 0, x + 120, 256);
-      d.addColorStop(0, 'rgba(255,255,255,0)');
-      d.addColorStop(.48, 'rgba(255,255,255,' + (.16 + .3 * rnd()).toFixed(2) + ')');
-      d.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = d;
-      g.beginPath(); g.moveTo(x, 0); g.lineTo(x + w, 0); g.lineTo(x + w - 96, 256); g.lineTo(x - 96, 256);
-      g.closePath(); g.fill();
+    const c=toile(256,128), g=c.getContext('2d');
+    for (const [x,y] of [[256,0],[0,128]]) {
+      const d=g.createLinearGradient(0,0,x,y);
+      for (const [t,a] of [[0,.5],[.009,.12],[.054,0],[.94,0],[.993,.09],[1,.38]])
+        d.addColorStop(t,'rgba(255,255,255,'+a+')');
+      g.fillStyle=d;
+      g.fillRect(0,0,256,128);
     }
-    const h = g.createLinearGradient(0, 196, 0, 256);
-    h.addColorStop(0, 'rgba(255,255,255,0)'); h.addColorStop(.55, 'rgba(255,255,255,.35)');
-    h.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = h; g.fillRect(0, 196, 512, 60);
-    const halo = g.createRadialGradient(150, 226, 0, 150, 226, 120);
-    halo.addColorStop(0, 'rgba(255,255,255,.8)'); halo.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = halo; g.beginPath(); g.arc(150, 226, 120, 0, Math.PI * 2); g.fill();
     return c;
+  }
+
+  // Habillages seuls, hors obstacles et cibles. Regrouper les profils répétés
+  // par finition et par zone pour conserver le rejet hors champ au bureau.
+  function profils(parent,mat,pieces) {
+    const lot=new T.InstancedMesh(cube,mat,pieces.length);
+    const pose=new T.Matrix4();
+    pieces.forEach(([x,y,z,w,h,d,angle=0],i)=>{
+      pose.makeRotationY(angle).scale(vec(w,h,d)).setPosition(x,y,z);
+      lot.setMatrixAt(i,pose);
+    });
+    parent.add(lot);
+  }
+  function menuiserie(groupe) {
+    const champagne=new T.MeshStandardMaterial({color:laiton,metalness:scene.environment ? .78 : .4,roughness:.27});
+    const joint=new T.MeshStandardMaterial({color:0x211c1c,roughness:.66});
+    const ruban=new T.MeshBasicMaterial({color:0xffd69a});
+    const listels=[], rainures=[], balisage=[];
+    for (const s of [-1,1]) {
+      const l=demiLargeur-passage;
+      rainures.push([s*(passage+l/2),.036,seuil,l,.072,.15]);
+      listels.push([s*(passage+l/2),.065,seuil+.077,l,.009,.005]);
+      for (let i=0;i<=3;i++) {
+        const x=s*(passage+l*i/3);
+        rainures.push([x,1.4,seuil,.15,2.77,.086]);
+        listels.push([x-.043,1.4,seuil+.061,.012,2.77,.004]);
+      }
+      listels.push([s*1.323,.003,0,.014,.005,13.95]);
+      // Rebord affleurant à la ligne d'eau, à l'intérieur de la margelle.
+      rainures.push([6.6,.215,4.6+s*1.69,7.26,.072,.078],[6.6+s*3.59,.215,4.6,.078,.072,3.302]);
+      listels.push([6.6,.253,4.6+s*1.69,7.26,.006,.02],[6.6+s*3.59,.253,4.6,.02,.006,3.36]);
+    }
+    // Panneaux de pierre, plinthes en retrait et nez de marche éclairés.
+    for (let i=1;i<11;i++) rainures.push([-11+2*i,1.36,-6.907,.012,2.66,.009]);
+    for (let i=1;i<7;i++) rainures.push([-10.907,1.36,-7+2*i,.009,2.66,.012]);
+    rainures.push([0,.058,-6.89,21.82,.116,.045],[-10.89,.058,0,.045,.116,13.85],
+      [1,2.82,-3.79,8,.085,.028]);
+    listels.push([1,2.87,-3.789,8,.016,.03]);
+    balisage.push([1,2.786,-3.77,7.92,.013,.012]);
+    for (let i=0;i<15;i++) balisage.push([-8.404+.36*i,.166+.2*i,-5.5,.008,.012,1.86]);
+    profils(groupe,joint,rainures);
+    profils(groupe,champagne,listels);
+    profils(groupe,ruban,balisage);
+
+    // Claustra de fond sous la mezzanine et cannelures du comptoir cintré.
+    const lattes=[];
+    for (let i=0;i<96;i++) lattes.push([-2.47+i*.073,1.4,-6.852,.056,2.54,.103]);
+    for (let i=-29;i<=29;i++) {
+      const a=i*.035;
+      lattes.push([postes.reception[0]+1.955*Math.sin(a),.483,postes.reception[1]-.55+1.356*Math.cos(a),
+        .041,.828,.027,Math.atan(.69*Math.tan(a))]);
+    }
+    profils(groupe,new T.MeshStandardMaterial({color:0x75442d,roughness:.52}),lattes);
+
+    // Marqueterie du bureau et découpes de ventilation à l'arrière du moniteur.
+    const filet=new T.Mesh(new T.CylinderGeometry(.5,.5,1,26,1,true,-1,2),champagne);
+    filet.position.set(0,.676,.27);
+    filet.scale.set(3.606,.006,1.085);
+    meuble.add(filet);
+    profils(moniteur,champagne,[[0,1.121,.0166,.55,.002,.0015],
+      [-.275,.962,.0166,.002,.32,.0015],[.275,.962,.0166,.002,.32,.0015]]);
+    profils(moniteur,joint,Array.from({length:74},(_,i)=>[-.2555+i*.007,1.094,.0166,.003,.017,.0015]));
   }
   const identite = (() => {
     const groupe = new T.Group();
     groupe.name = 'identite';
     scene.add(groupe);
+    menuiserie(groupe);
     const decor = (mat, geo, x, y, z, w, h, d, ry = 0) => {
       const m = new T.Mesh(geo, mat);
       m.position.set(x, y, z);
@@ -415,8 +724,8 @@
     rampeAccueil.name = 'accueil-rampe-ambre';
     const socleAccueil = decor(matAmbre, arcAccueil, postes.reception[0], .045, postes.reception[1] - .55, 3.94, .03, 2.74);
     socleAccueil.name = 'accueil-socle-ambre';
-    const lumiereAmbre = new T.PointLight(0xffb45a, 12, 11, 1.4);
-    lumiereAmbre.position.set(-7.1, 1.8, 5.1);
+    const lumiereAmbre = new T.PointLight(0xffc789, 5.3, 6, 1.7);
+    lumiereAmbre.position.set(-7.1, 2.45, 5.1);
     lumiereAmbre.name = 'accueil-lampe-ambre';
     groupe.add(lumiereAmbre);
 
@@ -430,7 +739,7 @@
       liseres.push(m);
     }
     const lampesCyan = [[-3.7, 2.5, -1.2], [3.7, 2.5, -.1]].map(([x, y, z], i) => {
-      const l = new T.PointLight(0x3fe7ff, 5, 8, 1.7);
+      const l = new T.PointLight(0x69daff, 3.6, 5.6, 1.8);
       l.position.set(x, y, z);
       l.name = 'ilot-lampe-cyan-' + (i + 1);
       groupe.add(l);
@@ -444,8 +753,8 @@
     //     qui détache la silhouette de GONA en volume devant la mer.
     decor(matAmbre, arcBureau, 0, etage + .646, -5.58, 3.62, .018, 1.09).name = 'mezzanine-rampe-bureau';
     decor(matAmbre, cube, 1, etage + .022, -3.9, 7.8, .028, .04).name = 'mezzanine-rampe-garde-corps';
-    const lumiereMezzanine = new T.PointLight(0xffce98, 3.2, 9, 1.6);
-    lumiereMezzanine.position.set(1.25, 5.55, -4.4);
+    const lumiereMezzanine = new T.PointLight(0xffdbb0, 3.2, 6, 1.8);
+    lumiereMezzanine.position.set(1.68, 5.48, -4.36);
     lumiereMezzanine.name = 'mezzanine-lampe-doree';
     groupe.add(lumiereMezzanine);
 
@@ -499,9 +808,13 @@
       const lune = A.lune ?? 0, hauteur = A.hauteur ?? 30;
       const rasance = Math.min(1, Math.max(.12, (38 - hauteur) / 28));
       const jour = 1 - lune;
-      contreJour.intensity = .22 + .73 * rasance * jour;
       const s = A.soleil || [1, .87, .75, 2];
       soleilRasant.color.setRGB(s[0], s[1], s[2], T.SRGBColorSpace);
+      // Garder les reflets lisibles au crépuscule sans éclairer la nuit comme le jour.
+      teinteReflet.copy(soleilRasant.color).multiplyScalar(.38+.62*jour);
+      scene.environmentIntensity=.19+.27*jour;
+      contreJour.color.copy(soleilRasant.color);
+      contreJour.intensity=.39+.43*rasance*jour;
       soleilRasant.intensity = Number((.9 * rasance * jour * (s[3] / 2.2)).toFixed(3));
       const o = Number((.06 + .44 * rasance * jour).toFixed(3));
       matOmbres.opacity = o;
@@ -1463,7 +1776,12 @@
       if (reste > 0 && id === pulse.id && ecrans.get(id) === mesh)
         mesh.material.emissive.add(teintePulse.setHex(0x49e9ff).multiplyScalar(.5 + 1.6 * reste));
     }
-    if (panorama) panorama.rafraichir(camera);
+    if (panorama) {
+      panorama.rafraichir(camera);
+      // Le panorama vient de poser les intensités absolues de la palette.
+      // Compenser le ciel diffus déjà présent dans la sonde, y compris au bureau.
+      if (scene.environment) lumiereCiel.intensity*=.66;
+    }
     rafraichirIdentite();
     renderer.render(scene,camera);
     Object.assign(document.body.dataset,{etape,selection,panneau,pret:'1'});

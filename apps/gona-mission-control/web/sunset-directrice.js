@@ -33,6 +33,20 @@ function profil(sections, y) {
   });
 }
 
+// Deux plages d'indices sur les mêmes sommets, normales et morphs. Seuil en
+// mètres à 46° de champ vertical, corrigé selon la focale de la caméra.
+const demiChamp = Math.tan(23 * PI / 180);
+function niveauDetail(mesh, distance, fin, loin) {
+  const geo = mesh.geometry;
+  geo.setDrawRange(0, fin);
+  mesh.onBeforeRender = (renderer, scene, camera) => {
+    const p = mesh.matrixWorld.elements, q = camera.matrixWorld.elements;
+    const seuil = distance * camera.projectionMatrix.elements[5] * demiChamp;
+    const large = (p[12] - q[12]) ** 2 + (p[13] - q[13]) ** 2 + (p[14] - q[14]) ** 2 > seuil ** 2;
+    geo.setDrawRange(large ? fin : 0, large ? loin : fin);
+  };
+}
+
 function atelier(T) {
   const teinte = hex => new T.Color(hex);
   function pivot(parent, nom, x, y, z) {
@@ -45,8 +59,8 @@ function atelier(T) {
 
   // Chaque échantillon renvoie [x,y,z,couleur,u?,v?]. La seconde pose est
   // calculée une seule fois. Three interpole positions et normales sur le GPU.
-  function lot(parent, nom, matiere, mouvement) {
-    const sommets = [], cible = [], couleurs = [], uv = [], indices = [];
+  function lot(parent, nom, matiere, mouvement, distance = 0) {
+    const sommets = [], cible = [], couleurs = [], uv = [], indices = [], lointains = [];
     function grille(nx, ny, point, boucle = false) {
       const pas = boucle ? nx : nx + 1, debut = sommets.length / 3;
       for (let j = 0; j <= ny; j++) {
@@ -56,23 +70,34 @@ function atelier(T) {
           sommets.push(x, y, z);
           couleurs.push(c.r, c.g, c.b);
           if (s !== undefined) uv.push(s, t);
+          // Projection locale au repos, solidaire des morphs (mâchoire, plis).
+          else if (matiere.map) uv.push(x + .47 * z, y - .36 * z);
           if (mouvement) {
             const p = point(u, v, 1);
             cible.push(p[0], p[1], p[2]);
           }
-          if (i < nx && j < ny) {
-            const a = debut + j * pas + i, b = debut + j * pas + (i + 1) % pas;
-            indices.push(a, b, a + pas, b, b + pas, a + pas);
+        }
+      }
+      function trianguler(liste, dx, dy) {
+        for (let j = 0; j < ny; j += dy) {
+          const ligne = debut + j * pas, saut = pas * Math.min(dy, ny - j);
+          for (let i = 0; i < nx; i += dx) {
+            const a = ligne + i, b = ligne + Math.min(nx, i + dx) % pas;
+            liste.push(a, b, a + saut, b, b + saut, a + saut);
           }
         }
       }
+      trianguler(indices, 1, 1);
+      if (distance) trianguler(lointains, nx >= 12 ? 2 : 1, ny >= 10 ? 2 : 1);
     }
 
     // Fuseau passant par des sections [x,y,z,demi-largeur,demi-profondeur].
-    function fuseau(sections, couleur, nx = 20, ny = sections.length * 2) {
+    function fuseau(sections, couleur, nx = 20, ny = sections.length * 2, finition) {
       grille(nx, ny, (u, v) => {
         const [x, y, z, rx, rz] = courbe(sections, v);
-        return [x + rx * sin(tour * u), y, z + rz * cos(tour * u), couleur];
+        const a = tour * u;
+        const [pli, c] = finition ? finition(a, y) : [0, couleur];
+        return [x + (rx + pli) * sin(a), y, z + (rz + pli) * cos(a), c];
       }, true);
     }
     function ovale(x, y, z, rx, ry, rz, couleur, nx = 14, ny = 9) {
@@ -98,6 +123,10 @@ function atelier(T) {
         geo.morphAttributes.normal = [pose.attributes.normal];
       }
       const mesh = new T.Mesh(geo, matiere);
+      if (distance) {
+        geo.setIndex(indices.concat(lointains));
+        niveauDetail(mesh, distance, indices.length, lointains.length);
+      }
       mesh.name = nom;
       mesh.userData.id = 'gona';
       mesh.userData.emissive = matiere.emissive.clone();
@@ -138,9 +167,9 @@ function relief(x, y, section = profil(crane, y)) {
 }
 
 function visage({ lot, teinte }, tete, mats) {
-  const peau = lot(tete, 'Visage · mandibule', mats.peau, 'ouverture');
+  const peau = lot(tete, 'Visage · mandibule', mats.peau, 'ouverture', 5);
   const carnation = teinte(0xffc7aa), blush = teinte(0xf18179), ombre = teinte(0xa34b46);
-  const fard = teinte(0x924759);
+  const fard = teinte(0x924759), tempe = teinte(0xbf8079), lumiere = teinte(0xffdfc4);
   // Densité concentrée sur la partie antérieure et le bas du visage.
   peau.grille(104, 88, (u, v, m) => {
     const y = v < .7 ? -111 + 184 * v : 17.8 + (v - .7) * 98.2 / .3;
@@ -155,6 +184,11 @@ function visage({ lot, teinte }, tete, mats) {
       c.lerp(fard, .59 * bosse((a - 34) / 22, (y - 6) / 9) + .17 * bosse((a - 30) / 21, (y + 7) / 5));
       c.lerp(ombre, .48 * bosse(x / 15, (y + 41) / 3.7) + .33 * bosse(x / 18, (y + 74) / 5));
       c.lerp(blush, .42 * bosse(x / 25, (y + 61) / 10));
+      // Transitions diffuses sous l'orbite, autour de l'aile du nez et au menton.
+      c.lerp(tempe, .18 * bosse((a - 26) / 16, (y + 11) / 4)
+        + .15 * bosse((a - 14 + .48 * (y + 37)) / 3.8, (y + 42) / 11)
+        + .24 * doux((-y - 91) / 19));
+      c.lerp(lumiere, .22 * bosse((a - 45) / 15, (y + 14) / 6) + .18 * bosse(x / 5, (y + 15) / 21));
     }
     const machoire = m * doux((-y - 48) / 40) * doux((z + 32) / 85);
     return [x, y - 10 * machoire, z - 2.5 * machoire, c];
@@ -176,7 +210,7 @@ function visage({ lot, teinte }, tete, mats) {
   for (let i = 1; i <= 48; i++) {
     const x = 54 * sin(i * 35.1), y = -16 - abs(x) * .14 + 6 * sin(i * 7.3);
     const r = .28 + .51 * (sin(i * 11) + 1) / 2;
-    details.ovale(x, y, relief(x, y) + .18, r, r * .8, .26, teinte(0xd38c70), 5, 2);
+    details.ovale(x, y, relief(x, y) + .18, r, r * .8, .26, teinte(0xd38c70).lerp(carnation, .32 + .2 * cos(i)), 5, 2);
   }
   details.terminer();
   or.terminer();
@@ -226,21 +260,23 @@ function iris(T) {
   const w = 384, h = 192, pixels = new Uint8Array(w * h * 4);
   const c = new T.Color(), blanc = new T.Color(0xfffaf3), limbe = new T.Color(0x142932);
   const jade = new T.Color(0x599a86), argent = new T.Color(0xa6c8bc), ambre = new T.Color(0xc99c5a);
-  const pupille = new T.Color(0x0a101d);
+  const pupille = new T.Color(0x0a101d), nacre = new T.Color(0xc8d4d7);
   for (let j = 0; j < h; j++) {
     for (let i = 0; i < w; i++) {
       const x = (i + .5) / 8 - 24, y = (j + .5) / 8 - 12;
       const r = Math.hypot(x, y), a = Math.atan2(y, x);
-      c.copy(blanc);
+      c.copy(blanc).lerp(nacre, .52 * bosse((r - 7.6) / 2.2));
       if (r < 7.7) {
-        const fibre = sin(73 * a + r) + .6 * sin(121 * a - r) + .4 * cos(39 * a);
-        c.copy(jade).lerp(argent, .47 - .05 * y + .14 * fibre);
+        const fibre = sin(73 * a + .6 * r + sin(15 * a)) + .6 * sin(121 * a - r) + .4 * cos(39 * a);
+        c.copy(jade).lerp(argent, borne(.47 - .05 * y + .14 * fibre));
         c.lerp(ambre, .5 * bosse((r - 3.9 - .22 * fibre) / .64));
-        c.multiplyScalar(.52 + .16 * fibre - .05 * y);
-        c.lerp(limbe, doux((r - 5.85) / 1.24)).lerp(blanc, doux((r - 7.38) / .32));
+        c.multiplyScalar(.56 + .13 * fibre - .037 * y + .055 * cos(12 * r + 2 * fibre));
+        c.lerp(limbe, doux((r - 5.85) / 1.24)).lerp(nacre, doux((r - 7.24) / .46));
         c.lerp(pupille, doux((3.86 - r) / .4));
-        c.lerp(blanc, doux((1.56 - Math.hypot(x + 2.45, y - 2.52)) / .34));
-        c.lerp(blanc, .92 * doux((.71 - Math.hypot(x - 2.47, y + 2.05)) / .27));
+        // Reflet diffus de la baie et deux points de brillance sur la cornée.
+        c.lerp(nacre, .06 * bosse((x + 2.1) / 3.2, (y - 2.9 + .09 * x * x) / 1.2));
+        c.lerp(blanc, doux((1.12 - Math.hypot(x + 2.45, y - 2.52)) / .4));
+        c.lerp(blanc, .38 * doux((.64 - Math.hypot(x - 2.47, y + 2.05)) / .37));
       }
       c.convertLinearToSRGB();
       const p = 4 * (j * w + i);
@@ -287,8 +323,8 @@ function regard({ lot, teinte, pivot }, tete, mats) {
     }
     yeux.grille(36, 10, (u, v) => {
       const { x, haut, bas } = amande(u), y = melange(bas, haut, v);
-      const c = teinte(0xfff8f2).lerp(teinte(0xbe7870), .76 * (2 * u - 1) ** 4);
-      c.multiplyScalar(1 - .52 * v ** 5);
+      const c = teinte(0xfaf5ef).lerp(teinte(0xc17b75), .78 * (2 * u - 1) ** 4 + .16 * (1 - v) ** 6);
+      c.multiplyScalar(1 - .55 * v ** 4 - .11 * (1 - v) ** 4);
       return [x, y, cornee(x, y), c, .5 + (x - s * 31.2) / 48, .5 + (y - .92) / 24];
     });
     for (const dessus of [false, true]) {
@@ -300,19 +336,34 @@ function regard({ lot, teinte, pivot }, tete, mats) {
       voiles.grille(36, 8, (u, v, m) => {
         const { x, y, arche } = bord(u, m);
         const hauteur = y + (dessus ? 8.4 : -5.3) * v * arche;
-        const c = teinte(dessus ? 0xad4743 : 0xe89984).lerp(teinte(0xffc7aa), .65 * v + .08);
-        if (dessus) c.lerp(teinte(0x903d3d), .42 * bosse((v - .72) / .14));
+        const c = teinte(dessus ? 0xb36359 : 0xe89984).lerp(teinte(0xffc7aa), .69 * v + .08);
+        const pli = bosse((v - .74 + .08 * u) / .115) * arche;
+        if (dessus) c.lerp(teinte(0x893f43), .46 * pli);
+        else c.lerp(teinte(0xffddbe), .67 * bosse((v - .13) / .12) * arche);
         const z = melange(cornee(x, hauteur) + .55, relief(x, hauteur) - .45, v ** 2);
         // À la fermeture la paupière doit recouvrir toute la cornée.
         const ferme = melange(cornee(x, y + (dessus ? 19 : -8) * v * arche) + .65,
           relief(x, y + (dessus ? 19 : -8) * v * arche) - .35, doux((v - .64) / .36));
-        return [x, hauteur + m * (dessus ? 10.6 : -2.7) * v * arche, melange(z, ferme, m), c];
+        const ourlet = arche * (.52 * sin(PI * v) + .35 * bosse((v - .12) / .12));
+        return [x, hauteur + m * (dessus ? 10.6 : -2.7) * v * arche,
+          melange(z, ferme, m) + ourlet - (dessus ? .48 * pli : 0), c];
       });
       cils.grille(36, 2, (u, v, m) => {
         const { x, y, arche } = bord(u, m);
-        const largeur = dessus ? (1.14 + 2.15 * u) * arche : -(.36 + .78 * u) * arche;
+        const largeur = dessus ? (1.06 + 1.76 * u) * arche : -(.24 + .54 * u) * arche;
         return [x, y + largeur * (v - .34), cornee(x, y + largeur * (v - .34)) + 1.45 + v * arche,
           teinte(dessus ? 0x321720 : 0x8c4640)];
+      });
+    }
+    // Petits bouquets effilés au ras du bord mobile, dans le même lot.
+    for (let i = 0; i < 13; i++) {
+      cils.grille(1, 3, (u, v, m) => {
+        const t = .25 + .055 * i;
+        const { x, haut, bas, arche } = amande(t);
+        const y = melange(haut, bas + .23 * (haut - bas), m);
+        const l = (2.6 + 2.4 * t + .5 * sin(i * 4)) * arche;
+        return [x + s * (v * l * t + (u - .5) * (1 - v)),
+          y + l * v * (.86 - 1.33 * m), cornee(x, y) + 1.7 + l * v * (.92 - .32 * v), teinte(0x47272b)];
       });
     }
     cils.grille(16, 2, (u, v, m) => {
@@ -327,14 +378,15 @@ function regard({ lot, teinte, pivot }, tete, mats) {
 }
 
 function coiffure(T, { lot, teinte }, tete, mats) {
-  const cheveux = lot(tete, 'Argent · demi-attache', mats.cheveux);
-  const fond = teinte(0x515161), perle = teinte(0xc8c8d1), argent = teinte(0xfff8ed);
+  const cheveux = lot(tete, 'Argent · demi-attache', mats.cheveux, null, 4);
+  const fond = teinte(0x565766), perle = teinte(0xdadce5), argent = teinte(0xfffcf6);
   // Calotte sous les mèches. L'implantation descend en pointe aux tempes.
   cheveux.grille(56, 19, (u, v) => {
     const a = u * tour;
     const bord = 1.89 - .88 * cos(a) + .085 * cos(4 * a + .6);
     const b = bord * (1 - v);
-    return [85 * sin(a) * sin(b), 16 + 115 * cos(b), -11 + 109 * cos(a) * sin(b), fond];
+    return [85 * sin(a) * sin(b), 16 + 115 * cos(b), -11 + 109 * cos(a) * sin(b), fond,
+      85 * sin(a), 128 * v];
   }, true);
 
   // Rubans volumétriques. Le repère transversal suit la tangente et la
@@ -356,11 +408,13 @@ function coiffure(T, { lot, teinte }, tete, mats) {
       }
       const a = tour * u + .12 * sin(7 * v + phase);
       const rainure = cos(6 * a + .5 * sin(8 * v)) + .5 * sin(9 * a + phase);
-      const p = centre.clone().addScaledVector(large, sin(a)).addScaledVector(epais, cos(a) * (1 + .044 * rainure));
+      const p = centre.clone().addScaledVector(large, sin(a)).addScaledVector(epais, cos(a) * (1 + .026 * rainure));
       const lueur = bosse((v - .38 - .09 * cos(phase + a)) / .17);
-      const c = fond.clone().lerp(perle, borne(ton + .21 * cos(a) + .18 * rainure - .28 * v ** 3));
-      c.lerp(argent, (.09 + .46 * lueur) * borne(.48 + .42 * rainure) * ton);
-      return [p.x, p.y, p.z, c];
+      const racine = .2 * (1 - doux(v * 6));
+      const c = fond.clone().lerp(perle, borne(ton + .17 * cos(a) + .1 * rainure - .16 * v ** 3 - racine));
+      c.lerp(argent, (.08 + .36 * lueur) * borne(.54 + .3 * rainure) * ton);
+      // Abscisse constante le long de la mèche, y compris au raccord et à la pointe.
+      return [p.x, p.y, p.z, c, phase + 21 * sin(tour * u), 128 * v + phase];
     }, true);
   }
   const face = new T.Vector3(0, 0, 1), dos = new T.Vector3(0, 0, -1);
@@ -372,7 +426,8 @@ function coiffure(T, { lot, teinte }, tete, mats) {
       const vague = sin(27 * v + 3 * u) + .38 * sin(63 * v + u);
       const r = 1 + .071 * sin(PI * u) + .013 * vague;
       const c = fond.clone().lerp(perle, (.61 + .22 * vague) * doux(u * 7));
-      return [88 * sin(b), 16 + 119 * r * cos(b) * cos(a), -10 + 114 * r * cos(b) * sin(a), c];
+      return [88 * sin(b), 16 + 119 * r * cos(b) * cos(a), -10 + 114 * r * cos(b) * sin(a), c,
+        144 * v, 108 * u];
     });
   }
   // Masse souple dans le dos, puis longueurs en S à pointes décalées.
@@ -424,6 +479,52 @@ function coiffure(T, { lot, teinte }, tete, mats) {
   barrette.terminer();
 }
 
+// Tuiles originales en espace linéaire. Les mipmaps filtrent le grain en plan
+// large. Les normales sont précalculées par différences centrées périodiques.
+function surface(T, taille, mmX, mmY, echantillon, force = 0) {
+  const pixels = new Uint8Array(taille * taille * 4);
+  const hauteur = force ? new Float32Array(taille * taille) : null;
+  let etat = 328;
+  const bruit = () => ((etat = Math.imul(1664525, etat) + 1013904223 >>> 0) / 4294967296) - .5;
+  for (let j = 0; j < taille; j++) {
+    for (let i = 0; i < taille; i++) {
+      const k = j * taille + i;
+      const [valeur, relief, rose = 0] = echantillon(tour * i / taille, tour * j / taille, bruit);
+      if (hauteur) hauteur[k] = relief;
+      pixels[4 * k] = 255 * borne(valeur + rose);
+      pixels[4 * k + 1] = 255 * borne(valeur);
+      pixels[4 * k + 2] = 255 * borne(valeur - rose * .6);
+      pixels[4 * k + 3] = 255;
+    }
+  }
+  function carte(octets) {
+    const texture = new T.DataTexture(octets, taille, taille);
+    texture.wrapS = texture.wrapT = T.RepeatWrapping;
+    texture.repeat.set(1 / mmX, 1 / mmY);
+    texture.magFilter = T.LinearFilter;
+    texture.minFilter = T.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.needsUpdate = true;
+    return texture;
+  }
+  const map = carte(pixels);
+  if (!force) return { map };
+  const normales = new Uint8Array(pixels.length);
+  const h = (x, y) => hauteur[((y + taille) % taille) * taille + (x + taille) % taille];
+  for (let j = 0; j < taille; j++) {
+    for (let i = 0; i < taille; i++) {
+      const k = 4 * (j * taille + i);
+      const x = force * (h(i - 1, j) - h(i + 1, j)), y = force * (h(i, j - 1) - h(i, j + 1));
+      const n = 127.5 / sqrt(1 + x * x + y * y);
+      normales[k] = Math.round(127.5 + n * x);
+      normales[k + 1] = Math.round(127.5 + n * y);
+      normales[k + 2] = Math.round(127.5 + n);
+      normales[k + 3] = 255;
+    }
+  }
+  return { map, normalMap: carte(normales) };
+}
+
 function finitions(T) {
   function mat(emissive, emissiveIntensity, roughness, options = {}) {
     return new T.MeshStandardMaterial({
@@ -431,16 +532,29 @@ function finitions(T) {
     });
   }
   const carte = iris(T);
+  const derme = surface(T, 128, 56, 56, (x, y, bruit) => {
+    const pore = bruit(), marbrure = sin(3 * x + sin(5 * y)) * cos(4 * y + sin(7 * x));
+    return [.97 + .046 * pore + .011 * marbrure, pore, .016 * marbrure + .009 * bruit()];
+  }, .074);
+  const serge = surface(T, 64, 32, 32, (x, y, bruit) => {
+    const fil = .42 * sin(13 * (x + y)) + .29 * cos(25 * y) + .4 * bruit();
+    return [.925 + .09 * fil, fil];
+  }, .095);
+  const meches = surface(T, 256, 45, 154, (x, y, bruit) => {
+    const a = x + .01 * sin(2 * y + 3 * x) + .016 * cos(y - x);
+    const fibre = .065 * sin(81 * a + sin(11 * x)) + .048 * cos(117 * a + y) + .035 * bruit();
+    return [.86 + fibre + .066 * cos(22 * a + sin(y)) + .06 * sin(9 * a - sin(y))];
+  });
   return {
-    peau: mat(0xffaf8a, .15, .81),
+    peau: mat(0xffaf8a, .065, .76, derme),
     levres: mat(0xcc4147, .11, .46),
-    oeil: mat(0xffffff, .26, .48, { map: carte, emissiveMap: carte }),
+    oeil: mat(0xffffff, .08, .46, { map: carte, emissiveMap: carte }),
     details: mat(0x9c4340, .032, .8),
-    cheveux: mat(0x827f91, .13, .72),
-    revers: mat(0x415381, .07, .47),
+    cheveux: mat(0x827f91, .105, .52, meches),
+    revers: mat(0x415381, .07, .48, serge),
     email: mat(0x794458, .06, .24, { metalness: .25 }),
     or: mat(0xffac47, .12, .29, { metalness: .45 }),
-    tissu: mat(0x374989, .08, .9)
+    tissu: mat(0x374989, .07, .82, serge)
   };
 }
 
@@ -572,38 +686,100 @@ export function directrice(T) {
 
 // Sections du tailleur dans le repère du buste.
 const veste = [
-  [-220,190,130,-5],[-161,187,127,-6],[-75,158,108,-5],[8,139,94,-2],
-  [89,145,104,4],[166,162,122,10],[214,165,117,6],[272,175,97,-2],
-  [301,173,84,-10],[318,152,77,-12],[340,110,66,-12],[369,60,55,-11]
+  [-196,181,125,-5],[-155,177,122,-6],[-82,154,107,-5],[-21,134,94,-3],
+  [32,125,88,0],[83,132,100,6],[127,145,116,11],[174,153,124,14],
+  [213,155,119,9],[270,159,96,-2],[293,158,85,-9],[312,144,76,-12],
+  [332,117,68,-12],[351,85,60,-11],[369,60,55,-11]
 ];
+const lignePince = y => 77 - .075 * y + 9 * bosse((y - 145) / 70);
 function coupe(x, y, profondeur, devant) {
   const a = abs(x);
-  const relief = 14 * bosse((a - 69) / 53, (y - 181) / 66);
-  const pince = 3.2 * bosse((a - 87 + .09 * y) / 5, (y - 6) / 106);
-  const pan = 2.3 * sin(x / 19) * doux((-y - 55) / 165);
-  return profondeur + (devant ? relief - pince + pan : -5 * bosse((y - 252) / 102));
+  const bord = 1 - doux((a - 88) / 37);
+  if (!devant) return profondeur - bord * 5 * bosse((y - 252) / 102);
+  // Le drap tendu relie les deux volumes. La pince s'éteint sous le galbe.
+  const galbe = 33 * bosse((sqrt(x * x + 144) - 69) / 51, (y - 177) / (y < 177 ? 56 : 78));
+  const pince = 3.6 * bosse((a - lignePince(y)) / 7, (y - 19) / 96);
+  const pan = 2.4 * sin(x / 19) * doux((-y - 40) / 156);
+  return profondeur + bord * (galbe - pince + pan);
 }
 function devantVeste(x, y) {
   const [rx, rz, z] = profil(veste, y);
   return coupe(x, y, z + rz * sqrt(Math.max(0, 1 - (x / rx) ** 2)), true);
 }
 
+// Même patron pour les pans, les poches et leurs coutures. En position assise
+// la longueur se répartit sur toute la basque pour ne pas retourner l'ourlet.
+function basque(x, y, face, assis) {
+  const bas = borne(-y / 196), devant = doux((face + .3) / 1.05);
+  const tension = assis * devant * bas;
+  const pli = sin((y + .28 * abs(x) + .08 * x) / 12) * bosse((y + 90) / 55);
+  return [y + tension * (98 + 24 * bas) - 4 * bas * bas * (2 * face * face - 1),
+    tension * (43 * bas + 4 * pli)];
+}
+
+function devantBasque(x, y, assis, marge, couleur) {
+  const [rx] = profil(veste, y);
+  const [hauteur, pli] = basque(x, y, sqrt(Math.max(0, 1 - (x / rx) ** 2)), assis);
+  return [x, hauteur, devantVeste(x, y) + pli + marge, couleur, x, y];
+}
+
+// Le dos de la main est sur +Z dans le repère du poignet. Les ongles
+// épousent la dernière phalange, sans articulation ni matériau supplémentaire.
+function sculpterMain(main, s, chair, teinte) {
+  const rose = teinte(0xe3907a), ongle = teinte(0xf4bfad), bord = teinte(0xffdfca);
+  main.fuseau([[0,-91,-1,18,6],[0,-83,0,28,12],[0,-69,1,31,16],
+    [0,-51,1,29,17],[0,-30,0,23,15],[0,-15,0,21,15],[0,6,0,22,18]], chair, 24, 20,
+    (a, y) => {
+      const tendon = cos(4 * PI * sin(a)) * bosse((y + 60) / 22) * borne(cos(a));
+      return [.65 * tendon, chair.clone().lerp(rose, .28 * bosse((y + 78) / 12) + .23 * bosse((y + 17) / 2))];
+    });
+  for (let i = 0; i < 4; i++) {
+    const x = s * (i - 1.5) * 14, l = [139,146,140,126][i], r = [6.8,7,6.6,5.8][i];
+    const pli = .42 * (l - 80);
+    // Distance au bout du doigt, axe latéral, courbure, rayons.
+    const doigt = [[0,.94*x,-22.2,0,0],[2,.94*x,-21.8,.66*r,4.4],[6,.95*x,-20.2,.84*r,5.8],
+      [15,.97*x,-15,.88*r,6.1],[pli,x,-9,r,7],[pli+7,x,-5,.94*r,6.6],
+      [l-83,x,0,r+1,9],[l-69,.93*x,1,r,10]];
+    main.grille(12, 21, (u, v) => {
+      const [d, centre, z, rx, rz] = courbe(doigt, v), a = tour * u;
+      const joint = bosse((d - pli) / 4) + bosse((d - 14) / 2.5);
+      const c = chair.clone().lerp(rose, .44 * joint + .46 * bosse(d / 9) + .28 * sin(a) ** 2);
+      return [centre + rx * sin(a), d - l, z + rz * cos(a), c];
+    }, true);
+    main.grille(8, 6, (u, v) => {
+      const d = 2.3 + 10 * v, [centre, z, rx, rz] = profil(doigt, d);
+      const q = .72 * (2 * u - 1) * sqrt(1 - (2 * v - 1) ** 4);
+      return [centre + q * rx, d - l, z + rz * sqrt(1 - q * q) + .45,
+        ongle.clone().lerp(bord, (1 - v) ** 6).lerp(rose, .4 * v ** 4)];
+    });
+  }
+  main.fuseau([[-36*s,-99,-24,0,0],[-37*s,-94,-22,6.6,7],[-37*s,-84,-18,8,8],
+    [-34*s,-72,-14,9,10],[-24*s,-54,-6,13,12],[-14*s,-33,0,9,9]], chair, 16, 20,
+    (a, y) => [0, chair.clone().lerp(rose, .4 * bosse((y + 84) / 5) + .32 * bosse((y + 97) / 5))]);
+  main.grille(8, 6, (u, v) => {
+    const a = .62 * (2 * u - 1) * sqrt(1 - (2 * v - 1) ** 4) + .38;
+    return [-s * (37 + (6 + 2.7 * v) * cos(a)), -96 + 11 * v, -23 + 5 * v + 8 * sin(a),
+      ongle.clone().lerp(bord, (1 - v) ** 5)];
+  });
+}
+
 function tailleur({ lot, teinte, pivot }, mm, buste, mats) {
-  const tissu = lot(buste, 'Blazer · coupe croisée', mats.tissu, 'assise');
+  const tissu = lot(buste, 'Blazer · coupe croisée', mats.tissu, 'assise', 3.2);
   const revers = lot(buste, 'Revers satinés', mats.revers);
   const peau = lot(buste, 'Cou', mats.peau);
-  const or = lot(buste, 'Laiton', mats.or);
-  const bas = lot(mm, 'Jupe', mats.tissu, 'assise');
+  const or = lot(buste, 'Laiton', mats.or, 'assise');
+  const bas = lot(mm, 'Jupe', mats.tissu, 'assise', 3.2);
   const membres = [];
   const encre = teinte(0x121d38), nuit = teinte(0x20345a), satin = teinte(0x354e74);
   const ivoire = teinte(0xfff0d7), laiton = teinte(0xfec576), cuir = teinte(0x16162a);
   const chair = teinte(0xf0af8d);
-  tissu.grille(96, 52, (u, v, assis) => {
-    const y = melange(-220, 369, v), [rx, rz, z] = profil(veste, y);
-    const a = u * tour, x = rx * sin(a);
-    const pli = doux((-65 - y) / 155) * doux((cos(a) + .36) / .95);
-    return [x, y + pli * (assis * 139 - 5 * cos(2 * a)), coupe(x, y, z + rz * cos(a), cos(a) > 0) + assis * pli * 24,
-      nuit.clone().lerp(encre, .68 * sin(a) ** 2)];
+  tissu.grille(96, 56, (u, v, assis) => {
+    const y = melange(veste[0][0], 369, v), [rx, rz, z] = profil(veste, y);
+    const a = u * tour, x = rx * sin(a), face = cos(a);
+    const [hauteur, pli] = basque(x, y, face, assis);
+    const ombre = bosse((abs(x) - 85) / 54, (y - 108) / 28);
+    const c = nuit.clone().lerp(encre, .58 * sin(a) ** 2 + .26 * ombre);
+    return [x, hauteur, coupe(x, y, z + rz * face, face > 0) + pli, c, x + .47 * rz * face, y];
   }, true);
   // Face antérieure du cou continue jusqu'à l'encolure. La nuque
   // rejoint exactement les deux bords de cette surface au-dessus du col.
@@ -616,11 +792,12 @@ function tailleur({ lot, teinte, pivot }, mm, buste, mats) {
   });
 
   // Le haut et le décolleté suivent les mêmes sections que les revers.
-  tissu.grille(20, 26, (u, v) => {
+  tissu.grille(28, 32, (u, v) => {
     const y = melange(52, 363, v);
     const x = (2 * u - 1) * (8 + 68 * doux(v * 1.5) - 25 * doux((v - .83) / .17));
-    const pli = 2.8 * cos(7 * u + 2 * v) * sin(PI * v);
-    return [x, y, devantVeste(x, y) + 4 + pli, ivoire.clone().multiplyScalar(.91 + .03 * pli)];
+    const pli = (1.7 * cos(9 * u + 2 * v) + .85 * sin(24 * u - 3 * v)) * sin(PI * v);
+    const ombre = .16 * (2 * u - 1) ** 4 + .12 * bosse((y - 121) / 25);
+    return [x, y, devantVeste(x, y) + 5 + pli, ivoire.clone().multiplyScalar(.99 + .025 * pli - ombre), x, y];
   });
   peau.grille(32, 24, (u, v) => {
     const a = sin(PI * (u - .5));
@@ -633,80 +810,114 @@ function tailleur({ lot, teinte, pivot }, mm, buste, mats) {
   });
   for (const s of [-1, 1]) {
     // Bord intérieur, bord extérieur, hauteur et relief du pli de revers.
-    const basRevers = [[-26 * s, -25 * s, -37, 6],[13, 54, 80, 14],[51,114,213,18],
-      [63,133,267,17],[66,98,286,14]];
-    const col = [[63,96,283,15],[63,124,305,19],[55,93,339,14],[41,66,379,11]];
+    const basRevers = [[-26 * s, -25 * s, 0, 7],[13, 49, 80, 12],[51,109,213,15],
+      [63,125,267,15],[66,95,286,13]];
+    const col = [[63,96,283,15],[63,117,305,18],[55,90,339,14],[41,66,379,11]];
     for (const panneau of [basRevers, col]) {
-      revers.grille(12, 24, (u, v) => {
+      // Rabattre les deux chants contre la veste, y compris vus de profil.
+      revers.grille(14, 24, (t, v) => {
+        const u = borne((14 * t - 1) / 12);
         const [interne, externe, y, h] = courbe(panneau, v);
         const x = s * melange(interne, externe, u);
+        if (t === 0 || t === 1) return [x, y, devantVeste(x, y), encre, x, y - h];
         const z = devantVeste(x, y) + h + 5 * sin(u * PI) + (s === 1 ? 2 : 0);
         const c = satin.clone().lerp(nuit, .18 + .63 * u);
-        if (u === 0 || u === 1) c.multiplyScalar(1.34);
-        return [x, y, z, c];
+        c.multiplyScalar(1 + .21 * cos(PI * 2 * u) - .22 * bosse((u - .91) / .045));
+        return [x, y, z - 1.3 * u ** 7, c, x, y];
       });
     }
-    tissu.grille(6, 8, (u, v, assis) => {
-      const x = s * (68 + u * 77), y = -76 + u * 23 - v * 31;
-      return [x, y + assis * 16, devantVeste(x, y) + 8 + 3 * v, nuit.clone().lerp(encre, v)];
+    tissu.grille(4, 28, (u, v, assis) => {
+      const y = melange(-178, 138, v), x = s * (lignePince(y) + (u - .5) * 5);
+      return devantBasque(x, y, assis, 1.6 + .8 * sin(PI * u), nuit.clone().lerp(encre, .74 * u));
+    });
+    tissu.grille(14, 6, (u, v, assis) => {
+      const x = s * (61 + u * 70), y = -67 + u * 21 - v * 28;
+      return devantBasque(x, y, assis, 5 + 2 * v, nuit.clone().lerp(encre, .52 * v + .28 * (1 - v) ** 5));
     });
     // Articulations locales. Le bombé du coude reste solidaire de la manche
     // et la main pivote au poignet, indépendamment de la flexion du bras.
-    const epaule = pivot(buste, 'Épaule', 181*s, 277, -10);
-    const coude = pivot(epaule, 'Coude', 30*s, -272, 0);
+    // Les 16 mm repris à l'épaule sont rendus au déport du coude.
+    // Même portée jusqu'à la souris, sans élargir la tête de manche.
+    const epaule = pivot(buste, 'Épaule', 165*s, 277, -10);
+    const coude = pivot(epaule, 'Coude', 46*s, -272, 0);
     const poignet = pivot(coude, 'Poignet', 0, -258, 0);
-    const manche = lot(epaule, 'Manche', mats.tissu);
+    const manche = lot(epaule, 'Manche', mats.tissu, null, 3.2);
     // Les deux calottes suivent le même rayon autour du pivot du coude.
-    manche.fuseau([[30*s,-317,0,0,0],[30*s,-311,0,23,23],[30*s,-295,0,39,39],
-      [30*s,-272,0,45,45],[29*s,-236,0,45,47],[23*s,-162,0,47,52],
-      [11*s,-85,0,50,59],[-3*s,-24,0,52,63],[-10*s,6,0,49,59],
-      [-18*s,25,0,42,51],[-31*s,41,0,31,38],[-46*s,51,0,17,22],
-      [-59*s,55,0,0,0]], nuit, 32, 36);
-    const poignetVeste = lot(coude, 'Poignet de veste', mats.tissu);
-    poignetVeste.fuseau([[0,-258,0,27,27],[0,-255,0,31,32],[0,-239,0,32,34],
-      [0,-179,0,35,37],[0,-104,0,40,42],[0,-44,0,44,45],[0,0,0,45,45],
-      [0,23,0,39,39],[0,39,0,23,23],[0,45,0,0,0]], nuit, 28, 27);
-    poignetVeste.fuseau([[0,-268,0,25,24],[0,-265,0,27,26],[0,-253,0,29,28]], ivoire, 24, 6);
-    for (let i=0; i<3; i++) poignetVeste.ovale(34*s,-226+i*14,0,4,5,5,laiton,10,6);
-    const main = lot(poignet, s > 0 ? 'Main · souris' : 'Main · salut', mats.peau);
-    main.fuseau([[0,-91,-1,18,6],[0,-83,0,28,12],[0,-66,1,31,16],
-      [0,-45,1,28,17],[0,-22,0,21,16],[0,6,0,22,18]], chair, 24, 20);
-    for (let i=0; i<4; i++) {
-      const x = s*(i-1.5)*14, l = [139,146,140,126][i];
-      main.fuseau([[.92*x,-l,-19,1,1],[.93*x,5-l,-18,5.6,6],[.98*x,21-l,-10,6.3,7],
-        [x,-101,-3,7,8],[x,-85,0,7.6,9],[x,-69,0,7,10]], chair, 12, 15);
+    function sergeManche(a, distance) {
+      const compression = bosse((distance - 59) / 28) * (.6 + .4 * cos(a));
+      const pli = 2.3 * sin(.27 * distance + 2.4 * sin(a)) * compression;
+      const couture = bosse((sin(a) - .18 * s) / .16) * borne(-cos(a));
+      return [pli - couture, nuit.clone().lerp(encre, .5 * couture + .34 * compression + .12 * (1 - s * sin(a)))];
     }
-    main.fuseau([[-36*s,-99,-24,0,0],[-37*s,-93,-22,7,8],[-35*s,-73,-14,10,10],
-      [-23*s,-53,-6,13,12],[-14*s,-33,0,9,9]], chair, 14, 16);
+    manche.fuseau([[46*s,-312,0,0,0],[46*s,-307,0,20,20],[46*s,-292,0,35,35],
+      [46*s,-272,0,40,40],[45*s,-236,0,40,42],[42*s,-162,0,41,46],
+      [25*s,-91,0,43,51],[6*s,-37,0,46,54],[-5*s,-4,0,44,52],
+      [-15*s,18,0,38,47],[-26*s,34,0,30,36],[-41*s,47,0,16,22],
+      [-54*s,53,0,0,0]], nuit, 32, 42, (a, y) => sergeManche(a, y + 272));
+    const poignetVeste = lot(coude, 'Poignet de veste', mats.tissu, null, 3.2);
+    poignetVeste.fuseau([[0,-258,0,26,26],[0,-255,0,29,30],[0,-239,0,29,31],
+      [0,-179,0,31,34],[0,-104,0,36,38],[0,-44,0,39,40],[0,0,0,40,40],
+      [0,20,0,35,35],[0,35,0,20,20],[0,40,0,0,0]], nuit, 28, 36, (a, y) => sergeManche(a, -y));
+    poignetVeste.fuseau([[0,-268,0,25,24],[0,-265,0,27,26],[0,-253,0,29,28]], ivoire, 24, 6);
+    for (let i=0; i<3; i++) poignetVeste.ovale(30*s,-226+i*14,0,3,4,4,laiton,10,6);
+    const main = lot(poignet, s > 0 ? 'Main · souris' : 'Main · salut', mats.peau, null, 3.2);
+    sculpterMain(main, s, chair, teinte);
 
     const pied = pivot(mm, 'Appui', 84*s, 0, 24*s);
-    const jambes = lot(pied, 'Mollet', mats.peau);
-    jambes.fuseau([[0,54,0,29,39],[0,116,0,29,38],[-s,270,-7,48,57],[-2*s,329,-6,53,64],
-      [-3*s,386,0,52,62],[-6*s,454,5,50,56],[-8*s,493,6,51,57],
-      [-10*s,533,3,53,59],[-12*s,566,0,53,60],[-12*s,591,0,1,1]], teinte(0xd7997d),24,36);
+    const jambes = lot(pied, 'Mollet', mats.peau, 'foulée', 3.2);
+    const jambe = [[0,54,0,29,39],[0,116,0,28,37],[-s,270,-7,46,55],[-2*s,329,-6,50,61],
+      [-3*s,386,0,49,59],[-6*s,454,5,48,54],[-8*s,493,6,49,55],
+      [-10*s,533,3,51,57],[-12*s,566,0,51,56],[-12*s,591,0,1,1]];
+    const basFin = teinte(0xd7997d);
+    jambes.grille(24, 36, (u, v, m) => {
+      const [x, y, z, rx, rz] = courbe(jambe, v);
+      // Garder le genou sous l'ourlet sans déplacer la cheville ni l'appui.
+      return [x + rx * sin(tour * u), y, z + rz * cos(tour * u) - m * 130 * doux((y - 105) / 427),
+        basFin.clone().multiplyScalar(1 - .22 * doux((y - 488) / 70))];
+    }, true);
     const chaussure = lot(pied, 'Escarpin', mats.tissu);
     chaussure.fuseau([[0,0,89,37,63],[0,12,87,42,90],[0,35,61,43,99],
       [0,70,0,36,51],[0,92,-12,31,37]], cuir);
     chaussure.fuseau([[0,0,-29,9,9],[0,58,-25,17,19]], cuir, 10, 3);
-    for (const lot of [manche, poignetVeste, main, jambes, chaussure]) lot.terminer();
-    membres.push({s, epaule, coude, poignet, pied});
+    for (const lot of [manche, poignetVeste, main, chaussure]) lot.terminer();
+    const mollet = jambes.terminer();
+    mollet.castShadow = true;
+    membres.push({s, epaule, coude, poignet, pied, mollet});
   }
   // Même topologie en pied et assise. L'ourlet passe devant le genou,
   // le dos de la jupe repose sur le coussin à 46 cm du sol.
-  const debout = [[515,153,102,0],[538,154,102,0],[705,166,108,-2],
-    [808,173,110,-4],[864,170,106,-5],[942,130,86,-6],[956,1,1,-6]];
-  const assise = [[387,150,78,516],[367,152,80,518],[204,162,82,534],
-    [54,174,88,547],[-36,174,89,553],[-108,153,71,571],[-122,1,1,566]];
-  bas.grille(48, 30, (u,v,m) => {
+  const debout = [[548,151,104,0],[554,151,104,0],[589,149,102,0],[690,152,103,-2],
+    [786,161,107,-4],[848,166,109,-5],[893,159,103,-5],[942,130,86,-6],[956,1,1,-6]];
+  // Avancée, demi-largeur, demi-épaisseur, hauteur, retrait sous les genoux.
+  const assise = [[438,150,48,484,144],[437,151,56,488,145],[408,153,77,519,124],
+    [337,158,84,530,80],[196,163,89,544,24],[65,170,89,552,0],
+    [-39,169,87,554,0],[-111,142,69,565,0],[-137,1,1,566,0]];
+  bas.grille(56, 40, (u,v,m) => {
     const [y,rx,rz,z] = courbe(debout,v);
-    const [Z,R,H,Y] = courbe(assise,v);
-    const a = tour*u, pli = 4*cos(8*a)*doux(1-v);
-    return [sin(a)*melange(rx,R,m),melange(y,Y+(H+pli)*cos(a),m),
-      melange(z+(rz+pli)*cos(a),Z,m),encre];
+    const [Z,R,H,Y,retrait] = courbe(assise,v);
+    const a = tour*u, face = cos(a), bord = 1 - doux(v * 2.4);
+    const pli = (2.6 * cos(8*a + 1.8*v + .65*sin(3*a)) + 1.2 * sin(13*a - v)) * doux(1-v);
+    const tension = 3.2 * sin(41*v + 5*face) * bosse((v - .58) / .16);
+    const c = encre.clone().lerp(nuit, .25 + .035 * pli + .21 * face ** 2);
+    if (v === 0) c.multiplyScalar(.72);
+    const hauteur = Y + (H + pli + tension) * face + 22 * bord * borne(-face);
+    return [sin(a)*melange(rx + .5 * pli,R,m),melange(y + .45*bord*pli,hauteur,m),
+      melange(z+(rz+pli)*face,Z - .5 * (1 - face) * retrait,m),c,
+      155 * sin(a) + 51 * face, y];
   },true);
-  for (const y of [-27, -105]) {
-    or.ovale(-25,y,devantVeste(-25, y) + 9,10,10,5,laiton);
+  for (const y of [0, -89]) {
+    or.grille(14, 9, (u, v, assis) => {
+      // Le bouton haut chevauche la pointe du revers, le bas touche le drap.
+      const p = devantBasque(-25, y, assis, y === 0 ? 8 : 3.4, laiton);
+      const r = 9 * sin(PI * v);
+      return [p[0] + r * sin(tour*u), p[1] - 9 * cos(PI*v), p[2] + .5 * r * cos(tour*u), laiton];
+    }, true);
   }
+  // Pied du bouton haut, pris dans la veste sous le revers.
+  or.grille(10, 1, (u, v, assis) => {
+    const [x, y, z] = devantBasque(-25, 0, assis, -1.5 + 8*v, laiton);
+    return [x + 2*sin(tour*u), y + 2*cos(tour*u), z, laiton];
+  }, true);
   // Prisme à trois pans sur le revers.
   const coins = [[-15,-13],[15,-10],[0,18]];
   const facettes = [0xffab5d,0x68e4ed,0xff7162];
@@ -717,17 +928,17 @@ function tailleur({ lot, teinte, pivot }, mm, buste, mats) {
         const a = coins[i], b = coins[(i + 1) % 3];
         const x = 89 + taille * melange(a[0], b[0], u) * (1 - v);
         const y = 243 + taille * melange(a[1], b[1], u) * (1 - v);
-        return [x, y, devantVeste(89, 243) + 26.4 - .44 * (x - 89) - .3 * (y - 243) + profondeur + 5 * v, couleur];
+        return [x, y, devantVeste(x, y) + 25 + profondeur + 5 * v, couleur];
       });
     }
     triangle(or, 1.17, laiton, 0);
     triangle(broche, 1, teinte(facettes[i]), 1.7);
   }
-  for (const piece of [peau, revers, or, broche]) piece.terminer();
-  const drapes = [tissu.terminer(), bas.terminer()];
+  for (const piece of [peau, revers, broche]) piece.terminer();
+  const drapes = [tissu.terminer(), bas.terminer(), or.terminer()];
   return (assis, pas, salut, souris, voix, souffle, cap) => {
     for (const piece of drapes) piece.morphTargetInfluences[0] = assis;
-    for (const {s, epaule, coude, poignet, pied} of membres) {
+    for (const {s, epaule, coude, poignet, pied, mollet} of membres) {
       const levee = s < 0 ? salut : 0, vise = s > 0 ? souris : 0;
       const geste = s < 0 ? voix * .028 : 0, mainGauche = s < 0 ? souris : 0;
       // Fléchir avant la descente du bassin pour passer au-dessus du
@@ -739,14 +950,16 @@ function tailleur({ lot, teinte, pivot }, mm, buste, mats) {
       const marche = sin(PI * pas) * s;
       pied.position.set(84*s, phase < 1 ? 46*sin(PI*phase)**2 : 0,
         16*s + 356*assis + 215*avance*(1-assis));
+      mollet.morphTargetInfluences[0] = (pied.position.z - 356 * assis) / 130;
       // Compenser le recul de l’épaule côté souris sans entraîner le poignet.
       const correction = cap - .15 * vise;
       const avanceBras = s * .48 * sin(cap);
       epaule.rotation.set(-avanceBras + .05 - .22*assis + .31*sin(PI*flexion) + .14*marche - .08*levee, -correction,
         s*(.04 + .14*levee + .085*vise + .003*souffle), 'YXZ');
+      // Au repos debout, laisser passer la basque entre les avant-bras.
       coude.rotation.set(avanceBras - .37 - 1.33*flexion - .31*sin(PI*flexion) - .92*levee - geste - .0345*vise - .055*mainGauche
         - .05*sin(PI*vise),
-        s*(-.085 + .21*vise), -s*(.13*(1-assis) - .28*levee));
+        s*(-.085 + .21*vise), -s*(.055*(1-assis) - .28*levee));
       poignet.rotation.set(.18 + .19*flexion - .35*levee, s*.07, s*(.18*(1-assis) - .13*levee));
     }
   };
