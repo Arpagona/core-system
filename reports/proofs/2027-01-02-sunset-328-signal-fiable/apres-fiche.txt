@@ -1,0 +1,9 @@
+=== apres ===
+×
+Modèle non observé
+Mission A · toujours en cours
+Exécution · run:40Hors des 8 affichés · état à confirmer
+
+Cet agent n’est pas parmi les 8 exécutions affichées et la liste est tronquée (total 10) : son état n’est pas confirmé, aucune fin n’est conclue.
+
+Télémétrie Atelier · lecture seule · relevé 00:24:52

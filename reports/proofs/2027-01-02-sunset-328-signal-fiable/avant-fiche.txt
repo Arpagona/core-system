@@ -1,0 +1,7 @@
+=== avant ===
+×
+Agent inactif
+
+Cette exécution n’est plus active : elle ne figure plus dans la télémétrie vérifiée de cet instantané.
+
+Télémétrie Atelier · lecture seule · relevé 00:26:11
