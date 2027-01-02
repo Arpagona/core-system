@@ -7,7 +7,7 @@ profil (`gpt5`).
 
 Le modèle effectif est résolu ici, côté serveur : `model_override` s'il existe
 (fournisseur `provider_override`), sinon le défaut de la politique des cartes
-(`worker_policy.choose(None)` → deepseek-v4.1-flash, affiché « DeepSeek »). Le JavaScript ne résout
+(`worker_policy.choose(None)` → gpt-6.3-astra, affiché « Astra »). Le JavaScript ne résout
 rien : il affiche le libellé reçu.
 
 Table explicite et repli : aucun devinette par sous-chaîne. Un identifiant
@@ -39,7 +39,7 @@ def _defaut():
             return modele, fournisseur
     except Exception:  # pragma: no cover - repli si le module n'est pas disponible
         pass
-    return 'deepseek-v4.1-flash', 'opencode-go'
+    return 'gpt-6.3-astra', 'openai-codex'
 
 
 DEFAUT_MODELE, DEFAUT_FOURNISSEUR = _defaut()

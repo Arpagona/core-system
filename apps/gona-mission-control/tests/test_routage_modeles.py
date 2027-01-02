@@ -25,64 +25,33 @@ import declencheur
 
 
 class RoutageModelesTests(unittest.TestCase):
-    def test_alias_model_chat_limites_a_la_hierarchie(self):
-        self.assertEqual(server.MODEL_ALIASES, {
-            'astra': ('gpt-6.3-astra', 'openai-codex'),
-            'deepseek': ('deepseek-v4.1-flash', 'opencode-go'),
-            'qwen': ('qwen3.8-27b-exl3', 'custom:b70-exl3'),
-            'mistral': ('nemochonk-nano', 'custom:mistral-local')})
-        self.assertEqual(set(server.MODEL_ALIASES), {'astra', 'deepseek', 'qwen', 'mistral'})
-
-    def test_alias_mistral_seulement_quand_la_b70_le_sert(self):
-        with patch.object(server, '_catalogue_b70', return_value={'nemochonk-nano'}):
-            self.assertIn('mistral', server.alias_disponibles())
-            self.assertEqual(server.resoudre_alias('mistral'), ('nemochonk-nano', 'custom:mistral-local'))
-            self.assertEqual(server.resoudre_alias('astra'), ('gpt-6.3-astra', 'openai-codex'))
-            self.assertEqual(server.resoudre_alias('inconnu'), ('inconnu', ''))
-        for catalogue in (set(), {'qwen3.8-27b-exl3'}):
-            with patch.object(server, '_catalogue_b70', return_value=catalogue):
-                self.assertNotIn('mistral', server.alias_disponibles())
-                self.assertEqual(set(server.alias_disponibles()), {'astra', 'deepseek', 'qwen'})
-                with self.assertRaisesRegex(ValueError, 'pas servi'):
-                    server.resoudre_alias('mistral')
-                self.assertEqual(server.resoudre_alias('mistral', 'custom:b70-exl3'), ('mistral', 'custom:b70-exl3'))
-
-    def test_backend_refuse_mistral_indisponible(self):
+    def test_exclusif(self):
         import backend_api
+        self.assertEqual(wp.choose(), ('gpt-6.3-astra', 'openai-codex'))
+        self.assertEqual(server.alias_disponibles(), {'astra': wp.choose()})
+        self.assertEqual(server.resoudre_alias(*wp.choose()), wp.choose())
         with tempfile.TemporaryDirectory() as root:
             be = backend_api.ApiBackend(Path(root) / 'chat.db', object(), 'gpt5')
             be.resolver = server.resoudre_alias
-            with patch.object(server, '_catalogue_b70', return_value=set()):
-                r = be.command('conv-test', '/model mistral')
-                self.assertFalse(r['ok'])
-                self.assertIn('pas servi', r['error'])
-                self.assertEqual(be.settings().get('model') or '', '')
-            with patch.object(server, '_catalogue_b70', return_value={'nemochonk-nano'}):
-                r = be.command('conv-test', '/model mistral')
-                self.assertTrue(r['ok'])
-                self.assertEqual(be.settings().get('model'), 'nemochonk-nano')
-                self.assertEqual(be.settings().get('provider'), 'custom:mistral-local')
-
-    def test_defaut_deepseek_et_explicite_opus_astra(self):
-        self.assertEqual(wp.choose(), ('deepseek-v4.1-flash', 'opencode-go'))
-        self.assertEqual(wp.choose('deepseek'), wp.choose())
-        self.assertEqual(wp.choose('opus'), ('claude-opus-5-6', 'claude-subscription-directsdk-experimental'))
-        self.assertEqual(wp.choose('astra'), ('gpt-6.3-astra', 'openai-codex'))
-        self.assertEqual(wp.choose('qwen'), ('qwen3.8-27b-exl3', 'custom:b70-exl3'))
-        for invalid in ('autre', '', []):
+            for name in ('deepseek', 'mistral', 'qwen', 'opus', 'autre'):
+                with self.assertRaises(ValueError):
+                    wp.choose(name)
+                self.assertFalse(be.command('conv-test', '/model ' + name)['ok'])
             with self.assertRaises(ValueError):
-                wp.choose(invalid)
+                server.resoudre_alias('astra', 'opencode-go')
+            self.assertTrue(be.command('conv-test', '/model astra')['ok'])
+            self.assertEqual(be.settings()['model'], wp.choose()[0])
 
-    def test_creation_native_sans_alias_deepseek(self):
+    def test_creation_native_astra(self):
         event = dict(assignee='gpt5', model_override=None, provider_override=None)
         for iso in ('2026-12-29T12:00:00+00:00', '2026-12-30T22:59:59+00:00',
                     '2026-12-30T23:00:00+00:00', '2027-06-01T12:00:00+00:00'):
             instant = datetime.fromisoformat(iso)
-            self.assertEqual(wp.implicit_pair(event, instant.timestamp()), wp.WORKERS['deepseek'])
+            self.assertEqual(wp.implicit_pair(event, instant.timestamp()), wp.choose())
         chat = tasks.create_args('Titre témoin', 'cle-1')
         mission = declencheur.carte_args('Titre', 'cle', 'gpt5', 'arpagona', 5, 't_12345678')
         for args in (chat, mission):
-            self.assertEqual((args[args.index('--model')+1], args[args.index('--provider')+1]), wp.WORKERS['deepseek'])
+            self.assertEqual((args[args.index('--model')+1], args[args.index('--provider')+1]), wp.choose())
         self.assertEqual(chat[-2:], ('--', 'Titre témoin'))
         self.assertEqual(mission[-3:], ['--parent', 't_12345678', 'Titre'])
         self.assertIsNone(wp.implicit_pair(dict(event, model_override='explicit'), instant.timestamp()))
@@ -96,7 +65,7 @@ class RoutageModelesTests(unittest.TestCase):
                 event = dict(assignee='gpt5', model_override=None, provider_override=None)
                 c.execute("insert into task_events values(1,'t','created',?,?)", (json.dumps(event), 1798600000))
                 c.commit()
-                self.assertEqual(wp.native_default(context), wp.WORKERS['deepseek'])
+                self.assertEqual(wp.native_default(context), wp.choose())
                 c.execute("insert into task_events values(2,'t','model_override_set','{}',1)")
                 c.commit()
                 self.assertIsNone(wp.native_default(context))
@@ -105,28 +74,24 @@ class RoutageModelesTests(unittest.TestCase):
                 c.commit()
                 self.assertIsNone(wp.native_default(context))
 
-    def test_abonnement_et_chaine_privee(self):
-        for paid, percent, ok in [(False, 5, True), (True, 5, False), (None, 5, False), (False, 97, False)]:
-            self.assertEqual(wp.allowed(paid, {'session': percent, 'weekly_all': 10}), ok)
-        self.assertFalse(wp.allowed(False, {}))
-
+    def test_sans_secours(self):
         @dataclass
         class Policy:
             source: str = 'kanban'
             kanban_json: str = '{}'
-            model: str = wp.WORKERS['opus'][0]
-            provider: str = wp.WORKERS['opus'][1]
+            model: str = 'claude-opus-5-6'
+            provider: str = 'claude-subscription-directsdk-experimental'
             config_json: str = '{}'
             request_json: str = '{}'
             credential_ref: str = None
-        cfg = {}
-        p = Policy()
-        self.assertIs(wp.prepare(p, cfg, '', lambda _: True), p)
-        self.assertEqual([x['model'] for x in cfg['fallback_model']], ['gpt-6.3-astra', 'deepseek-v4.1-flash'])
-        safe = wp.prepare(p, cfg, '', lambda _: False)
-        self.assertEqual(safe.model, 'gpt-6.3-astra')
-        self.assertEqual(json.loads(safe.config_json)['model']['provider'], 'openai-codex')
-        self.assertEqual([x['model'] for x in cfg['fallback_model']], ['deepseek-v4.1-flash'])
+        for model, provider in (wp.choose(), ('deepseek-v4.1-flash', 'opencode-go'),
+                                ('claude-opus-5-6', 'claude-subscription-directsdk-experimental')):
+            cfg = {'fallback_model': ['forbidden']}
+            safe = wp.prepare(Policy(model=model, provider=provider), cfg, '')
+            self.assertEqual(safe.model, wp.choose()[0])
+            self.assertEqual(cfg['fallback_model'], [])
+        with self.assertRaises(ValueError):
+            wp.prepare(Policy(model='qwen', provider='custom:local'), {}, '')
         for source in ('cron', 'cli'):
             cfg = {}
             wp.prepare(Policy(source=source), cfg, '', lambda _: True)

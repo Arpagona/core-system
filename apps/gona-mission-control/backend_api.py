@@ -625,9 +625,7 @@ class ApiBackend:
         return len(posted)
 
     def start_feed(self, feed, interval=5):
-        report_local_summary.enabled = True
-        threading.Thread(target=report_local_summary.backfill, args=(self,), daemon=True,
-                         name='report-backfill').start()
+        report_local_summary.enabled = False  # pas de réécriture des archives privées
         def loop():
             while True:
                 try:
