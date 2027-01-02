@@ -1312,7 +1312,7 @@ const Atelier = {
 // Le cadre garde le dossier, son défilement et sa caméra. Le parent ne
 // transmet que l'état visuel, avec une séquence unique pour toute la page.
 const AtelierVoix = {
-  seq: 0, consultation: false, tour: 0, appel: false, ouverture: 0, etat: "écoute", commandes: null, suivi: false, retourChat: null,
+  seq: 0, attente: false, consultation: false, tour: 0, appel: false, ouverture: 0, etat: "écoute", commandes: null, suivi: false, retourChat: null,
   visible() { return !$("app-view").hidden && $("app-view").dataset.view === "atelier"; },
   raccrocher(ev) {
     if (ev.key !== "Escape" || ev.defaultPrevented || !AtelierVoix.commandes) return;
@@ -1321,18 +1321,18 @@ const AtelierVoix = {
     window.MCLive.stop();
   },
   transmettre() {
-    const { appel, ouverture, etat, consultation, tour } = this;
+    const { appel, ouverture, etat, consultation, tour, attente } = this;
     $("atelier-frame").contentWindow?.postMessage({
-      type: "sunset:voix", appel, ouverture, etat, consultation, tour, seq: ++this.seq
+      type: "sunset:voix", appel, ouverture, etat, consultation, tour, attente, seq: ++this.seq
     }, location.origin);
   },
-  mettreAJour(appel, ouverture, etat, consultation = false, tour = 0) {
+  mettreAJour(appel, ouverture, etat, consultation = false, tour = 0, attente = false) {
     if (!Number.isSafeInteger(tour) || tour < this.tour) return;
     consultation = !!appel && consultation === true;
     if (appel === this.appel && ouverture === this.ouverture && etat === this.etat &&
-        consultation === this.consultation && tour === this.tour) return;
+        attente === this.attente && consultation === this.consultation && tour === this.tour) return;
     const changement = appel !== this.appel;
-    Object.assign(this, { appel, ouverture, etat, consultation, tour });
+    Object.assign(this, { appel, ouverture, etat, consultation, tour, attente });
     if (changement && appel && this.visible() && AtelierChat.estOuvert()) {
       this.retourChat = document.activeElement;
       AtelierChat.fermer({ focus: false });

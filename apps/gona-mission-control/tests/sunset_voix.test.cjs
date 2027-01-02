@@ -74,8 +74,9 @@ async function setup({fast=false, android=false, denied=false, blocked=false, no
     get toolbar(){return vm.runInContext("AtelierVoix.commandes",c)},
     verify(){
       assert(sent.length>=2);assert.equal(sent[0].appel,true);assert.equal(sent[0].ouverture,0);assert.equal(sent[0].etat,"écoute");
-      sent.forEach((v,i)=>{assert.deepEqual(Object.keys(v).sort(),["appel","consultation","etat","ouverture","seq","tour","type"]);assert.equal(v.type,"sunset:voix");assert(v.ouverture>=0&&v.ouverture<=1);assert.equal(v.appel,i<sent.length-1);assert(["écoute","reflexion","parole"].includes(v.etat));assert.equal(v.etat==="parole",v.ouverture>0);if(i)assert(v.seq>sent[i-1].seq)});
+      sent.forEach((v,i)=>{assert.deepEqual(Object.keys(v).sort(),["appel","attente","consultation","etat","ouverture","seq","tour","type"]);assert.equal(v.type,"sunset:voix");assert(v.ouverture>=0&&v.ouverture<=1);assert.equal(v.appel,i<sent.length-1);assert(["écoute","reflexion","parole"].includes(v.etat));assert.equal(v.etat==="parole",v.ouverture>0);if(i)assert(v.seq>sent[i-1].seq)});
       for(const [i,v] of sent.entries()){
+        assert.equal(typeof v.attente,"boolean");
         assert.equal(typeof v.consultation,"boolean");
         assert(Number.isSafeInteger(v.tour) && v.tour >= (sent[i-1]?.tour ?? 0));
       }
@@ -83,6 +84,29 @@ async function setup({fast=false, android=false, denied=false, blocked=false, no
       assert.equal(this.last.ouverture,0);assert.equal(frames.size,0);assert(!w.MCLive.active());assert(!this.toolbar)
     }};
 }
+test("attente sans outil, coupure, récupération unique et retour audio",async()=>{
+ const b=await setup();await b.call();const timers=[];
+ b.w.setTimeout=(fn,ms)=>{if(ms===3500)timers.push(fn);return 1};
+ const fetch=b.w.fetch;
+ b.w.fetch=async(path,...args)=>path.startsWith('/api/channel/reply')?
+  {ok:true,json:async()=>({state:'ready',detail:'done',voice_reply:'Une réponse.'})}:fetch(path,...args);
+ await b.question();b.stream('writing');assert(b.last.attente);assert(!b.last.consultation);
+ b.stream('snapshot',{running:true});b.stream('delta',{text:'Une réponse.'});
+ await timers.shift()();await tick();assert.equal(b.sources.length,1);assert(!b.last.attente);
+ b.stream('complete',{text:'Une réponse.'});await tick();assert.equal(b.sources.length,1);
+ b.sources[0].onended();assert.equal(b.w.MCLive.state(),'listening');
+ b.w.MCLive.stop();b.verify();
+});
+test("deux transcriptions concurrentes, une dictée dans l’ordre",async()=>{
+ const b=await setup();await b.call();const pending=[],messages=[],fetch=b.w.fetch;
+ b.w.fetch=async(path,opts)=>{
+  if(path==='/api/live/stt')return new Promise(resolve=>pending.push(text=>resolve({ok:true,json:async()=>({text})})));
+  if(path==='/api/chat')messages.push(JSON.parse(opts.body).text);
+  return fetch(path,opts);
+ };
+ await b.question();await b.question();pending[1]('suite');await tick();assert.equal(messages.length,0);
+ pending[0]('début');await tick();assert.deepEqual(messages,['début suite']);b.w.MCLive.stop();b.verify();
+});
 test("fenêtre, origine, rubrique, disponibilité et doublons",async()=>{
  const b=await setup(); b.message({origin:"https://autre.invalid"});b.message({source:{}});b.message({source:null});b.message({data:null});
  b.navigate("chat");b.message();b.navigate("atelier");assert.equal(b.sent.length,0);assert.equal(b.requested,0);

@@ -596,7 +596,7 @@ export function directrice(T) {
   // Le temps de lecture est local au tour. Ni le silence, ni « reflexion »
   // ne constituent une preuve de consultation.
   racine.userData.animer = (secondes, {
-    appel = false, ouverture = 0, etat, consultation = false, tour,
+    appel = false, ouverture = 0, etat, consultation = false, attente = false, tour,
     assise = 0, pas = 0, salut = 0, orientation = 0, lectureMonde, utilisateur
   } = {}) => {
     const fixe = reduit?.matches;
@@ -613,7 +613,7 @@ export function directrice(T) {
     const suivi = instantane ? 1 : 1 - exp(-dt * 10);
     attention = melange(attention, appel ? 1 : 0, instantane ? 1 : 1 - exp(-dt * 7));
     ecoute = melange(ecoute, appel && !parle ? 1 : 0, suivi);
-    const lit = appel && !parle && consultation === true && Number.isSafeInteger(tour) && tour >= 0;
+    const lit = appel && !parle && (consultation === true || (pense && attente === true)) && Number.isSafeInteger(tour) && tour >= 0;
     if (!lit || tour !== dernierTour || dt < 0) lectureDepuis = undefined;
     if (lit) lectureDepuis ??= t;
     dernierTour = tour;

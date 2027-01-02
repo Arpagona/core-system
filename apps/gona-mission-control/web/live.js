@@ -246,7 +246,10 @@ if (typeof document !== "undefined") (() => {
   }
   function signalerVoix() {
     const etat = etatVoix(appel ? st : "idle", ouverture);
-    try { window.MC?.voix?.(!!appel, ouverture, etat, !!appel && consultation, tour); } catch (_) {} // La scène reste facultative.
+    // Une attente vocale n'est pas une consultation d'outil. Elle inclut la
+    // transcription et la synthèse, mais jamais les silences entre phonèmes.
+    const attente = !!appel && (st === "transcribing" || st === "thinking") && !sources.size && !ouverture;
+    try { window.MC?.voix?.(!!appel, ouverture, etat, !!appel && consultation, tour, attente); } catch (_) {} // La scène reste facultative.
   }
   function animer() {
     if (trame === null && appel && (sources.size || lectureRT) && window.requestAnimationFrame) trame = requestAnimationFrame(lireSortie);
@@ -273,7 +276,11 @@ if (typeof document !== "undefined") (() => {
   function finSource(s) {
     if (!sources.delete(s)) return;
     checkDone();
-    if (!sources.size) repos();
+    if (!sources.size) {
+      // Après une annonce intermédiaire, le tour peut rester en cours.
+      if (on && st === "speaking" && demandeLocale && runActive && !queue.length && !pumping) setState("thinking");
+      repos();
+    }
   }
   // --- sortie audio de l'appel (appli ≥ v0.19) : haut-parleur ⇄ écouteur ; l'état affiché est celui que l'appli relit auprès d'Android ---
   const spk = window.AndroidLiveSpeaker && typeof window.AndroidLiveSpeaker.play === "function" ? window.AndroidLiveSpeaker : null;
@@ -395,22 +402,44 @@ if (typeof document !== "undefined") (() => {
     if (ev2 === "end") finishUtterance();
   }
 
+  // Deux groupes de souffle peuvent se chevaucher côté Whisper. Garder
+  // leurs résultats dans l'ordre de capture, jamais après le raccrochage.
+  let dictee = null;
   async function finishUtterance() {
     const parts = utt, voiced = voicedMs, tEnd = clock() - vad.hangMs; utt = []; uttMs = 0; voicedMs = 0;
-    if (voiced < 300) { back(); return; }   // clic, souffle : ignoré
+    if (voiced < 300) {
+      if (dictee) { setState("transcribing"); return envoyerDictee(dictee); }
+      back(); return;
+    }   // clic, souffle : ignoré
     let n = 0; for (const p of parts) n += p.length;
     const all = new Int16Array(n); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
     const t = { speechEnd: tEnd, vadEnd: clock() }; timings.push(t); turn = t;
     setState("transcribing");
-    const id = gen;
-    let text = "";
+    const lot = dictee ||= { id: gen, parties: [], enCours: 0 };
+    const index = lot.parties.push("") - 1;
+    lot.enCours++;
+    lot.t = t;
     try {
       const r = await fetch("/api/live/stt", { method: "POST", headers: { ...H, "Content-Type": "audio/wav" }, body: encodeWav(all, RATE) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error || "transcription impossible");
-      text = (d.text || "").trim();
-    } catch (e) { if (on && turn === t) { setState("error", "Transcription impossible : " + String(e.message || e).slice(0, 60)); setTimeout(back, 1500); } return; }
+      lot.parties[index] = (d.text || "").trim();
+    } catch (e) { lot.erreur = true; }
     t.stt = clock();
-    if (!on || turn !== t || gen !== id) return;
+    lot.enCours--;
+    return envoyerDictee(lot);
+  }
+  async function envoyerDictee(lot) {
+    if (!on || lot !== dictee || lot.enCours || vad.speaking) return;
+    dictee = null;
+    const { id, t } = lot;
+    if (gen !== id) return;
+    turn = t;
+    if (lot.erreur) {
+      setState("error", "Transcription incomplète · répète ta demande");
+      setTimeout(() => { if (turn === t && st === "error") back(); }, 1500);
+      return;
+    }
+    let text = lot.parties.filter(Boolean).join(" ");
     if (!text) { back(); return; }   // bruit sans parole
     if (text.startsWith("/")) text = "(dicté) " + text;   // jamais une commande par la voix
     // Un nouvel envoi remplace le reste de la voix du tour précédent (encore en file ou en cours de lecture) :
@@ -420,19 +449,21 @@ if (typeof document !== "undefined") (() => {
     t.text = text; setState("thinking");
     turn = t; spoken = false; buf = ""; first = true; sinceTool = true; t.id = id; turnSaid = "";
     const appelEnvoi = appel;
-    const demande = demandeLocale = { bloquee: !!pendingPrompt };
     const submission = "imac-mc-live-" + crypto.randomUUID();
+    const demande = demandeLocale = { submission, bloquee: !!pendingPrompt };
     try {
       const r = await fetch("/api/chat", { method: "POST", headers: H, body: JSON.stringify({ id: MC.session(), text, submission_id: submission, live: true }) });
       const d = await r.json(); if (!r.ok || d.ok === false) throw new Error(d.error || "envoi refusé");
       if (!on || turn !== t || demandeLocale !== demande) return;
       t.sent = clock(); followSession(d.session); armWait();
+      demande.sid = d.session || esSid;
+      setTimeout(() => verifierReponse(demande), 3500);
     } catch (e) {
       if (on && demande.ignore && skip && appelEnvoi === appel) skip--;
       if (on && demandeLocale === demande) {
         demandeLocale = null; consulter(false);
         setState("error", "Envoi impossible : " + String(e.message || e).slice(0, 60));
-        setTimeout(back, 2000);
+        setTimeout(() => { if (turn === t && st === "error") back(); }, 2000);
       }
       return;
     }
@@ -442,7 +473,7 @@ if (typeof document !== "undefined") (() => {
   // Couper / rouvrir le micro sans raccrocher (bouton de l'écran d'appel, notification Android, appel GSM).
   function setMuted(m) {
     m = !!m; if (m === muted) return; muted = m;
-    if (muted) { vad.speaking = false; utt = []; ring = []; uttMs = 0; voicedMs = 0; if (on && st === "hearing") setState(runActive ? "thinking" : (sources.size ? "speaking" : "listening")); }
+    if (muted) { vad.speaking = false; utt = []; ring = []; uttMs = 0; voicedMs = 0; if (dictee) envoyerDictee(dictee); else if (on && st === "hearing") setState(runActive ? "thinking" : (sources.size ? "speaking" : "listening")); }
     if (mute) { mute.setAttribute("aria-pressed", muted ? "true" : "false"); mute.textContent = muted ? "🔇 Micro coupé" : "🎙 Couper le micro"; mute.classList.toggle("on", muted); }
     if (call) { try { call.muted(muted); } catch (_) {} }
     try { $("chat-status").textContent = muted ? "Micro coupé · GONA ne t’entend plus" : "Micro rouvert · parle naturellement"; } catch (_) {}
@@ -469,13 +500,45 @@ if (typeof document !== "undefined") (() => {
 
   // --- flux de l'agent (même session que le chat) ---
   let buf = "", first = true, sinceTool = true;
+  // Le SSE est rapide mais non durable. Relire uniquement la soumission
+  // courante si sa fin a été perdue. Jamais de second POST, même après panne.
+  async function verifierReponse(req) {
+    if (!on || demandeLocale !== req || !req.sid || req.verification) return;
+    req.verification = true;
+    try {
+      const r = await fetch("/api/channel/reply?id=" + encodeURIComponent(req.sid) +
+        "&submission=" + encodeURIComponent(req.submission), {cache: "no-store"});
+      const d = await r.json();
+      if (r.ok && on && demandeLocale === req && d.state === "ready" && d.detail) {
+        liveTrace("fin de tour récupérée");
+        req.reprise = true;
+        onStream({ type: "complete", submission: req.submission, text: d.voice_reply || "",
+          status: d.detail === "done" && d.voice_reply ? "complete" : d.detail === "cancelled" ? "interrupted" : "error" });
+      }
+    } catch (_) { /* la prochaine lecture est idempotente */ }
+    finally {
+      req.verification = false;
+      if (on && demandeLocale === req) setTimeout(() => verifierReponse(req), 3500);
+    }
+  }
   function onStream(d) {
     if (!on) return;
     if (d.type === "snapshot") {
       consulter(false);
-      if (d.running) { skip = Math.max(skip, 1); runActive = true; }
+      if (demandeLocale) {
+        // Après reconnexion le premier delta peut être le préfixe entier.
+        // Attendre la réponse finale plutôt que lire ce préfixe deux fois.
+        demandeLocale.reprise = true;
+      } else {
+        skip = d.running ? 1 : 0;
+        runActive = !!d.running;
+      }
       if (Array.isArray(d.prompts) && d.prompts.length && !pendingPrompt) { pendingPrompt = d.prompts[0]; armWait(); }
       return;
+    }
+    if (demandeLocale && d.submission && ["writing", "delta", "complete"].includes(d.type)) {
+      if (d.submission !== demandeLocale.submission) return;
+      skip = 0;
     }
     if (skip > 0 && d.type !== "control" && d.type !== "control_settled") {
       if (d.type === "complete") { skip--; runActive = false; clearWait(); }
@@ -500,6 +563,7 @@ if (typeof document !== "undefined") (() => {
     if (d.type === "writing") { runActive = true; if (turn && turn.sent && !waitTimer) armWait(); return; }
     if (!demandeLocale && d.type !== "complete") return;
     if (d.type === "delta") {
+      if (demandeLocale.reprise) return;
       if (!turn.firstDelta) turn.firstDelta = clock();
       sinceTool = true; buf += d.text || ""; flushBuf(false);
     } else if (d.type === "tool") {
@@ -508,8 +572,14 @@ if (typeof document !== "undefined") (() => {
     } else if (d.type === "complete") {
       runActive = false; pendingPrompt = null; clearWait();
       if (!demandeLocale) { checkDone(); return; }
+      const reprise = demandeLocale.reprise;
       demandeLocale = null;
-      if (d.status === "interrupted" || d.status === "error") { buf = ""; checkDone(); return; }
+      if (d.status === "interrupted" || d.status === "error") {
+        buf = "";
+        if (d.status === "error") announce("Je n’ai pas pu traiter cette demande. Tu peux reprendre la parole.");
+        checkDone(); return;
+      }
+      if (reprise || (!buf.trim() && !turnSaid)) { buf = ""; sinceTool = false; }
       if (!sinceTool && !buf.trim() && d.text) {
         // Réponse finale « entière » : ne jamais relire ce qui a déjà été dit pendant ce tour (une seule voix par réponse).
         const norm = x => (x || "").replace(/\s+/g, " ").trim(), full = norm(d.text), had = norm(turnSaid);
@@ -699,12 +769,15 @@ if (typeof document !== "undefined") (() => {
     esSid = sid; adopt = !!follow;
     es = new EventSource("/api/stream?id=" + encodeURIComponent(sid));
     const courant = es;
-    es.onerror = () => { if (es === courant) suiviOutil(demandeLocale, { type: "gap" }); };
+    es.onerror = () => { if (es !== courant) return;
+      suiviOutil(demandeLocale, { type: "gap" });
+      if (demandeLocale) demandeLocale.reprise = true;
+    };
     es.onmessage = ev => { if (es !== courant) return; try { const d = JSON.parse(ev.data); if (adopt && d.type === "snapshot") { adopt = false; runActive = !!d.running; return; } onStream(d); } catch (_) {} };
   }
   function followSession(s) { if (on && typeof s === "string" && s && s !== esSid) openStream(s, true); }
   function teardown() {
-    demandeLocale = null; consultation = false; appel = null; on = false; turn = null; st = "idle"; stopSpeech(); clearWait(); pendingPrompt = null;
+    dictee = null; demandeLocale = null; consultation = false; appel = null; on = false; turn = null; st = "idle"; stopSpeech(); clearWait(); pendingPrompt = null;
     try { es && es.close(); } catch (_) {} es = null; esSid = ""; adopt = false;
     try { proc && (proc.onaudioprocess = null, proc.disconnect()); src && src.disconnect(); } catch (_) {}
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch (_) {}

@@ -88,6 +88,21 @@ class ApiBackendTests(unittest.TestCase):
             time.sleep(0.05)
         self.fail('état %s non atteint : %s' % (state, self.be.reply(sid, sub)))
 
+    def test_live_visible_before_enqueue_and_scoped_recovery(self):
+        sid = self.be.active_id()
+        sub = 'imac-mc-live-order'
+        enqueue = self.be._enqueue
+        def observe(channel, item):
+            # Le worker utilise sa propre connexion dès le réveil.
+            self.assertEqual(self.be.reply(channel, sub)['state'], 'working')
+            enqueue(channel, item)
+        with patch.object(self.be, '_enqueue', observe):
+            self.be.send(sid, 'salut', sub, live=True)
+        self.wait(sid, sub)
+        self.assertEqual(self.be.reply(sid, sub)['voice_reply'], 'Bonjour salut')
+        self.assertNotIn('voice_reply', self.be.reply('ailleurs', sub))
+        self.assertEqual(FakeHermes.started, 1)
+
     def test_send_stream_history_and_idempotence(self):
         sid = self.be.active_id(); q, live = self.be.subscribe(sid); self.assertFalse(live['running'])
         self.assertEqual(self.be.reply(sid, 'imac-mc-abcdefgh')['state'], 'waiting')
