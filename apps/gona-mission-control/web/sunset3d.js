@@ -655,9 +655,16 @@
     majEntete();
   }
   preparer();
-  // Références déjà terminées au premier instantané : aucun éclat au chargement (pas de mouvement décoratif).
-  let etatsTermines = new Set(source.postes
-    .filter(p=>p.mission.ref && p.mission.etat_code==='termine').map(p=>p.mission.ref));
+  // État antérieur par référence : postes ET hors scène. Une même référence garde son état
+  // quand elle change d’emplacement (un poste n’est pas une identité).
+  function etatsParRef(s) {
+    const etats = new Map();
+    for (const p of s.postes) if (p.mission.ref) etats.set(p.mission.ref, p.mission.etat_code);
+    for (const h of s.hors_scene) etats.set(h.ref, h.etat_code);
+    return etats;
+  }
+  // Base fiable d’état antérieur : absente tant qu’aucun instantané réel n’a été lu (premier chargement, reprise).
+  let etatsPrecedents = indisponible ? null : etatsParRef(source);
   function ajouter(tag,texte,classe='',parent=contenu) {
     const e=document.createElement(tag);
     e.textContent=texte;
@@ -1349,14 +1356,19 @@
     perime = false;
     source = d;
     preparer();
-    // Résultat confirmé : une mission passée à « terminé » depuis le dernier instantané allume son terminal.
-    const confirmes = new Set(d.postes
-      .filter(p=>p.mission.ref && p.mission.etat_code==='termine').map(p=>p.mission.ref));
-    for (const ref of confirmes) if (!etatsTermines.has(ref)) {
-      const hote = posteDeRef(ref);
-      if (hote) allumerPoste(hote);
+    // Résultat confirmé : éclat seulement sur une transition documentée vers « terminé »
+    // d’une même référence. Référence sans état antérieur fiable (premier instantané, reprise) : neutre.
+    const etatsCourants = etatsParRef(d);
+    if (etatsPrecedents) {
+      for (const [ref, code] of etatsCourants) {
+        if (code !== 'termine') continue;
+        const avant = etatsPrecedents.get(ref);
+        if (!avant || avant === 'termine') continue;
+        const hote = posteDeRef(ref);
+        if (hote) allumerPoste(hote);
+      }
     }
-    etatsTermines = confirmes;
+    etatsPrecedents = etatsCourants;
     if (panneau === 'fiche') {
       // La fiche suit la référence : nouveau poste, hors scène, ou absence explicite.
       if (!suivi && selection && parId[selection]?.mission.ref) suivre(parId[selection].mission.ref);
