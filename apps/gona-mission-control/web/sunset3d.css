@@ -1,7 +1,7 @@
 * { box-sizing:border-box }
 [hidden] { display:none!important }
 :root { --ink:#1f0a14; --gold:#ff9f43; --coral:#ff7a59; --rose:#ff5c8a }
-body { margin:0; height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+body { margin:0; grid-template-columns:minmax(0,1fr); height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
   background:var(--ink); color:#fff5e8; font:15px/1.4 system-ui,sans-serif }
 header,nav,footer,footer button,#compteurs { display:flex; align-items:center; gap:10px }
 header,footer { padding:12px 3vw; flex-wrap:wrap }
@@ -19,16 +19,18 @@ button,a { display:inline-grid; place-items:center; border-radius:10px; padding:
 #rejouer,#parler-gona { color:var(--ink); background:var(--coral) }
 button:hover,a:hover,#rejouer:hover,#parler-gona:hover { background:#ffbe83; color:var(--ink) }
 :focus-visible { outline:3px solid #4cd7f6; outline-offset:-3px }
-main { position:relative; min-width:0; background:linear-gradient(165deg,#ffba66 3%,#fa8169 34%,#ce557b 58%,#562142 93%) }
+main { min-height:0; position:relative; min-width:0; background:linear-gradient(165deg,#ffba66 3%,#fa8169 34%,#ce557b 58%,#562142 93%) }
 canvas { display:block; width:100%; height:100%; touch-action:none; cursor:grab }
 canvas:active { cursor:grabbing }
 #suivi,[role=status] { position:absolute; left:2%; padding:9px 14px; border-radius:10px; background:#1f0a14ea;
   pointer-events:none; max-width:55%; font-size:14px }
-#suivi { top:14px; border-left:4px solid var(--gold); display:grid; gap:4px; justify-items:start }
+#suivi { top:14px; border-left:4px solid var(--gold); display:grid; gap:4px; justify-items:start;
+  max-width:min(36%,450px) }
 #reprise { display:grid; gap:2px; font-size:13px }
 #reprise small,#reprise span { display:block }
 #reprise-tete { color:#ffd9a8; font-weight:700; font-size:12px; letter-spacing:.02em }
 #reprise-decision { color:#fff5e8; font-weight:650 }
+#reprise-detail { color:#ffd9a8; font-size:inherit }
 #reprise-blocage { color:#ffc2d1 }
 #reprise-resultat { color:#cdeffd }
 #reprise-absente { color:#ffd9e4 }
@@ -62,8 +64,25 @@ strong { font-size:19px; color:var(--gold) }
 .hors-item { padding:9px 0; border-top:1px solid #ffffff1f }
 .hors-item strong { display:block; font-size:15px; color:#fff5e8; overflow-wrap:anywhere }
 .hors-item small { display:block }
-#actifs { background:#1f0a14ee; color:#fff5e8; border:1px solid var(--gold) }
+#actifs { background:#1f0a14ee; color:#fff5e8; border:1px solid var(--gold); font-size:12px;
+  padding:4px 9px; display:flex; gap:5px; justify-content:center }
+#actifs[data-groupes]:not([data-groupes=""])::after { content:attr(data-groupes) " en liste"; color:var(--gold) }
 #actifs[data-etat=panne] { border-color:var(--rose); color:#ffd9e4 }
+#appeler { background:var(--gold); color:var(--ink); white-space:nowrap }
+#appeler:hover { background:#ffbe83 }
+.suite { margin:8px 0; color:#ffd9a8; font-weight:650 }
+#suivi,#reprise { min-width:0; overflow-wrap:anywhere }
+#appel-etat { position:absolute; bottom:10px; left:50%; transform:translateX(-50%);
+  background:#1f0a14ea; border-radius:12px; padding:7px 14px; max-width:calc(100% - 136px);
+  text-align:center; font-size:clamp(12px,1.3vw,15px); pointer-events:none }
+#actifs { min-width:0; overflow-wrap:anywhere }
+.bulle[data-signal="bloque"] { border-color:#ffb452 }
+.bulle[data-signal="inconnu"] { border-style:dashed; border-color:#d2c7ee }
+.bulle[data-signal="inconnu"] .pct { color:#d2c7ee }
+@media(min-width:661px) {
+  body[data-panneau="actif"] #suivi { max-width:17%; max-height:calc(100% - 28px); overflow:auto; pointer-events:auto }
+}
+body[data-appel="1"] :is(#suivi,#bulles,#fiche,[role=status]) { visibility:hidden }
 #bulles { position:absolute; inset:0; pointer-events:none; overflow:hidden }
 .bulle { position:absolute; transform:translate(-50%,-100%); max-width:min(34vw,240px); padding:4px 9px;
   border-radius:9px; background:#1f0a14f2; border:1px solid var(--gold); color:#fff5e8;
@@ -93,5 +112,51 @@ strong { font-size:19px; color:var(--gold) }
   [data-filtre] { flex-direction:column-reverse; gap:0 }
   aside { inset:auto 0 0; width:100%; max-height:54%; border-radius:16px 16px 0 0 }
   #suivi,[role=status] { max-width:96%; font-size:13px }
+  #appeler { order:-1; font-size:12px }
+  h1 { order:-2 }
+  #actifs,#origine { font-size:11px; flex:1; text-align:center }
+  #actifs { padding:2px 4px }
+  main { display:grid; grid-template-rows:auto minmax(0,1fr) }
+  #scene3d,#bulles { grid-row:2; min-height:0; min-width:0 }
+  /* Le volet se mesure dans la zone de dessin, hors bandeau de reprise. */
+  body:is([data-panneau="actif"],[data-panneau="fil"]) aside { grid-row:2; max-height:48% }
+  #appel-etat { bottom:max(6px,env(safe-area-inset-bottom)); padding:5px 8px }
+  #suivi { position:relative; grid-row:1; left:0; top:0; max-width:100%; max-height:20dvh;
+    overflow:auto; pointer-events:auto; border-radius:0; padding:6px 10px }
+  #reprise { width:100%; font-size:12px; grid-template-columns:minmax(0,1fr) 32%; column-gap:6px }
+  #reprise > :is(small,span) { grid-column:1 }
+  #reprise-action { grid-column:2; grid-row:1 / 7; align-self:start; position:sticky; top:0;
+    padding:4px; font-size:12px; width:100%; max-height:18dvh; overflow:auto }
+  body[data-appel="1"] #suivi { display:none }
+}
+@media(min-width:661px) and (max-height:520px) {
+  header { display:grid; grid-template-columns:1fr 1fr auto; gap:4px 8px; padding:4px 10px }
+  h1 { display:none }
+  #origine,#actifs { text-align:center; font-size:11px; padding:2px 4px }
+  #appeler { grid-column:3; grid-row:1 }
+  nav { grid-row:2; grid-column:1 / -1; margin:0; justify-content:center }
+  footer { flex-wrap:nowrap; padding:4px 10px; font-size:12px }
+  #focus { width:32%; min-width:0; padding:3px 6px; align-items:stretch }
+  #focus > * { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-size:11px }
+  #compteurs { flex:1 }
+  #suivi { top:5px; left:5px; padding:5px 7px; max-width:23%; max-height:calc(100% - 10px);
+    overflow:auto; pointer-events:auto }
+  body[data-panneau]:not([data-panneau=""]) #suivi { max-width:16% }
+  #reprise,#reprise-action,#reprise-tete { font-size:11px }
+  #reprise-action { grid-row:3; padding:3px 6px; max-width:100% }
+  aside { inset:5px 5px 5px auto; padding:10px }
+}
+@media(orientation:landscape) and (max-height:440px) {
+  body[data-appel="1"] :is(h1,#focus,#legere,#bascule,#rejouer,#ensemble) { display:none }
+  body[data-appel="1"] header {
+    display:grid; grid-template-columns:auto minmax(0,1fr) auto auto;
+    gap:4px; padding:4px 8px; font-size:12px
+  }
+  body[data-appel="1"] #actifs { overflow:hidden; white-space:nowrap; min-width:0 }
+  body[data-appel="1"] #appeler { order:0; grid-column:3; grid-row:1 }
+  body[data-appel="1"] nav { grid-row:1; grid-column:4; flex-wrap:nowrap; width:auto }
+  body[data-appel="1"] #appel-etat {
+    left:8px; bottom:8px; transform:none; padding:5px 8px; font-size:12px
+  }
 }
 @media(prefers-reduced-motion:reduce) { * { transition:none } }

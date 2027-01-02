@@ -149,6 +149,26 @@ function floatToB64(x) {
 // Sortie audio (JSON de l'appli) → profil de niveau.
 const profileFor = mode => (mode === "earpiece" ? "earpiece" : mode === "speaker" ? "speaker" : "media");
 
+// Enveloppe de la SORTIE uniquement. À défaut de visèmes, la mâchoire suit
+// l'énergie sur 20 ms. Le niveau ne permet pas de reconnaître les phonèmes.
+function ouvertureVoix(pcm, debut = 0, fin = pcm.length) {
+  if (debut < 0 || debut >= fin) return 0;
+  let energie = 0;
+  for (let i = debut; i < fin; i++) energie += pcm[i] * pcm[i];
+  const rms = Math.sqrt(energie / (fin - debut));
+  return Number.isFinite(rms) ? Math.min(1, Math.max(0, (rms - 0.006) * 6)) : 0;
+}
+
+function ouverturePhrase(pcm, hz, secondes) {
+  const i = Math.floor(secondes * hz);
+  return ouvertureVoix(pcm, i, Math.min(pcm.length, i + Math.round(hz * 0.02)));
+}
+
+function etatVoix(etat, ouverture) {
+  if (ouverture > 0) return "parole";
+  return ["transcribing", "thinking", "speaking"].includes(etat) ? "reflexion" : "écoute";
+}
+
 // Phrase honnête quand une autorisation attend une réponse (fichier protégé, commande dangereuse) : jamais de silence.
 function controlPhrase(prompt) {
   const p = prompt || {};
@@ -180,8 +200,81 @@ if (typeof document !== "undefined") (() => {
   const WAIT_FIRST_MS = 12000, WAIT_EVERY_MS = 45000, WAIT_MAX_SAY = 5;   // réponse longue : signal honnête à 12 s, puis toutes les 45 s
   let on = false, st = "idle", ctx = null, stream = null, proc = null, src = null, es = null;
   let vad = new Vad(), ring = [], utt = [], uttMs = 0, voicedMs = 0, gen = 0, turn = null, skip = 0, runActive = false;
-  let lastVoice = "", turnSaid = "", nextAt = 0, sources = new Set(), queue = [], pumping = false, spoken = false, resid = 0, acc = 0, nacc = 0;
+  let lastVoice = "", turnSaid = "", nextAt = 0, queue = [], pumping = false, spoken = false, resid = 0, acc = 0, nacc = 0;
+  const sources = new Map(); // source de lecture → fonction de mesure sur son horloge
   const timings = [];
+  // L'identité de l'appel survit au repli A → B. Seule la sortie en cours
+  // peut ouvrir la bouche, jamais le VAD, le texte ni l'état UI « speaking ».
+  let appel = null, lectureRT = null, trame = null, ouverture = 0;
+  // Numéro local à la page, indépendant des identifiants Hermès et des trames audio.
+  let tour = 0, consultation = false, demandeLocale = null;
+  const lectures = new Set(["read_file", "search", "search_files", "web_search", "web_extract",
+    "session_search", "memory_search", "browser_snapshot"]);
+  function nouveauTour() {
+    tour++;
+    consultation = false;
+    signalerVoix();
+  }
+  function consulter(actif) {
+    if (consultation === actif) return;
+    consultation = actif;
+    signalerVoix();
+  }
+  // Le flux de session peut aussi contenir du chat. Exiger une requête vocale
+  // en cours, son début de traitement et un outil de lecture nommé explicitement.
+  function autreExecution(requete, d) {
+    return requete?.started && d.type !== "writing" &&
+      ((d.admission && requete.admission && d.admission !== requete.admission) ||
+       (d.generation != null && requete.generation != null && d.generation !== requete.generation));
+  }
+  function suiviOutil(requete, d) {
+    if (!requete) return;
+    if (d.type === "writing") {
+      requete.started = true;
+      requete.admission = d.admission;
+      requete.generation = d.generation;
+    }
+    if (d.type === "error" || d.type === "gap") requete.started = false;
+    if (d.type === "control") requete.bloquee = true;
+    if (d.type === "control_settled") requete.bloquee = false;
+    if (d.type === "tool") {
+      consulter(!!requete.started && !requete.bloquee && lectures.has(d.name) &&
+        d.admission === requete.admission && d.generation === requete.generation);
+    } else if (["tool_done", "complete", "control", "delta", "error", "gap"].includes(d.type)) {
+      consulter(false);
+    }
+  }
+  function signalerVoix() {
+    const etat = etatVoix(appel ? st : "idle", ouverture);
+    try { window.MC?.voix?.(!!appel, ouverture, etat, !!appel && consultation, tour); } catch (_) {} // La scène reste facultative.
+  }
+  function animer() {
+    if (trame === null && appel && (sources.size || lectureRT) && window.requestAnimationFrame) trame = requestAnimationFrame(lireSortie);
+  }
+  function lireSortie() {
+    trame = null;
+    let cible = 0;
+    if (lectureRT) {
+      const pcm = lectureRT();
+      if (pcm) cible = ouvertureVoix(pcm);
+    }
+    for (const lire of sources.values()) cible = Math.max(cible, lire());
+    const valeur = cible ? Math.round((0.4 * ouverture + 0.6 * cible) * 100) / 100 : 0;
+    if (valeur !== ouverture) { ouverture = valeur; signalerVoix(); }
+    animer();
+  }
+  function repos() {
+    if (trame !== null) cancelAnimationFrame(trame);
+    trame = null;
+    lectureRT = null;
+    ouverture = 0;
+    signalerVoix();
+  }
+  function finSource(s) {
+    if (!sources.delete(s)) return;
+    checkDone();
+    if (!sources.size) repos();
+  }
   // --- sortie audio de l'appel (appli ≥ v0.19) : haut-parleur ⇄ écouteur ; l'état affiché est celui que l'appli relit auprès d'Android ---
   const spk = window.AndroidLiveSpeaker && typeof window.AndroidLiveSpeaker.play === "function" ? window.AndroidLiveSpeaker : null;
   const hasRoute = !!(call && spk && typeof call.route === "function" && typeof call.setEarpiece === "function");
@@ -189,7 +282,21 @@ if (typeof document !== "undefined") (() => {
   let spkOk = false, spkRate = 0, spkId = 0; const spkEnd = new Map(), levels = [];
   const parseRoute = j => { try { const r = typeof j === "string" ? JSON.parse(j) : j; return r && typeof r === "object" ? r : null; } catch (_) { return null; } };
   const nativeVoice = () => !!(hasRoute && spkOk && route.native);
-  window.MCLiveSpk = { onEnd(id) { const s = spkEnd.get(id); if (!s) return; spkEnd.delete(id); sources.delete(s); if (s.onended) s.onended(); } };
+  // AudioTrack confirme la fin, sans exposer de curseur continu. Estimer
+  // seulement la tête de file, puis recaler la suivante sur cette confirmation.
+  window.MCLiveSpk = { onEnd(id) {
+    const s = spkEnd.get(id); if (!s) return;
+    spkEnd.delete(id);
+    const suivante = spkEnd.values().next().value;
+    if (suivante && suivante.debut === null) suivante.debut = now();
+    finSource(s);
+  } };
+  function couperNatif() {
+    for (const s of spkEnd.values()) sources.delete(s);
+    spkEnd.clear();
+    try { if (spk) spk.stop(); } catch (_) {}
+    if (!sources.size) repos();
+  }
   function paintRoute() {
     if (!routeBtn) return;
     routeBtn.hidden = !(hasRoute && on);
@@ -212,18 +319,18 @@ if (typeof document !== "undefined") (() => {
     paintRoute();
   }
   // Au démarrage de l'appel le service Android démarre en différé : on relit la sortie jusqu'à ce qu'il réponde, puis on ouvre la lecture native.
-  function initRoute(tries = 0) {
-    if (!hasRoute || !on) return;
+  function initRoute(tries = 0, courant = appel) {
+    if (!hasRoute || !on || courant !== appel) return;
     setRoute(call.route());
     if (route.actif) {
       if (route.native && !spkOk && ctx) {
         let r = ""; try { r = String(spk.open(ctx.sampleRate)); } catch (e) { r = "error:js"; }
         spkOk = r === "ok"; spkRate = spkOk ? ctx.sampleRate : 0;
-        if (!spkOk) { liveLevel("lecture native indisponible : " + r); if (tries < 8) { paintRoute(); setTimeout(() => initRoute(tries + 1), 250); return; } }
+        if (!spkOk) { liveLevel("lecture native indisponible : " + r); if (tries < 8) { paintRoute(); setTimeout(() => initRoute(tries + 1, courant), 250); return; } }
       }
       paintRoute(); return;
     }
-    if (tries < 20) setTimeout(() => initRoute(tries + 1), 250);
+    if (tries < 20) setTimeout(() => initRoute(tries + 1, courant), 250);
   }
   const liveLevel = m => { levels.push(m); if (levels.length > 40) levels.shift(); };
   function toggleRoute() {
@@ -231,7 +338,7 @@ if (typeof document !== "undefined") (() => {
     const want = route.mode !== "earpiece";
     let res = null; try { res = parseRoute(call.setEarpiece(want)); } catch (_) {}
     if (!res) { $("chat-status").textContent = "Sortie audio : l’appli n’a pas répondu · état inchangé"; return; }
-    if (spkOk && want) { try { spk.stop(); } catch (_) {} }   // la phrase en cours repart proprement sur la nouvelle sortie
+    if (spkOk && want) { couperNatif(); checkDone(); }
     setRoute(res);
     if (want && route.mode !== "earpiece") $("chat-status").textContent = "Écouteur indisponible" + (route.raison ? " · " + route.raison : "") + " · le son reste sur " + (route.mode === "speaker" ? "le haut-parleur" : route.mode);
     else if (!want && route.mode === "earpiece") $("chat-status").textContent = "Retour au haut-parleur impossible pour l’instant · le son reste sur l’écouteur";
@@ -240,7 +347,7 @@ if (typeof document !== "undefined") (() => {
   const now = () => performance.now();
   const clock = () => (window.__liveClock ? window.__liveClock() : now());
   function setState(s, text) {
-    st = s; if (!bar) return;
+    st = s; signalerVoix(); if (!bar) return;
     bar.dataset.state = s; lab.textContent = text || (s === "speaking" && lastVoice ? LABELS[s].replace("Je parle", "Je parle · voix " + lastVoice) : LABELS[s]) || s;
     if (call && (on || rtOn) && s !== "idle") { try { call.state(s === "speaking" ? "Je parle" : s === "listening" ? "Je t’écoute" : s === "thinking" ? "Je réfléchis…" : s === "error" ? "Erreur" : "Je t’entends…"); } catch (_) {} }
     btn.classList.toggle("on", on || rtOn); btn.setAttribute("aria-pressed", (on || rtOn) ? "true" : "false");
@@ -270,9 +377,16 @@ if (typeof document !== "undefined") (() => {
     if (!vad.speaking) { ring.push({ f: frame, ms }); while (ring.length > (st === "speaking" ? 40 : 12)) ring.shift(); }   // pré-roulement plus long pendant que GONA parle : le début de l'interruption n'est pas perdu
     const ev2 = vad.push(rms, ms);
     if (ev2 === "start") {
+      // L’envoi peut précéder writing. Son complete doit encore être consommé.
+      const interrompre = !!demandeLocale && runActive && !skip;
+      if (demandeLocale && !interrompre) { demandeLocale.ignore = true; skip++; }
+      demandeLocale = null;
+      turn = null;
+      consultation = false;
+      tour++;
       utt = ring.map(r => r.f); ring = []; uttMs = 0; voicedMs = 0;
-      if (st === "speaking") bargeIn(); else if (st === "listening") setState("hearing");
-      if (st === "thinking") setState("hearing", "Je t’entends…");
+      if (st === "speaking" || sources.size || pumping || queue.length || interrompre) bargeIn();
+      else setState("hearing");
     }
     if (vad.speaking) {
       utt.push(frame); uttMs += ms; if (rms >= vad.threshold()) voicedMs += ms;
@@ -288,15 +402,15 @@ if (typeof document !== "undefined") (() => {
     const all = new Int16Array(n); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
     const t = { speechEnd: tEnd, vadEnd: clock() }; timings.push(t); turn = t;
     setState("transcribing");
-    const id = ++gen;
+    const id = gen;
     let text = "";
     try {
       const r = await fetch("/api/live/stt", { method: "POST", headers: { ...H, "Content-Type": "audio/wav" }, body: encodeWav(all, RATE) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error || "transcription impossible");
       text = (d.text || "").trim();
-    } catch (e) { if (on) { setState("error", "Transcription impossible : " + String(e.message || e).slice(0, 60)); setTimeout(back, 1500); } return; }
+    } catch (e) { if (on && turn === t) { setState("error", "Transcription impossible : " + String(e.message || e).slice(0, 60)); setTimeout(back, 1500); } return; }
     t.stt = clock();
-    if (!on) return;
+    if (!on || turn !== t || gen !== id) return;
     if (!text) { back(); return; }   // bruit sans parole
     if (text.startsWith("/")) text = "(dicté) " + text;   // jamais une commande par la voix
     // Un nouvel envoi remplace le reste de la voix du tour précédent (encore en file ou en cours de lecture) :
@@ -305,12 +419,23 @@ if (typeof document !== "undefined") (() => {
     heard.textContent = "Toi : " + text; said.textContent = "";
     t.text = text; setState("thinking");
     turn = t; spoken = false; buf = ""; first = true; sinceTool = true; t.id = id; turnSaid = "";
+    const appelEnvoi = appel;
+    const demande = demandeLocale = { bloquee: !!pendingPrompt };
     const submission = "imac-mc-live-" + crypto.randomUUID();
     try {
       const r = await fetch("/api/chat", { method: "POST", headers: H, body: JSON.stringify({ id: MC.session(), text, submission_id: submission, live: true }) });
       const d = await r.json(); if (!r.ok || d.ok === false) throw new Error(d.error || "envoi refusé");
+      if (!on || turn !== t || demandeLocale !== demande) return;
       t.sent = clock(); followSession(d.session); armWait();
-    } catch (e) { setState("error", "Envoi impossible : " + String(e.message || e).slice(0, 60)); setTimeout(back, 2000); return; }
+    } catch (e) {
+      if (on && demande.ignore && skip && appelEnvoi === appel) skip--;
+      if (on && demandeLocale === demande) {
+        demandeLocale = null; consulter(false);
+        setState("error", "Envoi impossible : " + String(e.message || e).slice(0, 60));
+        setTimeout(back, 2000);
+      }
+      return;
+    }
     try { MC.refresh().catch(() => {}); } catch (_) {}
   }
 
@@ -330,15 +455,16 @@ if (typeof document !== "undefined") (() => {
     const t = clock(), was = sources.size;
     stopSpeech(); clearWait();
     const wasRun = runActive;
-    if (runActive) { skip++; runActive = false; fetch("/api/live/interrupt", { method: "POST", headers: H, body: JSON.stringify({ id: MC.session() }) }).catch(() => {}); }
+    if (runActive && !skip) { skip++; runActive = false; fetch("/api/live/interrupt", { method: "POST", headers: H, body: JSON.stringify({ id: MC.session() }) }).catch(() => {}); }
     timings.push({ bargeIn: t, wasPlaying: was, afterStop: sources.size, interrupted: wasRun });
     setState("hearing");
   }
   function stopSpeech() {
-    gen++; queue = []; buf = ""; first = true;
-    for (const s of sources) { try { s.onended = null; s.stop(); } catch (_) {} }
+    gen++; queue = []; pumping = false; buf = ""; first = true;
+    for (const s of sources.keys()) { try { s.onended = null; s.stop?.(); } catch (_) {} }
     sources.clear(); nextAt = 0;
-    if (spkEnd.size || spkOk) { spkEnd.clear(); try { spk && spk.stop(); } catch (_) {} }   // interruption volontaire : la lecture native se vide tout de suite
+    if (spkEnd.size || spkOk) couperNatif();
+    else repos();
   }
 
   // --- flux de l'agent (même session que le chat) ---
@@ -346,10 +472,17 @@ if (typeof document !== "undefined") (() => {
   function onStream(d) {
     if (!on) return;
     if (d.type === "snapshot") {
-      if (d.running) { skip++; runActive = true; }
+      consulter(false);
+      if (d.running) { skip = Math.max(skip, 1); runActive = true; }
       if (Array.isArray(d.prompts) && d.prompts.length && !pendingPrompt) { pendingPrompt = d.prompts[0]; armWait(); }
       return;
     }
+    if (skip > 0 && d.type !== "control" && d.type !== "control_settled") {
+      if (d.type === "complete") { skip--; runActive = false; clearWait(); }
+      return;
+    }
+    if (autreExecution(demandeLocale, d)) return;
+    suiviOutil(demandeLocale, d);
     if (d.type === "control") {   // autorisation demandée (fichier protégé, commande dangereuse) : dite, jamais silencieuse
       pendingPrompt = d.prompt || {};
       setState("thinking", "Accord demandé dans le fil");
@@ -365,9 +498,8 @@ if (typeof document !== "undefined") (() => {
       return;
     }
     if (d.type === "writing") { runActive = true; if (turn && turn.sent && !waitTimer) armWait(); return; }
-    if (skip > 0) { if (d.type === "complete") { skip--; runActive = false; clearWait(); } return; }   // reste d'un tour interrompu : jamais lu
+    if (!demandeLocale && d.type !== "complete") return;
     if (d.type === "delta") {
-      if (!turn) return;
       if (!turn.firstDelta) turn.firstDelta = clock();
       sinceTool = true; buf += d.text || ""; flushBuf(false);
     } else if (d.type === "tool") {
@@ -375,7 +507,10 @@ if (typeof document !== "undefined") (() => {
       if (st === "thinking") lab.textContent = "J’utilise un outil · " + (d.name || "").slice(0, 24);
     } else if (d.type === "complete") {
       runActive = false; pendingPrompt = null; clearWait();
-      if (turn && !sinceTool && !buf.trim() && d.text && d.status !== "error") {
+      if (!demandeLocale) { checkDone(); return; }
+      demandeLocale = null;
+      if (d.status === "interrupted" || d.status === "error") { buf = ""; checkDone(); return; }
+      if (!sinceTool && !buf.trim() && d.text) {
         // Réponse finale « entière » : ne jamais relire ce qui a déjà été dit pendant ce tour (une seule voix par réponse).
         const norm = x => (x || "").replace(/\s+/g, " ").trim(), full = norm(d.text), had = norm(turnSaid);
         if (!had) buf = d.text;
@@ -420,8 +555,16 @@ if (typeof document !== "undefined") (() => {
     const g = gen;
     const p = fetch("/api/live/tts", { method: "POST", headers: H, body: JSON.stringify({ text }) })
       .then(r => { if (!r.ok) throw new Error("tts " + r.status); return r.arrayBuffer(); })
-      .then(b => { try { const sr = new DataView(b).getUint32(24, true); lastVoice = sr === 24000 ? "Estelle" : sr === 22050 ? "de repli" : sr + " Hz"; liveTrace("tts " + (sr === 24000 ? "Estelle" : sr === 22050 ? "repli Piper" : "voix " + sr) + " · " + sr + " Hz · " + text.length + " car."); } catch (_) {} return ctx.decodeAudioData(b); })
-      .catch(() => { voiceFailed(text); return null; });
+      .then(b => {
+        if (!on || g !== gen) return null;
+        try {
+          const sr = new DataView(b).getUint32(24, true);
+          lastVoice = sr === 24000 ? "Estelle" : sr === 22050 ? "de repli" : sr + " Hz";
+          liveTrace("tts " + (sr === 24000 ? "Estelle" : sr === 22050 ? "repli Piper" : "voix " + sr) + " · " + sr + " Hz · " + text.length + " car.");
+        } catch (_) {}
+        return ctx.decodeAudioData(b);
+      })
+      .catch(() => { if (on && g === gen) voiceFailed(text); return null; });
     queue.push({ p, g, text }); pump();
   }
   // Voix en échec (synthèse ou décodage) : jamais un silence — le texte reste affiché et un message visible le dit.
@@ -431,8 +574,9 @@ if (typeof document !== "undefined") (() => {
   }
   async function pump() {
     if (pumping) return; pumping = true;
+    const generation = gen;
     try {
-      while (queue.length && on) {
+      while (queue.length && on && generation === gen) {
         const it = queue.shift(); let buffer = await it.p;
         if (it.g !== gen || !on || !buffer) continue;   // coupé par un barge-in, ou synthèse échouée
         // Appli Android : niveau et anti-écrêtage propres à la sortie ; web et iMac : voix inchangée.
@@ -448,13 +592,16 @@ if (typeof document !== "undefined") (() => {
         if (shaped && nativeVoice()) {
           if (spkRate !== buffer.sampleRate) { let o = ""; try { o = String(spk.open(buffer.sampleRate)); } catch (_) { o = "error:js"; } if (o === "ok") spkRate = buffer.sampleRate; else { spkOk = false; paintRoute(); } }
           if (spkOk) {
-            const id = ++spkId, s = { id, onended: null, stop() {} };
+            const id = ++spkId, s = { debut: null };
             let r = ""; try { r = String(spk.play(id, floatToB64(shaped))); } catch (_) { r = "error:js"; }
             if (r === "ok") {
-              sources.add(s); spkEnd.set(id, s);
+              if (!spkEnd.size) s.debut = now();
+              spkEnd.set(id, s);
+              sources.set(s, () => s.debut === null || route.volume === 0 ? 0 :
+                ouverturePhrase(shaped, buffer.sampleRate, (now() - s.debut) / 1000));
+              animer();
               if (turn && !turn.firstAudio) turn.firstAudio = clock();
               if (st !== "hearing" && st !== "transcribing") setState("speaking");
-              s.onended = () => { checkDone(); };
               continue;
             }
             spkOk = false; paintRoute();   // lecture native en échec : repli franc sur le son de la page, écouteur désactivé
@@ -463,12 +610,14 @@ if (typeof document !== "undefined") (() => {
         if (shaped) { const nb = ctx.createBuffer(1, shaped.length, buffer.sampleRate); nb.getChannelData(0).set(shaped); buffer = nb; }   // son de la page (casque, Bluetooth, repli) : même niveau mesuré
         const s = ctx.createBufferSource(); s.buffer = buffer; s.connect(ctx.destination);
         const at = Math.max(ctx.currentTime + 0.03, nextAt); s.start(at); nextAt = at + buffer.duration;
-        sources.add(s);
+        const pcm = buffer.getChannelData(0);
+        sources.set(s, () => ctx.state === "running" ? ouverturePhrase(pcm, buffer.sampleRate, ctx.currentTime - at) : 0);
+        s.onended = () => finSource(s);
+        animer();
         if (turn && !turn.firstAudio) turn.firstAudio = clock() + (at - ctx.currentTime) * 1000;
         if (st !== "hearing" && st !== "transcribing") setState("speaking");
-        s.onended = () => { sources.delete(s); checkDone(); };
       }
-    } finally { pumping = false; }
+    } finally { if (generation === gen) { pumping = false; checkDone(); } }
   }
   function checkDone() {
     if (!on || st === "hearing" || st === "transcribing") return;
@@ -478,10 +627,10 @@ if (typeof document !== "undefined") (() => {
   // --- démarrage / arrêt ---
   async function startB() {
     if (on) return;
+    const courant = appel;
     if (!window.MC || !MC.session()) { $("chat-status").textContent = "Conversation non chargée"; return; }
     const natif = window.AndroidLiveMic && typeof window.AndroidLiveMic.start === "function";
     if (!natif && !navigator.mediaDevices?.getUserMedia) { $("chat-status").textContent = "Micro indisponible dans ce navigateur"; return; }
-    try { window.MCVoice && MCVoice.stopAll && MCVoice.stopAll(); } catch (_) {}
     on = true; liveTrace("appel démarré (voie B, Estelle)"); if (mute) mute.hidden = false; bar.hidden = false; setState("listening", "Ouverture du micro…");
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -490,6 +639,7 @@ if (typeof document !== "undefined") (() => {
       if (natif) {
         // Appli Android ≥ v0.14 : micro natif en flux (AudioRecord). getUserMedia du WebView échoue (NotReadableError) sur certains téléphones.
         await ctx.resume();
+        if (courant !== appel) return;
         let r = ""; try { r = String(window.AndroidLiveMic.start()); } catch (e) { r = "error:" + ((e && e.name) || "js"); }
         if (r.startsWith("ok")) { native.on = true; native.info = r.slice(3); }
         else natifErr = r.replace(/^error:/, "");
@@ -505,8 +655,14 @@ if (typeof document !== "undefined") (() => {
         ];
         let derniere = null;
         for (const c of essais) {
-          try { stream = await navigator.mediaDevices.getUserMedia(c); break; }
+          if (courant !== appel) return;
+          try {
+            const micro = await navigator.mediaDevices.getUserMedia(c);
+            if (courant !== appel) { micro.getTracks().forEach(t => t.stop()); return; }
+            stream = micro; break;
+          }
           catch (err) {
+            if (courant !== appel) return;
             derniere = err;
             if (err && err.name === "NotAllowedError") break;
             await new Promise(r => setTimeout(r, 300));
@@ -514,12 +670,18 @@ if (typeof document !== "undefined") (() => {
         }
         if (!stream) throw derniere || new Error("micro indisponible");
         await ctx.resume();
+        if (courant !== appel) return;
         src = ctx.createMediaStreamSource(stream);
         proc = ctx.createScriptProcessor(2048, 1, 1); proc.onaudioprocess = onFrame;
         const mute = ctx.createGain(); mute.gain.value = 0;
         src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
       }
-    } catch (e) { teardown(); $("chat-status").textContent = "Micro refusé ou indisponible · le mode Live n’a pas démarré (" + ((e && e.name) || "?") + (e && e.message ? " : " + String(e.message).slice(0, 80) : "") + (window.AndroidMic ? " · appli" : "") + ")"; return; }
+    } catch (e) {
+      if (courant !== appel) return;
+      teardown();
+      $("chat-status").textContent = "Micro refusé ou indisponible · le mode Live n’a pas démarré (" + ((e && e.name) || "?") + (e && e.message ? " : " + String(e.message).slice(0, 80) : "") + (window.AndroidMic ? " · appli" : "") + ")";
+      return;
+    }
     muted = false; if (mute) { mute.setAttribute("aria-pressed", "false"); mute.textContent = "🎙 Couper le micro"; mute.classList.remove("on"); }
     if (call) { let r = ""; try { r = String(call.begin()); } catch (e) { r = "error:js"; } if (!r.startsWith("ok")) $("chat-status").textContent = "Appel en arrière-plan indisponible (" + r.replace(/^error:/, "") + ") · le Live s’arrête si tu quittes l’appli"; }
     vad = new Vad(); ring = []; utt = []; runActive = false; skip = 0; buf = ""; first = true; spoken = false; turn = null;
@@ -536,11 +698,13 @@ if (typeof document !== "undefined") (() => {
     try { es && es.close(); } catch (_) {}
     esSid = sid; adopt = !!follow;
     es = new EventSource("/api/stream?id=" + encodeURIComponent(sid));
-    es.onmessage = ev => { try { const d = JSON.parse(ev.data); if (adopt && d.type === "snapshot") { adopt = false; runActive = !!d.running; return; } onStream(d); } catch (_) {} };
+    const courant = es;
+    es.onerror = () => { if (es === courant) suiviOutil(demandeLocale, { type: "gap" }); };
+    es.onmessage = ev => { if (es !== courant) return; try { const d = JSON.parse(ev.data); if (adopt && d.type === "snapshot") { adopt = false; runActive = !!d.running; return; } onStream(d); } catch (_) {} };
   }
   function followSession(s) { if (on && typeof s === "string" && s && s !== esSid) openStream(s, true); }
   function teardown() {
-    on = false; gen++; stopSpeech(); clearWait(); pendingPrompt = null;
+    demandeLocale = null; consultation = false; appel = null; on = false; turn = null; st = "idle"; stopSpeech(); clearWait(); pendingPrompt = null;
     try { es && es.close(); } catch (_) {} es = null; esSid = ""; adopt = false;
     try { proc && (proc.onaudioprocess = null, proc.disconnect()); src && src.disconnect(); } catch (_) {}
     try { stream && stream.getTracks().forEach(t => t.stop()); } catch (_) {}
@@ -559,27 +723,63 @@ if (typeof document !== "undefined") (() => {
   const FAIL_TEXT = { insufficient_quota: "quota Realtime épuisé", unauthorized: "jeton refusé", cooldown: "en pause après une erreur", disabled: "réglage désactivé",
     no_token: "jeton absent", token_expired: "jeton expiré", timeout: "délai dépassé", webrtc: "connexion WebRTC perdue", closed: "connexion fermée", network: "réseau" };
   function paintFast() { if (!fastBtn) return; fastBtn.hidden = !fast.available; fastBtn.classList.toggle("on", fast.enabled); fastBtn.setAttribute("aria-pressed", fast.enabled ? "true" : "false"); }
-  const rtUi = { state: (s, t) => { if (rtOn) { bar.hidden = false; setState(s, t); } }, heard: t => { heard.textContent = t; }, said: t => { said.textContent = t; } };
-  function rtDown() { rtOn = false; bar.hidden = true; btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false"); }
-  async function startFast() {
+  const rtUi = {
+    nouveauTour, suiviOutil, autreExecution,
+    state: (s, t) => { if (rtOn) { bar.hidden = false; setState(s, t); } },
+    heard: t => { heard.textContent = t; }, said: t => { said.textContent = t; },
+    output(lire) {
+      if (!rtOn) return;
+      if (!lire) { repos(); return; }
+      lectureRT = lire; animer();
+    }
+  };
+  function rtDown() {
+    consultation = false; rtOn = false; repos(); bar.hidden = true;
+    btn.classList.remove("on"); btn.setAttribute("aria-pressed", "false");
+  }
+  async function startFast(courant) {
     rtOn = true; if (mute) mute.hidden = true; bar.hidden = false; heard.textContent = ""; said.textContent = ""; btn.classList.add("on"); btn.setAttribute("aria-pressed", "true");
     setState("listening", "Connexion Live rapide…");
     const t0 = clock();
-    const r = await MCLiveRT.start({ session: () => MC.session(), ui: rtUi, timings, onFail: why => fallbackToB(why) });
-    if (r.ok) { timings.push({ mode: "A", connect: clock() - t0 }); $("chat-status").textContent = "Live rapide actif · parle naturellement, interromps-moi quand tu veux"; return true; }
-    rtDown(); notifyFallback(r.reason); return false;
+    let r;
+    try {
+      r = await MCLiveRT.start({ session: () => MC.session(), ui: rtUi, timings, onFail: why => {
+        if (appel === courant && rtOn) startLocal(why);
+      } });
+    } catch (_) {
+      if (appel !== courant || !rtOn) return;
+      MCLiveRT.stop();
+      return startLocal("webrtc");
+    }
+    if (appel !== courant || !rtOn) return;
+    if (r.reason === "denied") { stopAll("Micro refusé · le mode Live n’a pas démarré"); return; }
+    if (!r.ok) return startLocal(r.reason);
+    timings.push({ mode: "A", connect: clock() - t0 });
+    $("chat-status").textContent = "Live rapide actif · parle naturellement, interromps-moi quand tu veux";
   }
   function notifyFallback(why) { const m = "Live rapide indisponible (" + (FAIL_TEXT[why] || String(why).slice(0, 40)) + ") · mode standard"; $("chat-status").textContent = m; timings.push({ mode: "A", fallback: String(why).slice(0, 60) }); return m; }
-  async function fallbackToB(why) { rtDown(); const m = notifyFallback(why); await startB(); if (on) $("chat-status").textContent = m; }
-  async function start() {
-    if (on || rtOn) return;
-    if (!window.MC || !MC.session()) { $("chat-status").textContent = "Conversation non chargée"; return; }
-    let note = "";
-    if (fast.available && fast.enabled && window.MCLiveRT) { if (await startFast()) return; note = $("chat-status").textContent; }
-    await startB();
-    if (note && on) $("chat-status").textContent = note;
+  async function startLocal(why) {
+    const courant = appel;
+    if (rtOn) rtDown();
+    const note = why && notifyFallback(why);
+    try { await startB(); }
+    catch (_) { if (courant === appel) stop("Le mode Live n’a pas démarré"); }
+    if (courant !== appel) return;
+    if (!on) { appel = null; st = "idle"; repos(); }
+    else if (note) $("chat-status").textContent = note;
   }
-  function stopAll(msg) { if (rtOn) { MCLiveRT.stop(); rtDown(); setState("idle"); try { $("chat-status").textContent = msg || "Mode Live terminé · la conversation reste dans le fil"; MC.refresh().catch(() => {}); } catch (_) {} } else stop(msg); }
+  async function start() {
+    if (appel) return;
+    if (!window.MC || !MC.session()) { $("chat-status").textContent = "Conversation non chargée"; return; }
+    try { window.MCVoice?.stopAll?.(); } catch (_) {}
+    appel = {};
+    st = "listening";
+    nouveauTour();
+    if (fast.available && fast.enabled && window.MCLiveRT) return startFast(appel);
+    return startLocal();
+  }
+  function stopRT() { appel = null; MCLiveRT.stop(); rtDown(); setState("idle"); }
+  function stopAll(msg) { if (rtOn) { stopRT(); try { $("chat-status").textContent = msg || "Mode Live terminé · la conversation reste dans le fil"; MC.refresh().catch(() => {}); } catch (_) {} } else stop(msg); }
   if (mute) mute.addEventListener("click", () => { if (on) setMuted(!muted); });
   if (routeBtn) routeBtn.addEventListener("click", toggleRoute);
   if (fastBtn) fastBtn.addEventListener("click", e => {
@@ -593,11 +793,38 @@ if (typeof document !== "undefined") (() => {
   btn.addEventListener("click", e => { e.preventDefault(); (on || rtOn) ? stopAll() : start(); });
   end.addEventListener("click", () => stopAll());
   document.addEventListener("keydown", e => { if ((on || rtOn) && e.key === "Escape") stopAll(); });
-  window.addEventListener("pagehide", () => { if (on) teardown(); if (rtOn) { MCLiveRT.stop(); rtOn = false; } });
+  window.addEventListener("pagehide", () => { if (on) teardown(); if (rtOn) stopRT(); });
 
-  window.MCLive = { active: () => on || rtOn, mode: () => (rtOn ? "A" : on ? "B" : ""), fast: () => ({ ...fast }), nativeMic: () => native.on ? native.info : "", playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop: stopAll, start, mute: setMuted, muted: () => muted, appCall: () => !!call, route: setRoute, routeState: () => ({ ...route, voixNative: nativeVoice() }), levels: () => levels.slice(),
+  window.MCLive = { active: () => !!appel, mode: () => (rtOn ? "A" : on ? "B" : ""), fast: () => ({ ...fast }), nativeMic: () => native.on ? native.info : "", playing: () => sources.size, state: () => st, timings: () => timings.slice(), stop: stopAll, start, mute: setMuted, muted: () => muted, appCall: () => !!call, route: setRoute, routeState: () => ({ ...route, voixNative: nativeVoice() }), levels: () => levels.slice(),
     _vad: () => ({ floor: vad.floor, thr: vad.threshold() }) };
 
   // Disponibilité : l'icône n'existe que si le serveur propose le Live.
   fetch("/api/me", { headers: H }).then(r => r.json()).then(m => { btn.hidden = !m.live; const f = m.live_fast || {}; fast = { available: !!f.available, enabled: !!f.enabled }; paintFast(); }).catch(() => { btn.hidden = true; });
 })();
+
+// Tests synthétiques autonomes : node web/live.js
+// Jamais lancés dans la page ni lors d'un require() par les autres bancs.
+if (typeof module !== "undefined" && typeof require === "function" && require.main === module) {
+  const test = require("node:test"), assert = require("node:assert/strict");
+  test("Sunset · lecture programmée, pause et reprise sur le PCM sortant", () => {
+    const pcm = new Float32Array(1600).fill(0.1);
+    pcm.fill(0, 480, 1120);
+    const a = ms => ouverturePhrase(pcm, 16000, (ms - 30) / 1000);
+    assert.equal(a(29), 0);
+    assert.ok(a(30) > 0);
+    assert.equal(a(70), 0);
+    assert.ok(a(105) > 0);
+    assert.equal(a(130), 0);
+  });
+  test("Sunset · silence, souffle, valeurs invalides et saturation", () => {
+    for (const niveau of [0, 0.001, NaN, Infinity]) assert.equal(ouvertureVoix([niveau]), 0);
+    assert.equal(ouvertureVoix([]), 0);
+    assert.equal(ouvertureVoix([-1, 1]), 1);
+  });
+  test("Sunset · ni le micro ni l'annonce de lecture ne déclenchent la parole", () => {
+    assert.equal(etatVoix("hearing", 0), "écoute");
+    assert.equal(etatVoix("thinking", 0), "reflexion");
+    assert.equal(etatVoix("speaking", 0), "reflexion");
+    assert.equal(etatVoix("speaking", 0.4), "parole");
+  });
+}

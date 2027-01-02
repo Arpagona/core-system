@@ -12,6 +12,18 @@
   const reduit = matchMedia('(prefers-reduced-motion: reduce)');
   const params = new URLSearchParams(location.search);
   const reel = params.get('monde') !== 'demo';
+  const voixAnimee = params.get('voix') !== '0';
+  const encadre = window.parent !== window;
+  // Un appel peut commencer pendant les imports ou la première lecture.
+  // Ne retenir que l'état courant, sans rejouer la file audio au démarrage.
+  let prete=false, voixInitiale=null;
+  if (encadre) window.addEventListener('message',e=>{
+    if (e.source!==window.parent || e.origin!==location.origin || e.data?.type!=='sunset:voix') return;
+    if (prete) return recevoirVoix(e.data);
+    const {appel,ouverture,etat,seq,consultation,tour}=e.data;
+    const paquet={appel,ouverture,etat,seq,consultation,tour};
+    if (paquetValide(paquet,voixInitiale || {seq:-1})) voixInitiale=paquet;
+  });
   const board = params.get('board') === 'default' ? 'default' : 'gona';
   $('legere').href = '/atelier?vue=sunset&monde='+(reel ? 'reel&board='+board : 'demo');
   if (!reel) {
@@ -29,6 +41,10 @@
     location.replace($('legere').href);
     return;
   }
+  // Modules facultatifs chargés pendant la lecture de l'instantané. Ne pas
+  // importer le terminal (et son transport) lorsque la TV est désactivée.
+  const moduleDirection = import('./sunset-directrice.js').catch(()=>null);
+  const moduleTV = params.get('tv') === '0' ? null : import('./sunset-tv.js').catch(()=>null);
   const compteurs = ['atoi','blocages','resultats','production'];
   // Champs de fiche facultatifs (un dossier hors scène peut ne porter que son identité).
   // Ce qui est présent doit être valide ; rien n'est inventé pour autant.
@@ -216,10 +232,56 @@
   const arcAccueil = new T.CylinderGeometry(.5,.5,1,28,1,false,-1.05,2.1);
   const arcBureau = new T.CylinderGeometry(.5,.5,1,26,1,false,-1,2);
   // Bureau panoramique de la mezzanine : console courbe tournée vers la salle, GONA derrière.
-  bloc(0,etage+.82,-5.25,3.6,.12,1.1,pierre,{solide:false,geo:arcBureau}).name='mezzanine-bureau';
-  for (const x of [-1.25,1.25]) bloc(x,etage+.38,-4.8,.16,.76,.85,encre);
+  const placeGona = vec(0, etage, -5.85);
+  const meuble = new T.Group(), fauteuil = new T.Group(), moniteur = new T.Group();
+  meuble.position.copy(placeGona);
+  scene.add(meuble);
+  meuble.add(fauteuil, moniteur);
+  const poser = (parent, x,y,z,w,h,d,c,geo) => bloc(x,y,z,w,h,d,c,{parent,geo,id:'gona'});
+  const ovale = new T.SphereGeometry(.5,32,20);
+  const rond = new T.CylinderGeometry(.5,.5,1,24);
+  const cuir = 0x482437, laiton = 0xb27a48;
+  poser(meuble,0,.69,.27,3.6,.068,1.08,0xe3c4ab,arcBureau).name='mezzanine-bureau';
+  for (const x of [-1.12,1.12]) poser(meuble,x,.33,.51,.12,.66,.42,encre);
+  poser(fauteuil,0,.05,0,.56,.05,.56,encre,rond);
+  poser(fauteuil,0,.23,0,.092,.35,.092,laiton,rond);
+  poser(fauteuil,0,.4,.046,.53,.115,.49,cuir,ovale);
+  poser(fauteuil,0,.71,-.201,.508,.72,.125,cuir,ovale).rotation.x=-.13;
+  poser(fauteuil,0,.72,-.246,.065,.66,.076,laiton).rotation.x=-.13;
+  moniteur.position.set(.526,0,.51);
+  moniteur.rotation.y=.62;
+  poser(moniteur,0,.737,0,.235,.026,.13,encre,rond);
+  poser(moniteur,0,.816,0,.042,.16,.031,laiton);
+  poser(moniteur,0,.962,0,.568,.336,.032,0x1d2634).name='Moniteur · bureau';
+  poser(moniteur,0,.962,-.017,.544,.312,.004,0x153648).material.emissive.setHex(0x1d5162);
+  poser(moniteur,0,.824,.017,.48,.006,.003,laiton);
+  // Dalle unie. Aucun contenu de conversation ou d'outil n'est projeté.
+  poser(meuble,.308,.739,.35,.069,.03,.109,encre,ovale).name='Souris';
+  poser(meuble,.308,.752,.373,.007,.004,.024,laiton,ovale);
+  const refletEcran = new T.PointLight(0x82dfff,0,.78,1.6);
+  refletEcran.position.set(.28,1.075,.29);
+  const contreJour = new T.PointLight(0xff9a52,.74,1.75,1.6);
+  contreJour.position.set(-.37,1.55,-.39);
+  meuble.add(refletEcran,contreJour);
 
-  const ecrans=new Map();
+  const ecrans=new Map(), quais=new Map();
+  const cyan = new T.MeshBasicMaterial({color:0x42ebff});
+  function liaison(x,z) {
+    // Réseau encastré, indépendant du liseré permanent de l'îlot.
+    const groupe = new T.Group();
+    groupe.name='Circuit · local technique';
+    groupe.visible=false;
+    scene.add(groupe);
+    const canal = -3.09 + .027*x;
+    for (const [X,Z,w,d] of [[x,(z+canal)/2,.038,z-canal],
+      [(x+8.6)/2,canal,8.64-x,.038],[8.6,(-4+canal)/2,.038,4+canal]]) {
+      const trait = new T.Mesh(cube,cyan);
+      trait.position.set(X,.032,Z);
+      trait.scale.set(w,.012,d);
+      groupe.add(trait);
+    }
+    return groupe;
+  }
   for (const [id,[x,z]] of Object.entries(postes)) {
     if (id === 'reception') {
       // Comptoir courbe : corps et plateau en arc, retour droit à l’ouest (identique à la V1).
@@ -236,18 +298,27 @@
       }
       continue;
     }
-    bloc(x,.76,z,2.55,.12,1.25,pierre,{id});
-    for (const dx of [-1.08,1.08]) bloc(x+dx,.35,z,.16,.7,1.15,metal,{id});
-    bloc(x,.92,z-.2,.42,.2,.42,encre,{id});
-    bloc(x,1.44,z-.22,1.18,.86,.63,metal,{id});
-    const dalle=bloc(x,1.45,z+.105,1.04,.71,.035,encre,{id});
-    ecrans.set(id,dalle);
-    // Écran cyan : la production se lit à sa couleur (l’état réel passe par la fiche et le contour).
-    dalle.userData.emissive=new T.Color(0x1c9bbd);
-    bloc(x,.85,z+.46,.86,.06,.28,encre,{id});
-    for (const dz of [-.08,0,.08]) bloc(x,.886,z+.46+dz,.76,.018,.05,sol,{id});
-    bloc(x-.74,.34,z,.49,.68,1,metal,{id});
-    for (const y of [.23,.54]) bloc(x-.74,y,z+.51,.44,.27,.04,sol,{id});
+    // Deux voies par îlot de travail. Aucun écran fixe devant le petit PC.
+    const socle = bloc(x,.045,z,2.44,.09,1.08,encre,{id});
+    socle.name = 'DOCK · '+id;
+    const temoin = bloc(x,.069,z+.545,2.38,.05,.016,metal,{id});
+    temoin.userData.emissive=new T.Color(0x136777);
+    ecrans.set(id,temoin);
+    const voies = [];
+    for (const dx of [-.5,.5]) {
+      const X = x+dx;
+      for (const bord of [-.344,.344]) {
+        bloc(X+bord,.137,z,.067,.095,1.04,metal,{id});
+        bloc(X+bord,.187,z+.39,.061,.01,.16,0xffac55,{id});
+      }
+      bloc(X,.19,z-.48,.44,.2,.11,metal,{id});
+      bloc(X,.32,z-.49,.32,.16,.12,0xff9f43,{id});
+      bloc(X,.32,z-.422,.236,.102,.018,encre,{id});
+      const rampe=bloc(X,.047,z+.685,.65,.028,.32,metal,{id,solide:false});
+      rampe.rotation.x=.265;
+      voies.push({x:X,z,ligne:liaison(X,z-.48)});
+    }
+    quais.set(id,voies);
   }
 
   // ----- Identité de l’espace (revue REVUE-02, §3) -----
@@ -348,7 +419,7 @@
     const liseres = [];
     for (const id of ['poste-1', 'poste-2', 'poste-3', 'poste-4']) {
       const [x, z] = postes[id];
-      const m = decor(matCyan, cube, x, .705, z, 2.61, .035, 1.31);
+      const m = decor(matCyan, cube, x, .049, z, 2.48, .027, 1.097);
       m.name = 'ilot-lisere-' + id;
       liseres.push(m);
     }
@@ -365,10 +436,10 @@
 
     // 3 · Mezzanine : bureau panoramique courbe, rampe ambre du bureau et du garde-corps, lampe dorée
     //     qui détache la silhouette de GONA en volume devant la mer.
-    decor(matAmbre, arcBureau, 0, etage + .75, -5.25, 3.66, .03, 1.16).name = 'mezzanine-rampe-bureau';
+    decor(matAmbre, arcBureau, 0, etage + .646, -5.58, 3.62, .018, 1.09).name = 'mezzanine-rampe-bureau';
     decor(matAmbre, cube, 1, etage + .022, -3.9, 7.8, .028, .04).name = 'mezzanine-rampe-garde-corps';
-    const lumiereMezzanine = new T.PointLight(0xffc074, 7, 9, 1.6);
-    lumiereMezzanine.position.set(.4, 4.9, -5.2);
+    const lumiereMezzanine = new T.PointLight(0xffce98, 3.2, 9, 1.6);
+    lumiereMezzanine.position.set(1.25, 5.55, -4.4);
     lumiereMezzanine.name = 'mezzanine-lampe-doree';
     groupe.add(lumiereMezzanine);
 
@@ -422,6 +493,7 @@
       const lune = A.lune ?? 0, hauteur = A.hauteur ?? 30;
       const rasance = Math.min(1, Math.max(.12, (38 - hauteur) / 28));
       const jour = 1 - lune;
+      contreJour.intensity = .22 + .73 * rasance * jour;
       const s = A.soleil || [1, .87, .75, 2];
       soleilRasant.color.setRGB(s[0], s[1], s[2], T.SRGBColorSpace);
       soleilRasant.intensity = Number((.9 * rasance * jour * (s[3] / 2.2)).toFixed(3));
@@ -455,7 +527,7 @@
     piece(0,.89,-.055,.5,.4,.43,metal);
     for (const y of [.91,.955,1]) piece(0,y,-.273,.34,.018,.012,encre);
     piece(0,.89,.17,.56,.44,.1,pierre);
-    const dalle=piece(0,.9,.224,.46,.32,.018,encre);
+    const dalle=piece(0,.9,.224,.49,.332,.018,encre);
     dalle.userData.emissive=new T.Color(0x214642);
     piece(0,.65,.065,.58,.04,.68,metal);
     piece(0,.69,.31,.48,.04,.17,encre).rotation.x=.18;
@@ -467,10 +539,32 @@
       bloc(0,0,0,.09,.025,.115,sol,{parent:roue,id:ident});
       roues.push(roue);
     }
-    return {parent,roues};
+    if (ident==='agent') return {parent,roues};
+    const prise = piece(0,.235,-.265,.204,.088,.01,0xffad43);
+    prise.name='Prise rétractable';
+    const toileCRT=toile(512,352);
+    const texture=new T.CanvasTexture(toileCRT);
+    texture.colorSpace=T.SRGBColorSpace;
+    dalle.material.dispose();
+    dalle.material=new T.MeshBasicMaterial({map:texture});
+    dalle.name='Dalle · '+ident;
+    // Le premier carré de la texture sert aussi de pictogramme incliné,
+    // lisible depuis la vue du dessus sans créer une seconde texture.
+    const face=new T.PlaneGeometry(.245,.245);
+    const uv=face.attributes.uv;
+    for (let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*128/512,1-(1-uv.getY(i))*128/352);
+    const badge=new T.Mesh(face,dalle.material);
+    badge.position.set(0,1.12,-.07);
+    badge.rotation.x=-1.05;
+    badge.userData.id=ident;
+    parent.add(badge);
+    cibles.push(badge);
+    opaques.push(badge);
+    return {parent,roues,dalle,prise,texture,contexte:toileCRT.getContext('2d'),
+      voie:null, place:null, trajet:null, fin:null, signature:''};
   }
 
-  function directrice() {
+  function directriceDeRepli() {
     const gris=0x6e727d, peau=0xe6b69e, noir=0x0b0c11, cuir=0x26262c, blanc=0xf5f5fa;
     const rond=new T.SphereGeometry(.5,10,7);
     const fuseau=(haut,bas)=>new T.CylinderGeometry(haut/2,bas/2,1,10);
@@ -540,7 +634,8 @@
       forme(torse,pan,blanc,0,0,.113,s,1,1);
     }
     forme(tete,rond,0xd4afa0,0,-.036,.149,.019,.042,.026,-.14);
-    forme(tete,rond,noir,0,-.077,.135,.064,.013,.011,.09);
+    const bouche = forme(tete,rond,noir,0,-.077,.135,.064,.013,.011,.09);
+    racine.userData.animer = (_, {ouverture})=>{ bouche.scale.y = .013 + .028*ouverture; };
 
     for (const s of [-1,1]) {
       const droite=s<0, cote=droite?'Droite':'Gauche', brasCote=droite?'Droit':'Gauche';
@@ -591,14 +686,57 @@
       brasGauche.rotation.z=.16+.55*salut;
       avantBrasGauche.rotation.set(-Math.PI*salut,0,-.16-.87*salut,'ZXY');
     }
+    racine.userData.animer = () => {};
     return {racine,poser};
   }
   const agent = terminal();
-  const direction=directrice(), gona=direction.racine;
-  gona.scale.setScalar(1.2);
+  function chargerDirection(module) {
+    try {
+      const racine = module.directrice(T);
+      if (!racine.isGroup || typeof racine.userData.animer !== 'function') throw Error();
+      racine.traverse(obj=>{
+        if (!obj.isMesh) return;
+        obj.userData.id = 'gona';
+        cibles.push(obj);
+        opaques.push(obj);
+      });
+      scene.add(racine);
+      return {racine, repli:false};
+    } catch {
+      return {...directriceDeRepli(), repli:true};
+    }
+  }
+  const [modele, terminalTV] = await Promise.all([moduleDirection, moduleTV]);
+  const direction = chargerDirection(modele), gona = direction.racine;
   gona.position.set(-2.15,etage,-5.85);
-  const cameraGona=vec(-5.7,6.7,.1);
-  const faceCamera=Math.atan2(cameraGona.x-gona.position.x,cameraGona.z-gona.position.z);
+  const cameraGona=vec(-.85,4.42,-3.04);
+  const faceCamera=Math.atan2(cameraGona.x,cameraGona.z-placeGona.z);
+  let entree, installee = false, geste = 0, jeu = {};
+  // Une seule horloge d'entrée par page. Ni la visite, ni les instantanés
+  // ne remettent le fauteuil en position de départ.
+  function jouerDirection(ms) {
+    entree ??= ms;
+    const age = (ms-entree)/1000;
+    if (reduit.matches || voix.appel || age >= 4.45) installee = true;
+    const s = installee ? 4.45 : age;
+    const pas = 10 * fraction(s,.86,3.16);
+    const pivot = doux(s,.32,.94) - doux(s,3.08,3.69);
+    const assise = doux(s,3.69,4.45);
+    fauteuil.position.z = -.57*(1-doux(s,3.24,4.12));
+    gona.position.copy(placeGona);
+    gona.position.x = -2.15 + .215*pas;
+    gona.rotation.y = Math.PI/2 * pivot;
+    if (direction.repli) {
+      gona.position.y -= .355*assise;
+      gona.rotation.y += geste * faceCamera;
+    }
+    const orientation = voix.appel ? (profilDemo ? angleProfilDemo : .16)
+      : geste*faceCamera + .31*(1-doux(s,.38,.91));
+    const assisePrecedente=jeu.assise;
+    jeu = gona.userData.animer(ms/1000, {...voix, assise, pas, salut:geste, orientation}) || {};
+    refletEcran.intensity = .21*(jeu.nuque || 0);
+    if (!installee || jeu.assise !== assisePrecedente) renderer.shadowMap.needsUpdate = true;
+  }
   const borne = (x,a,b) => Math.min(b,Math.max(a,x));
   const fraction = (t,a,b) => borne((t-a)/(b-a),0,1);
   function doux(t,a,b) {
@@ -640,7 +778,7 @@
   }
   let parId, ordonnes, missions, prioritaire, courante, panneauFiltre = null;
   // Dernier titre connu par référence : un titre n’est jamais emprunté à une autre référence.
-  const titresParRef = {};
+  const titresParRef = Object.create(null);
   function noterTitre(ref, titre) {
     if (ref && titre) titresParRef[ref] = titre;
     return titre;
@@ -692,7 +830,7 @@
       const brut = JSON.parse(localStorage.getItem(CLE_VISITE) || 'null');
       if (!brut || typeof brut.at !== 'string' || !Number.isFinite(Date.parse(brut.at)) ||
           !brut.refs || typeof brut.refs !== 'object' || Array.isArray(brut.refs)) return null;
-      const refs = {};
+      const refs = Object.create(null);
       for (const [ref, code] of Object.entries(brut.refs)) if (typeof code === 'string') refs[ref] = code;
       return {refs, at: brut.at};
     } catch { return null; }
@@ -703,8 +841,7 @@
     if (!reel || s.fictif || indisponible) return;
     if (visitePrecedente === undefined) visitePrecedente = lireVisite();
     try {
-      const refs = {};
-      for (const [ref, code] of etatsParRef(s)) refs[ref] = code;
+      const refs = Object.fromEntries(etatsParRef(s));
       localStorage.setItem(CLE_VISITE, JSON.stringify({refs, at: s.temps}));
     } catch { if (visitePrecedente === undefined) visitePrecedente = null; }
   }
@@ -787,6 +924,15 @@
     return db - da || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
   }
   function resoudreRef(ref) { return !!ref && !!(posteDeRef(ref) || horsDeRef(ref)); }
+  // Seul « fin » date la clôture du dossier. Une preuve, une mise à jour et la
+  // fin d'une exécution peuvent toutes appartenir à un dossier encore ouvert.
+  const etatsOuverts = new Set(['recu','a_toi','en_cours','bloque','reporte','exception']);
+  function resultatNouveau(m, comparaison) {
+    if (!m || !comparaison) return false;
+    const fin = typeof m.fin === 'string' ? Date.parse(m.fin) : NaN;
+    if (Number.isFinite(fin)) return fin > Date.parse(comparaison.at) && fin <= Date.parse(source.temps);
+    return etatsOuverts.has(comparaison.refs[m.ref]);
+  }
   function calculerReprise() {
     const comparaison = indisponible ? null : (visitePrecedente || null);
     const liste = indisponible ? [] : missionsToutes();
@@ -796,7 +942,7 @@
     const blocages = parCode('bloque').sort((a,b)=>
       (b.m.blocage?.action ? 1 : 0) - (a.m.blocage?.action ? 1 : 0) || plusRecent(a,b));
     const res = resultats[0] || null;
-    const nouveau = !!(res && comparaison && comparaison.refs[res.ref] !== 'termine');
+    const nouveau = resultatNouveau(res?.m, comparaison);
     const principal = decisions[0] || blocages[0] || res || null;
     let action = null;
     if (principal) {
@@ -855,6 +1001,11 @@
     }
     const t = fixeTexte('reprise-tete', tete+perimeNote);
     const d = fixeTexte('reprise-decision', dec);
+    const decision = r.decisions[0]?.m;
+    const detail = [];
+    if (decision?.preuve?.at) detail.push('Preuve du '+quand(decision.preuve.at, true));
+    if (decision?.prochaine_etape) detail.push('Suite · '+titreCourt(decision.prochaine_etape, 64));
+    fixeTexte('reprise-detail', detail.join(' · '));
     const b = fixeTexte('reprise-blocage', blo);
     const s = fixeTexte('reprise-resultat', res);
     const a = fixeTexte('reprise-absente', abs);
@@ -906,6 +1057,9 @@
     resume.onclick=()=>cible.id ? selectionner(cible.id) : selectionnerRef(cible.ref);
   }
   const noms={agent:'Agent rétro',gona:source.gona.nom};
+  let voix = {appel:false, ouverture:0, etat:'écoute', seq:-1};
+  let retourAppel = null;
+  let avancePlan = 0;
   let selection='', panneau='', suivi='', suiviTitre='', visite='', survol='', etape='ensemble', t=0, animation, mode='manuel';
   let chargement=false;
   // Trois notions distinctes : suivi = mission de travail (référence suivie) ; refVue = référence
@@ -952,6 +1106,8 @@
       if (e && typeof e.at === 'string' && e.at)
         ajouter('div','Dernière trace datée · '+quand(e.at)+' · '+e.texte);
     }
+    const suite = prochaineEtape(m);
+    ajouter('div','Prochaine étape · '+(suite || 'non annoncée'),'suite');
     if ('maj' in m) ajouter('div','Dernière mise à jour · '+heure(m.maj));
     if ('blocage' in m) {
       ajouter('p',m.blocage ? '⚠ Blocage'+(m.blocage.cause ? ' · '+m.blocage.cause : '') : 'Aucun blocage',
@@ -963,9 +1119,6 @@
         if (action) ajouter('p','Action utile · '+action);
       }
     }
-    const suite = prochaineEtape(m);
-    if (typeof m.etat_code === 'string')
-      ajouter('div','Prochaine étape · '+(suite || 'non annoncée'));
     const a=m.avancement;
     if (a) ajouter('p','Avancement déclaré · '+a.faites+(a.total == null ? '' : '/'+a.total)+' '+a.unite);
     if (m.resultat) ajouter('p',m.resultat);
@@ -1036,17 +1189,17 @@
     ajouter('small',provenance());
   }
   function cleFocus(el) {
-    if (el.id) return '#'+el.id;
+    if (el.id) return '#'+CSS.escape(el.id);
     for (const attr of ['poste','actif','hors','personnage'])
-      if (el.dataset && el.dataset[attr]) return '[data-'+attr+'="'+el.dataset[attr]+'"]';
+      if (el.dataset && el.dataset[attr]) return '[data-'+attr+'="'+CSS.escape(el.dataset[attr])+'"]';
     return '';
   }
   function afficher(type,ref=refVue,cible='',filtre=null,force=false) {
     if (type==='fiche') cible = cibleFiche(ref, cible);
     if (!force && type!=='liste' && type===panneau && cible===selection && ref===refVue) { majSuivi(); return; }
     if (panneau==='fil' && type!=='fil' && mode==='manuel') {
-      gona.rotation.y=troisQuarts;
-      direction.poser(t,0);
+      geste=0;
+      direction.poser?.(t,0);
     }
     // Redessin de la même vue (nouvelles données, changement de validité) : garder défilement et focus.
     const memeVue = type===panneau && cible===selection && ref===refVue &&
@@ -1093,12 +1246,13 @@
         $('titre').textContent = connu?.nom || 'Exécution non affichée';
         if (connu?.titre) ajouter('h3', connu.titre);
         ajouter('small','Exécution · '+id);
+        if (connu?.at) ajouter('small','Dernière observation · '+quand(connu.at));
         if (etat !== 'confirme') {
           ajouter('small','État inconnu · activité non vérifiée');
           ajouter('p','La dernière lecture des agents a échoué ou n’a pas abouti : cette exécution n’est ni confirmée active, ni déclarée terminée.','explication');
         } else if (actifsInfo.tronque > 0) {
-          ajouter('small','Hors des 8 affichés · état à confirmer');
-          ajouter('p','Cet agent n’est pas parmi les 8 exécutions affichées et la liste est tronquée (total '+
+          ajouter('small','Hors des '+actifs.length+' affichés · état à confirmer · état inconnu');
+          ajouter('p','Cet agent n’est pas parmi les '+actifs.length+' exécutions affichées et la liste est tronquée (total '+
             actifsInfo.total+') : son état n’est pas confirmé, aucune fin n’est conclue.','explication');
         } else {
           ajouter('small','Agent inactif · fin confirmée');
@@ -1113,11 +1267,17 @@
         if (a.mission) {
           ajouter('h3', a.mission.titre || 'Mission sans titre');
           ajouter('div','Mission vérifiée · '+a.mission.ref);
+          if (resoudreRef(a.mission.ref)) {
+            const ouvrir=ajouter('button','Ouvrir le dossier');
+            ouvrir.id='ouvrir-dossier';
+            ouvrir.onclick=()=>selectionnerRef(a.mission.ref);
+          }
         } else {
           ajouter('h3','Sans attribution');
           ajouter('p','Aucune mission vérifiée n’est rattachée à cette exécution : elle est affichée sans attribution.','explication');
         }
-        ajouter('div','Dernière activité vérifiée · '+heure(a.activite.at)+' · '+GENRES[a.activite.genre]);
+        if (actifsInfo.tronque) ajouter('p','Liste tronquée · signal du socle inconnu · dernière observation '+quand(a.activite.at),'explication');
+        ajouter('div','Dernière activité vérifiée · '+quand(a.activite.at)+' · '+GENRES[a.activite.genre]);
         if (a.modele_observe) ajouter('div','Modèle observé · '+a.nom);
         else {
           ajouter('div','Modèle non observé');
@@ -1132,7 +1292,7 @@
           ajouter('p', a.blocage ? '⚠ Blocage'+(a.blocage.cause ? ' · '+a.blocage.cause : '') : 'Aucun blocage',
             a.blocage ? 'alerte' : '');
         }
-        ajouter('small', a.poste ? 'Poste · '+parId[a.poste].nom : (a.mission ? 'Mission hors des postes affichés · affichée sans attribution' : 'Aucun poste attribué'));
+        ajouter('small', posteVerifie(a) ? 'Poste · '+parId[a.poste].nom : (a.mission ? 'Mission hors des postes affichés · affichée sans attribution' : 'Aucun poste attribué'));
         ajouter('small',provenanceActifs());
       }
     } else if (type==='agent') {
@@ -1186,8 +1346,6 @@
   const vue=(position,point,marge=0)=>({position,point,marge});
   const actuel=()=>vue(camera.position.clone(),cible.clone(),decalage);
   const ensemble=()=>vue(vec(0,19,24).applyAxisAngle(axe,.34),vec(0,1,0));
-  const observateur=ensemble().position.sub(gona.position);
-  const troisQuarts=Math.atan2(observateur.x,observateur.z)-Math.PI/4;
   const poste=()=>vue(vec(-.55,2.1,1.72),vec(px,1,-.72),1);
   function cadrage(s) {
     const large=ensemble();
@@ -1196,7 +1354,7 @@
     const agentVu=marche(s).add(vec(0,1,0));
     const baie=vec(0,1.35,seuil);
     const mission=vue(vec(-1.15,2.02,.25),vec(px,1.24,pz+.28),1);
-    const bureau=vue(cameraGona.clone(),vec(-3.25,3.55,-5.4),1);
+    const bureau=vue(cameraGona.clone(),vec(0,3.94,-5.74),1);
     const plans=[
       [4,large], [5.4,vue(vec(-2.1,1.92,7.15),baie)], [6.2,vue(vec(-1.6,1.8,6.95),baie.clone())],
       [7,vue(vec(0,1.9,seuil-.15),agentVu)], [8,poste()],
@@ -1264,23 +1422,31 @@
     identite.rafraichir(window.SunsetPanorama.atmosphere(h));
   }
   function dessiner() {
-    degagerPoste();
+    const maintenant = performance.now();
+    jouerDirection(maintenant);
+    animerTerminaux(maintenant);
+    if (!retourAppel) degagerPoste();
     // Conserver la villa entière sur les écrans étroits, sans éloigner les gros plans.
     const distance=camera.position.distanceTo(cible);
-    const vertical=Math.max(.425, Math.min(.95,.39/camera.aspect), .53/camera.aspect*doux(distance,6,26));
+    const normal = Math.max(.425, Math.min(.95,.39/camera.aspect), .53/camera.aspect*doux(distance,6,26));
+    // À hauteur d'yeux, conserver la marge des sous-titres en bas et le
+    // bord de l'écran à droite, même après rotation de l'appareil.
+    const conversation = Math.max(.34, .374/camera.aspect);
+    const vertical = retourAppel ? normal + (conversation-normal)*avancePlan : normal;
     camera.fov=2*Math.atan(vertical)*180/Math.PI;
     const w=canvas.width, h=canvas.height;
     const portrait=window.innerWidth<=660;
     // Volet ouvert en paysage (ex. 844 × 390) : réserver sa place, y compris sur le plan large,
     // pour que le local technique reste atteignable au pointeur.
-    const marge = Math.max(decalage, (!portrait && !fiche.hidden) ? 1 : 0);
+    const marge = Math.max(decalage, (!portrait && !fiche.hidden && !retourAppel) ? 1 : 0);
     camera.setViewOffset(w,h,portrait ? 0 : Math.min(w*.2,205)*marge,
       portrait ? h*.215*decalage : 0,w,h);
     camera.lookAt(cible);
     const reste = pulse ? (pulse.fixe ? 1 : Math.max(0, 1 - (performance.now() - pulse.debut) / pulse.duree)) : 0;
     for (const mesh of cibles.filter(visibles)) {
       const id=mesh.userData.id;
-      mesh.material.emissive.setHex(id===survol ? 0x996332 : id===selection ? 0x703423 : 0);
+      if (!mesh.material.emissive || (id==='gona' && !direction.repli)) continue;
+      mesh.material.emissive.setHex(retourAppel ? 0 : id===survol ? 0x996332 : id===selection ? 0x703423 : 0);
       if (mesh.userData.emissive) mesh.material.emissive.add(mesh.userData.emissive);
       if (reste > 0 && id === pulse.id && ecrans.get(id) === mesh)
         mesh.material.emissive.add(teintePulse.setHex(0x49e9ff).multiplyScalar(.5 + 1.6 * reste));
@@ -1288,8 +1454,8 @@
     if (panorama) panorama.rafraichir(camera);
     rafraichirIdentite();
     renderer.render(scene,camera);
-    majBulles();
     Object.assign(document.body.dataset,{etape,selection,panneau,pret:'1'});
+    if (!retourAppel) majBulles();
   }
   function taille() {
     const w=canvas.clientWidth || 1, h=canvas.clientHeight || 1;
@@ -1322,9 +1488,8 @@
       distance+=fraction(t,a,b)*Math.hypot(X-x,Z-z);
     }
     for (const roue of agent.roues) roue.rotation.x=distance/rayonRoue;
-    const tour=reduit.matches ? Number(t>=14 && t<17) : doux(t,14,15.4)*(1-doux(t,17,18.4));
-    gona.rotation.y=troisQuarts+(faceCamera-troisQuarts)*tour;
-    direction.poser(t,reduit.matches ? Number(t>=14 && t<17) : doux(t,14.7,15.5)*(1-doux(t,17,17.7)));
+    geste=reduit.matches ? Number(t>=14 && t<17) : doux(t,14.7,15.5)*(1-doux(t,17,17.7));
+    direction.poser?.(t,geste);
   }
   function prise(secondes) {
     t=borne(secondes,0,20);
@@ -1337,7 +1502,7 @@
     const ref1 = parId['poste-1'].mission.ref || '';
     // Visite guidée : elle montre le Poste 1 tel qu’il est, libre ou occupé, sans inventer de mission.
     // Sa cible (refVue) est distincte de la mission de travail suivie : Rejouer ne change pas suivi.
-    if (fil) afficher('fil', '', 'gona');
+    if (fil) { installee=true; afficher('fil', '', 'gona'); }
     else if (auPoste) afficher(etape==='mission' ? 'fiche' : '', ref1, 'poste-1');
     else afficher('', '', '');
     personnages(t);
@@ -1348,68 +1513,92 @@
   // Échap, autre clic), saut direct en mouvement réduit. La fiche s'ouvre à l'arrivée.
   let approche = null;
   const APPROCHE_MS = 620;
-  function approcher(id, ref, but, fin) {
+  function approcher(id, ref, destination, fin, duree=APPROCHE_MS) {
     cancelAnimationFrame(animation);
     const depart = actuel();
-    if (reduit.matches) { approche = null; placer(but); fin(); dessiner(); return; }
-    approche = {id, ref, but, fin, depart, debut: performance.now()};
+    const trajet = {id, ref, debut: performance.now()};
+    approche = trajet;
     mode = 'approche';
     function pas() {
-      if (!approche) return;
-      const p = approche;
-      const u = doux(performance.now() - p.debut, 0, APPROCHE_MS);
-      placer(vue(p.depart.position.clone().lerp(p.but.position, u),
-        p.depart.point.clone().lerp(p.but.point, u),
-        p.depart.marge + (p.but.marge - p.depart.marge) * u));
+      if (approche !== trajet) return;
+      const u = reduit.matches ? 1 : doux(performance.now() - trajet.debut, 0, duree);
+      const but = destination();
+      const appel = id==='gona' && retourAppel;
+      if (appel) avancePlan = u;
+      if (u === 1) {
+        approche = null;
+        mode = 'manuel';
+        placer(but);
+        fin?.();
+      } else if (appel) {
+        // Deux arcs tangents au passage du montant de la mezzanine. La
+        // visée précède le travelling et se fixe avant la fin de course.
+        const a = depart.position, b = but.position;
+        const loin = doux(a.distanceTo(b),1,5);
+        const passage = a.clone().lerp(b,.62).lerp(vec(.79,4.045,-2.83),loin);
+        const tangente = vec(.34,.04,1.08).multiplyScalar(loin);
+        const points = u < .62
+          ? [a,a.clone().lerp(passage,.58),passage.clone().add(tangente),passage]
+          : [passage,passage.clone().sub(tangente.clone().multiplyScalar(.38/.62)),b.clone().addScaledVector(tangente,.26),b];
+        const courbe = new T.CubicBezierCurve3(...points);
+        placer(vue(courbe.getPoint(u < .62 ? u/.62 : (u-.62)/.38),
+          depart.point.clone().lerp(but.point,1-(1-u)**5),depart.marge*(1-u)));
+        animation = requestAnimationFrame(pas);
+      } else {
+        placer(vue(depart.position.clone().lerp(but.position, u),
+          depart.point.clone().lerp(but.point, u), depart.marge + (but.marge - depart.marge) * u));
+        animation = requestAnimationFrame(pas);
+      }
       dessiner();
-      if (u < 1) { animation = requestAnimationFrame(pas); return; }
-      approche = null;
-      mode = 'manuel';
-      p.fin();
     }
     pas();
   }
   function pause() {
     cancelAnimationFrame(animation);
     approche = null;
-    if (panneau==='fil') direction.poser(t,1);
+    if (panneau==='fil') direction.poser?.(t,1);
     mode='manuel';
     identifier('');
   }
   // Contexte de travail : référence suivie, volet, cadrage, lecture. Une visite guidée le met de côté
   // (retourVisite) sans toucher suivi ni le point de retour (historique).
   function contexteTravail() {
-    return {vue:actuel(),selection,panneau,suivi,suiviTitre,refVue,visite,t,mode,
-      scroll:fiche.scrollTop,focus:document.activeElement};
+    const focus = document.activeElement;
+    return {vue:actuel(),selection,panneau,suivi,refVue,visite,t,panneauFiltre,bandeau:$('suivi').scrollTop,
+      scroll:fiche.scrollTop,focus,cle:focus && contenu.contains(focus) ? cleFocus(focus) : ''};
+  }
+  // Historique, visite et appel partagent le même retour par référence. Le
+  // cadrage manuel reste intact tant que la mission n'a pas changé de lieu.
+  function restaurer(r) {
+    t = r.t;
+    personnages(t);
+    if (r.panneau === 'fil') { geste = 1; direction.poser?.(t,1); }
+    visite = r.visite;
+    let cadre = r.vue;
+    if (r.panneau === 'fiche' && r.refVue) {
+      const hote = posteDeRef(r.refVue);
+      if (hote !== r.selection) cadre = hote ? cadrePoste(hote) : ensemble();
+    }
+    placer(cadre);
+    if (suivi !== r.suivi) { suivre(r.suivi); actualiserResume(); }
+    afficher(r.panneau, r.refVue, r.selection, r.panneau === 'liste' ? r.panneauFiltre : null, true);
+    fiche.scrollTop = r.scroll;
+    $('suivi').scrollTop = r.bandeau;
+    dessiner();
+    const focus = r.focus?.isConnected ? r.focus : r.cle && contenu.querySelector(r.cle);
+    (focus && focus !== document.body ? focus : $('retour')).focus({preventScroll:true});
   }
   function entrerVisite() {
+    if (retourAppel) quitterPlanAppel();
     if (!visiteActive) { retourVisite = contexteTravail(); visiteActive = true; }
   }
   function oublierVisite() { visiteActive = false; retourVisite = null; }
-  // Sortie de visite (fin des 20 s, Retour, Échap) : restaurer le contexte de travail par référence.
   function quitterVisite() {
     if (!visiteActive || !retourVisite) return false;
     const r = retourVisite;
     oublierVisite();
-    cancelAnimationFrame(animation);
-    mode = r.mode || 'manuel';
-    t = r.t;
-    personnages(t);
-    if (r.panneau === 'fil') { gona.rotation.y = faceCamera; direction.poser(t,1); }
-    visite = r.visite || '';
-    let cadre = r.vue;
-    if (r.panneau === 'fiche' && r.suivi) {
-      // La mission suivie peut avoir changé de poste pendant la visite : recadrer sur son poste actuel.
-      const hote = posteDeRef(r.suivi);
-      cadre = hote ? cadrePoste(hote) : ensemble();
-    }
-    placer(cadre);
-    if (r.suivi && r.suiviTitre && !titresParRef[r.suivi]) titresParRef[r.suivi] = r.suiviTitre;
-    if (suivi !== r.suivi) { suivre(r.suivi); actualiserResume(); }
-    afficher(r.panneau, r.suivi, r.selection, r.panneau === 'liste' ? panneauFiltre : null, true);
-    fiche.scrollTop = r.scroll;
-    dessiner();
-    (r.focus?.isConnected && r.focus !== document.body ? r.focus : $('retour')).focus();
+    pause();
+    restaurer(r);
     return true;
   }
   function allerA(s) {
@@ -1433,8 +1622,7 @@
   }
   function memoriser() {
     pause();
-    historique.push({vue:actuel(),selection,panneau,suivi,suiviTitre,visite,t,focus:document.activeElement,
-      scroll:fiche.scrollTop});
+    historique.push(contexteTravail());
   }
   function cadrePoste(id) {
     const [x,z]=postes[id];
@@ -1443,9 +1631,16 @@
   // Un clic, un lieu, une mission : courte approche vers le bon terminal, puis la fiche à l'arrivée.
   function localiser(id) {
     const ref = parId[id].mission.ref || '';
-    if (suivi !== ref) { suivre(ref); actualiserResume(); }
-    const but = cadrePoste(id);
-    approcher(id, ref, but, ()=>{ placer(but); afficher('fiche',ref,id); dessiner(); });
+    // L'instantané peut changer jusque dans la dernière image du trajet. Garder
+    // le suivi du volet précédent tant que la nouvelle fiche n'est pas ouverte.
+    approcher(id, ref, ()=>{
+      const hote = cibleFiche(ref, id);
+      return hote ? cadrePoste(hote) : ensemble();
+    }, ()=>{
+      if (suivi !== ref) { suivre(ref); actualiserResume(); }
+      afficher('fiche',ref,id);
+      $('fermer').focus({preventScroll:true});
+    });
   }
   function accompagner() {
     mode='suivi';
@@ -1476,20 +1671,28 @@
   }
   function montrerActif(cle) {
     const a = actifs.find(x=>x.id===cle.slice(6));
-    if (!a) return;
+    const terminal = terminaux.get(cle.slice(6));
+    if (!a && !terminal) return;
     const enVisite=visiteActive;
     oublierVisite();
     if (!enVisite && panneau!=='liste' && panneau!=='active' && (selection!==cle || !panneau)) memoriser();
     else pause();
     visite='';
-    const t = terminaux.get(a.id);
-    const x = t ? t.parent.position.x : 0, z = t ? t.parent.position.z : .9;
-    placer(vue(vec(x+.85,1.95,z+2.35),vec(x,.95,z),1));
+    // La clé de fiche est celle de l'exécution touchée, y compris si un
+    // instantané arrive pendant l'approche. On garde le dossier en contexte.
     afficher('actif',suivi,cle,null,true);
-    dessiner();
-    $('fermer').focus();
+    $('fermer').focus({preventScroll:true});
+    if (!terminal) { dessiner(); return; }
+    const position=terminal.parent.position;
+    approcher(cle,a?.mission?.ref || '',()=>{
+      const base = terminal.trajet && terminal.etat!=='inconnu'
+        ? vec(terminal.voie.x,.09,terminal.voie.z) : position.clone();
+      const point=base.add(vec(0,.84,.17));
+      return vue(point.clone().add(vec(.085,.42,1.34)),point,1);
+    });
   }
   function selectionner(id) {
+    if (retourAppel) quitterPlanAppel();
     if (id.startsWith('actif:')) return montrerActif(id);
     if (!Object.hasOwn(parId,id) && !Object.hasOwn(noms,id)) return;
     const enVisite=visiteActive;
@@ -1504,11 +1707,12 @@
     else if (id==='gona') {
       placer(cadrage(15.5));
       afficher('fil',suivi,'gona');
-      gona.rotation.y=faceCamera;
+      installee=true;
       const depart=performance.now();
       function saluer() {
         const u=reduit.matches ? 1 : doux(performance.now()-depart,0,640);
-        direction.poser(t,u);
+        geste=u;
+        direction.poser?.(t,u);
         dessiner();
         if (u<1) animation=requestAnimationFrame(saluer);
       }
@@ -1519,6 +1723,7 @@
   // Ouvrir une mission par sa référence : sur un poste (approche), hors scène (direct), ou absente.
   function selectionnerRef(ref) {
     if (!ref) return;
+    if (retourAppel) quitterPlanAppel();
     const hote=posteDeRef(ref);
     if (hote) return selectionner(hote);
     const enVisite=visiteActive;
@@ -1534,53 +1739,22 @@
     $('fermer').focus();
   }
   function fermer() {
-    // Sortie de visite (Retour, Échap, croix) : rendre le contexte de travail, pas un arrêt à vide.
+    if (retourAppel) return quitterPlanAppel();
     if (quitterVisite()) return;
-    // Approche en cours : Échap ou Retour l'interrompt et rend le cadrage d'avant l'approche.
-    if (approche) {
-      const point = historique[historique.length-1];
-      const aRendre = point && point.panneau === panneau && point.selection === selection ? point : null;
-      if (aRendre) historique.pop();
-      pause();
-      if (aRendre) { placer(aRendre.vue); fiche.scrollTop = aRendre.scroll; }
-      dessiner();
-      if (panneau) $('fermer').focus();
-      return;
-    }
     pause();
-    const avant=historique.pop();
-    if (avant) {
-      t=avant.t;
-      personnages(t);
-      if (avant.panneau==='fil') {
-        gona.rotation.y=faceCamera;
-        direction.poser(t,1);
-      }
-      visite=avant.visite || '';
-      let cadre=avant.vue;
-      if (avant.panneau==='fiche' && avant.suivi) {
-        // Retour sur la mission A par sa référence : jamais la mission qui occupe désormais le poste.
-        const hote=posteDeRef(avant.suivi);
-        if (!hote) cadre=ensemble();
-        else if (hote!==avant.selection) cadre=cadrePoste(hote);
-      }
-      placer(cadre);
-      // Titre mémorisé avec la référence : secours si l’instantané ne la connaît plus.
-      if (avant.suivi && avant.suiviTitre && !titresParRef[avant.suivi])
-        titresParRef[avant.suivi] = avant.suiviTitre;
-      if (suivi !== avant.suivi) { suivre(avant.suivi); actualiserResume(); }
-      afficher(avant.panneau,avant.suivi,avant.selection);
-      fiche.scrollTop=avant.scroll;
-    } else if (panneau) {
+    const avant = historique.pop();
+    if (avant) return restaurer(avant);
+    if (panneau) {
       visite='';
       placer(poste());
       afficher('',suivi,'');
     }
     dessiner();
-    (avant?.focus?.isConnected && avant.focus!==document.body ? avant.focus : $('retour')).focus();
+    $('retour').focus({preventScroll:true});
   }
   let explicationListe='';
   function liste(type,filtre=null,explication='') {
+    if (retourAppel) quitterPlanAppel();
     quitterVisite();
     if (panneau!=='liste' && panneau!=='active') memoriser();
     explicationListe = filtre ? '' : explication;
@@ -1589,6 +1763,11 @@
     $('fermer').focus();
   }
   $('liste').onclick=()=>liste('liste');
+  $('actifs').onclick=()=>{
+    liste('liste');
+    const premier = contenu.querySelector('[data-actif]');
+    if (premier) premier.focus();
+  };
   const codes={decision:'a_toi',blocage:'bloque',resultat:'termine'};
   const compteurDe={a_toi:'atoi',bloque:'blocages',termine:'resultats'};
   const singulier={a_toi:'décision',bloque:'blocage',termine:'résultat'};
@@ -1629,6 +1808,7 @@
     if (indisponible) { identifier(survol); return false; }
     // Chargement initial réussi puis perte de fraîcheur : on garde le dernier instantané, signalé périmé.
     perime = true;
+    signalIncertain();
     majEntete();
     identifier(survol);
     return false;
@@ -1645,6 +1825,10 @@
     perime = false;
     source = d;
     preparer();
+    if (actifsPret) {
+      placerTerminaux();
+      if (actifsErreur || actifsPerime) actualiserActifs();
+    }
     remember(d);
     // Résultat confirmé : éclat seulement sur une transition documentée vers « terminé »
     // d’une même référence. Référence sans état antérieur fiable (premier instantané, reprise) : neutre.
@@ -1653,7 +1837,7 @@
       for (const [ref, code] of etatsCourants) {
         if (code !== 'termine') continue;
         const avant = etatsPrecedents.get(ref);
-        if (!avant || avant === 'termine') continue;
+        if (!etatsOuverts.has(avant)) continue;
         const hote = posteDeRef(ref);
         if (hote) allumerPoste(hote);
       }
@@ -1678,7 +1862,7 @@
     derniereCle = nouvelleCle;
     majSuivi();
     actualiserResume();
-    if (recadrage) placer(recadrage);
+    if (recadrage && !retourAppel && !approche) placer(recadrage);
     if (change || reprise || recadrage) redessinerPanneau();
     identifier(survol);
     if (reprise || recadrage) dessiner();
@@ -1691,27 +1875,145 @@
     document.addEventListener('visibilitychange',()=>{ if (!document.hidden) actualiser(); });
   }
   $('ensemble').onclick=()=>{
+    if (retourAppel) quitterPlanAppel();
     pause();
     placer(ensemble());
     dessiner();
   };
   $('retour').onclick=$('fermer').onclick=fermer;
   $('rejouer').onclick=rejouer;
-  window.addEventListener('keydown',e=>{ if (e.key==='Escape') fermer(); });
+  window.addEventListener('keydown',e=>{ if (e.key==='Escape' && !e.defaultPrevented) fermer(); });
+
+  // Le parent possède l'appel et mesure uniquement sa sortie audio. La scène
+  // ne reçoit aucun échantillon ni accès au micro. Une séquence par page parent.
+  const libellesVoix = new Map([['écoute','Écoute'],['reflexion','Réflexion'],['parole','Parole']]);
+  let profilDemo = false;
+  const angleProfilDemo = -Math.PI/5;
+  function quitterPlanAppel(garderVue=false) {
+    const r = retourAppel;
+    retourAppel = null;
+    profilDemo = false;
+    document.body.dataset.appel = '0';
+    $('appel-etat').hidden = true;
+    pause();
+    if (!garderVue) restaurer(r);
+  }
+  // V1 sans les deux champs reste vocale et attentive. Une fois le
+  // protocole enrichi reçu, ne jamais accepter un retour sans tour.
+  function paquetValide({appel, ouverture, etat, seq, consultation, tour}, precedent) {
+    const enrichi = tour !== undefined || consultation !== undefined;
+    if (enrichi && (typeof consultation !== 'boolean' || !Number.isSafeInteger(tour) || tour < 0)) return false;
+    if (precedent.tour !== undefined && (!enrichi || tour < precedent.tour ||
+        (appel && !precedent.appel && tour === precedent.tour))) return false;
+    return Number.isSafeInteger(seq) && seq > precedent.seq && typeof appel === 'boolean' &&
+      ['écoute','reflexion','parole'].includes(etat) && Number.isFinite(ouverture);
+  }
+  function recevoirVoix(paquet) {
+    if (!paquetValide(paquet,voix)) return false;
+    const {appel, ouverture, etat, seq, consultation, tour}=paquet;
+    const debut = appel && !voix.appel;
+    if (appel !== voix.appel) {
+      if (encadre) appeler.setAttribute('aria-disabled', String(appel));
+      else appeler.textContent = appel ? 'Arrêter la démo' : 'Simuler un appel';
+    }
+    voix = {appel, etat, seq, tour, consultation:appel && consultation === true && etat !== 'parole',
+      ouverture:voixAnimee && appel && etat === 'parole' ? borne(ouverture,0,1) : 0};
+    if (!appel) {
+      if (retourAppel) quitterPlanAppel();
+      else dessiner();
+      return true;
+    }
+    if (debut) {
+      if (approche && approche.id!==selection) fermer();
+      quitterVisite();
+      pause();
+      retourAppel = contexteTravail();
+      // Garder le volet dans le DOM pendant le plan, sans décaler la projection.
+      if (innerWidth > 660 && !fiche.hidden) decalage = 1;
+      document.body.dataset.appel = '1';
+      $('appel-etat').hidden = false;
+      direction.poser?.(t,0);
+      renderer.shadowMap.needsUpdate = true;
+      const plan = vue(vec(.29,4.195,-4.87), vec(0,4.10,-5.83));
+      approcher('gona', suivi, ()=>plan, null, 1120);
+    } else if (!voix.ouverture || reduit.matches || !panorama) {
+      // Une navigation volontaire annule le plan jusqu'au prochain appel.
+      // Le repos est immédiat. La parole utilise la boucle de rendu existante.
+      dessiner();
+    }
+    const texte = (reel ? 'GONA' : 'Simulation')+' · '+(voix.consultation ? 'Consultation' : libellesVoix.get(etat));
+    if ($('appel-etat').textContent !== texte) $('appel-etat').textContent = texte;
+    return true;
+  }
+  const appeler = $('appeler');
+  if (encadre) {
+    appeler.hidden = false;
+    appeler.onclick = ()=>{
+      if (!voix.appel) window.parent.postMessage({type:'sunset:appeler'}, location.origin);
+    };
+  }
+  // Démo autonome et muette. appelDemo() joue la séquence, appelDemo(paquet)
+  // permet de tester les interruptions ou les paquets tardifs à la main.
+  const scenario = [];
+  function appelDemo(paquet) {
+    for (const id of scenario) clearTimeout(id);
+    scenario.length = 0;
+    const tour = (voix.tour ?? 0) + Number(!voix.appel);
+    const jouer = p=>recevoirVoix({appel:true, etat:'écoute', ouverture:0, seq:voix.seq+1,
+      consultation:false, tour, ...p});
+    if (paquet) return jouer(paquet);
+    jouer({});
+    for (const [ms,etat,ouverture] of [[1600,'reflexion',0],[4600,'parole',.7],[4800,'parole',.2],
+      [4930,'parole',.85],[5150,'parole',.35],[5310,'parole',.6],[5520,'écoute',0],[6700,'écoute',0]]) {
+      scenario.push(setTimeout(()=>jouer({appel:ms<6700,etat,ouverture,consultation:ms===1600,
+        tour:ms>=5520 ? tour+1 : tour}),ms));
+    }
+  }
+  // Console de la scène en démo : __sunset3d.troisQuartsDemo()
+  // Attendre la fin de l'approche, puis __sunset3d.appelDemo({appel:false}) pour revenir.
+  function troisQuartsDemo() {
+    if (voix.appel && !retourAppel) appelDemo({appel:false});
+    profilDemo = true;
+    return appelDemo({});
+  }
+  if (!reel && !encadre) {
+    appeler.hidden = false;
+    appeler.textContent = 'Simuler un appel';
+    appeler.onclick = ()=>appelDemo(voix.appel ? {appel:false} : null);
+  }
 
   const rayon=new T.Raycaster(), doigts=new Map();
-  let glisse=false, origine;
+  let glisse=false, origine, appui;
   function pointer(e) {
     const r=canvas.getBoundingClientRect();
     rayon.setFromCamera({x:2*(e.clientX-r.left)/r.width-1,y:1-2*(e.clientY-r.top)/r.height},camera);
     return rayon.intersectObjects(opaques.filter(visibles),false)[0]?.object.userData.id || '';
   }
   function zoom(facteur) {
+    if (retourAppel) quitterPlanAppel(true);
     pause();
     const v=camera.position.clone().sub(cible);
-    camera.position.copy(cible).add(v.setLength(borne(v.length()*facteur,1.8,42)));
+    camera.position.copy(cible).add(v.setLength(borne(v.length()*facteur,Math.min(v.length(),1.8),42)));
     dessiner();
   }
+  function orbiter(dx,dy) {
+    if (retourAppel) quitterPlanAppel(true);
+    pause();
+    const angle=new T.Spherical().setFromVector3(camera.position.clone().sub(cible));
+    angle.theta+=dx;
+    angle.phi=borne(angle.phi+dy,.12,Math.PI/2);
+    camera.position.setFromSpherical(angle).add(cible);
+    dessiner();
+  }
+  canvas.onkeydown=e=>{
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const pas={ArrowLeft:[-.12,0],ArrowRight:[.12,0],ArrowUp:[0,-.08],ArrowDown:[0,.08]};
+    if (Object.hasOwn(pas,e.key)) orbiter(...pas[e.key]);
+    else if (e.key==='+' || e.key==='=') zoom(.9);
+    else if (e.key==='-') zoom(1.1);
+    else return;
+    e.preventDefault();
+  };
   canvas.onwheel=e=>{
     e.preventDefault();
     zoom(Math.exp(borne(e.deltaY,-150,150)*.002));
@@ -1721,10 +2023,12 @@
     return Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY));
   }
   canvas.onpointerdown=e=>{
+    if (retourAppel && approche) pause();
     canvas.setPointerCapture(e.pointerId);
     doigts.set(e.pointerId,e);
     glisse=doigts.size>1;
     origine=e;
+    appui=glisse ? '' : pointer(e);
   };
   canvas.onpointermove=e=>{
     const avant=doigts.get(e.pointerId);
@@ -1740,14 +2044,9 @@
       doigts.set(e.pointerId,e);
       zoom(d/ecart());
     } else if (glisse || Math.hypot(e.clientX-origine.clientX,e.clientY-origine.clientY)>5) {
-      pause();
       glisse=true;
-      const angle=new T.Spherical().setFromVector3(camera.position.clone().sub(cible));
-      angle.theta+=(avant.clientX-e.clientX)*.008;
-      angle.phi=borne(angle.phi+(avant.clientY-e.clientY)*.006,.12,Math.PI/2);
-      camera.position.setFromSpherical(angle).add(cible);
       doigts.set(e.pointerId,e);
-      dessiner();
+      orbiter((avant.clientX-e.clientX)*.008,(avant.clientY-e.clientY)*.006);
     }
   };
   canvas.onpointerleave=e=>{
@@ -1757,18 +2056,24 @@
   canvas.onpointerup=e=>{
     doigts.delete(e.pointerId);
     if (glisse) return;
-    const id=pointer(e);
+    const id=appui;
     if (id) selectionner(id);
+    else if (retourAppel) quitterPlanAppel();
     else { pause(); identifier(id); dessiner(); }
   };
 
   function ecran(id) {
     const r=canvas.getBoundingClientRect();
     const pieces=cibles.filter(m=>m.visible && m.userData.id===id);
+    const dalle = id.startsWith('actif:') && terminaux.get(id.slice(6))?.dalle;
+    if (dalle) pieces.unshift(dalle);
     const points=pieces.map(m=>{
-      const v=m.getWorldPosition(vec()).project(camera);
+      // L'origine du secteur courbe est dans le vide, viser le plateau.
+      const v=m.getWorldPosition(vec());
+      if (m.name==='accueil-courbe' || m.name==='accueil-plateau') v.z += .9;
+      v.project(camera);
       return {x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2};
-    });
+    }).filter(p=>p.x>=r.left && p.x<r.right && p.y>=r.top && p.y<r.bottom);
     return points.find(p=>atteint(p,id)) || points[0];
   }
   function atteint(p,id) {
@@ -1782,7 +2087,13 @@
   // réelles sont déclarées (% des étapes validées, jamais le rang courant).
   const GENRES = {appel_modele:'appel au modèle observé', battement:'battement du worker',
     processus:'processus vivant'};
-  const SLOTS_LIBRES = [[-.9,1.15],[0,1.15],[.9,1.15],[-.9,1.72],[0,1.72],[.9,1.72],[-1.75,1.4],[1.75,1.4]];
+  // Deux rangées décalées, hors des vantaux et des rampes. Au-delà des
+  // places physiques la Liste reste exhaustive pour les données reçues.
+  const placesCommunes = [-.78,0,.78,-1.98,-2.84,-3.7,-4.56,-5.42,-6.28,
+    1.98,2.84,3.7,4.56,5.42,6.28].map(x=>({x,z:1.26}));
+  for (const x of [-7.3,-8.16,-9.02,-9.88]) {
+    for (const z of [1.26,.28,-.7]) placesCommunes.push({x,z});
+  }
   const PEREMPTION_MS = 30000, REPLI_MS = 3000, REPLI_SEREIN_MS = 15000, SSE_REPRISE_MS = 30000;
   const bullesZone = $('bulles'), terminaux = new Map(), bulles = new Map();
   let actifs = [], actifsInfo = {total:0, tronque:0, temps:null, seuil:180};
@@ -1802,7 +2113,7 @@
       (a.blocage === null || typeof a.blocage?.cause === 'string') &&
       (a.etat === null || typeof a.etat === 'string') &&
       (p === null || (Number.isInteger(p?.faites) && Number.isInteger(p?.total) && Number.isInteger(p?.pct) &&
-        p.total > 0 && p.faites >= 0 && p.faites <= p.total));
+        p.total > 0 && p.faites >= 0 && p.faites <= p.total && p.pct>=0 && p.pct<=100 && Math.abs(100*p.faites/p.total-p.pct)<=.5));
   }
   async function chargerActifs() {
     const fictif = !reel;
@@ -1816,7 +2127,7 @@
       if (d?.ok !== true || d.fictif !== fictif || d.monde !== (fictif ? 'demo' : 'reel') ||
           !Number.isInteger(d.total) || d.total < 0 || !Number.isInteger(d.tronque) || d.tronque < 0 ||
           (!fictif && typeof d.temps !== 'string') ||
-          !Array.isArray(d.agents) || d.agents.length > 8 || !d.agents.every(actifValide) ||
+          !Array.isArray(d.agents) || d.agents.length + d.tronque !== d.total || !d.agents.every(actifValide) ||
           new Set(d.agents.map(a=>a.id)).size !== d.agents.length) throw Error();
       return d;
     } finally { clearTimeout(minuteur); }
@@ -1824,50 +2135,180 @@
   function retirerTerminal(cle) {
     const t = terminaux.get(cle);
     if (!t) return;
+    if (t.voie) t.voie.ligne.visible=false;
     scene.remove(t.parent);
-    const dedans = new Set();
-    t.parent.traverse(o=>{ if (o.isMesh) dedans.add(o); });
+    const dedans = new Set(), geometries = new Set(), matieres = new Set();
+    t.parent.traverse(o=>{
+      if (!o.isMesh) return;
+      dedans.add(o);
+      if (o.geometry !== cube) geometries.add(o.geometry);
+      matieres.add(o.material);
+    });
     for (const liste of [opaques, cibles]) {
       for (let i=liste.length-1; i>=0; i--) if (dedans.has(liste[i])) liste.splice(i,1);
     }
+    t.texture.dispose();
+    for (const objet of [...geometries,...matieres]) objet.dispose();
     terminaux.delete(cle);
+    renderer.shadowMap.needsUpdate=true;
+  }
+  function peindreDalle(t, etat) {
+    const a=t.agent;
+    const yeux=etat==='yeux', doute=etat==='inconnu', bloque=etat==='bloque';
+    const titre=titreCourt(a.mission?.titre || 'Sans attribution',26);
+    const operation=GENRES[a.activite.genre];
+    const mesure=a.progression ? a.progression.pct+' %' : '';
+    const motif=bloque ? titreCourt(a.blocage.cause || 'Blocage confirmé',28) : '';
+    const date=quand(a.activite.at);
+    const sousTitre=doute ? 'Dernier signal' : mesure || (t.voie ? 'Connecté' : 'Zone commune');
+    const signature=yeux ? etat : JSON.stringify([etat,sousTitre,titre,operation,motif || date]);
+    if (signature===t.signature) return;
+    t.signature=signature;
+    t.etat=etat;
+    const g=t.contexte, couleur=doute ? '#d2c7ee' : bloque ? '#ffb452' : '#59f5ef';
+    g.fillStyle='#061627';
+    g.fillRect(0,0,512,352);
+    g.fillStyle=couleur;
+    if (yeux) {
+      for (const x of [180,332]) {
+        g.beginPath();
+        g.ellipse(x,166,24,51,0,0,Math.PI*2);
+        g.fill();
+      }
+    } else {
+      g.fillRect(0,0,128,128);
+      g.fillStyle='#061627';
+      g.font='900 96px system-ui';
+      g.textAlign='center';
+      g.fillText(doute ? '?' : bloque ? '!' : '▶',64,98);
+      g.textAlign='left';
+      g.fillStyle=couleur;
+      g.font='bold 39px system-ui';
+      g.fillText(doute ? 'INCONNU' : bloque ? 'BLOQUÉ' : 'EN COURS',150,56,350);
+      g.font='bold 36px system-ui';
+      g.fillText(sousTitre,150,108,344);
+      g.fillStyle='#fff9ea';
+      g.font='bold 38px system-ui';
+      g.fillText(titre,18,190,476);
+      g.font='32px system-ui';
+      g.fillText(operation,18,250,476);
+      g.fillStyle=couleur;
+      g.fillText(motif || date,18,310,476);
+      if (mesure && !doute) g.fillRect(0,339,512*a.progression.pct/100,13);
+    }
+    t.texture.needsUpdate=true;
+  }
+  function brancher(t, fraction) {
+    t.branchement=fraction;
+    t.prise.scale.z=.01+.163*fraction;
+    t.prise.position.z=-.26-t.prise.scale.z/2;
+    t.prise.visible=fraction>0;
+  }
+  function signalDock(t) {
+    const doute=etatActifs()!=='confirme' || actifsInfo.tronque>0;
+    const pret=!t.trajet && !t.fin;
+    if (t.voie) t.voie.ligne.visible=!!(pret && !doute && !t.agent.blocage);
+    peindreDalle(t, t.fin ? 'yeux' : doute ? 'inconnu' : !pret ? 'yeux'
+      : t.agent.blocage ? 'bloque' : 'actif');
+  }
+  function animerTerminaux(ms) {
+    let libere=false;
+    for (const [cle,t] of terminaux) {
+      if (t.fin) {
+        const u=reduit.matches ? 1 : doux(ms-t.fin.debut,0,340);
+        brancher(t,t.fin.extension*(1-u));
+        if (u===1) { retirerTerminal(cle); libere=true; }
+      } else if (t.trajet && etatActifs()==='confirme' && !actifsInfo.tronque) {
+        const temps=reduit.matches ? 1300 : ms-t.trajet.debut;
+        const u=doux(temps,0,930);
+        const avance=.87*(1-u);
+        t.parent.position.set(t.voie.x,.09*doux(u,.12,.58),t.voie.z+avance);
+        t.parent.rotation.y=t.trajet.angle*(1-doux(u,0,.5));
+        for (const roue of t.roues) roue.rotation.x=avance/rayonRoue;
+        brancher(t,doux(temps,930,1240));
+        renderer.shadowMap.needsUpdate=true;
+        if (temps>=1240) {
+          t.trajet=null;
+          signalDock(t);
+        }
+      }
+    }
+    if (libere) {
+      placerTerminaux();
+      if (reduit.matches) animerTerminaux(ms);
+    }
+  }
+  function posteVerifie(a) {
+    return a.mission?.ref && parId[a.poste]?.mission.ref===a.mission.ref
+      ? a.poste : null;
   }
   function placerTerminaux() {
-    // Poste lié par identité de mission vérifiée, sinon file centrale « sans attribution ».
-    const parPoste = new Map(), libres = [];
+    const occupes = new Set();
+    const complet=etatActifs()==='confirme' && !actifsInfo.tronque;
+    // Réserver d'abord les emplacements existants, même si le serveur
+    // change l'ordre, ou que deux exécutions partagent une référence.
+    for (const t of terminaux.values()) {
+      if (complet && t.voie && !t.fin && t.poste!==posteVerifie(t.agent)) {
+        t.voie.ligne.visible=false;
+        t.voie=t.place=t.trajet=null;
+      }
+      if (t.place) occupes.add(t.place);
+    }
     for (const a of actifs) {
-      if (a.poste && Object.hasOwn(postes, a.poste)) {
-        if (!parPoste.has(a.poste)) parPoste.set(a.poste, []);
-        parPoste.get(a.poste).push(a);
-      } else libres.push(a);
+      let t=terminaux.get(a.id);
+      if (t?.voie) continue;
+      const poste=complet && posteVerifie(a);
+      const voie=poste && quais.get(poste)?.find(v=>!occupes.has(v));
+      const place=voie || t?.place || placesCommunes.find(p=>!occupes.has(p));
+      if (!place) {
+        if (t) retirerTerminal(a.id);
+        continue;
+      }
+      if (!t) {
+        t=terminal('actif:'+a.id);
+        terminaux.set(a.id,t);
+        t.agent=a;
+      }
+      if (place===t.place) continue;
+      occupes.delete(t.place);
+      occupes.add(place);
+      t.place=place;
+      t.voie=voie || null;
+      t.poste=voie ? poste : null;
+      t.parent.position.set(place.x,0,place.z);
+      t.parent.rotation.y=0;
+      brancher(t,0);
+      if (voie) t.trajet={debut:performance.now(),angle:place.x>0 ? -.21 : .21};
+      renderer.shadowMap.needsUpdate=true;
     }
-    for (const [id, groupe] of parPoste) {
-      const [x,z] = postes[id], n = groupe.length;
-      groupe.forEach((a,i)=>{
-        const t = terminaux.get(a.id);
-        if (!t) return;
-        const dx = (i-(n-1)/2)*.78;
-        const base = id==='reception' ? [x+1.9, z+.95] : id==='technique' ? [x, z+1.5] : [x, z+1.15];
-        t.parent.position.set(base[0]+dx, 0, base[1]);
-        t.parent.rotation.y = id==='reception' ? -.5 : 0;
-      });
-    }
-    libres.forEach((a,i)=>{
-      const t = terminaux.get(a.id);
-      if (!t) return;
-      const [x,z] = SLOTS_LIBRES[Math.min(i, SLOTS_LIBRES.length-1)];
-      t.parent.position.set(x, 0, z);
-      t.parent.rotation.y = 0;
-    });
+    for (const t of terminaux.values()) signalDock(t);
   }
   function appliquerActifs(liste) {
-    actifs = liste;
-    for (const a of liste) actifsConnus.set(a.id, {nom:a.nom, titre:a.mission ? a.mission.titre : '', source:a.source});
-    const vus = new Set(liste.map(a=>a.id));
-    for (const cle of [...terminaux.keys()]) if (!vus.has(cle)) retirerTerminal(cle);
-    for (const a of liste) if (!terminaux.has(a.id)) terminaux.set(a.id, terminal('actif:'+a.id));
+    actifs=liste;
+    const vus=new Map(liste.map(a=>[a.id,a]));
+    const epingles = new Set([selection, retourAppel?.selection, retourVisite?.selection,
+      ...historique.map(h=>h.selection)]);
+    for (const id of actifsConnus.keys()) {
+      if (!vus.has(id) && !terminaux.has(id) && !epingles.has('actif:'+id)) actifsConnus.delete(id);
+    }
+    for (const a of liste) {
+      actifsConnus.set(a.id,{nom:a.nom,titre:a.mission?.titre || '',at:a.activite.at});
+    }
+    for (const [cle,t] of terminaux) {
+      const a=vus.get(cle);
+      if (a) {
+        t.agent=a;
+        if (t.fin) { t.fin=null; brancher(t,t.voie ? 1 : 0); }
+      } else if (!t.fin && etatActifs()==='confirme' && !actifsInfo.tronque) {
+        // La fin de l'exécution est prouvée, la disponibilité du worker
+        // ne l'est pas. Retirer sa représentation sans simuler un départ.
+        t.fin={debut:performance.now(),extension:t.branchement};
+        t.trajet=null;
+        if (t.voie) t.voie.ligne.visible=false;
+        if (reduit.matches) retirerTerminal(cle);
+      }
+    }
     placerTerminaux();
-    majBulles();
   }
   function titreCourt(t, n=34) {
     const plat = String(t || '').replace(/\s+/g,' ').trim();
@@ -1883,18 +2324,48 @@
   }
   function majBulles() {
     for (const cle of [...bulles.keys()]) {
-      if (!terminaux.has(cle)) { bulles.get(cle).remove(); bulles.delete(cle); }
+      if (!actifs.some(a=>a.id===cle)) { bulles.get(cle).remove(); bulles.delete(cle); }
+    }
+    const compteur = $('actifs');
+    if (!actifs.length) {
+      if (compteur.dataset.groupes) compteur.dataset.groupes = '';
+      return;
     }
     const r = canvas.getBoundingClientRect(), zone = bullesZone.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    // Le bandeau (reprise et mission suivie) est une zone de lecture : aucune bulle ne s'y pose,
-    // sinon un clic sur la bulle tomberait sur le bandeau ou sur son action principale.
-    const bandeau = $('suivi').hidden ? null : (q=>({left:q.left-zone.left, top:q.top-zone.top,
-      right:q.right-zone.left, bottom:q.bottom-zone.top}))($('suivi').getBoundingClientRect());
-    // Une bulle est ancrée par son bas (transform translate(-50%,-100%) : y = bas, y - h = haut).
-    const geneBandeau = (o, y=o.y) => !!bandeau &&
-      o.x + o.l/2 + 6 > bandeau.left && o.x - o.l/2 - 6 < bandeau.right &&
-      y + 6 > bandeau.top && y - o.h - 6 < bandeau.bottom;
+    // Réserver d'abord les lieux, même si plusieurs terminaux se trouvent au même
+    // poste. La mesure ne dépend ni de elementFromPoint ni de la bulle précédente.
+    const reserves = [];
+    for (const el of [$('suivi'), fiche, status, $('sunset-tv')]) {
+      if (!el || el.hidden) continue;
+      if (el === status && !el.textContent) continue;
+      const q = el.getBoundingClientRect();
+      if (q.width && q.height) reserves.push({left:q.left-zone.left, top:q.top-zone.top,
+        right:q.right-zone.left, bottom:q.bottom-zone.top});
+    }
+    const lieux = new Map();
+    function reserverPoint(id, point) {
+      const v = point.project(camera);
+      if (Math.abs(v.z)>1 || Math.abs(v.x)>1 || Math.abs(v.y)>1) return;
+      const x = r.left-zone.left+(v.x+1)*r.width/2, y = r.top-zone.top+(1-v.y)*r.height/2;
+      const q = lieux.get(id) || {left:x, top:y, right:x, bottom:y};
+      q.left = Math.min(q.left, x-22);
+      q.right = Math.max(q.right, x+22);
+      q.top = Math.min(q.top, y-22);
+      q.bottom = Math.max(q.bottom, y+22);
+      lieux.set(id, q);
+    }
+    for (const mesh of cibles) {
+      const id = mesh.userData.id;
+      if (!mesh.visible) continue;
+      if (!id.startsWith('actif:')) reserverPoint(id,mesh.getWorldPosition(pointProtege));
+      else if (mesh.name.startsWith('Dalle')) {
+        for (const x of [-.5,.5]) for (const y of [-.5,.5])
+          reserverPoint(id,pointProtege.set(x,y,.5).applyMatrix4(mesh.matrixWorld));
+      }
+    }
+    for (const coin of coinsTV) reserverPoint('tv',pointProtege.copy(coin));
+    reserves.push(...lieux.values());
     const obstacles = opaques.filter(visibles);
     const candidates = [];
     for (const a of actifs) {
@@ -1914,7 +2385,10 @@
         bulles.set(a.id, b);
       }
       const pct = b.querySelector('.pct'), titre = b.querySelector('.titre');
-      const libelle = texteBulle(a);
+      const doute = etatActifs()!=='confirme' || actifsInfo.tronque;
+      const libelle = doute ? '? Inconnu' : texteBulle(a);
+      const signal = doute ? 'inconnu' : a.blocage ? 'bloque' : 'actif';
+      if (b.dataset.signal!==signal) b.dataset.signal=signal;
       const court = a.mission ? titreCourt(a.mission.titre) : 'Sans attribution';
       if (pct.textContent !== libelle) pct.textContent = libelle;
       if (titre.textContent !== court) titre.textContent = court;
@@ -1922,8 +2396,10 @@
       b.dataset.sans = a.mission ? '0' : '1';
       const t = terminaux.get(a.id);
       if (!t) { b.hidden = true; continue; }
-      ancreBulles.set(t.parent.position.x, 1.5, t.parent.position.z);
+      if (camera.position.z <= t.parent.position.z) { b.hidden=true; continue; }
+      ancreBulles.set(t.parent.position.x, 1.26+t.parent.position.y, t.parent.position.z);
       const p = ancreBulles.clone().project(camera);
+      if (p.y>1 && selection==='actif:'+a.id && panneau==='actif') p.y=1;
       if (p.z > 1 || p.z < -1 || Math.abs(p.x) > 1.08 || Math.abs(p.y) > 1.08) { b.hidden = true; continue; }
       // Occlusion : un mur ou un meuble opaque devant l'ancre masque la bulle.
       const direction = ancreBulles.clone().sub(camera.position);
@@ -1934,82 +2410,45 @@
       // Coordonnées relatives à la couche des bulles (superposée au canvas), pas au viewport.
       candidates.push({b, x:r.left-zone.left+(p.x+1)*r.width/2, y:r.top-zone.top+(1-p.y)*r.height/2});
     }
-    // Points à ne pas recouvrir : les postes cliquables et GONA. Une bulle les évite,
-    // sinon un clic sur le bureau ouvrirait l'agent au lieu de la mission.
-    const proteges = [];
-    for (const id of [...Object.keys(postes), 'gona']) {
-      // Point où un clic sélectionnerait le poste ou GONA (même règle que le clic, bulles ignorées).
-      const points = cibles.filter(m=>m.visible && m.userData.id===id).map(m=>{
-        const v = m.getWorldPosition(pointProtege).project(camera);
-        return {vx:r.left+(v.x+1)*r.width/2, vy:r.top+(1-v.y)*r.height/2,
-          x:r.left-zone.left+(v.x+1)*r.width/2, y:r.top-zone.top+(1-v.y)*r.height/2};
-      }).filter(p=>p.vx>=r.left && p.vx<=r.right && p.vy>=r.top && p.vy<=r.bottom);
-      if (!points.length) continue;
-      const q = points.find(p=>pointer({clientX:p.vx, clientY:p.vy})===id) || points[0];
-      proteges.push({x:q.x, y:q.y});
-    }
-    // Placement : chaque bulle part de son ancre et monte par pas de 12 px tant
-    // qu'elle recouvre un point protégé (poste, GONA) ou une autre bulle. Détente
-    // itérative : on répète tant qu'une bulle bouge.
-    const largeur = canvas.clientWidth, hauteur = canvas.clientHeight;
-    candidates.sort((u,v)=>v.y-u.y || u.x-v.x);     // ancres les plus basses d'abord
+    // Les coordonnées CSS désignent le milieu du bord inférieur de la bulle.
+    // Chaque emplacement validé devient une réserve pour les agents suivants.
+    const largeur = zone.width, hauteur = zone.height;
+    candidates.sort((a,b)=>b.y-a.y || a.x-b.x);
     for (const o of candidates) {
-      o.l = o.b.offsetWidth || 150; o.h = o.b.offsetHeight || 26;
-      o.plancher = o.h + 6;
-      o.x = borne(o.x, o.l/2+4, Math.max(o.l/2+4, largeur-o.l/2-4));
-      o.y = borne(o.y, o.plancher, Math.max(o.plancher, hauteur-4));
+      o.l = o.b.offsetWidth || 150;
+      o.h = o.b.offsetHeight || 26;
     }
-    const chevauche = (o, p) => Math.abs(p.x-o.x) < (p.l+o.l)/2+4 && Math.abs(p.y-o.y) < (p.h+o.h)/2+2;
-    const genePoint = (o, p) => Math.abs(p.x-o.x) <= o.l/2+6 && p.y <= o.y+6 && p.y >= o.y-o.h-6;
-    // Placement séquentiel : chaque bulle monte au-dessus des précédentes et des points
-    // protégés (jamais toutes ensemble, sinon elles montent en bloc et restent jointives).
-    const degage = o => !geneBandeau(o) && !proteges.some(p=>genePoint(o,p)) &&
-      !candidates.some(q=>q!==o && chevauche(o,q));
-    for (let tour=0; tour<3; tour++) {
-      for (let i=0; i<candidates.length; i++) {
-        const o = candidates[i];
-        for (let pas=0; pas<60; pas++) {
-          if (degage(o) || o.y - 12 < o.plancher || geneBandeau(o, o.y - 12)) break;
-          o.y -= 12;
-        }
-      }
-    }
-    // Le bandeau ferme la montée : passer à côté par pas latéral, puis monter au-dessus.
-    for (const o of candidates) {
-      if (degage(o)) continue;
-      const x0 = o.x, y0 = o.y;
-      let placé = false;
-      for (let k=1; k<=14 && !placé; k++) {
-        for (const signe of [1, -1]) {
-          const x = borne(x0 + signe*k*(o.l/2+10), o.l/2+4, Math.max(o.l/2+4, largeur-o.l/2-4));
-          if (Math.abs(x - x0) < k*(o.l/2+10) - 2) continue;      // bord atteint
-          for (let essai=0; essai<40 && !placé; essai++) {
-            o.x = x; o.y = Math.max(o.plancher, y0 - essai*12);
-            if (degage(o)) placé = true;
-            if (o.y <= o.plancher) break;
+    function emplacement({x, y, l, h}) {
+      if (l+8 > largeur || h+8 > hauteur) return null;
+      const y0 = borne(y, h+4, hauteur-4);
+      for (const colonne of [0, 1, -1, 2, -2]) {
+        const cx = borne(x+colonne*(l*.75+8), l/2+4, largeur-l/2-4);
+        const left = cx-l/2, right = cx+l/2;
+        const voisins = reserves.filter(q=>left < q.right+5 && right > q.left-5);
+        for (const sens of [-1, 1]) {
+          let bottom = y0;
+          while (bottom >= h+4 && bottom <= hauteur-4) {
+            const top = bottom-h;
+            const obstacle = voisins.find(q=>top < q.bottom+5 && bottom > q.top-5);
+            if (!obstacle) return {left, top, right, bottom};
+            bottom = sens < 0 ? obstacle.top-6 : obstacle.bottom+6+h;
           }
-          if (!placé) { o.x = x0; o.y = y0; }
         }
       }
-    }
-    // Écran étroit : plus de place à côté du bandeau → se poser juste sous lui, puis descendre.
-    for (let tour=0; tour<2; tour++) {
-      for (const o of candidates) {
-        if (degage(o)) continue;
-        const y0 = o.y, bas = Math.max(o.plancher, hauteur - 6);
-        const haut = bandeau ? Math.max(o.plancher, Math.min(y0, bandeau.bottom + o.h + 6)) : o.plancher;
-        for (let pas=0; pas<=30; pas++) {
-          o.y = Math.min(bas, haut + pas*12);
-          if (degage(o) || o.y >= bas) break;
-        }
-        if (!degage(o)) o.y = y0;
-      }
+      return null;
     }
     for (const o of candidates) {
-      o.b.style.left = o.x+'px';
-      o.b.style.top = o.y+'px';
-      Object.assign(o.b.dataset, {x:Math.round(o.x), y:Math.round(o.y)});
+      const q = emplacement(o);
+      if (!q) { o.b.hidden = true; continue; }
+      reserves.push(q);
+      const x = q.left+o.l/2;
+      o.b.style.left = x+'px';
+      o.b.style.top = q.bottom+'px';
+      Object.assign(o.b.dataset, {x:Math.round(x), y:Math.round(q.bottom)});
     }
+    const groupes = actifs.filter(a=>bulles.get(a.id)?.hidden).length;
+    const nombre = groupes ? String(groupes) : '';
+    if (compteur.dataset.groupes !== nombre) compteur.dataset.groupes = nombre;
   }
   const ancreBulles = vec(), pointProtege = vec(), viseurBulles = new T.Raycaster();
   apresBandeau = () => { if (document.body.dataset.pret === '1') majBulles(); };
@@ -2017,7 +2456,7 @@
   // péremption, jamais une fin), fin confirmée (lecture valide et exhaustive sans l'agent).
   // « attente » = aucune lecture encore aboutie ni en échec : rien à dire, la vue reste muette.
   function etatActifs() {
-    if (actifsErreur || actifsPerime) return 'inconnu';
+    if (actifsErreur || actifsPerime || perime) return 'inconnu';
     return actifsPret ? 'confirme' : 'attente';
   }
   function texteInconnu() {
@@ -2032,10 +2471,12 @@
     const etat = etatActifs();
     if (etat === 'attente') return;
     // Lecture valide et exhaustive sans agent : rien à lister, la liste reste lisible.
-    if (etat === 'confirme' && !actifs.length) return;
+    if (etat === 'confirme' && !actifs.length && !actifsInfo.tronque) return;
     ajouter('h3', etat === 'confirme' ? 'Agents réellement actifs · '+actifs.length
       : (actifs.length ? 'Dernière observation · '+actifs.length : 'Activité des agents · état inconnu'), '', contenu);
     if (!reel) ajouter('p','Démo fictive : agents d’exemple, aucune activité réelle.','explication');
+    if (actifsInfo.tronque) ajouter('p','Liste tronquée · '+actifsInfo.tronque+' non affichés · signal des socles inconnu.','explication');
+    if (actifsInfo.tronque && !actifs.length) return;
     if (etat !== 'confirme') {
       ajouter('p', texteInconnu()+' : la lecture des agents a échoué ou n’a pas abouti ; aucune conclusion de fin n’est tirée.','explication');
       if (!actifs.length) return;
@@ -2049,20 +2490,22 @@
       ligne.dataset.actif=a.id;
       ajouter('small',[
         a.progression ? a.progression.pct+' % des étapes validées' : (a.etat || 'progression non déclarée'),
-        'activité vérifiée '+heure(a.activite.at), GENRES[a.activite.genre],
-        a.poste ? parId[a.poste].nom : 'sans poste attribué'].join(' · '),'',ligne);
+        'activité vérifiée '+quand(a.activite.at), GENRES[a.activite.genre],
+        posteVerifie(a) ? parId[a.poste].nom : 'sans poste attribué'].join(' · '),'',ligne);
       ligne.onclick=()=>selectionner('actif:'+a.id);
     }
   }
   function resumeActifs() {
     const el = $('actifs');
     const etat = etatActifs();
-    if (!reel || etat === 'attente') { el.hidden = true; return; }
+    if (etat === 'attente' || (!reel && !actifs.length)) { el.hidden = true; return; }
     el.hidden = false;
-    el.dataset.etat = etat === 'confirme' ? 'ok' : 'panne';
+    el.dataset.etat = etat === 'confirme' && !actifsInfo.tronque ? 'ok' : 'panne';
+    el.title = actifsInfo.tronque ? 'Liste tronquée · signal des socles inconnu' : '';
     if (etat !== 'confirme') { el.textContent = texteInconnu(); return; }
     const n = actifs.length;
-    el.textContent = (n ? n+(n===1 ? ' agent actif' : ' agents actifs') : 'Aucun agent actif vérifié')+
+    el.textContent = (!reel ? 'Démo · ' : '')+
+      (n ? n+(n===1 ? ' agent actif' : ' agents actifs') : 'Aucun agent actif vérifié')+
       (actifsInfo.temps ? ' · '+heure(actifsInfo.temps) : '')+
       (actifsInfo.tronque ? ' · +'+actifsInfo.tronque : '');
   }
@@ -2071,6 +2514,12 @@
     resumeActifs();
     if (panneau==='actif' || panneau==='liste' || panneau==='active') redessinerPanneau();
   }
+  function signalIncertain() {
+    actifsErreur=true;
+    for (const t of terminaux.values()) signalDock(t);
+    rafraichirSurfacesActifs();
+    dessiner();
+  }
   async function actualiserActifs() {
     if (!reel || indisponible || actifsChargement || perime) return false;
     actifsChargement = true;
@@ -2078,8 +2527,7 @@
     try { d = await chargerActifs(); }
     catch {
       actifsChargement = false;
-      actifsErreur = true;
-      rafraichirSurfacesActifs();
+      signalIncertain();
       return false;
     }
     actifsChargement = false;
@@ -2093,10 +2541,11 @@
     const cle = JSON.stringify(d.agents)+'|'+d.total+'|'+d.tronque;
     const change = cle !== actifsCle;
     actifsCle = cle;
-    const scene = change || terminaux.size !== d.agents.length;
-    if (scene) appliquerActifs(d.agents);
-    if (scene || avant !== 'confirme') { rafraichirSurfacesActifs(); if (scene) dessiner(); }
-    else resumeActifs();
+    if (change || avant!=='confirme') {
+      appliquerActifs(d.agents);
+      rafraichirSurfacesActifs();
+      dessiner();
+    } else resumeActifs();
     return true;
   }
   function horlogeActifs() {
@@ -2129,6 +2578,7 @@
     actifEvts.addEventListener('change', surSignal);
     actifEvts.addEventListener('resync', surSignal);
     actifEvts.addEventListener('error', ()=>{
+      signalIncertain();
       if (actifEvts) { actifEvts.close(); actifEvts = null; }
       actifsVoie = 'repli';
       planifierRepli(REPLI_MS);
@@ -2149,19 +2599,38 @@
         actifsInfo = {total:d.total, tronque:d.tronque, temps:d.temps || null, seuil:d.seuil};
         actifsCle = JSON.stringify(d.agents);
         appliquerActifs(d.agents);
+        resumeActifs();
         dessiner();
       }).catch(()=>{});
     }
   }
+  // La TV gère son dialogue et ses gestes. Seule la référence validée
+  // par le module emprunte le même parcours que le bandeau et la Liste.
+  let tv = null;
+  const coinsTV = [];
+  if (moduleTV) {
+    try {
+      tv = terminalTV.installerTV({T, scene, ouvrirRef:selectionnerRef});
+      const mur = scene.getObjectByName('sunset-tv');
+      if (mur) {
+        const {min,max} = new T.Box3().setFromObject(mur);
+        for (const x of [min.x,max.x]) for (const y of [min.y,max.y]) coinsTV.push(vec(x,y,max.z));
+      }
+    } catch { document.body.dataset.tv = 'indisponible'; }
+  }
   window.__sunset3d={
+    ...(!reel ? {appelDemo, troisQuartsDemo,
+      ouvertureLevres:()=>gona.getObjectByName('Lèvres · arc de Cupidon')?.morphTargetInfluences?.[0]
+    } : {}),
     pret:true, ecran, visible:id=>!!atteint(ecran(id),id), collision, detail, allerA, rejouer, selectionner, fermer,
     actualiser, reessayer,
     panorama: panorama ? {figer:panorama.figer, heure:panorama.heure, etat:panorama.etat, projeter:panorama.projeter} : null,
     identite: {etat: identite.etat, allumer: allumerPoste},
-    surbrillance:id=>cibles.filter(m=>m.userData.id===id).map(m=>m.material.emissive.getHex()),
+    surbrillance:id=>cibles.filter(m=>m.userData.id===id).map(m=>m.material.emissive?.getHex() ?? 0),
     etat:()=>({t,etape,selection,panneau,camera:xyz(camera.position),cible:xyz(cible),
       masque:bandeau.filter(m=>!m.visible).map(m=>m.name),traverseVisible:traverses.every(m=>m.visible),
       suivi,suiviTitre,visite,refVue,visiteActive,historique:historique.length,mode,
+      voix:{...voix}, jeu:{...jeu}, planAppel:!!retourAppel, voixAnimee, tv:!!tv, directrice:!direction.repli,
       approche:approche ? {id:approche.id, ref:approche.ref} : null,
       reprise:derniereReprise, annonceRef, refAbsente,
       visitePrecedente:visitePrecedente ? {at:visitePrecedente.at, refs:Object.keys(visitePrecedente.refs).length} : null,
@@ -2172,6 +2641,8 @@
       actifs:actifs.map(a=>({id:a.id,nom:a.nom,poste:a.poste,mission:a.mission ? a.mission.ref : null,
         progression:a.progression ? a.progression.pct : null,etat:a.etat,observe:a.modele_observe,
         genre:a.activite.genre,at:a.activite.at,blocage:a.blocage ? a.blocage.cause : null})),
+      docks:Array.from(terminaux,([id,t])=>({id,poste:t.poste,position:xyz(t.parent.position),
+        etat:t.etat,prise:t.branchement,trace:t.voie?.ligne.visible || false})),
       actifsInfo,actifsVoie,actifsErreur,actifsPret,actifsDernierSucces,
       actifsPerime,actifsEtat:etatActifs(),
       bulles:Array.from(bulles.entries()).map(([id,b])=>({id,texte:b.textContent,
@@ -2179,16 +2650,32 @@
         l:b.offsetWidth,h:b.offsetHeight}))})
   };
   personnages(0);
-  placer(innerWidth<=660 ? vue(vec(-2.6,10,11),vec(-2.6,1,1.5)) : ensemble());
+  placer(innerWidth<=660 ? vue(vec(-3.7,12,14),vec(-3.7,1,1.5)) : ensemble());
   identifier('');
   taille();
   new ResizeObserver(taille).observe(canvas);
-  if (panorama) {
-    // Panorama animé (vagues, nuages, cycle horaire) : boucle légère, coupée si mouvement réduit.
-    if (reduit.matches) {
-      setInterval(()=>{ if(!document.hidden) dessiner(); },20000);
-      document.addEventListener('visibilitychange',()=>{ if(!document.hidden) dessiner(); });
-    } else panorama.animer(()=>{ if(mode==='manuel' && !document.hidden) dessiner(); });
+  // Le panorama est facultatif. En son absence, garder les animations
+  // locales et permettre un changement de préférence sans rechargement.
+  let arreterRendu;
+  function reglerMouvement() {
+    arreterRendu?.();
+    const rendre=()=>{ if (mode==='manuel' && !document.hidden) dessiner(); };
+    if (panorama && !reduit.matches) arreterRendu=panorama.animer(rendre);
+    else {
+      const minuteur=setInterval(rendre,reduit.matches ? 20000 : 1000/30);
+      arreterRendu=()=>clearInterval(minuteur);
+    }
+    dessiner();
+  }
+  reduit.addEventListener('change',reglerMouvement);
+  document.addEventListener('visibilitychange',()=>{
+    if (!document.hidden) { horlogeActifs(); dessiner(); }
+  });
+  reglerMouvement();
+  prete=true;
+  if (voixInitiale) {
+    recevoirVoix(voixInitiale);
+    voixInitiale=null;
   }
   demarrerActifs();
 })();

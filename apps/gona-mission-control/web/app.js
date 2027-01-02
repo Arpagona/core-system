@@ -1292,6 +1292,9 @@ const Atelier = {
           if (!/^\/atelier/.test(u.pathname)) return;
           const vue = u.searchParams.get("vue");
           this.vue = vue === "sunset3d" ? "sunset" : vue === "sunset" ? "legere" : "classique";
+          // Les événements clavier ne remontent pas de l'iframe au parent.
+          f.contentWindow.addEventListener("keydown", AtelierVoix.raccrocher, true);
+          if (AtelierVoix.appel && AtelierVoix.visible()) AtelierVoix.transmettre();
         } catch (e) {}
       });
     }
@@ -1305,6 +1308,96 @@ const Atelier = {
     }
   }
 };
+
+// Le cadre garde le dossier, son défilement et sa caméra. Le parent ne
+// transmet que l'état visuel, avec une séquence unique pour toute la page.
+const AtelierVoix = {
+  seq: 0, consultation: false, tour: 0, appel: false, ouverture: 0, etat: "écoute", commandes: null, suivi: false, retourChat: null,
+  visible() { return !$("app-view").hidden && $("app-view").dataset.view === "atelier"; },
+  raccrocher(ev) {
+    if (ev.key !== "Escape" || ev.defaultPrevented || !AtelierVoix.commandes) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    window.MCLive.stop();
+  },
+  transmettre() {
+    const { appel, ouverture, etat, consultation, tour } = this;
+    $("atelier-frame").contentWindow?.postMessage({
+      type: "sunset:voix", appel, ouverture, etat, consultation, tour, seq: ++this.seq
+    }, location.origin);
+  },
+  mettreAJour(appel, ouverture, etat, consultation = false, tour = 0) {
+    if (!Number.isSafeInteger(tour) || tour < this.tour) return;
+    consultation = !!appel && consultation === true;
+    if (appel === this.appel && ouverture === this.ouverture && etat === this.etat &&
+        consultation === this.consultation && tour === this.tour) return;
+    const changement = appel !== this.appel;
+    Object.assign(this, { appel, ouverture, etat, consultation, tour });
+    if (changement && appel && this.visible() && AtelierChat.estOuvert()) {
+      this.retourChat = document.activeElement;
+      AtelierChat.fermer({ focus: false });
+    }
+    if (changement) this.afficherCommandes();
+    if (this.visible() || (!appel && this.suivi)) {
+      this.transmettre();
+      this.suivi = appel;
+    }
+    if (!appel && this.retourChat) {
+      if (this.visible() && !AtelierChat.estOuvert()) {
+        AtelierChat.ouvrir({ focus: false });
+        this.retourChat.focus({ preventScroll: true });
+      }
+      this.retourChat = null;
+    }
+  },
+  afficherCommandes() {
+    // Réutiliser les boutons Live sans son calque plein écran Android.
+    // Une ligne dédiée laisse les commandes de la scène accessibles.
+    const afficher = this.appel && this.visible() && !AtelierChat.estOuvert();
+    if (afficher === !!this.commandes) return;
+    const etat = $("live-state"), boutons = [$("live-route"), $("live-mute"), $("live-end")];
+    if (afficher) {
+      const ligne = this.commandes = node("div", "");
+      ligne.setAttribute("role", "group");
+      ligne.setAttribute("aria-label", "Appel avec GONA");
+      Object.assign(ligne.style, { display: "flex", flex: "none", flexWrap: "wrap", alignItems: "center",
+        justifyContent: "center", gap: "6px", padding: "6px" });
+      // La longueur du libellé de parole ne doit pas recadrer la scène.
+      const statut = node("div", "");
+      statut.setAttribute("role", "status");
+      Object.assign(statut.style, { flex: "1 1 10em", minWidth: "0", whiteSpace: "nowrap",
+        overflow: "hidden", textOverflow: "ellipsis", textAlign: "center" });
+      statut.append(etat);
+      for (const bouton of boutons) bouton.style.minHeight = "44px";
+      ligne.append(statut, ...boutons);
+      $("view-atelier").append(ligne);
+    } else {
+      const rendreFocus = this.commandes.contains(document.activeElement);
+      for (const bouton of boutons) bouton.style.minHeight = "";
+      $("live-heard").before(etat);
+      $("live-bar").append(...boutons);
+      this.commandes.remove();
+      this.commandes = null;
+      if (rendreFocus && this.visible() && !AtelierChat.estOuvert()) $("atelier-frame").focus({ preventScroll: true });
+    }
+  },
+  navigation() {
+    if (!this.visible()) this.retourChat = null;
+    this.afficherCommandes();
+    if (this.visible() && this.appel) { this.suivi = true; this.transmettre(); }
+  }
+};
+window.MC.voix = (...args) => AtelierVoix.mettreAJour(...args);
+window.addEventListener("message", ev => {
+  if (ev.data?.type !== "sunset:appeler" || ev.origin !== location.origin ||
+      !ev.source || ev.source !== $("atelier-frame").contentWindow || !AtelierVoix.visible()) return;
+  const live = window.MCLive;
+  if (!live || live.active() || $("livebtn").hidden || !MC.session()) {
+    AtelierVoix.transmettre();
+    return;
+  }
+  live.start();
+});
 
 // Un seul fil : on déplace la vue entière, avec ses écouteurs et son composeur.
 const AtelierChat = {
@@ -1333,6 +1426,7 @@ const AtelierChat = {
     calque.inert = false;
     calque.hidden = false;
     $("app-view").dataset.atelierChat = "ouvert";
+    if (window.MCLive?.active()) AtelierVoix.afficherCommandes();
     if (focus) $("text").focus({ preventScroll: true });
     this.restaurer();
     this.signaler(true);
@@ -1349,6 +1443,7 @@ const AtelierChat = {
     this.suivant.before(vue);
     vue.hidden = true;
     delete $("app-view").dataset.atelierChat;
+    if (window.MCLive?.active()) AtelierVoix.afficherCommandes();
     if (focus) $("atelier-frame").focus({ preventScroll: true });
     this.signaler(false);
   }
@@ -1412,6 +1507,7 @@ function openView(name, focus) {
     if (on) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
   });
   $("app-view").dataset.view = view;
+  if (prevView !== view && (view === "atelier" || prevView === "atelier")) AtelierVoix.navigation();
   for (const v of GONA_VIEWS) $("view-" + v).hidden = v !== view && !(v === "chat" && AtelierChat.estOuvert());
   if (view === "chat" && prevView === "atelier") AtelierChat.restaurer();
   glisseVue(prevView, view);
